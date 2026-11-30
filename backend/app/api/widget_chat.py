@@ -709,7 +709,9 @@ async def handle_widget_chat(sid, data):
             if response is None:
                 return
             # A workflow's handover is delivered like any AI reply (deliver_ai_reply,
-            # below), so it asks for the visitor's contact details too (#536).
+            # below), so it asks for the visitor's contact details too (#536), and
+            # from the agent that stored it, so it carries the live handover card.
+            chat_agent = workflow_chat_service.reply_agent
         elif ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None: # open and user has not taken over
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.

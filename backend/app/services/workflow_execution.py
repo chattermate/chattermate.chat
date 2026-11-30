@@ -43,6 +43,9 @@ from app.services.workflow_conditions import (
 
 logger = get_logger(__name__)
 
+# A handover node's line when it has none and the model can't word one
+HANDOVER_FALLBACK_MESSAGE = "Transferring you to a human agent. Please wait..."
+
 
 def _branch_label(value: Any) -> Optional[str]:
     return value.strip().lower() if isinstance(value, str) else None
@@ -60,6 +63,8 @@ class WorkflowExecutionResult:
     transfer_group_id: Optional[str] = None
     transfer_reason: Optional[str] = None
     transfer_description: Optional[str] = None
+    # A handover node's own line for the visitor; None leaves it to the model
+    handover_message: Optional[str] = None
     end_chat: bool = False
     request_rating: bool = False
     error: Optional[str] = None
@@ -310,6 +315,7 @@ class WorkflowExecutionService:
                 transfer_group_id=final_result.transfer_group_id,
                 transfer_reason=final_result.transfer_reason,
                 transfer_description=final_result.transfer_description,
+                handover_message=final_result.handover_message,
                 end_chat=final_result.end_chat,
                 request_rating=final_result.request_rating,
                 error=final_result.error,
@@ -909,17 +915,26 @@ class WorkflowExecutionService:
     ) -> WorkflowExecutionResult:
         """Execute a human transfer node"""
         config = node.config or {}
-        transfer_rules = config.get("transfer_rules", {})
-        message = transfer_rules.get("message", "Transferring you to a human agent. Please wait...")
+        message = self._handover_node_message(config, workflow_state)
         transfer_group_id = config.get("transfer_group_id")
-        
+
         return WorkflowExecutionResult(
             success=True,
-            message=message,
+            message=message or HANDOVER_FALLBACK_MESSAGE,
             transfer_to_human=True,
             transfer_group_id=transfer_group_id,
+            handover_message=message,
             should_continue=False
         )
+
+    def _handover_node_message(self, config: Dict[str, Any], workflow_state: Dict[str, Any]) -> Optional[str]:
+        """The handover node's own line, or None when it has none. The API keeps
+        it in transfer_rules.message; the workflow builder saves transfer_message."""
+        rules = config.get("transfer_rules")
+        message = (rules.get("message") if isinstance(rules, dict) else None) or config.get("transfer_message")
+        if not isinstance(message, str) or not message.strip():
+            return None
+        return self._process_variables(message.strip(), workflow_state)
     
     def _execute_wait_node(self, node: WorkflowNode, workflow_state: Dict[str, Any]) -> WorkflowExecutionResult:
         """Execute a wait node"""
