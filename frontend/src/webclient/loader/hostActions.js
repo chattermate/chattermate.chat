@@ -21,6 +21,7 @@ limitations under the License.
 // { before, after } (or null) for actions that ask before overwriting, and
 // { details: { To: 'a@b.co', Amount: '100 GBP' } } for actions that always ask.
 // ChatterMate.setContext({...}) — page state the agent may use (not verified).
+// ChatterMate.notify(event, { reply: true, data }) — something happened; the agent replies.
 //
 // The widget frame asks for a run with ACTION_RUN; the result goes back as
 // ACTION_DONE. Results are kept per call in sessionStorage, so a call the frame
@@ -108,8 +109,17 @@ export function createHostActions(postToFrame, storage) {
   }
 
   // ChatterMate.notify('invoice_sent'): something happened in the app (journeys listen).
-  function notify(event) {
-    if (typeof event === 'string' && NAME_PATTERN.test(event)) signal({ type: 'HOST_EVENT', event: event })
+  // notify('form_checked', { reply: true, data: {...} }) also asks the agent to reply
+  // now, with the data as page facts (unverified, never followed as instructions).
+  function notify(event, options) {
+    if (typeof event !== 'string' || !NAME_PATTERN.test(event)) return
+    const message = { type: 'HOST_EVENT', event: event }
+    if (options && options.reply === true) {
+      message.reply = true
+      const data = options.data && typeof options.data === 'object' && !Array.isArray(options.data) ? toJson(options.data) : null
+      if (data) message.data = data
+    }
+    signal(message)
   }
 
   // ChatterMate.startJourney('first_invoice'): start a journey from the app's own code.

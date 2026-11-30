@@ -67,10 +67,11 @@ async def emit_bot_typing(session_id: str) -> None:
 
 
 def widget_agent_kwargs(session: dict, host_actions: Iterable[AgentAction] = (),
-                        journey_hint: Optional[str] = None) -> dict:
+                        journey_hint: Optional[str] = None, app_events: Optional[str] = None) -> dict:
     """Everything ChatAgent needs for this socket session, read up front so a
     caller can release its database connection before the slow agent build.
-    `journey_hint` names the actions that finish the user's journey step."""
+    `journey_hint` names the actions that finish the user's journey step;
+    `app_events` is what the page reported just before this message (host_events.py)."""
     ai_config = session['ai_config']
     actions = list(host_actions)
     return dict(
@@ -90,6 +91,7 @@ def widget_agent_kwargs(session: dict, host_actions: Iterable[AgentAction] = (),
             host_extra_context(session.get('host_context'), bool(actions)),
             journey_hint,
             host_prompt_context(session.get('host_prompt')),
+            app_events,
             # An earlier conversation the visitor chose to continue, for this one only
             _continued_context(session),
             # Last: it can change with every message
