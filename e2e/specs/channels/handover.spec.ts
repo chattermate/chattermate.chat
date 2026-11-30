@@ -69,3 +69,25 @@ test.describe('human handover on a channel', () => {
     })
   }
 })
+
+// The teammate-joined message belongs to Transfer to Human: the Agent tab shows
+// it only there, and an agent without it sends nothing when a teammate steps in.
+test.describe('a teammate taking over from an agent without Transfer to Human', () => {
+  test('sends the channel customer no teammate joined message @channels @handover', async ({ agent, llm, adminApi, request, inbox, page }) => {
+    const agents = new AgentsPage(page)
+    await agents.openAgent(agent.id)
+    await expect(agents.handoverMessageSwitch).toHaveCount(0)
+
+    await llm.script(agent, (s) => s.otherwise().reply('Happy to help!'))
+    const customer = unique('Jesper')
+    const chat = (await channels.WhatsApp({ api: adminApi, request, agentId: agent.id })).chatWith(customer)
+    await chat.send('Can you check my contract?')
+    await expect.poll(() => chat.replies(), AI_REPLY).toEqual(['Happy to help!'])
+
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    await inbox.takeOver()
+    await inbox.reply('Hi, this is Tiger. Send it over.')
+    await expect.poll(() => chat.replies(), AI_REPLY).toEqual(['Happy to help!', 'Hi, this is Tiger. Send it over.'])
+  })
+})

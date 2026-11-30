@@ -15,7 +15,8 @@ limitations under the License.
 
 What a messaging-channel customer is told when a teammate joins the chat. The
 agent can switch it off (teams who introduce themselves anyway) or, where the
-plan allows, word it themselves. The widget shows a person joining in its own
+plan allows, word it themselves. It belongs to Transfer to Human, where the
+setting lives: an agent without it sends nothing when a teammate takes over. The widget shows a person joining in its own
 UI, so this only goes out on channels (human_routing.notify_customer).
 """
 
@@ -28,12 +29,18 @@ from app.services.feature_gate import HANDOVER_MESSAGE_FEATURE, plan_flag_on
 from app.services.human_routing import notify_customer
 
 
+def _transfers_to_humans(agent: Agent) -> bool:
+    """Transfer to Human on, with the AI answering: the only state the
+    dashboard shows the setting in."""
+    return bool(agent.transfer_to_human) and agent.ai_replies_enabled is not False
+
+
 def handover_message_for(db: Session, agent: Optional[Agent]) -> Optional[str]:
-    """The text to send, or None when the agent has the message switched off.
-    A chat with no agent gets the default."""
+    """The text to send, or None when the agent has the message switched off
+    or doesn't transfer to humans. A chat with no agent gets the default."""
     if agent is None:
         return DEFAULT_HANDOVER_MESSAGE
-    if agent.handover_notice_enabled is False:
+    if not _transfers_to_humans(agent) or agent.handover_notice_enabled is False:
         return None
     custom = (agent.handover_message or '').strip()
     if custom and plan_flag_on(db, agent.organization_id, HANDOVER_MESSAGE_FEATURE):

@@ -25,8 +25,9 @@ from app.models.agent import DEFAULT_HANDOVER_MESSAGE
 from app.services.handover_notice import handover_message_for, tell_customer_teammate_joined
 
 
-def _agent(enabled=True, message=None):
+def _agent(enabled=True, message=None, transfer=True, ai=True):
     return SimpleNamespace(handover_notice_enabled=enabled, handover_message=message,
+                           transfer_to_human=transfer, ai_replies_enabled=ai,
                            organization_id='org-1')
 
 
@@ -57,6 +58,14 @@ def test_switched_off_sends_nothing_whatever_the_text(db):
         assert handover_message_for(db, _agent(enabled=False, message='Hi')) is None
 
 
+def test_nothing_without_transfer_to_human(db):
+    """The setting lives under Transfer to Human; without it there is no message."""
+    with _plan(True):
+        assert handover_message_for(db, _agent(transfer=False)) is None
+        assert handover_message_for(db, _agent(transfer=False, message='Hi')) is None
+        assert handover_message_for(db, _agent(ai=False)) is None
+
+
 def test_a_chat_with_no_agent_gets_the_default(db):
     assert handover_message_for(db, None) == DEFAULT_HANDOVER_MESSAGE
 
@@ -66,6 +75,7 @@ def test_a_chat_with_no_agent_gets_the_default(db):
     (_agent(), DEFAULT_HANDOVER_MESSAGE),
     (_agent(message='Hi, Jesper here.'), 'Hi, Jesper here.'),
     (_agent(enabled=False), None),
+    (_agent(transfer=False), None),
 ])
 async def test_tells_the_customer_in_the_teammates_name(db, agent, sent):
     session = SimpleNamespace(agent=agent)
