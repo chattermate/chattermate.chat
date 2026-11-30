@@ -16,9 +16,13 @@ limitations under the License.
 
 <script setup lang="ts">
 // The Ask AI palette wired to the widget controller (ASK_ANYTHING / AURORA, or the
-// search-bar trigger).
-import { inject } from 'vue'
+// search-bar trigger), with what the page adds: the guide's card, its step message
+// and replies, action receipts and the confirm card (#535).
+import { computed, inject } from 'vue'
 import AskAiPanel from './AskAiPanel.vue'
+import JourneyPlan from './JourneyPlan.vue'
+import ActionReceiptLine from './ActionReceiptLine.vue'
+import ActionConfirmCard from './ActionConfirmCard.vue'
 import { WIDGET_CTX, WIDGET_PREVIEW } from './panel/controller'
 import { AI_DISCLAIMER_TEXT } from '../utils/aiDisclaimer'
 
@@ -28,9 +32,15 @@ const {
     messages, newMessage, agentName, quickActions, customization, askAiSubtitle, placeholderText,
     isMessageInputEnabled, canTypeMessage, loading, showCitations, showAiDisclaimer,
     hostVisible, askAiHotkey, canStartNewChat, startingNewChat, newChatArmed, newChatError,
+    journeyProgress, shownPrompt, replyChips, chipBusy, pendingConfirm, promptPlace,
 } = ctrl
 
 const setDraft = (text: string) => { ctrl.newMessage.value = text }
+const replyLabels = computed(() => replyChips.value.map(chip => chip.label))
+const pickReply = (index: number) => {
+    const chip = replyChips.value[index]
+    if (chip) ctrl.onPageChip(chip)
+}
 </script>
 
 <template>
@@ -44,7 +54,7 @@ const setDraft = (text: string) => { ctrl.newMessage.value = text }
         :placeholder="placeholderText"
         :input-enabled="isMessageInputEnabled"
         :typing-enabled="canTypeMessage"
-        :loading="loading"
+        :loading="loading && !pendingConfirm"
         :show-citations="showCitations"
         :disclaimer="showAiDisclaimer ? AI_DISCLAIMER_TEXT : ''"
         :active="hostVisible"
@@ -54,6 +64,11 @@ const setDraft = (text: string) => { ctrl.newMessage.value = text }
         :new-chat-armed="newChatArmed"
         :new-chat-error="newChatError"
         :preview="preview"
+        :page-message="shownPrompt?.message || ''"
+        :page-message-before="promptPlace.isBefore"
+        :page-replies="replyLabels"
+        :page-replies-disabled="!isMessageInputEnabled || chipBusy"
+        @page-reply="pickReply"
         @new-chat="ctrl.requestNewChat"
         @confirm-new-chat="ctrl.confirmNewChat"
         @cancel-new-chat="ctrl.disarmNewChat"
@@ -63,5 +78,42 @@ const setDraft = (text: string) => { ctrl.newMessage.value = text }
         @send="ctrl.sendMessage"
         @ask="ctrl.sendQuickAction"
         @close="ctrl.minimizeWidget"
-    />
+    >
+        <template v-if="journeyProgress" #top>
+            <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @hide="ctrl.dismissJourney" />
+        </template>
+        <template #afterTurn="{ index }">
+            <!-- What the turn above set off, threaded under it. -->
+            <div v-if="ctrl.receiptsAfter(index + 1).length" class="askai-receipts">
+                <ActionReceiptLine
+                    v-for="(receipt, r) in ctrl.receiptsAfter(index + 1)"
+                    :key="`receipt-${index}-${r}`"
+                    :receipt="receipt"
+                />
+            </div>
+        </template>
+        <template v-if="pendingConfirm" #tail>
+            <ActionConfirmCard :pending="pendingConfirm" @approve="ctrl.approveAction" @decline="ctrl.declineAction" />
+        </template>
+    </AskAiPanel>
 </template>
+
+<style scoped>
+/* The palette pins the guide above its scroll area already: the chat panel's own
+   sticky pin (full-width band, pulled into the padding) would only paint a band. */
+.askai-guide {
+    position: static;
+    margin: 0;
+    padding: 0;
+    background: none;
+}
+.askai-receipts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0 0 9px;
+    padding: 2px 0 2px 14px;
+    border-left: 2px solid var(--cm-border);
+}
+.askai-receipts :deep(.cm-receipt) { margin: 0; padding: 0; }
+</style>
