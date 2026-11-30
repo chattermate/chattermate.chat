@@ -21,7 +21,9 @@ limitations under the License.
   know from every "Ask AI" search box.
 
   Presentational only: all state and socket work stays in WidgetBuilder, which passes
-  it in and handles the emitted intents. Colours come from the --cm-* theme tokens
+  it in and handles the emitted intents. What the page adds (a guide's card, its
+  step message and replies, action receipts, a confirm card) is drawn here too, so
+  an Ask anything visitor never has to leave the palette for the chat panel (#535). Colours come from the --cm-* theme tokens
   (widget-theme.ts), so both styles and any custom accent are handled for free.
 -->
 
@@ -33,6 +35,7 @@ import NewChatConfirm from './NewChatConfirm.vue'
 import { NEW_CHAT_LABEL } from './new-chat'
 import { citationLabel, citationTooltip, uniqueCitations } from './citations'
 import { followUpsOf } from './panel/answer-extras'
+import AskAiChoices from './AskAiChoices.vue'
 import type { Message } from '../types/chat'
 import type { WidgetMessage } from '../types/widget'
 
@@ -69,6 +72,13 @@ const props = defineProps<{
     newChatArmed: boolean
     /** Set when the last attempt to start a new chat failed. */
     newChatError?: string
+    /** The page's own message (ChatterMate.prompt or a guide's step), '' when none. */
+    pageMessage?: string
+    /** Where it sits: before this message, or after the last one when none matches. */
+    pageMessageBefore?: (message: Message) => boolean
+    /** The replies the page offers with it; picking one emits pageReply with its index. */
+    pageReplies?: string[]
+    pageRepliesDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -79,6 +89,16 @@ const emit = defineEmits<{
     (e: 'newChat'): void
     (e: 'confirmNewChat'): void
     (e: 'cancelNewChat'): void
+    (e: 'pageReply', index: number): void
+}>()
+
+defineSlots<{
+    /** Pinned above everything else: the guide's card. */
+    top?: () => unknown
+    /** After the message at `index` (what an action did, as it ran). */
+    afterTurn?: (scope: { index: number }) => unknown
+    /** Below the conversation: a card the visitor has to answer. */
+    tail?: () => unknown
 }>()
 
 const inputEl = ref<HTMLInputElement | null>(null)
@@ -97,7 +117,11 @@ const turns = computed(() =>
         .filter(({ message }) => RENDERABLE.includes(message.message_type))
 )
 
-const hasConversation = computed(() => turns.value.length > 0)
+const placedBefore = (message: Message) => !!props.pageMessage && !!props.pageMessageBefore?.(message)
+const pageMessageLast = computed(() =>
+    !!props.pageMessage && !turns.value.some(({ message }) => placedBefore(message)))
+
+const hasConversation = computed(() => turns.value.length > 0 || !!props.pageMessage)
 
 // The latest answer's follow-up choices, once it has typed out (#535): a tap asks it.
 const followUps = computed(() => {
@@ -275,6 +299,7 @@ onBeforeUnmount(() => {
           <!-- flow-root so child margins don't collapse out of this box: its measured
                height is what the palette asks the loader to size itself to. -->
           <div ref="contentEl" class="askai__content">
+            <div v-if="$slots.top" class="askai__top"><slot name="top" /></div>
             <!-- Empty state. A blank panel is the one thing an answer surface must
                  never show: give people something to click. -->
             <template v-if="!hasConversation">
@@ -284,23 +309,13 @@ onBeforeUnmount(() => {
                 </div>
                 <!-- Hidden once the visitor starts typing: picking a suggestion
                      replaces the draft, so offering both would discard their text. -->
-                <div v-if="suggestions.length && !draft.trim()" class="askai__suggestions">
-                    <p class="askai__label">Suggested</p>
-                    <button
-                        v-for="question in suggestions"
-                        :key="question"
-                        type="button"
-                        class="askai__suggestion"
-                        :disabled="!inputEnabled"
-                        @click="askSuggestion(question)"
-                    >
-                        <span>{{ question }}</span>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M5 12h14M13 6l6 6-6 6" />
-                        </svg>
-                    </button>
-                </div>
+                <AskAiChoices
+                    v-if="suggestions.length && !draft.trim()"
+                    label="Suggested"
+                    :choices="suggestions"
+                    :disabled="!inputEnabled"
+                    @pick="askSuggestion"
+                />
             </template>
 
             <!-- Answers. Questions read as headings, answers as prose — a document,
@@ -308,9 +323,9 @@ onBeforeUnmount(() => {
             <template v-else>
                 <!-- Announced only once the reveal finishes: a live region on text that
                      mutates per character makes screen readers re-read the whole answer. -->
+                <template v-for="{ message, index } in turns" :key="index">
+                <div v-if="placedBefore(message)" class="askai__turn askai__answer askai__page" v-html="renderMarkdown(pageMessage || '')"></div>
                 <div
-                    v-for="{ message, index } in turns"
-                    :key="index"
                     class="askai__turn"
                     :aria-live="isStreaming(index) ? 'off' : 'polite'"
                 >
@@ -335,22 +350,26 @@ onBeforeUnmount(() => {
                         </div>
                     </template>
                 </div>
-                <div v-if="followUps.length" class="askai__suggestions askai__follow-ups" role="group" aria-label="Follow-up questions">
-                    <button
-                        v-for="choice in followUps"
-                        :key="choice"
-                        type="button"
-                        class="askai__suggestion"
-                        :disabled="!inputEnabled"
-                        @click="askSuggestion(choice)"
-                    >
-                        <span>{{ choice }}</span>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M5 12h14M13 6l6 6-6 6" />
-                        </svg>
-                    </button>
-                </div>
+                <slot name="afterTurn" :index="index" />
+                </template>
+                <div v-if="pageMessageLast" class="askai__turn askai__answer askai__page" v-html="renderMarkdown(pageMessage || '')"></div>
+                <AskAiChoices
+                    v-if="followUps.length"
+                    class="askai__follow-ups"
+                    aria-label="Follow-up questions"
+                    :choices="followUps"
+                    :disabled="!inputEnabled"
+                    @pick="askSuggestion"
+                />
+                <AskAiChoices
+                    v-if="pageReplies?.length"
+                    class="askai__follow-ups"
+                    aria-label="Suggested replies"
+                    :choices="pageReplies"
+                    :disabled="pageRepliesDisabled"
+                    @pick="(_choice, index) => emit('pageReply', index)"
+                />
+                <slot name="tail" />
                 <div v-if="loading" class="askai__thinking" role="status" aria-live="polite">
                     <span class="askai__dot"></span><span class="askai__dot"></span><span class="askai__dot"></span>
                     <span class="askai__thinking-text">{{ showCitations ? 'Searching the knowledge base' : 'Thinking' }}</span>
@@ -502,36 +521,9 @@ onBeforeUnmount(() => {
     color: var(--cm-muted);
 }
 
-.askai__suggestions { display: flex; flex-direction: column; gap: 6px; }
-
-.askai__suggestion {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    text-align: left;
-    padding: 11px 13px;
-    border: 1px solid var(--cm-border);
-    border-radius: 10px;
-    background: var(--cm-agent-bg);
-    color: var(--cm-text);
-    font-size: 14px;
-    font-family: inherit;
-    cursor: pointer;
-    transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.askai__suggestion:hover:not(:disabled) {
-    border-color: var(--cm-accent-ink, var(--cm-accent));
-    transform: translateX(2px);
-}
-
-.askai__suggestion:disabled { opacity: 0.55; cursor: default; }
-.askai__suggestion svg { color: var(--cm-muted); flex-shrink: 0; }
-
 .askai__turn + .askai__turn { margin-top: 20px; }
 .askai__follow-ups { margin-top: 14px; }
+.askai__top { margin-bottom: 16px; }
 
 .askai__question {
     margin: 0 0 10px;
@@ -639,7 +631,6 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
     .askai__dot { animation: none; }
-    .askai__suggestion:hover:not(:disabled) { transform: none; }
     .askai__answer--streaming :deep(> :last-child)::after { display: none; }
 }
 

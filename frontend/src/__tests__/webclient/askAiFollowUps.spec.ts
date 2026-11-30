@@ -51,7 +51,7 @@ const panel = (messages: unknown[], extra: Record<string, unknown> = {}) => (wra
     } as any,
 }))
 
-const chips = () => wrapper.findAll('.askai__follow-ups .askai__suggestion')
+const chips = () => wrapper.findAll('[aria-label="Follow-up questions"] button')
 
 describe('Ask AI follow-up choices', () => {
     it('shows the latest answer\'s choices and asks the one tapped', async () => {

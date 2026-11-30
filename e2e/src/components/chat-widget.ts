@@ -637,6 +637,11 @@ export class ChatWidget {
     return this.frame.locator('.askai__answer').last()
   }
 
+  /** What the visitor asked (or tapped) in the "Ask anything" panel. CSS: headings with no role. */
+  lastQuestion(): Locator {
+    return this.frame.locator('.askai__question').last()
+  }
+
   get messageInput(): Locator {
     return this.frame.getByPlaceholder('Type a message...', { exact: true })
   }

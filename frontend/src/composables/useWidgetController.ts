@@ -273,9 +273,6 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
             workflow.showLandingPage, workflow.showFullScreenForm, emailGate.showEmailGate,
             workflow.shouldShowNewConversationOption,
         ],
-        chatOnlyParts: [
-            hostPrompt.pendingConfirm, hostPrompt.replyChips, hostPrompt.journeyProgress, hostPrompt.receipts,
-        ],
         viewportWidth: () => window.innerWidth,
         reportSurface: (palette) => postToHost({ type: 'WIDGET_SURFACE', palette }),
     })
