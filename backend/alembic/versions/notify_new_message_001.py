@@ -17,7 +17,7 @@ limitations under the License.
 """add the new-message chat notification preference
 
 Revision ID: notify_new_message_001
-Revises: channel_opt_outs_001
+Revises: add_agent_handover_message_001
 Create Date: 2026-11-30
 
 On by default, so existing users start hearing about customer replies in their
@@ -28,7 +28,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = 'notify_new_message_001'
-down_revision = 'channel_opt_outs_001'
+down_revision = 'add_agent_handover_message_001'
 branch_labels = None
 depends_on = None
 
