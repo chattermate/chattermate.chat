@@ -20,6 +20,14 @@ export class InboxPage {
     return new PushNotices(this.page)
   }
 
+  /** The inbox has no header on wide screens: open the notifications from another page's bell */
+  async openNotificationsFromPeople(): Promise<void> {
+    await step('Agent opens the notifications from the People page', async () => {
+      await this.page.goto('/people')
+      await this.notices.openDrawer()
+    })
+  }
+
   get searchBox(): Locator {
     return this.page.getByRole('searchbox', { name: 'Search conversations' })
   }

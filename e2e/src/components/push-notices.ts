@@ -23,7 +23,7 @@ export class PushNotices {
 
   /** The notification drawer. */
   get drawer(): Locator {
-    return this.page.getByRole('region', { name: 'Notifications' })
+    return this.page.getByRole('region', { name: 'Notifications', exact: true })
   }
 
   /** The line under the drawer header. Named by its heading. */
