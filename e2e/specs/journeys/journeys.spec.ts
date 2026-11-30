@@ -198,7 +198,7 @@ test.describe('Journeys', () => {
     await expect(widget.agentMessages.nth(-2)).toHaveText('Billing is under Settings.')
   })
 
-  test('the visitor can skip a step or hide the guide @journeys', async ({ agent, widget, adminApi }) => {
+  test('the visitor can skip a step or end the guide @journeys', async ({ agent, widget, adminApi }) => {
     await createJourney(adminApi, agent.id, { key: 'skippable', name: 'Skippable', steps: STEPS, autoOpen: true })
 
     await widget.embed({ withActions: true })
@@ -206,7 +206,7 @@ test.describe('Journeys', () => {
     await widget.skipJourneyStep()
     await expect(widget.journeyProgress).toContainText('Open the invoices page')
 
-    await widget.hideJourney()
+    await widget.endJourney()
     await expect(widget.journeyProgress).toBeHidden()
     // Gone for this visitor, not just until the next page.
     await widget.page.reload()

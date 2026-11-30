@@ -17,13 +17,14 @@ limitations under the License.
 /**
  * A journey as a plan the guide works through: a slim card pinned to the top
  * of the chat with where the user is and how far along; tapping it shows every
- * step, ticked off as it's done, with Skip and Hide.
+ * step, ticked off as it's done, with Skip and End. Folding the card is how it
+ * hides for now; End stops the journey for this visitor (#537).
  */
 import { computed, ref, watch } from 'vue'
 import type { JourneyProgress } from './journeys/journeyClient'
 
 const props = defineProps<{ progress: JourneyProgress }>()
-const emit = defineEmits<{ (e: 'skip'): void; (e: 'hide'): void }>()
+const emit = defineEmits<{ (e: 'skip'): void; (e: 'end'): void }>()
 
 // Folded by default: pinned open it would cover the conversation it sits over.
 const open = ref(false)
@@ -73,7 +74,7 @@ const steps = computed(() =>
       </ol>
       <div class="cm-plan-actions">
         <button v-if="progress.skippable" type="button" @click="emit('skip')">Skip this step</button>
-        <button type="button" @click="emit('hide')">Hide guide</button>
+        <button type="button" @click="emit('end')">End guide</button>
       </div>
     </template>
   </section>

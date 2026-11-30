@@ -883,7 +883,7 @@ export class ChatWidget {
     return this.frame.getByRole('region', { name: /^Guide: / })
   }
 
-  /** Folded by default; its steps, Skip and Hide show once opened. */
+  /** Folded by default; its steps, Skip and End show once opened. */
   async openJourneyPlan(): Promise<void> {
     const toggle = this.journeyProgress.getByRole('button', { expanded: false })
     if (await toggle.count()) await toggle.click()
@@ -896,10 +896,10 @@ export class ChatWidget {
     })
   }
 
-  async hideJourney(): Promise<void> {
-    await step('Customer hides the guide', async () => {
+  async endJourney(): Promise<void> {
+    await step('Customer ends the guide', async () => {
       await this.openJourneyPlan()
-      await this.journeyProgress.getByRole('button', { name: 'Hide guide' }).click()
+      await this.journeyProgress.getByRole('button', { name: 'End guide' }).click()
     })
   }
 
