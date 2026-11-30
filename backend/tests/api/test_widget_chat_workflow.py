@@ -329,3 +329,112 @@ class TestWorkflowHandOverReply:
         assert events.index("chat_response") < events.index("display_form")
         form = next(c.args[1] for c in sio.emit.call_args_list if c.args[0] == "display_form")
         assert form['form_data']['form_type'] == 'contact'
+
+
+class _UuidText(str):
+    """A uuid's text that SQLite's uuid column can bind."""
+    @property
+    def hex(self):
+        return UUID(self).hex
+
+
+@pytest.fixture
+def handover_session(db, test_workflow, test_agent, test_customer, test_ai_config, test_user, monkeypatch):
+    """A widget session on a workflow that is a single handover node, routed to
+    a team with someone online. Returns (sio, session_id, add_node)."""
+    from app.api import widget_chat
+    from app.agents import transfer_agent
+    from app.models.user import UserGroup
+    from app.repositories.session_to_agent import SessionToAgentRepository
+    from app.services import message_delivery
+
+    group = UserGroup(id=uuid4(), name="Support", organization_id=test_agent.organization_id)
+    group.users.append(test_user)
+    test_user.is_online = True
+    db.add(group)
+    db.commit()
+    monkeypatch.setattr(transfer_agent, "is_within_business_hours", lambda org: True)
+    # The node's group id is JSON text, which Postgres binds as a uuid. SQLite's
+    # uuid column reads .hex, so the test hands it text that has one.
+    from app.agents.chat_agent import ChatAgent
+    hand_over = ChatAgent.handle_workflow_transfer
+    monkeypatch.setattr(ChatAgent, "handle_workflow_transfer", lambda self, **kw: hand_over(
+        self, **{**kw, "transfer_group_id": _UuidText(kw["transfer_group_id"])}))
+
+    def add_node(config):
+        db.add(WorkflowNode(id=uuid4(), workflow_id=test_workflow.id, node_type=NodeType.HUMAN_TRANSFER,
+                            name="To Support", config={"transfer_group_id": str(group.id), **config}))
+        db.commit()
+
+    session_id = uuid4()
+    SessionToAgentRepository(db).create_session(
+        session_id=session_id, agent_id=test_agent.id, customer_id=test_customer.id,
+        organization_id=test_agent.organization_id)
+    sio = MagicMock()
+    sio.emit = AsyncMock()
+    sio.get_session = AsyncMock(return_value={
+        "widget_id": str(uuid4()),
+        "org_id": str(test_agent.organization_id),
+        "agent_id": str(test_agent.id),
+        "customer_id": str(test_customer.id),
+        "session_id": str(session_id),
+        "ai_config": test_ai_config,
+        "conversation_scope": VERIFIED_SCOPE,
+    })
+    for module in (widget_chat, widget_reply, host_action_runtime, message_delivery):
+        monkeypatch.setattr(module, "sio", sio)
+    serve_socket_db(monkeypatch, db)
+    monkeypatch.setattr(widget_chat, "notify_new_chat", AsyncMock())
+    return sio, str(session_id), add_node
+
+
+def _sent_replies(sio):
+    return [c.args[1] for c in sio.emit.call_args_list if c.args[0] == "chat_response"]
+
+
+class TestWorkflowHandoverNode:
+    """A handover node says its own line, with no model call, and the reply
+    carries the live handover card."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("config", [
+        {"transfer_rules": {"message": "Hold on, a person is coming."}},
+        # Where the workflow builder saves it
+        {"transfer_message": "Hold on, a person is coming."},
+    ])
+    async def test_sends_the_nodes_own_message(self, db, handover_session, monkeypatch, config):
+        from app.api import widget_chat
+        from app.agents.transfer_agent import TransferResponseAgent
+        sio, session_id, add_node = handover_session
+        add_node(config)
+        model = AsyncMock()
+        monkeypatch.setattr(TransferResponseAgent, "get_transfer_response", model)
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        model.assert_not_called()
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Hold on, a person is coming."
+        assert reply["transfer_to_human"] is True
+        assert reply["handover"] == {"state": "connecting"}
+        assert _stored_bot_messages(db, session_id) == ["Hold on, a person is coming."]
+        stored = db.query(ChatHistory).filter(ChatHistory.session_id == UUID(session_id),
+                                              ChatHistory.message_type == "bot").one()
+        assert reply["message_id"] == stored.id
+        assert stored.attributes["handover"] == {"state": "connecting"}
+
+    @pytest.mark.asyncio
+    async def test_asks_the_model_when_the_node_has_no_message(self, db, handover_session, monkeypatch):
+        from app.api import widget_chat
+        from app.agents.transfer_agent import TransferResponseAgent
+        sio, session_id, add_node = handover_session
+        add_node({"transfer_rules": {"message": "  "}})
+        model = AsyncMock(return_value={"message": "Let me find someone for you.", "transfer_to_human": True})
+        monkeypatch.setattr(TransferResponseAgent, "get_transfer_response", model)
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        model.assert_awaited_once()
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Let me find someone for you."
+        assert reply["handover"] == {"state": "connecting"}
