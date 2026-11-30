@@ -375,6 +375,11 @@ def enrich_shopify_response(response_content: ChatResponse, session_id: str, fal
 
     return response_content
 
+
+class NoTransferGroup(ValueError):
+    """A handover with no team to route to: the agent has no groups."""
+
+
 class ChatAgent(ChatAgentMCPMixin):
     def __init__(self, api_key: str, model_name: str = DEFAULT_CHATTERMATE_MODEL, model_type: str = "OPENAI", org_id: str = None, agent_id: str = None, customer_id: str = None, session_id: str = None, custom_system_prompt: str = None, transfer_to_human: bool | None = None, mcp_tools: list = None, source: str = None, channel: str = None, extra_context: str = None, base_url: str = None, choice_limits: Optional[InteractiveLimits] = None, host_action_functions: Optional[list] = None, turn_events: Optional[TurnEvents] = None):
         # NOTE: `source` is a knowledge-base document-name filter (see
@@ -1293,7 +1298,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         else:
             # Agent transfer - use agent's default group
             if not (self.agent_data and hasattr(self.agent_data, 'groups') and self.agent_data.groups):
-                raise ValueError("No groups available for transfer")
+                raise NoTransferGroup("No groups available for transfer")
             group_id = self.agent_data.groups[0].id
             transfer_reason = response_content.transfer_reason.value if response_content.transfer_reason else None
             transfer_description = response_content.transfer_description

@@ -676,7 +676,9 @@ watch(() => props.selectedNode, (newNode) => {
                   nodeData.action_url || 
                   '',
       // Human transfer node
+      // The API keeps the line in transfer_rules.message; saving here moves it to transfer_message
       transfer_message: nodeData.config?.transfer_message || 
+                        nodeData.config?.transfer_rules?.message ||
                         nodeData.transfer_message || 
                         '',
       // Wait node

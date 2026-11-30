@@ -137,14 +137,15 @@ test.describe('workflows', () => {
     })
 
     test('a handover node set to a team in the builder routes the chat to that team, not the agent\'s default @workflows @handover', async ({ adminApi, makeAgent, makeWidget, handoverTeam, inbox, workflowBuilder }) => {
-      // The inbox member is only in the team the builder picks
+      // The inbox member is only in the team the builder picks. The node is made
+      // the way the API makes it; saving it in the builder must keep its line.
       const chosen = await handoverTeam()
       const defaultTeam = await createGroup(adminApi, unique('Default team'), [])
       const agent = await makeAgent({ transferToHuman: true }, [defaultTeam])
       const workflowId = await publishWorkflow(adminApi, agent.id, {
         nodes: [
           { id: 'ask', node_type: 'user_input', name: 'Ask Need', config: { prompt_message: 'What do you need help with?' } },
-          { id: 'hand-over', node_type: 'human_transfer', name: 'To A Person', config: { transfer_message: 'Hold on, a person is on the way.' } },
+          { id: 'hand-over', node_type: 'human_transfer', name: 'To A Person', config: { transfer_rules: { message: 'Hold on, a person is on the way.' } } },
         ],
         connections: [{ id: 'c1', source_node_id: 'ask', target_node_id: 'hand-over' }],
       })

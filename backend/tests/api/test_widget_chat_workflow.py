@@ -468,3 +468,22 @@ class TestWorkflowHandoverNode:
         assert stored.attributes["workflow_transfer"] is True
         session = db.query(SessionToAgent).filter(SessionToAgent.session_id == UUID(session_id)).one()
         assert session.status.value == "transferred"
+
+    @pytest.mark.asyncio
+    async def test_other_errors_are_not_taken_for_a_missing_team(self, monkeypatch):
+        """Only "no team to route to" is answered as an unrouted handover."""
+        from app.agents.chat_agent import ChatAgent
+        from app.services.workflow_chat import WorkflowChatService
+        service = WorkflowChatService(Mock())
+        session = {"agent_id": "agent", "ai_config": Mock(encrypted_api_key="k", model_name="m", model_type="openai", settings={})}
+        result = Mock(transfer_group_id=None, message="Hold on.", transfer_reason=None,
+                      transfer_description=None, handover_message="Hold on.")
+        monkeypatch.setattr("app.services.workflow_chat.decrypt_api_key", lambda key: key)
+        monkeypatch.setattr(ChatAgent, "create_async", AsyncMock(return_value=Mock(
+            handle_workflow_transfer=AsyncMock(side_effect=ValueError("bad reason")),
+            safe_cleanup_mcp_tools=AsyncMock())))
+
+        with pytest.raises(ValueError, match="bad reason"):
+            await service._handle_workflow_transfer(result, "s", "o", session, "c", Mock())
+        assert service.reply_agent is None
+

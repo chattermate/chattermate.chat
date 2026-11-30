@@ -16,7 +16,7 @@ limitations under the License.
 
 import asyncio
 from app.core.logger import get_logger
-from app.agents.chat_agent import ChatAgent, ChatResponse
+from app.agents.chat_agent import ChatAgent, ChatResponse, NoTransferGroup
 from app.database import release_connection
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
@@ -287,7 +287,7 @@ class WorkflowChatService:
 
             logger.info(f"Transfer completed for session {session_id} to group {workflow_result.transfer_group_id}")
             return transfer_response
-        except ValueError as e:
+        except NoTransferGroup as e:
             # The agent has no groups at all, so there is nobody to route to.
             # Mark it transferred anyway — an admin can still see and claim it —
             # and answer as a handover nobody can take yet: the node's line, the
