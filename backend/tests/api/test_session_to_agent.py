@@ -715,6 +715,43 @@ def test_route_to_human_queues_the_chat_without_claiming_it(
     assert mock_notify.called
 
 
+def test_route_to_human_asks_an_anonymous_visitor_for_contact_details(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session, test_customer
+):
+    """Handed to the team, nobody on it yet: the widget asks for the name and
+    email we lack, so the team can still reach a visitor who leaves (#543)."""
+    from unittest.mock import AsyncMock
+    session = create_chat_session()
+    test_customer.full_name = None
+    test_customer.email = f"{test_customer.id}@noemail.com"
+    db.commit()
+
+    with patch('app.services.human_routing.notify_chat_event', new=AsyncMock()), \
+         patch('app.services.widget_reply.sio.emit', new=AsyncMock()) as emit:
+        response = _route_to_human(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_200_OK
+    forms = [c for c in emit.await_args_list if c.args[0] == 'display_form']
+    assert len(forms) == 1
+    form = forms[0].args[1]
+    assert form['session_id'] == str(session.session_id)
+    assert [f['name'] for f in form['form_data']['fields']] == ['email', 'name']
+    assert forms[0].kwargs['room'] == str(session.session_id)
+
+
+def test_route_to_human_asks_a_known_visitor_nothing(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
+):
+    from unittest.mock import AsyncMock
+    session = create_chat_session()
+
+    with patch('app.services.human_routing.notify_chat_event', new=AsyncMock()), \
+         patch('app.services.widget_reply.sio.emit', new=AsyncMock()) as emit:
+        assert _route_to_human(client_with_error_mock, session).status_code == status.HTTP_200_OK
+
+    assert not [c for c in emit.await_args_list if c.args[0] == 'display_form']
+
+
 def test_route_to_human_is_idempotent(
     client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
 ):
