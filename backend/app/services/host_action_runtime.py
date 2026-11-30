@@ -143,6 +143,8 @@ def _request_payload(call: AgentActionCall, action: Optional[AgentAction]) -> di
         'args': _call_args(call),
         # An action deleted since the call was made asks first, to be safe.
         'confirm': action.confirm if action else ActionConfirmPolicy.ALWAYS.value,
+        # From the business's declaration only: the model's call can't set it.
+        'confirm_text': action.confirm_text if action else None,
         'timeout_s': action.timeout_s if action else settings.ACTION_TIMEOUT_DEFAULT_S,
     }
 

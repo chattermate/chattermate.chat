@@ -34,11 +34,13 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Team | The Agent role is refused every admin API; sees channels without secrets; assigned-only sees just its group's handovers | `specs/team/permissions.spec.ts` | P1 | ✅ |
 | In-app actions | The agent runs a site action and answers from its result; two actions in a row; a failing action is reported; arguments that break the schema never reach the site | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | Always-ask shows what the site says it will do and waits for the visitor (no stops it, yes runs it once); an overwrite shows current vs new | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
+| In-app actions | An action's own confirm text shows its links on the card (new tab, noopener), and approving still runs it once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | A dropped connection mid-action still runs it exactly once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | No actions on a widget not limited to the site, or once turned off | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | A site message is answered with a chip; page context reaches the agent as data; a pasted password is held back | `specs/actions/site-messages.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: the form refuses a bad name or JSON, saves, turns an action off and deletes it | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: a name already taken is refused by the server and the form stays open | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
+| In-app actions | Actions tab: an asking action saves its confirm text; an unsafe link in it is refused by the server | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: switches and delete buttons stay in view beside the open form; the tab fits a phone | `specs/actions/actions-tab.spec.ts` | P2 | ✅ |
 | Journeys | A journey opens by itself with its plan, moves on app events and a tapped reply (shown as the visitor's answer, with a line saying what the action did), then finishes, without calling the model; keeping a value leaves the step and offers the reply again | `specs/journeys/journeys.spec.ts` | P1 | ✅ |
 | Journeys | A reply to a step reaches the agent with the step's message, stored once; the step stays until done | `specs/journeys/journeys.spec.ts` | P1 | ✅ |

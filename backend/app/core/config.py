@@ -240,6 +240,7 @@ class Settings(BaseSettings):
     # signed-in visitor (see app.agents.host_actions). Every limit lives here.
     ACTION_MAX_PER_AGENT: int = int(os.getenv("ACTION_MAX_PER_AGENT", "30"))
     ACTION_SCHEMA_MAX_BYTES: int = int(os.getenv("ACTION_SCHEMA_MAX_BYTES", "8192"))
+    ACTION_CONFIRM_TEXT_MAX_CHARS: int = int(os.getenv("ACTION_CONFIRM_TEXT_MAX_CHARS", "500"))
     ACTION_TIMEOUT_DEFAULT_S: int = int(os.getenv("ACTION_TIMEOUT_DEFAULT_S", "20"))
     ACTION_TIMEOUT_MAX_S: int = int(os.getenv("ACTION_TIMEOUT_MAX_S", "120"))
     ACTION_RESULT_MAX_BYTES: int = int(os.getenv("ACTION_RESULT_MAX_BYTES", "16384"))

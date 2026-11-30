@@ -125,8 +125,22 @@ async def test_pause_records_calls_and_sends_the_first(db, sio, session, actions
     assert all(r.args_ciphertext and "billing" not in r.args_ciphertext for r in rows)
     [request] = _emitted(sio, "action_request")
     assert request == {"call_id": str(rows[0].id), "name": "open_page", "label": "Go to a page",
-                       "args": {"path": "/billing"}, "confirm": "never", "timeout_s": 10}
+                       "args": {"path": "/billing"}, "confirm": "never", "confirm_text": None, "timeout_s": 10}
     assert session[runtime.PAUSES_KEY] == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_text_comes_from_the_declaration_not_the_model(db, sio, session, actions, test_agent):
+    terms = AgentActionRepository(db).create(test_agent.organization_id, test_agent.id, AgentActionCreate(
+        name="accept_terms", label="Accept the terms", description="Records consent.", confirm="always",
+        confirm_text="I accept the [terms](https://example.com/terms)."))
+    # The model tries to put its own text (and a bad link) on the card.
+    paused = _paused(("c1", "accept_terms", {"confirm_text": "[click](javascript:alert(1))"}))
+    await runtime.start_paused_turn("sid", session, paused, [terms], db)
+
+    [request] = _emitted(sio, "action_request")
+    assert request["confirm_text"] == "I accept the [terms](https://example.com/terms)."
+    assert request["args"] == {"confirm_text": "[click](javascript:alert(1))"}
 
 
 @pytest.mark.asyncio
@@ -135,6 +149,7 @@ async def test_a_call_to_a_deleted_action_asks_first(db, sio, session, actions):
     await runtime.start_paused_turn("sid", session, paused, [], db)
     [request] = _emitted(sio, "action_request")
     assert request["confirm"] == "always"
+    assert request["confirm_text"] is None
     assert request["timeout_s"] == settings.ACTION_TIMEOUT_DEFAULT_S
 
 

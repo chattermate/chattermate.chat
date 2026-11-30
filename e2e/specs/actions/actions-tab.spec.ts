@@ -35,6 +35,24 @@ test.describe('Actions tab', () => {
     expect(await listActions(adminApi, agent.id)).toHaveLength(0)
   })
 
+  test('an action that asks first saves its confirm text, and an unsafe link is refused @actions', async ({ agent, adminApi, actionsTab }) => {
+    await actionsTab.open(agent.id)
+    await actionsTab.newActionButton.click()
+    await actionsTab.fill({ name: 'accept_terms', label: 'Accept the terms', description: 'Records that the user accepted the terms.' })
+    // Only an action that asks shows a card to put text on.
+    await expect(actionsTab.confirmTextBox).toBeHidden()
+
+    await actionsTab.fill({ confirm: 'always', confirmText: 'I accept the [terms](javascript:alert(1)).' })
+    await actionsTab.saveButton.click()
+    await expect(actionsTab.page.getByText('Links in the confirm text must start with http:// or https://')).toBeVisible()
+    expect(await listActions(adminApi, agent.id)).toHaveLength(0)
+
+    await actionsTab.fill({ confirmText: 'I accept the [terms](https://example.com/terms).' })
+    await actionsTab.saveButton.click()
+    await expect(actionsTab.page.getByText('Saved accept_terms')).toBeVisible()
+    expect((await listActions(adminApi, agent.id))[0].confirm_text).toBe('I accept the [terms](https://example.com/terms).')
+  })
+
   test('a name already taken is refused by the server, and the form stays open @actions', async ({ agent, adminApi, actionsTab }) => {
     await declareAction(adminApi, agent.id, 'open_page')
     await actionsTab.open(agent.id)
