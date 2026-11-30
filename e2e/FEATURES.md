@@ -21,6 +21,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Inbox | Below 1440px the details open over the thread and Escape closes them; search finds a customer by name or email | `specs/inbox/inbox.spec.ts` | P2 | ✅ |
 | Inbox | A note on a waiting chat needs no takeover and never reaches the customer's widget | `specs/inbox/notes.spec.ts` | P1 | ✅ |
 | Inbox | An @-mention notifies the teammate and lists the chat in their Mentions view | `specs/inbox/notes.spec.ts` | P2 | ✅ |
+| Inbox | The customer's reply in a chat you hold, and a closed chat they reopen, show in your notifications | `specs/inbox/message-notifications.spec.ts` | P1 | ⏳ |
 | Inbox | Assigning a chat gives it to the teammate and takes it out of your inbox; one taken from you leaves your inbox live, without a reload | `specs/inbox/handling.spec.ts` | P1 | ✅ |
 | Inbox | Close asks first, tells the customer and files the chat under Closed; Send and close sends the reply, then closes once confirmed | `specs/inbox/handling.spec.ts` | P1 | ✅ |
 | Inbox | A half-written note never becomes the reply when the chat is taken over | `specs/inbox/handling.spec.ts` | P1 | ✅ |

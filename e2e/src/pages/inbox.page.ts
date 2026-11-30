@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
+import { PushNotices } from '../components/push-notices'
 
 /** /conversations — where human agents pick up chats. */
 export class InboxPage {
@@ -12,6 +13,11 @@ export class InboxPage {
   async goto(path = '/conversations'): Promise<void> {
     await this.page.goto(path)
     await expect(this.searchBox).toBeVisible()
+  }
+
+  /** The header bell and its notification drawer */
+  get notices(): PushNotices {
+    return new PushNotices(this.page)
   }
 
   get searchBox(): Locator {

@@ -23,10 +23,8 @@ from app.channels.constants import MessageSource
 from app.core.logger import get_logger
 from app.models.session_to_agent import SessionStatus
 from app.repositories.chat import ChatRepository
-from app.repositories.group import GroupRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
-from app.repositories.user import UserRepository
-from app.services.chat_notifications import UNASSIGNED_CHAT_VIEWERS
+from app.services.chat_notifications import waiting_chat_recipients
 from app.services.visitor_payload import SYSTEM_NOTICE_KEY
 from app.services.message_delivery import deliver_to_customer
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
@@ -97,22 +95,6 @@ async def notify_customer(
         logger.error(f"Failed sending handover notice: {str(e)}")
 
 
-def _transfer_recipients(db: Session, session, group_id) -> list:
-    """Who to tell that a chat is waiting.
-
-    A group queue notifies that group; without one the chat belongs to nobody,
-    so it goes to whoever could actually open it from the inbox.
-    """
-    if group_id:
-        group = GroupRepository(db).get_group_with_users(str(group_id))
-        users = group.users if group else []
-    else:
-        users = UserRepository(db).get_users_with_any_permission(
-            session.organization_id, UNASSIGNED_CHAT_VIEWERS
-        )
-    return [user.id for user in users]
-
-
 async def route_session_to_human(
     db: Session,
     session,
@@ -155,7 +137,7 @@ async def route_session_to_human(
         return False
 
     if notify:
-        recipients = _transfer_recipients(db, session, group_id or session.group_id)
+        recipients = waiting_chat_recipients(db, session, group_id or session.group_id)
         if recipients:
             await notify_chat_event(
                 db=db,

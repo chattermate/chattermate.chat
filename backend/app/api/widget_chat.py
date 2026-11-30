@@ -59,7 +59,7 @@ from app.services.agent_rooms import (
     USER_MESSAGE, emit_to_org_inbox, is_org_inbox_room, may_join_org_inbox, relay_stored_message,
 )
 from app.services.agent_offline import should_tell_offline, tell_customer_agent_offline
-from app.services.chat_notifications import notify_new_chat, notify_team_chat_waits
+from app.services.chat_notifications import notify_customer_message, notify_new_chat, notify_team_chat_waits
 from app.services.widget_presence import PRESENCE_EVENT, presence_room, widget_presence
 from app.services.contact_capture import retain_unstored_email
 from app.services.human_routing import (
@@ -622,6 +622,7 @@ async def handle_widget_chat(sid, data):
                     own_session = _own_session(session_repo, session, active_only=False)
                 session_id = session['session_id']
         active_session = own_session if own_session and own_session.status in ACTIVE_STATUSES else None
+        reopened = False
 
         if not active_session:
             # Reopen this socket's own closed session - unless the visitor has
@@ -640,6 +641,7 @@ async def handle_widget_chat(sid, data):
                     if success:
                         # Refresh the session data
                         active_session = session_repo.get_session(session_id)
+                        reopened = True
                         logger.info(f"Reopened closed session {session_id} for customer {customer_id}")
                     else:
                         raise ValueError("Failed to reopen closed session")
@@ -680,8 +682,12 @@ async def handle_widget_chat(sid, data):
         # replies off) must stop the AI in chats that are already open.
         agent = AgentRepository(db).get_agent(active_session.agent_id)
         agent_uses_ai = agent is not None and agent.answers_with_ai
+        # The team already hears about this message as a new or waiting chat
+        team_paged = is_first_customer_message
+        waiting_message = None
         if not agent_uses_ai:
-            await notify_team_chat_waits(db, active_session, announced=is_first_customer_message)
+            team_paged = (await notify_team_chat_waits(db, active_session, announced=is_first_customer_message)
+                          or team_paged)
         # The plan can switch the AI off too, for this message only. Read per
         # message, not at connect: a socket can stay open past the limit.
         # Asked for human-only agents as well: a queued chat's availability
@@ -793,6 +799,8 @@ async def handle_widget_chat(sid, data):
                     )
                     db.add(file_attachment)
                 db.commit()
+            # Told once the visitor has their reply
+            waiting_message = user_msg
             chat_history = []
             chat_history = await chat_repo.get_session_history(session_id)
             jira_repo = JiraRepository(db)
@@ -910,6 +918,8 @@ async def handle_widget_chat(sid, data):
                 'timestamp': timestamp,
                 'attachments': attachments_data if attachments_data else None
             }, room=session_id, namespace='/agent')    
+            if not team_paged:
+                await notify_customer_message(db, active_session, user_msg, reopened=reopened)
 
             return # don't do anything further - human agent handles the conversation
         else:
@@ -987,11 +997,15 @@ async def handle_widget_chat(sid, data):
                                       channels_only=False)
             elif agent_uses_ai and not plan_allows and await tell_customer_ai_is_off(db, active_session):
                 await send_handoff_contact_form(session, db)
+            if not team_paged:
+                await notify_customer_message(db, active_session, user_msg, reopened=reopened)
 
             return # don't do anything if the session is closed or the user has already taken over
         
         if 'response' in locals():
             await deliver_ai_reply(sid, session, response, db, chat_agent=locals().get('chat_agent'))
+        if waiting_message is not None and not team_paged:
+            await notify_customer_message(db, active_session, waiting_message)
 
     except Exception as e:
         logger.error(f"Widget chat error for sid {sid}: {str(e)}")

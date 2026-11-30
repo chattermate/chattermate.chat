@@ -30,6 +30,7 @@ export interface NotificationSettings {
   notify_new_chat: boolean
   notify_chat_transfer: boolean
   notify_chat_assigned: boolean
+  notify_new_message: boolean
 }
 
 export const notificationService = {

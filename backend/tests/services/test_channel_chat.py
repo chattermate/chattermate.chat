@@ -435,6 +435,32 @@ async def test_human_handling_relays_and_skips_bot(db, routed_account, use_test_
 
 
 @pytest.mark.asyncio
+async def test_a_message_in_a_held_chat_notifies_the_human(db, routed_account, use_test_db,
+                                                          test_ai_config, test_user, mock_sio):
+    """The human holding a channel chat hears about the customer's reply (#543)."""
+    response = SimpleNamespace(message="ok", transfer_to_human=False,
+                               end_chat=False, request_lead_capture=False)
+    fake_agent = MagicMock()
+    fake_agent.get_response = AsyncMock(return_value=response)
+    fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock()):
+        await process_channel_message(routed_account.id, make_inbound("first"))
+    conversation = db.query(ChannelConversation).one()
+    session = db.query(SessionToAgent).filter_by(session_id=conversation.session_id).one()
+    session.user_id = test_user.id
+    db.commit()
+
+    with patch.object(channel_chat, "notify_customer_message", AsyncMock()) as notify:
+        await process_channel_message(routed_account.id, make_inbound("for the human"))
+
+    notify.assert_awaited_once()
+    held, stored = notify.await_args.args[1:]
+    assert held.session_id == session.session_id
+    assert stored.message == "for the human"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("switched_off, reply", [
     ("ai_replies_enabled", HUMAN_ONLY_ACK),
     ("is_active", DEFAULT_OFFLINE_MESSAGE),
