@@ -34,6 +34,7 @@ from app.services.chat_access import can_see_session, may_change_hands
 from app.services.chat_notifications import notify_chat_assigned
 from app.services.handover_notice import tell_customer_teammate_joined
 from app.services.human_routing import notify_customer, route_session_to_human
+from app.services.widget_reply import ask_queued_visitor_for_contact
 from app.models.schemas.chat import ChatDetailResponse, Message, MessageEdit, TransferReasonType
 
 
@@ -185,6 +186,7 @@ async def route_chat_to_human(
         if not routed:
             raise HTTPException(
                 status_code=400, detail="This chat is already waiting for a human")
+        await ask_queued_visitor_for_contact(db, session)
 
         chat = await ChatRepository(db).get_chat_detail(
             session_id=session_id,

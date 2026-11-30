@@ -21,6 +21,7 @@ from typing import Iterable, Optional
 
 from app.agents.chat_agent import ChatAgent, ChatResponse
 from app.agents.host_actions.tools import build_action_functions, host_extra_context
+from app.channels.constants import is_widget_channel
 from app.channels.interactive_limits import WEB_LIMITS, InteractiveLimits
 from app.core.logger import get_logger
 from app.core.security import decrypt_api_key
@@ -213,6 +214,19 @@ async def send_handoff_contact_form(session: dict, db, offline: bool = False) ->
                 }, room=session_id, namespace=WIDGET_NAMESPACE)
     except Exception as contact_err:
         logger.error(f"Failed to emit handoff contact form: {contact_err}")
+
+
+async def ask_queued_visitor_for_contact(db, session_record) -> None:
+    """A widget chat now waits for the team with nobody on it yet: ask for the
+    contact details we lack, so a reply still reaches a visitor who leaves
+    before anyone answers. Channels identify the customer themselves."""
+    if session_record is None or not is_widget_channel(getattr(session_record, 'channel', None)):
+        return
+    await send_handoff_contact_form({
+        'session_id': str(session_record.session_id),
+        'agent_id': str(session_record.agent_id) if session_record.agent_id else None,
+        'customer_id': str(session_record.customer_id),
+    }, db)
 
 
 async def deliver_ai_reply(sid: str, session: dict, response: Optional[ChatResponse], db,
