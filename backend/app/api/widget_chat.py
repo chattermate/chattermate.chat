@@ -24,6 +24,7 @@ from typing import Optional
 from fastapi import APIRouter
 from socketio.exceptions import ConnectionRefusedError as SocketRefused
 from app.channels.constants import MessageSource
+from app.core.config import settings
 from app.core.socketio import sio
 from app.core.logger import get_logger
 import traceback
@@ -89,7 +90,7 @@ from app.services.widget_reply import (
 from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
 from app.services.host_events import event_replies, events_with_message_context
-from app.services.reply_turns import writing_reply
+from app.services.reply_turns import wait_for_reply, writing_reply
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
@@ -728,6 +729,8 @@ async def handle_widget_chat(sid, data):
                 return
             if await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
+            # One reply at a time: one the page asked for (an app event) finishes first
+            await wait_for_reply(session_id, settings.HOST_EVENT_REPLY_MAX_WAIT_S)
             await emit_bot_typing(session_id)
             logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
             host_actions = offered_actions(db, session)

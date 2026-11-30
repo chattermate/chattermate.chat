@@ -18,6 +18,8 @@ worker. A reply the page asked for (host_events.py) waits for any other to
 finish, so two replies never cross.
 """
 
+import asyncio
+import time
 from collections import Counter
 from contextlib import contextmanager
 from typing import Iterator
@@ -40,3 +42,16 @@ def writing_reply(session_id: str) -> Iterator[None]:
 
 def reply_under_way(session_id: str) -> bool:
     return _writing.get(str(session_id), 0) > 0
+
+
+# How often a turn waiting for another looks again
+_RECHECK_S = 0.2
+
+
+async def wait_for_reply(session_id: str, timeout_s: float) -> None:
+    """Wait (at most timeout_s) for the reply under way to finish, so the next
+    turn doesn't cross it. Past the limit the caller goes ahead anyway: a reply
+    that never ends must not lock the visitor out."""
+    deadline = time.monotonic() + timeout_s
+    while reply_under_way(session_id) and time.monotonic() < deadline:
+        await asyncio.sleep(_RECHECK_S)

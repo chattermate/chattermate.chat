@@ -49,6 +49,7 @@ from app.repositories.agent import AgentRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import reply_limits
 from app.services.ai_access import plan_allows_ai
+from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 from app.services.host_action_runtime import offered_actions, start_paused_turn, waiting_on_page
 from app.services.journey_runtime import step_actions_hint
 from app.services.reply_turns import reply_under_way, writing_reply
@@ -182,6 +183,8 @@ class EventReplies:
         self._conversations: Dict[str, _Conversation] = {}
 
     def queue(self, sid: str, session_id: str, event: str, data: Optional[dict]) -> None:
+        if settings.HOST_EVENT_REPLIES_PER_MINUTE <= 0:
+            return  # event replies are switched off
         key = str(session_id)
         conv = self._conversations.setdefault(key, _Conversation(sid))
         conv.sid = sid  # a reconnect answers on the new socket
@@ -207,7 +210,7 @@ class EventReplies:
         wait = 0.0
         if conv.turns:
             wait = conv.turns[-1] + settings.HOST_EVENT_REPLY_GAP_S - now
-        if len(conv.turns) >= settings.HOST_EVENT_REPLIES_PER_MINUTE:
+        if conv.turns and len(conv.turns) >= settings.HOST_EVENT_REPLIES_PER_MINUTE:
             wait = max(wait, conv.turns[0] + RATE_WINDOW_S - now)
         return max(wait, 0.0)
 
@@ -217,7 +220,7 @@ class EventReplies:
             started = self._clock()
             while conv.pending:
                 wait = self._wait_for(conv)
-                if not wait and await self._busy(key):
+                if not wait and await self._is_busy(key):
                     wait = BUSY_RECHECK_S
                 if wait:
                     if self._clock() - started + wait > settings.HOST_EVENT_REPLY_MAX_WAIT_S:
@@ -236,6 +239,14 @@ class EventReplies:
         finally:
             self._forget_later(key, conv)
 
+    async def _is_busy(self, key: str) -> bool:
+        """A check that fails counts as busy: the turn waits, within the wait limit."""
+        try:
+            return await self._busy(key)
+        except Exception as e:
+            logger.error(f"App event busy check failed for session {key}: {e}")
+            return True
+
     def _forget_later(self, key: str, conv: _Conversation) -> None:
         """Keep a finished conversation's turn times only as long as they limit anything."""
         def forget():
@@ -252,10 +263,12 @@ class EventReplies:
 
 def _ai_may_answer(db, session: dict) -> bool:
     """The agent's AI answers this chat now: the same gates as a visitor's message.
-    A workflow chat answers through its flow, so app events don't start turns there."""
+    A chat a workflow runs answers through its flow, so app events don't start turns there."""
     convo = SessionToAgentRepository(db).get_widget_session(
         session.get('session_id'), session.get('customer_id'), session.get('conversation_scope'))
-    if convo is None or convo.status != SessionStatus.OPEN or convo.user_id is not None or convo.workflow_id:
+    if convo is None or convo.status != SessionStatus.OPEN or convo.user_id is not None:
+        return False
+    if convo.workflow_id and plan_feature_on(db, session['org_id'], WORKFLOW_FEATURE):
         return False
     agent = AgentRepository(db).get_agent(convo.agent_id)
     if agent is None or not agent.answers_with_ai:
@@ -296,11 +309,13 @@ async def answer_app_events(sid: str, events: Dict[str, Optional[dict]]) -> None
         if not _ai_may_answer(db, session) or await _over_reply_limit(session):
             return
         with writing_reply(session_id):
-            await emit_bot_typing(session_id)
             host_actions = offered_actions(db, session)
             agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions))
             release_connection(db)
             chat_agent = await create_widget_agent(agent_kwargs)
+            # Only now: a turn that fails to start must not leave the dots spinning.
+            # Past here, a failure is answered like any turn's (ChatAgent._error_turn).
+            await emit_bot_typing(session_id)
             try:
                 response = await chat_agent.answer_app_event(
                     event_turn_message(events),

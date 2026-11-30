@@ -1375,6 +1375,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         }
         
         attributes.update(self._widget_extras(updated_response))
+        attributes.update(getattr(self, '_turn_reply_attributes', None) or {})
 
         # Add workflow-specific attributes
         if is_workflow_transfer:
@@ -1614,6 +1615,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
                            reply_attributes: Optional[dict] = None) -> ChatResponse:
         """Turn a finished agno run into the reply: parse it, attach citations,
         apply the output guardrail, handle end-chat and transfer, store it."""
+        # Stored on the reply row, a handover's too (answer_app_event)
+        self._turn_reply_attributes = dict(reply_attributes or {})
         # The json-tool path returns the structured turn via the `json` tool; everything
         # else parses agno's native structured output.
         if _salvaged_content is not None:
@@ -1707,7 +1710,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         if response_content.sources:
             attributes["sources"] = [s.model_dump() for s in response_content.sources]
         attributes.update(self._widget_extras(response_content))
-        attributes.update(reply_attributes or {})
+        attributes.update(self._turn_reply_attributes)
 
         # Add ticket attributes if present
         if response_content.create_ticket:

@@ -279,16 +279,18 @@ def _convo(**fields):
     return MagicMock(**base)
 
 
-@pytest.mark.parametrize("fields,answers,expected", [
-    ({}, True, True),
-    ({"user_id": "u"}, True, False),          # a person took the chat over
-    ({"workflow_id": "w"}, True, False),      # a workflow answers through its flow
-    ({}, False, False),                       # the agent is Offline or AI replies are off
+@pytest.mark.parametrize("fields,answers,workflows_on,expected", [
+    ({}, True, True, True),
+    ({"user_id": "u"}, True, True, False),          # a person took the chat over
+    ({"workflow_id": "w"}, True, True, False),      # a workflow answers through its flow
+    ({"workflow_id": "w"}, True, False, True),      # no workflows on the plan: the agent answers
+    ({}, False, True, False),                       # the agent is Offline or AI replies are off
 ])
-def test_the_ai_answers_only_where_it_would_answer_a_message(fields, answers, expected):
+def test_the_ai_answers_only_where_it_would_answer_a_message(fields, answers, workflows_on, expected):
     session = {**SESSION, "ai_config": MagicMock(model_type="OPENAI")}
     with patch.object(host_events, "SessionToAgentRepository") as repo, \
          patch.object(host_events, "AgentRepository") as agents, \
+         patch.object(host_events, "plan_feature_on", return_value=workflows_on), \
          patch.object(host_events, "plan_allows_ai", return_value=True):
         repo.return_value.get_widget_session.return_value = _convo(**fields)
         agents.return_value.get_agent.return_value = MagicMock(answers_with_ai=answers)
@@ -309,3 +311,49 @@ async def test_the_agent_stores_no_user_message_for_an_app_event():
     repo.return_value.create_message.assert_not_called()
     assert agent._run_turn.call_args.kwargs["reply_attributes"] == {"app_events": ["x"]}
     assert agent._run_turn.call_args.args[0] == "event text"
+
+
+@pytest.mark.asyncio
+async def test_a_cap_of_zero_switches_event_replies_off():
+    clock = Clock()
+    replies, turns = _queue(clock)
+    with patch.object(settings, "HOST_EVENT_REPLIES_PER_MINUTE", 0):
+        replies.queue("sid", "s1", "form_checked", None)
+    assert replies._conversations == {}
+
+
+@pytest.mark.asyncio
+async def test_a_failing_busy_check_waits_instead_of_killing_the_queue():
+    clock = Clock()
+    checks = []
+
+    def busy(key):
+        checks.append(key)
+        if len(checks) == 1:
+            raise RuntimeError("db down")
+        return False
+
+    replies, turns = _queue(clock, busy=busy)
+    replies.queue("sid", "s1", "form_checked", None)
+    await _settle(replies)
+    assert [t[1] for t in turns] == [{"form_checked": None}]
+
+
+@pytest.mark.asyncio
+async def test_no_typing_when_the_agent_cannot_be_built():
+    with _turn_env(dict(SESSION)) as (agent, deliver, typing, _):
+        with patch.object(host_events, "create_widget_agent", AsyncMock(side_effect=RuntimeError("bad key"))):
+            with pytest.raises(RuntimeError):
+                await host_events.answer_app_events("sid", {"form_checked": None})
+    typing.assert_not_awaited()
+    assert not reply_under_way("s1")
+
+
+@pytest.mark.asyncio
+async def test_a_visitor_turn_waits_for_the_reply_under_way():
+    from app.services.reply_turns import wait_for_reply
+    with writing_reply("s2"):
+        task = asyncio.create_task(wait_for_reply("s2", 5))
+        await asyncio.sleep(0.05)
+        assert not task.done()
+    await asyncio.wait_for(task, 1)
