@@ -51,4 +51,15 @@ test.describe('notifications in a chat you hold', () => {
     await inbox.openNotificationsFromPeople()
     await expect(inbox.notices.drawer).toContainText('Chat reopened')
   })
+
+  test('with Let AI answer off, a new chat pages the team as waiting for a human @inbox', async ({ agent, widget, inbox, adminApi }) => {
+    await setAiAnswers(adminApi, agent.id, false)
+    await widget.embed()
+    await widget.open()
+
+    await widget.send('Is anyone there?')
+
+    await inbox.openNotificationsFromPeople()
+    await expect(inbox.notices.drawer).toContainText('Chat waiting for a human')
+  })
 })
