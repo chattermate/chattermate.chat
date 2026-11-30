@@ -24,6 +24,7 @@ from typing import Optional
 from fastapi import APIRouter
 from socketio.exceptions import ConnectionRefusedError as SocketRefused
 from app.channels.constants import MessageSource
+from app.core.config import settings
 from app.core.socketio import sio
 from app.core.logger import get_logger
 import traceback
@@ -88,6 +89,8 @@ from app.services.widget_reply import (
 )
 from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
+from app.services.host_events import event_replies, events_with_message_context
+from app.services.reply_turns import wait_for_reply, writing_reply
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
@@ -726,6 +729,8 @@ async def handle_widget_chat(sid, data):
                 return
             if await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
+            # One reply at a time: one the page asked for (an app event) finishes first
+            await wait_for_reply(session_id, settings.HOST_EVENT_REPLY_MAX_WAIT_S)
             await emit_bot_typing(session_id)
             logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
             host_actions = offered_actions(db, session)
@@ -734,21 +739,25 @@ async def handle_widget_chat(sid, data):
                 latest = await sio.get_session(sid, namespace='/widget')
                 latest[customer_memory.SESSION_KEY] = session[customer_memory.SESSION_KEY]
                 await sio.save_session(sid, latest, namespace='/widget')
-            agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions))
+            # App events still waiting for their own reply are answered with this one
+            app_events = events_with_message_context(event_replies.take_pending(session_id))
+            agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions),
+                                               app_events)
             # Everything the model call needs is read: let the connection go
             # rather than hold it through the call
             release_connection(db)
-            chat_agent = await create_widget_agent(agent_kwargs)
-            try:
-                # Get response from ai agent (this already handles end chat internally)
-                response = await chat_agent.get_response(
-                    message=message,
-                    session_id=chat_agent.agent.session_id,
-                    org_id=org_id,
-                    agent_id=session['agent_id'],
-                    customer_id=customer_id)
-            finally:
-                await chat_agent.safe_cleanup_mcp_tools()
+            with writing_reply(session_id):
+                chat_agent = await create_widget_agent(agent_kwargs)
+                try:
+                    # Get response from ai agent (this already handles end chat internally)
+                    response = await chat_agent.get_response(
+                        message=message,
+                        session_id=chat_agent.agent.session_id,
+                        org_id=org_id,
+                        agent_id=session['agent_id'],
+                        customer_id=customer_id)
+                finally:
+                    await chat_agent.safe_cleanup_mcp_tools()
             if isinstance(response, PausedTurn):
                 # The page runs the action; the reply follows its answer.
                 await start_paused_turn(sid, session, response, host_actions, db)

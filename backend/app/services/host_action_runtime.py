@@ -54,6 +54,7 @@ from app.repositories.agent_action import AgentActionRepository
 from app.repositories.agent_action_call import AgentActionCallRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.widget import WidgetRepository
+from app.services.reply_turns import writing_reply
 from app.services.widget_embed_policy import allows_embedder
 from app.services.journey_runtime import step_actions_hint
 from app.services.widget_journeys import sync_journey
@@ -143,6 +144,8 @@ def _request_payload(call: AgentActionCall, action: Optional[AgentAction]) -> di
         'args': _call_args(call),
         # An action deleted since the call was made asks first, to be safe.
         'confirm': action.confirm if action else ActionConfirmPolicy.ALWAYS.value,
+        # From the business's declaration only: the model's call can't set it.
+        'confirm_text': action.confirm_text if action else None,
         'timeout_s': action.timeout_s if action else settings.ACTION_TIMEOUT_DEFAULT_S,
     }
 
@@ -464,13 +467,14 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
             for kind in shows:
                 events.add(kind)
     try:
-        response = await agent.continue_response(
-            run_id, results,
-            session_id=session['session_id'],
-            org_id=session['org_id'],
-            agent_id=session['agent_id'],
-            customer_id=session['customer_id'],
-        )
+        with writing_reply(session['session_id']):
+            response = await agent.continue_response(
+                run_id, results,
+                session_id=session['session_id'],
+                org_id=session['org_id'],
+                agent_id=session['agent_id'],
+                customer_id=session['customer_id'],
+            )
     finally:
         await agent.safe_cleanup_mcp_tools()
 

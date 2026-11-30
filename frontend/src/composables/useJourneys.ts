@@ -78,7 +78,11 @@ export function useJourneys(deps: Deps) {
     if (data.type === 'HOST_PAGE' && typeof data.url === 'string') client.sync({ url: data.url })
     // useHostActions sends the new context first; this re-checks the step against it.
     if (data.type === 'HOST_CONTEXT') client.sync({})
-    if (data.type === 'HOST_EVENT' && typeof data.event === 'string') client.sync({ event: data.event })
+    if (data.type === 'HOST_EVENT' && typeof data.event === 'string') {
+      // One that asks for a reply: the server moves the journey on with it, then the agent answers.
+      if (data.reply === true) emit('app_event', { event: data.event, data: data.data ?? null })
+      else client.sync({ event: data.event })
+    }
     if (data.type === 'HOST_JOURNEY_START' && typeof data.key === 'string') client.start(data.key)
   }
   window.addEventListener('message', onMessage)

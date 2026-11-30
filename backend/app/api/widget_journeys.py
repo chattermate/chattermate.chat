@@ -22,26 +22,23 @@ The widget sends:
 The server answers each with journey_state {view} (view is None: show nothing).
 """
 
-import re
-
 from app.api.widget_actions import authenticated_session
 from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.database import close_session, session_off_loop
 from app.services.journey_runtime import JourneyRunner
 from app.services.socket_rate_limit import socket_rate_limit
-from app.services.widget_journeys import emit_journey_state, sync_journey
+from app.services.widget_journeys import EVENT_NAME, emit_journey_state, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
 logger = get_logger(__name__)
 
-NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 URL_MAX = 2000
 
 
 def _name(data, field: str) -> list:
     value = data.get(field) if isinstance(data, dict) else None
-    return [value] if isinstance(value, str) and NAME.match(value) else []
+    return [value] if isinstance(value, str) and EVENT_NAME.match(value) else []
 
 
 @sio.on('journey_sync', namespace=WIDGET_NAMESPACE)

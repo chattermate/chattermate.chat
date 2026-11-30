@@ -67,6 +67,33 @@ test.describe('In-app actions', () => {
     await expect(widget.appActionRuns).toHaveText('1')
   })
 
+  test('an always-ask action shows its own text with links, and approving still runs it once @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice', {
+      confirm_text: 'I have read and accept the [terms of service](https://example.com/terms) & [privacy policy](https://example.com/privacy).',
+    })
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTool('send_invoice', { to: 'ada@example.com' }).thenReply('Sent.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada')
+
+    const card = widget.actionConfirm('Send an invoice')
+    await expect(card).toContainText('I have read and accept the terms of service & privacy policy.')
+    for (const [name, href] of [['terms of service', 'https://example.com/terms'], ['privacy policy', 'https://example.com/privacy']]) {
+      const link = widget.actionConfirmLink('Send an invoice', name)
+      await expect(link).toHaveAttribute('href', href)
+      // A new tab, never the chat frame.
+      await expect(link).toHaveAttribute('target', '_blank')
+      await expect(link).toHaveAttribute('rel', /noopener/)
+    }
+    await widget.approveAction('Send an invoice')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Sent.', AI_REPLY)
+    await expect(widget.appActionRuns).toHaveText('1')
+  })
+
   test('an action that would overwrite shows what changes, and keeping it leaves it @actions', async ({ agent, widget, llm, adminApi }) => {
     await declareAction(adminApi, agent.id, 'set_currency')
     await llm.script(agent, (s) => s

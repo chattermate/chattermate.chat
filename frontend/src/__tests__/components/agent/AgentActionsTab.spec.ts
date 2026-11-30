@@ -43,6 +43,7 @@ const action = (overrides: Record<string, unknown> = {}) => ({
   description: 'Navigates.',
   parameters: { type: 'object', properties: {} },
   confirm: 'never',
+  confirm_text: null,
   timeout_s: 20,
   sensitive_form: false,
   enabled: true,
@@ -115,6 +116,54 @@ describe('AgentActionsTab', () => {
     expect(payload).toMatchObject({ name: 'send_invoice', label: 'Send an invoice', confirm: 'never' })
     expect(payload.timeout_s).toBeUndefined()
     expect(toast.success).toHaveBeenCalledWith('Saved send_invoice')
+  })
+
+  it('saves confirm text for an action that asks first, trimmed', async () => {
+    service.list.mockResolvedValue({ actions: [], cap: 30 })
+    service.create.mockResolvedValue(action({ id: 'new', name: 'accept_terms' }))
+    const wrapper = await mountTab()
+    await wrapper.find('.tab-head .btn.accent').trigger('click')
+    // Only an action that asks shows a card, so only then is there a box for its text.
+    expect(wrapper.find('#action-confirm-text').exists()).toBe(false)
+    await wrapper.find('#action-name').setValue('accept_terms')
+    await wrapper.find('#action-label').setValue('Accept the terms')
+    await wrapper.find('#action-description').setValue('Records consent.')
+    await wrapper.find('input[type="radio"][value="always"]').setValue(true)
+    const box = wrapper.find('#action-confirm-text')
+    expect(box.attributes('maxlength')).toBe('500')
+    await box.setValue('  I accept the [terms](https://example.com/terms).  ')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const [, payload] = service.create.mock.calls[0]
+    expect(payload).toMatchObject({ confirm: 'always', confirm_text: 'I accept the [terms](https://example.com/terms).' })
+  })
+
+  it('sends a cleared confirm text as null and loads a saved one', async () => {
+    service.list.mockResolvedValue({ actions: [action({ confirm: 'always', confirm_text: 'Accept [terms](https://e.co/t)' })], cap: 30 })
+    service.update.mockResolvedValue(action())
+    const wrapper = await mountTab()
+    await wrapper.find('.row:not(.head)').trigger('click')
+    await flushPromises()
+    const box = wrapper.find('#action-confirm-text')
+    expect((box.element as HTMLTextAreaElement).value).toBe('Accept [terms](https://e.co/t)')
+    await box.setValue('   ')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const [, , payload] = service.update.mock.calls[0]
+    expect(payload.confirm_text).toBeNull()
+  })
+
+  it('drops confirm text when the action is set to never ask', async () => {
+    service.list.mockResolvedValue({ actions: [action({ confirm: 'always', confirm_text: 'Accept [terms](https://e.co/t)' })], cap: 30 })
+    service.update.mockResolvedValue(action())
+    const wrapper = await mountTab()
+    await wrapper.find('.row:not(.head)').trigger('click')
+    await flushPromises()
+    await wrapper.find('input[type="radio"][value="never"]').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const [, , payload] = service.update.mock.calls[0]
+    expect(payload).toMatchObject({ confirm: 'never', confirm_text: null })
   })
 
   it('reports a server rejection on save', async () => {
