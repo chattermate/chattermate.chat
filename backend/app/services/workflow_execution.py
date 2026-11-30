@@ -930,7 +930,8 @@ class WorkflowExecutionService:
     def _handover_node_message(self, config: Dict[str, Any], workflow_state: Dict[str, Any]) -> Optional[str]:
         """The handover node's own line, or None when it has none. The API keeps
         it in transfer_rules.message; the workflow builder saves transfer_message."""
-        message = (config.get("transfer_rules") or {}).get("message") or config.get("transfer_message")
+        rules = config.get("transfer_rules")
+        message = (rules.get("message") if isinstance(rules, dict) else None) or config.get("transfer_message")
         if not isinstance(message, str) or not message.strip():
             return None
         return self._process_variables(message.strip(), workflow_state)
