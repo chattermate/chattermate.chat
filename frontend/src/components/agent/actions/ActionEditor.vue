@@ -92,7 +92,8 @@ function submit() {
   emit('save', {
     ...form.value,
     parameters: parsed.value.value,
-    confirm_text: form.value.confirm_text?.trim() || null,
+    // No card is drawn for an action that never asks, so no hidden text is kept.
+    confirm_text: form.value.confirm === 'never' ? null : form.value.confirm_text?.trim() || null,
     timeout_s: Number.isInteger(timeout) && timeout > 0 ? timeout : undefined,
   })
 }

@@ -153,6 +153,19 @@ describe('AgentActionsTab', () => {
     expect(payload.confirm_text).toBeNull()
   })
 
+  it('drops confirm text when the action is set to never ask', async () => {
+    service.list.mockResolvedValue({ actions: [action({ confirm: 'always', confirm_text: 'Accept [terms](https://e.co/t)' })], cap: 30 })
+    service.update.mockResolvedValue(action())
+    const wrapper = await mountTab()
+    await wrapper.find('.row:not(.head)').trigger('click')
+    await flushPromises()
+    await wrapper.find('input[type="radio"][value="never"]').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const [, , payload] = service.update.mock.calls[0]
+    expect(payload).toMatchObject({ confirm: 'never', confirm_text: null })
+  })
+
   it('reports a server rejection on save', async () => {
     service.list.mockResolvedValue({ actions: [], cap: 30 })
     service.create.mockRejectedValue({ response: { data: { detail: "This agent already has an action named 'x'" } } })

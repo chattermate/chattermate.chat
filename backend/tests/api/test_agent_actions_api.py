@@ -162,6 +162,8 @@ def test_confirm_text_is_not_shown_to_the_model(client, test_agent):
     "[terms](/terms)",
     "[terms](mailto:a@b.example)",
     "[terms][1]\n\n[1]: javascript:alert(1)",
+    "[terms][1]\n\n> [1]: javascript:alert(1)",
+    "[terms][1]\n\n- [1]: javascript:alert(1)",
     "<a href='https://example.com'>terms</a>",
     "I accept <script>alert(1)</script>",
     "<!-- hidden -->",

@@ -32,7 +32,8 @@ from app.models.agent_action import ActionConfirmPolicy
 ACTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 EMPTY_PARAMETERS: Dict[str, Any] = {"type": "object", "properties": {}}
 # Where a Markdown link points: "[text](url" inline, "[ref]: url" as a reference.
-LINK_TARGET_PATTERN = re.compile(r"\]\(\s*<?([^\s)>]*)|^\s*\[[^\]]+\]:\s*<?(\S*?)>?(?:\s|$)", re.MULTILINE)
+# A reference may sit in a quote or list item ("> [1]: url", "- [1]: url").
+LINK_TARGET_PATTERN = re.compile(r"\]\(\s*<?([^\s)>]*)|^(?:[\s>*+-]|\d+[.)])*\[[^\]]+\]:\s*<?(\S*?)>?(?:\s|$)", re.MULTILINE)
 SAFE_LINK_PATTERN = re.compile(r"^https?://", re.IGNORECASE)
 # A tag or comment; "a < b" and the "<https://...>" autolink are not.
 HTML_TAG_PATTERN = re.compile(r"<(?!https?://)[a-zA-Z!/?]", re.IGNORECASE)
