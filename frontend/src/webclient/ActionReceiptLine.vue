@@ -45,8 +45,10 @@ defineProps<{ receipt: ActionReceipt }>()
 }
 .cm-receipt.skipped, .cm-receipt.failed { color: var(--cm-muted); }
 .cm-receipt-icon { width: 16px; height: 16px; flex-shrink: 0; margin-top: 1px; }
-.cm-receipt-icon .fill { fill: var(--cm-accent-ink, var(--cm-accent)); }
-.cm-receipt-icon .tick { fill: none; stroke: var(--cm-on-accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+/* A tinted disc with the tick in the accent's readable shade: a solid disc with an
+   on-accent tick turned near-black on light accents, on light and dark panels alike. */
+.cm-receipt-icon .fill { fill: var(--cm-accent-ink, var(--cm-accent)); fill-opacity: 0.18; }
+.cm-receipt-icon .tick { fill: none; stroke: var(--cm-accent-ink, var(--cm-accent)); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .cm-receipt-icon .ring { fill: none; stroke: currentColor; stroke-width: 2; }
 .cm-receipt-icon .mark { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .cm-receipt-text { min-width: 0; word-break: break-word; }

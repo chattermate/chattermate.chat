@@ -80,17 +80,40 @@ const pickReply = (index: number) => {
         @close="ctrl.minimizeWidget"
     >
         <template v-if="journeyProgress" #top>
-            <JourneyPlan :progress="journeyProgress" @skip="ctrl.skipStep" @hide="ctrl.dismissJourney" />
+            <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @hide="ctrl.dismissJourney" />
         </template>
         <template #afterTurn="{ index }">
-            <ActionReceiptLine
-                v-for="(receipt, r) in ctrl.receiptsAfter(index + 1)"
-                :key="`receipt-${index}-${r}`"
-                :receipt="receipt"
-            />
+            <!-- What the turn above set off, threaded under it. -->
+            <div v-if="ctrl.receiptsAfter(index + 1).length" class="askai-receipts">
+                <ActionReceiptLine
+                    v-for="(receipt, r) in ctrl.receiptsAfter(index + 1)"
+                    :key="`receipt-${index}-${r}`"
+                    :receipt="receipt"
+                />
+            </div>
         </template>
         <template v-if="pendingConfirm" #tail>
             <ActionConfirmCard :pending="pendingConfirm" @approve="ctrl.approveAction" @decline="ctrl.declineAction" />
         </template>
     </AskAiPanel>
 </template>
+
+<style scoped>
+/* The palette pins the guide above its scroll area already: the chat panel's own
+   sticky pin (full-width band, pulled into the padding) would only paint a band. */
+.askai-guide {
+    position: static;
+    margin: 0;
+    padding: 0;
+    background: none;
+}
+.askai-receipts {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 8px 0 0 9px;
+    padding: 2px 0 2px 14px;
+    border-left: 2px solid var(--cm-border);
+}
+.askai-receipts :deep(.cm-receipt) { margin: 0; padding: 0; }
+</style>

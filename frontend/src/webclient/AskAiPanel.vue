@@ -105,6 +105,7 @@ defineSlots<{
 
 const inputEl = ref<HTMLInputElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
+const topEl = ref<HTMLElement | null>(null)
 const contentEl = ref<HTMLElement | null>(null)
 
 // Questions, answers and system notes. Interactive kinds (forms, ratings, product
@@ -124,6 +125,9 @@ const pageMessageLast = computed(() =>
     !!props.pageMessage && !turns.value.some(({ message }) => placedBefore(message)))
 
 const hasConversation = computed(() => turns.value.length > 0 || !!props.pageMessage)
+
+/** A reply the visitor tapped on a page step (useHostPrompt marks it), not a question they asked. */
+const isPickedReply = (message: Message) => message.message_type === 'user' && message.attributes?.source === 'journey'
 
 // The latest answer's follow-up choices, once it has typed out (#535): a tap asks it.
 const followUps = computed(() => {
@@ -204,6 +208,15 @@ const reportHeight = () => {
 
 let contentObserver: ResizeObserver | null = null
 
+// The pinned guide is chrome too: it comes and goes, and folds open and shut, without
+// the content changing size, so it is watched on its own.
+const observeTop = (el: HTMLElement | null, old?: HTMLElement | null) => {
+    if (old) contentObserver?.unobserve(old)
+    if (el) contentObserver?.observe(el)
+    nextTick(() => reportHeight())
+}
+watch(topEl, (el, old) => observeTop(el, old))
+
 // Keep the tail in view as an answer types itself out. Measures REVEALED length, so
 // the scroll follows the typewriter rather than jumping once on arrival. A new page
 // message or set of replies is new content at the tail too.
@@ -237,6 +250,7 @@ onMounted(() => {
         contentObserver = new ResizeObserver(() => reportHeight())
         contentObserver.observe(contentEl.value)
     }
+    observeTop(topEl.value)
     reportHeight()
 })
 
@@ -298,11 +312,13 @@ onBeforeUnmount(() => {
             @cancel="emit('cancelNewChat')"
         />
 
+        <!-- Pinned under the bar, outside the scroll area: answers scroll beneath it. -->
+        <div v-if="$slots.top" ref="topEl" class="askai__top"><slot name="top" /></div>
+
         <div ref="bodyEl" class="askai__body">
           <!-- flow-root so child margins don't collapse out of this box: its measured
                height is what the palette asks the loader to size itself to. -->
           <div ref="contentEl" class="askai__content">
-            <div v-if="$slots.top" class="askai__top"><slot name="top" /></div>
             <!-- Empty state. A blank panel is the one thing an answer surface must
                  never show: give people something to click. -->
             <template v-if="!hasConversation">
@@ -330,9 +346,17 @@ onBeforeUnmount(() => {
                 <div v-if="placedBefore(message)" class="askai__turn askai__answer askai__page" v-html="renderMarkdown(pageMessage || '')"></div>
                 <div
                     class="askai__turn"
+                    :class="{ 'askai__turn--picked': isPickedReply(message) }"
                     :aria-live="isStreaming(index) ? 'off' : 'polite'"
                 >
-                    <p v-if="message.message_type === 'user'" class="askai__question">{{ message.message }}</p>
+                    <p v-if="isPickedReply(message)" class="askai__picked">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 5v7a4 4 0 0 0 4 4h12M15 11l5 5-5 5" />
+                        </svg>
+                        <span><span class="cm-visually-hidden">You chose: </span>{{ message.message }}</span>
+                    </p>
+                    <p v-else-if="message.message_type === 'user'" class="askai__question">{{ message.message }}</p>
                     <p v-else-if="message.message_type === 'system'" class="askai__system">{{ message.message }}</p>
                     <template v-else>
                         <!-- Revealed progressively while streaming, so an answer types
@@ -525,19 +549,30 @@ onBeforeUnmount(() => {
 }
 
 .askai__turn + .askai__turn,
-.cm-receipt + .askai__turn { margin-top: 20px; }
+.askai-receipts + .askai__turn { margin-top: 20px; }
+/* A tapped reply answers the step message just above it: keep the two together. */
+.askai__turn + .askai__turn--picked { margin-top: 12px; }
+
+.askai__picked {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0;
+    padding: 6px 12px 6px 10px;
+    border: 1px solid var(--cm-border);
+    border-radius: 999px;
+    background: var(--cm-agent-bg);
+    color: var(--cm-text);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.3;
+}
+.askai__picked svg { color: var(--cm-muted); flex-shrink: 0; }
+.cm-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .askai__follow-ups { margin-top: 14px; }
-/* The guide stays in view while the answers scroll under it; the shadow paints over
-   the body's top padding so nothing shows through above the card. */
 .askai__top {
-    position: sticky;
-    /* Into the body's top padding, so it pins as close to the bar as it starts. */
-    top: -16px;
-    z-index: 1;
-    margin-bottom: 8px;
-    padding-bottom: 8px;
-    background: var(--cm-card);
-    box-shadow: 0 -24px 0 var(--cm-card);
+    flex-shrink: 0;
+    padding: 14px 20px 0;
 }
 
 .askai__question {
@@ -681,6 +716,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
     .askai__body { padding: 16px 16px 20px; }
+    .askai__top { padding: 12px 16px 0; }
     /* 16px keeps iOS from zooming the page when the input takes focus. */
     .askai__input { font-size: 16px; }
 }

@@ -70,7 +70,7 @@ test.describe('Ask anything agents', () => {
 
     await widget.replyChip('Open it for me').click()
     await expect(widget.appActionRuns).toHaveText('1')
-    await expect(widget.lastQuestion()).toHaveText('Open it for me')
+    await expect(widget.pickedReply('Open it for me')).toBeVisible()
     await expect(widget.actionReceipt('Go to a page: done')).toBeVisible()
     await expect(widget.journeyProgress).toContainText('Done')
     await expect(widget.lastAnswer()).toHaveText("You're all set!")

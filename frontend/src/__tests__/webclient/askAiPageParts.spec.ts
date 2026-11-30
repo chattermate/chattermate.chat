@@ -89,6 +89,16 @@ describe('Ask AI palette: what the page adds', () => {
         expect(wrapper.find('[aria-label="Suggested replies"] button').attributes('disabled')).toBeDefined()
     })
 
+    it('shows a tapped page reply as the visitor\'s choice, not as a question', () => {
+        panel([
+            { message: 'Now let me open your invoices.', message_type: 'bot', attributes: { source: 'journey' } },
+            { message: 'Open it for me', message_type: 'user', attributes: { source: 'journey' } },
+            question,
+        ])
+        expect(wrapper.find('.askai__picked').text()).toBe('You chose: Open it for me')
+        expect(wrapper.findAll('.askai__question').map((q: any) => q.text())).toEqual(['Where is billing?'])
+    })
+
     it('draws the guide on top, receipts after their message and a card below, with or without a conversation', () => {
         panel([], {}, { top: () => h('div', { class: 'guide' }, 'Guide') })
         expect(wrapper.find('.guide').exists()).toBe(true)
