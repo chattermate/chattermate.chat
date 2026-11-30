@@ -64,14 +64,12 @@ export const CHAT_ONLY_MESSAGE_TYPES = ['form', 'user_input', 'rating', 'product
 // whatever the chat UI layer draws (status cards, the email check) need the panel.
 export const CHAT_ONLY_ATTRIBUTES = ['handover', ...(uiLayer.replyKeys ?? [])]
 
+/** A list counts once it has something in it; anything else once it is set. */
+const isShown = (value: unknown): boolean => (Array.isArray(value) ? value.length > 0 : !!value)
+
 const needsChatPanel = (attributes: unknown): boolean =>
     !!attributes && typeof attributes === 'object'
-    && CHAT_ONLY_ATTRIBUTES.some(key => {
-        const value = (attributes as Record<string, unknown>)[key]
-        return Array.isArray(value) ? value.length > 0 : !!value
-    })
-
-const isShown = (value: unknown): boolean => (Array.isArray(value) ? value.length > 0 : !!value)
+    && CHAT_ONLY_ATTRIBUTES.some(key => isShown((attributes as Record<string, unknown>)[key]))
 
 /** Whether the host container has geometry beyond the classic floating window. */
 export const isCustomDisplay = (display: WidgetDisplay | null): boolean => {
