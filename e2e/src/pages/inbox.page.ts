@@ -263,7 +263,7 @@ export class InboxPage {
     await step('Agent is on a touch screen', async () => {
       const cdp = await this.page.context().newCDPSession(this.page)
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-      await expect.poll(() => this.page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true)
+      await expect.poll(() => this.page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)).toBe(true)
     })
   }
 

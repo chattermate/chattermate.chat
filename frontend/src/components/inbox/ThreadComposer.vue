@@ -550,7 +550,7 @@ kbd {
 }
 
 /* Touch keyboards have no Shift+Enter to learn, and their Enter breaks the line */
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .newline-hint,
   .send-group > kbd {
     display: none;

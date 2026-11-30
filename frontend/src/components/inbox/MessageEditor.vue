@@ -126,7 +126,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 /* A touch keyboard's Enter breaks the line; Save saves */
-@media (hover: none) {
+@media (hover: none) and (pointer: coarse) {
   .editor-hint {
     visibility: hidden;
   }
