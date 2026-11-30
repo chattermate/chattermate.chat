@@ -60,10 +60,12 @@ from app.services.ai_access import plan_allows_ai, tell_customer_ai_is_off
 from app.services.business_message import business_message_context
 from app.services.channel_replies import inbound_attributes, reply_text
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
+from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
 
 
+@channel_task
 async def process_channel_message(account_id, inbound: InboundMessage) -> None:
     """Process one inbound customer message from an external channel.
 
@@ -255,6 +257,7 @@ async def _send_channel_prompts(db, adapter, account, conversation, response) ->
         logger.error(f"Failed sending channel prompt: {e}")
 
 
+@channel_task
 async def process_channel_interaction(account_id, interaction: ChannelInteraction) -> None:
     """Handle a non-message interaction (a shared phone number) from a channel.
     Runs from a BackgroundTask with its own DB session."""

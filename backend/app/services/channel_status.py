@@ -34,6 +34,7 @@ from app.repositories.channels import ChannelAccountRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services.agent_rooms import emit_to_org_inbox
+from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
 
@@ -59,6 +60,7 @@ def replaceable_by(new: DeliveryState) -> Set[str]:
     return {state for state, rank in _RANK.items() if rank < _RANK[new.value]}
 
 
+@channel_task
 async def process_status_event(account_id: UUID, event: StatusEvent) -> None:
     """Apply one receipt from a channel webhook. Runs from a BackgroundTask
     with its own DB session."""

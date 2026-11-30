@@ -16,14 +16,13 @@ limitations under the License.
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from app.api.webhooks.common import is_duplicate_message
+from app.api.webhooks.common import is_duplicate_message, webhook_db
 from app.channels import get_adapter
 from app.channels.email import verify_webhook_token
 from app.core.logger import get_logger
-from app.database import get_db
 from app.models.channels import ChannelType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_chat import process_channel_message
@@ -39,7 +38,7 @@ async def email_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     token: str = Query(""),
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """Inbound-parse webhook (point SendGrid/Brevo/your forwarder here with
     the account's ?token=). Accepts JSON or multipart/urlencoded form."""

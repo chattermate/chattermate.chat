@@ -14,10 +14,20 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from fastapi import Depends
+
 from app.core.redis import get_redis
 from app.core.logger import get_logger
+from app.database import get_db
 
 logger = get_logger(__name__)
+
+# The route's session, closed as soon as the endpoint returns. Its background
+# tasks open their own session_off_loop(), and FastAPI runs them before it tears
+# down a request-scoped dependency: the request would hold its slot while its
+# own task waits for another, and a burst of webhooks would take every slot
+# that way and wait forever.
+webhook_db = Depends(get_db, scope="function")
 
 # Platforms redeliver webhooks on slow acks/timeouts; remember processed
 # message ids long enough to absorb every retry cycle.

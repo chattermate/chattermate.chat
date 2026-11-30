@@ -46,6 +46,7 @@ from app.database import close_session, release_connection, session_off_loop
 from app.repositories.agent import AgentRepository
 from app.repositories.channels import ChannelAccountRepository
 from app.repositories.channels.agent_config import AgentChannelConfigRepository
+from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
 
@@ -86,6 +87,7 @@ def _already_welcomed(account_id, user_id: str) -> bool:
         return False
 
 
+@channel_task
 async def deliver_home_welcome(account_id: UUID, user_id: str, channel: str) -> None:
     """Send the one-time welcome DM when a user first opens the Messages tab."""
     if not user_id or not channel:
@@ -107,6 +109,7 @@ async def deliver_home_welcome(account_id: UUID, user_id: str, channel: str) -> 
         close_session(db)
 
 
+@channel_task
 async def handle_assistant_thread_started(account_id: UUID, channel_id: str, thread_ts: str) -> None:
     """On assistant-sidebar open: show a status, offer starter prompts, welcome."""
     if not channel_id or not thread_ts:
@@ -158,6 +161,7 @@ def _dashboard_url() -> str:
     return settings.FRONTEND_URL.rstrip("/")
 
 
+@channel_task
 async def publish_agent_home(account_id: UUID, user_id: str) -> None:
     """Publish the Home tab: what ChatterMate does, the agent connected to this
     workspace, how to use it, and a link to the dashboard."""

@@ -14,14 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.api.webhooks.common import is_duplicate_message
+from app.api.webhooks.common import is_duplicate_message, webhook_db
 from app.channels import get_adapter
 from app.channels.slack import dm_threads_enabled, verify_slack_signature
 from app.core.logger import get_logger
-from app.database import get_db
 from app.models.channels import ChannelType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_chat import process_channel_message
@@ -123,7 +122,7 @@ def _dispatch_app_surface_event(event: dict, team_id: str,
 async def slack_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """Slack Events API endpoint: URL verification handshake plus @mention and
     DM events, verified against the app signing secret, acked immediately and

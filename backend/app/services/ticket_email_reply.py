@@ -28,6 +28,7 @@ from app.core.logger import get_logger
 from app.database import close_session, release_connection, session_off_loop
 from app.models.ticket import Ticket
 from app.repositories.ticket import TicketRepository
+from app.services.channel_task_limit import channel_task
 from app.services.ticket_email import (
     ticket_ids_from_references,
     ticket_number_from_subject,
@@ -78,6 +79,7 @@ def find_ticket_for_reply(
     return None
 
 
+@channel_task
 async def record_ticket_email_reply(
     organization_id: UUID, ticket_id: UUID, inbound: InboundMessage
 ) -> None:
