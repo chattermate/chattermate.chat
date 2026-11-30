@@ -17,9 +17,11 @@ limitations under the License.
 <script setup lang="ts">
 /**
  * A sent reply, being edited in place: Enter saves, Shift+Enter breaks the
- * line, Escape cancels. A refused save leaves the text here to try again.
+ * line, Escape cancels; on a touch keyboard Enter breaks the line and Save
+ * saves. A refused save leaves the text here to try again.
  */
 import { computed, onMounted, ref } from 'vue'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 
 const props = defineProps<{
   text: string
@@ -27,6 +29,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ (e: 'done'): void }>()
+const { hasTouchKeyboard } = useBreakpoint()
 
 const draft = ref(props.text)
 const box = ref<HTMLTextAreaElement | null>(null)
@@ -57,7 +60,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('done')
-  } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !hasTouchKeyboard.value) {
     event.preventDefault()
     void submit()
   }
@@ -120,6 +123,13 @@ function onKeydown(event: KeyboardEvent) {
   margin-right: auto;
   font-size: 11px;
   color: var(--muted2);
+}
+
+/* A touch keyboard's Enter breaks the line; Save saves */
+@media (hover: none) {
+  .editor-hint {
+    visibility: hidden;
+  }
 }
 
 .editor-btn {

@@ -40,7 +40,11 @@ const track = (query: string): Ref<boolean> => {
 const isMobile = track(`(max-width: ${MOBILE_BREAKPOINT}px)`)
 const isTablet = track(`(max-width: ${TABLET_BREAKPOINT}px)`)
 const isBelowWide = track(`(max-width: ${WIDE_BREAKPOINT - 1}px)`)
+/** A touch screen with no hover, so an on-screen keyboard: its Enter key is
+ * the only way to break a line. The @media (hover: none) rules hide the
+ * keyboard hints on the same devices. */
+const hasTouchKeyboard = track('(hover: none)')
 
 export function useBreakpoint() {
-  return { isMobile, isTablet, isBelowWide }
+  return { isMobile, isTablet, isBelowWide, hasTouchKeyboard }
 }

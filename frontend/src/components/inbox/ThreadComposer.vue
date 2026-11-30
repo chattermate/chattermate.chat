@@ -19,7 +19,8 @@ limitations under the License.
  * The box under the thread, in two modes. Reply writes to the customer (only
  * once you hold the chat; otherwise the Reply tab offers to take it over).
  * Note writes to the team: amber, never sent to the customer, and "@" picks a
- * teammate to mention. Enter sends, Shift+Enter breaks the line. The attach
+ * teammate to mention. Enter sends, Shift+Enter breaks the line; on a touch
+ * keyboard Enter breaks the line and the button sends. The attach
  * control comes from the parent (#attach), which owns the upload state; more
  * reply tools (#tools) reach the draft through COMPOSER_HANDLE. The box grows
  * with its text, and (not on phones) its top edge drags it taller or shorter.
@@ -110,7 +111,7 @@ watch(message, (text) => { if (!text && isNote.value) picked.value = [] })
 watch(mode, () => { mention.value = null })
 
 // ---- Size: grows with the text; the top edge drags it (not on phones) ----
-const { isMobile } = useBreakpoint()
+const { isMobile, hasTouchKeyboard } = useBreakpoint()
 const resizable = computed(() => !isMobile.value)
 const userId = userService.getUserId()
 const size = useComposerSize({
@@ -171,7 +172,8 @@ function onKeydown(event: KeyboardEvent) {
       return
     }
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  // A touch keyboard has no Shift: its Enter breaks the line, Send sends
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !hasTouchKeyboard.value) {
     event.preventDefault()
     submit()
   }
@@ -547,9 +549,10 @@ kbd {
   white-space: nowrap;
 }
 
-/* Touch keyboards have no Shift+Enter to learn */
+/* Touch keyboards have no Shift+Enter to learn, and their Enter breaks the line */
 @media (hover: none) {
-  .newline-hint {
+  .newline-hint,
+  .send-group > kbd {
     display: none;
   }
 }

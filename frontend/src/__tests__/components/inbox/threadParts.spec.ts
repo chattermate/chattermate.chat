@@ -35,11 +35,14 @@ vi.mock('@/utils/permissions', () => ({
   permissionChecks: { canViewTickets: () => false, canViewPeople: () => true },
 }))
 vi.mock('@/services/user', () => ({ userService: { getUserId: () => 'me' } }))
-const screen = vi.hoisted(() => ({ mobile: false }))
+const screen = vi.hoisted(() => ({ mobile: false, touch: false }))
 vi.mock('@/composables/useBreakpoint', async () => {
   const { ref: vueRef } = await import('vue')
   return {
-    useBreakpoint: () => ({ isMobile: vueRef(screen.mobile), isTablet: vueRef(screen.mobile), isBelowWide: vueRef(false) }),
+    useBreakpoint: () => ({
+      isMobile: vueRef(screen.mobile), isTablet: vueRef(screen.mobile), isBelowWide: vueRef(false),
+      hasTouchKeyboard: vueRef(screen.touch),
+    }),
   }
 })
 // The open-source build: every enterprise slot renders nothing
@@ -274,6 +277,23 @@ describe('ThreadMessage', () => {
       expect(wrapper.find('textarea').exists()).toBe(false)
     })
 
+    it('on a touch keyboard Enter breaks the line and Save saves', async () => {
+      screen.touch = true
+      try {
+        const saveEdit = vi.fn().mockResolvedValue(undefined)
+        const wrapper = mountMessage(mine, { editable: true, saveEdit })
+        await wrapper.find('.edit-btn').trigger('click')
+        await wrapper.find('textarea').setValue('Line one')
+        await wrapper.find('textarea').trigger('keydown', { key: 'Enter' })
+        expect(saveEdit).not.toHaveBeenCalled()
+        await wrapper.find('form').trigger('submit')
+        await flushPromises()
+        expect(saveEdit).toHaveBeenCalledWith('Line one')
+      } finally {
+        screen.touch = false
+      }
+    })
+
     it('Shift+Enter breaks the line; unchanged text saves nothing; a refused save keeps the draft', async () => {
       const saveEdit = vi.fn().mockRejectedValue(new Error('502'))
       const wrapper = mountMessage(mine, { editable: true, saveEdit })
@@ -405,6 +425,22 @@ describe('ThreadComposer', () => {
     await wrapper.find('textarea').trigger('keydown', { key: 'Enter', shiftKey: true })
     expect(wrapper.emitted('send')).toHaveLength(1)
     wrapper.unmount()
+  })
+
+  it('on a touch keyboard Enter breaks the line and only the button sends', async () => {
+    screen.touch = true
+    try {
+      const wrapper = mountComposer({ modelValue: 'Hi' })
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+      wrapper.find('textarea').element.dispatchEvent(enter)
+      expect(enter.defaultPrevented).toBe(false)
+      expect(wrapper.emitted('send')).toBeUndefined()
+      await wrapper.find('.send').trigger('click')
+      expect(wrapper.emitted('send')).toHaveLength(1)
+      wrapper.unmount()
+    } finally {
+      screen.touch = false
+    }
   })
 
   it('tells the agent Shift+Enter breaks the line', () => {

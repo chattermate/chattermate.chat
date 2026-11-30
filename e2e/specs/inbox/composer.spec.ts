@@ -44,4 +44,20 @@ test.describe('inbox composer size', () => {
     await expect.poll(() => inbox.replyBoxHeight()).toBeGreaterThan(empty + 100)
     await expect(inbox.composerResizeHandle).toBeHidden()
   })
+
+  test('on a touch keyboard Enter starts a new line, and the lines reach the customer @inbox', async ({ agent, widget, inbox, llm }) => {
+    await inbox.usePhoneWidth()
+    await inbox.useTouchScreen()
+    await askForAPerson(agent, widget, llm)
+    await inbox.goto('/conversations?view=waiting')
+    await inbox.openConversationWith(widget.customer.name)
+    await inbox.takeOver()
+
+    await inbox.typeReplyLines(['Your refund is approved.', 'It reaches your card in 3 days.'])
+    await expect(inbox.messageInput).toHaveValue('Your refund is approved.\nIt reaches your card in 3 days.')
+
+    await inbox.sendTyped()
+    await expect(widget.lastAgentMessage()).toContainText('It reaches your card in 3 days.')
+    expect(await widget.lastAgentMessageLines()).toEqual(['Your refund is approved.', 'It reaches your card in 3 days.'])
+  })
 })

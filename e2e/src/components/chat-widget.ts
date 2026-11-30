@@ -768,6 +768,12 @@ export class ChatWidget {
     return this.agentMessages.last()
   }
 
+  /** The last person's reply as it reads on screen, one entry per line */
+  async lastAgentMessageLines(): Promise<string[]> {
+    const text = await this.lastAgentMessage().innerText()
+    return text.split('\n').map((line) => line.trim()).filter(Boolean)
+  }
+
   /** The "Edited" mark under a person's reply they changed after sending */
   get editedMarks(): Locator {
     return this.messageLog.getByText('Edited', { exact: true })
