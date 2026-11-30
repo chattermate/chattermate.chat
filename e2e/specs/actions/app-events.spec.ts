@@ -36,7 +36,8 @@ test.describe('App events that ask the agent to reply', () => {
     await widget.siteReports(['form_checked', 'form_saved'], { reply: true, data: { step: 1 } })
 
     await expect(widget.journeyProgress).toContainText('Accept the terms')
-    await expect(widget.lastAgentMessage()).toHaveText('Saved. Only the terms are left.', AI_REPLY)
+    // The agent's reply first; the next step's message, which waits for a reply under way, after it.
+    await expect(widget.agentMessages).toContainText(['Saved. Only the terms are left.', 'Last thing: accept the terms.'], AI_REPLY)
     const requests = await llm.requests(agent)
     expect(requests).toHaveLength(1)
     expect(requests[0].lastUser).toContain('form_checked')
