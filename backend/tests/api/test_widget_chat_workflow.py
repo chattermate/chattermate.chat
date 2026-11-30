@@ -296,7 +296,6 @@ class TestWorkflowHandOverReply:
                              end_chat=False, request_rating=False,
                              transfer_reason=MagicMock(value="billing"),
                              transfer_description="Angry about a double charge; check Stripe.")
-        transfer._is_transfer_response = True
         monkeypatch.setattr(WorkflowChatService, "handle_workflow_chat", AsyncMock(return_value=transfer))
 
         await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
@@ -307,3 +306,26 @@ class TestWorkflowHandOverReply:
         assert sent[0]['transfer_to_human'] is True
         assert 'transfer_reason' not in sent[0]
         assert 'transfer_description' not in sent[0]
+
+    @pytest.mark.asyncio
+    async def test_asks_for_contact_details_like_any_handover(self, db, test_customer, one_message_session,
+                                                              monkeypatch):
+        """#536: a workflow's handover asks for the visitor's email and name too."""
+        from app.api import widget_chat
+        from app.services.workflow_chat import WorkflowChatService
+        sio, _session_id = one_message_session
+        # An anonymous visitor: nothing to reach them by yet
+        test_customer.email = f"{test_customer.id}@noemail.com"
+        test_customer.full_name = None
+        db.commit()
+
+        transfer = MagicMock(message="Connecting you to the team", transfer_to_human=True,
+                             end_chat=False, request_rating=False, transfer_reason=None)
+        monkeypatch.setattr(WorkflowChatService, "handle_workflow_chat", AsyncMock(return_value=transfer))
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        events = [c.args[0] for c in sio.emit.call_args_list]
+        assert events.index("chat_response") < events.index("display_form")
+        form = next(c.args[1] for c in sio.emit.call_args_list if c.args[0] == "display_form")
+        assert form['form_data']['form_type'] == 'contact'

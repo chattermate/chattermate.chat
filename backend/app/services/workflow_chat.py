@@ -280,8 +280,6 @@ class WorkflowChatService:
             )
 
             logger.info(f"Transfer completed for session {session_id} to group {workflow_result.transfer_group_id}")
-            # Mark this as a transfer response so widget_chat.py can handle it properly
-            transfer_response._is_transfer_response = True
             return transfer_response
         except ValueError as e:
             # The agent has no groups at all, so there is nobody to route to.
