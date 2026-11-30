@@ -142,6 +142,7 @@ const validationErrors = ref<Record<string, string>>({})
 // User groups state
 const userGroups = ref<UserGroup[]>([])
 const loadingGroups = ref(false)
+const groupsLoadFailed = ref(false)
 
 // Auto-save functionality
 const autoSaveTimeout = ref<number | null>(null)
@@ -532,10 +533,12 @@ const validateFieldOnChange = (field: string) => {
 const loadUserGroups = async () => {
   try {
     loadingGroups.value = true
+    groupsLoadFailed.value = false
     userGroups.value = await listGroups()
   } catch (error) {
     console.error('Failed to load user groups:', error)
     userGroups.value = []
+    groupsLoadFailed.value = true
   } finally {
     loadingGroups.value = false
   }
@@ -1182,6 +1185,7 @@ const handleDelete = () => {
               :validation-errors="validationErrors"
               :user-groups="userGroups"
               :loading-groups="loadingGroups"
+              :groups-load-failed="groupsLoadFailed"
               @validate-field="validateFieldOnChange"
             />
           </template>

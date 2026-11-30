@@ -3,7 +3,7 @@
 // Playwright instance and one place to change shared behaviour.
 export { test, expect, type AgentSettings, type HandoverTeam, type Member, type MemberOptions, type TestAgent } from './fixtures'
 export { ApiClient, NO_COOKIES } from './api/client'
-export { createGroup, createUser, roleId } from './api/team'
+export { createGroup, createUser, deleteGroup, roleId } from './api/team'
 export { orgDomain, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
 export { chatMessages, chatsWithAgent, reassignChat, type ChatMessage, type ChatOverview } from './api/chats'
 export { notificationsFor, type AppNotification } from './api/notifications'

@@ -36,6 +36,7 @@ from app.agents.history_memory import BoundedHistoryMemory, run_with_overflow_re
 from app.agents.host_actions.turns import fill_results, paused_run_tools, paused_turn
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.repositories.group import GroupRepository
 from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
 from app.services import widget_plan
 from app.services.widget_plan import MY_ORDERS_FEATURE, SHOP_IN_CHAT_FEATURE
@@ -1280,7 +1281,14 @@ Keep your responses concise and focused. Provide clear, actionable information i
             Updated ChatResponse object
         """
         from app.models.schemas.chat import TransferReasonType
-        
+
+        if transfer_group_id and not GroupRepository(db).org_has_group(transfer_group_id, org_id):
+            # The node's team was deleted (or is not this org's): hand over to the
+            # agent's default team, as a node with no team does
+            logger.warning(f"Transfer group {transfer_group_id} not found for org {org_id}; "
+                           "using the agent's default group")
+            transfer_group_id = None
+
         # Determine transfer source and group
         if transfer_group_id:
             logger.debug(f"Transfer group ID: {transfer_group_id}")

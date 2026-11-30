@@ -78,6 +78,18 @@ describe('HumanTransferNodeConfig', () => {
     expect(wrapper.text()).toContain('Create a team')
   })
 
+  it('keeps a saved team, not "Deleted team", when the teams failed to load', () => {
+    const wrapper = mountConfig({
+      userGroups: [], groupsLoadFailed: true,
+      modelValue: { transfer_group_id: 'g-tech', transfer_message: '' },
+    })
+
+    expect(optionLabels(wrapper)).toEqual(["The agent's default team", 'Saved team'])
+    expect((wrapper.find('#transfer-group').element as HTMLSelectElement).value).toBe('g-tech')
+    expect(wrapper.text()).toContain("Couldn't load your teams")
+    expect(wrapper.text()).not.toContain('Create a team')
+  })
+
   it('waits for the teams to load', () => {
     const wrapper = mountConfig({ loadingGroups: true, modelValue: { transfer_group_id: 'g-tech', transfer_message: '' } })
 

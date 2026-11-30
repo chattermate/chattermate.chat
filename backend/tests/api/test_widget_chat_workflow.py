@@ -470,6 +470,36 @@ class TestWorkflowHandoverNode:
         assert session.status.value == "transferred"
 
     @pytest.mark.asyncio
+    async def test_a_deleted_team_hands_over_to_the_agents_own_team(self, db, handover_session, test_agent,
+                                                                    monkeypatch):
+        """A node still pointing at a deleted team used to get "unable to transfer"."""
+        from app.api import widget_chat
+        from app.models.session_to_agent import SessionToAgent
+        from app.models.user import UserGroup
+        from app.repositories.session_to_agent import SessionToAgentRepository
+        sio, session_id, add_node = handover_session
+        support = db.query(UserGroup).filter(UserGroup.name == "Support").one()
+        test_agent.groups.append(support)
+        db.commit()
+        add_node({"transfer_group_id": str(uuid4()), "transfer_message": "Hold on, a person is coming."})
+        # The agent reads its own groups through a session of its own
+        from contextlib import nullcontext
+        from app.agents import chat_agent
+        monkeypatch.setattr(chat_agent, "SessionLocal", lambda: nullcontext(db))
+        # The session id arrives as text, which SQLite's uuid column can't bind
+        get_session = SessionToAgentRepository.get_session
+        monkeypatch.setattr(SessionToAgentRepository, "get_session",
+                            lambda self, sid: get_session(self, _UuidText(sid)))
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Hold on, a person is coming."
+        assert reply["handover"] == {"state": "connecting"}
+        session = db.query(SessionToAgent).filter(SessionToAgent.session_id == UUID(session_id)).one()
+        assert session.group_id == support.id
+
+    @pytest.mark.asyncio
     async def test_other_errors_are_not_taken_for_a_missing_team(self, monkeypatch):
         """Only "no team to route to" is answered as an unrouted handover."""
         from app.agents.chat_agent import ChatAgent

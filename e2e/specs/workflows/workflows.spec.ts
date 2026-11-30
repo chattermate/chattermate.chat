@@ -1,4 +1,4 @@
-import { test, expect, expectUnchanged, createGroup, publishWorkflow, unique, AI_REPLY, type WorkflowGraph } from '@e2e'
+import { test, expect, expectUnchanged, createGroup, deleteGroup, publishWorkflow, unique, AI_REPLY, type WorkflowGraph } from '@e2e'
 
 // A published workflow runs instead of the model: scripted steps, no AI calls.
 
@@ -164,6 +164,30 @@ test.describe('workflows', () => {
       await widget.send('A refund')
       await expect(widget.handoverCard).toContainText('Hold on, a person is on the way.')
       await widget.shareContactDetails()
+
+      await inbox.goto()
+      await inbox.openConversationWith(widget.customer.name)
+      await expect(inbox.lastCustomerMessage()).toContainText('A refund')
+    })
+
+    test('a handover node whose team was deleted hands over to the agent\'s own team @workflows @handover', async ({ agent, adminApi, widget, inbox, llm }) => {
+      const goneTeam = await createGroup(adminApi, unique('Gone team'), [])
+      await publishWorkflow(adminApi, agent.id, {
+        nodes: [
+          { id: 'ask', node_type: 'user_input', name: 'Ask Need', config: { prompt_message: 'What do you need help with?' } },
+          { id: 'hand-over', node_type: 'human_transfer', name: 'To Gone Team', config: { transfer_group_id: goneTeam, transfer_message: 'Hold on, a person is on the way.' } },
+        ],
+        connections: [{ id: 'c1', source_node_id: 'ask', target_node_id: 'hand-over' }],
+      })
+      await deleteGroup(adminApi, goneTeam)
+
+      await widget.embed()
+      await widget.open()
+      await expect(widget.lastAgentMessage()).toHaveText('What do you need help with?', AI_REPLY)
+      await widget.send('A refund')
+      await expect(widget.handoverCard).toContainText('Hold on, a person is on the way.')
+      await widget.shareContactDetails()
+      expect(await llm.requests(agent)).toHaveLength(0)
 
       await inbox.goto()
       await inbox.openConversationWith(widget.customer.name)

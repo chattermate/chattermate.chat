@@ -28,6 +28,7 @@ const props = defineProps<{
   validationErrors: Record<string, string>
   userGroups: UserGroup[]
   loadingGroups: boolean
+  groupsLoadFailed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -40,13 +41,13 @@ const formData = computed({
   set: (value: HumanTransferNodeData) => emit('update:model-value', value)
 })
 
-// A saved team that was since deleted still shows, so the select never
-// silently falls back to the default and hides that the node points nowhere
-const savedTeamMissing = computed(() =>
-  !props.loadingGroups &&
-  !!formData.value.transfer_group_id &&
-  !props.userGroups.some(group => group.id === formData.value.transfer_group_id)
-)
+// A saved team that isn't in the list still shows, so the select never
+// silently falls back to the default and hides where the node points
+const savedTeamLabel = computed(() => {
+  const saved = formData.value.transfer_group_id
+  if (props.loadingGroups || !saved || props.userGroups.some(group => group.id === saved)) return null
+  return props.groupsLoadFailed ? 'Saved team' : 'Deleted team'
+})
 
 const updateFormData = (field: keyof HumanTransferNodeData, value: string) => {
   formData.value = {
@@ -71,12 +72,13 @@ const updateFormData = (field: keyof HumanTransferNodeData, value: string) => {
           class="form-select"
         >
           <option value="">The agent's default team</option>
-          <option v-if="savedTeamMissing" :value="formData.transfer_group_id">Deleted team</option>
+          <option v-if="savedTeamLabel" :value="formData.transfer_group_id">{{ savedTeamLabel }}</option>
           <option v-for="group in userGroups" :key="group.id" :value="group.id">
             {{ group.name }}
           </option>
         </select>
-        <p v-if="userGroups.length === 0" class="help-text">
+        <p v-if="groupsLoadFailed" class="help-text">Couldn't load your teams. Reopen the builder to try again.</p>
+        <p v-else-if="userGroups.length === 0" class="help-text">
           No teams yet.
           <router-link to="/human-agents" class="create-group-link">Create a team</router-link>
         </p>
