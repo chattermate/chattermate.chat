@@ -24,7 +24,7 @@ from app.core.logger import get_logger
 from app.models.session_to_agent import SessionStatus
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
-from app.services.chat_notifications import waiting_chat_recipients
+from app.services.chat_notifications import WAITING_CHAT_TITLE, waiting_chat_recipients
 from app.services.visitor_payload import SYSTEM_NOTICE_KEY
 from app.services.message_delivery import deliver_to_customer
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
@@ -143,7 +143,7 @@ async def route_session_to_human(
                 db=db,
                 user_ids=recipients,
                 event=ChatNotificationEvent.CHAT_TRANSFER,
-                title="Chat waiting for a human",
+                title=WAITING_CHAT_TITLE,
                 message=description or "A chat is waiting for someone to take it over.",
                 metadata={
                     "session_id": str(session.session_id),

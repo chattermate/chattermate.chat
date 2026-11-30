@@ -139,3 +139,77 @@ async def test_a_message_in_a_chat_waiting_for_the_team_notifies_after_the_reply
     notify.assert_awaited_once()
     assert notify.await_args.args[2].message == "Still waiting"
     assert order.index('chat_response') < order.index('notified')
+
+
+@pytest.fixture
+def ai_answers_off(db, test_widget):
+    from app.models.agent import Agent
+    agent = db.query(Agent).filter(Agent.id == test_widget.agent_id).one()
+    agent.ai_replies_enabled = False
+    db.commit()
+
+
+@pytest.fixture
+def inbox_viewer(db, test_organization):
+    """Someone who can open unassigned chats, with default notification settings."""
+    from app.models.permission import Permission
+    from app.models.role import Role
+    from app.models.user import User
+    permission = Permission(name="view_unassigned_chats")
+    role = Role(name="Inbox", organization_id=test_organization.id, permissions=[permission])
+    db.add_all([permission, role])
+    db.commit()
+    user = User(id=uuid4(), email="viewer@example.com", full_name="Viewer", hashed_password="x",
+                is_active=True, organization_id=test_organization.id, role_id=role.id)
+    db.add(user)
+    db.commit()
+    return user
+
+
+@pytest.mark.asyncio
+async def test_with_ai_answers_off_a_reopened_chat_nobody_held_notifies_the_team(
+    db, visitor, held_chat, ai_answers_off, inbox_viewer
+):
+    """Closed while the AI answered it, reopened after AI answers were switched
+    off: it now waits for the team, who hear "Chat reopened" (not the opt-in
+    new-chat notice)."""
+    await visitor()
+    held_chat.user_id = None
+    held_chat.handed_over_at = None
+    held_chat.status = SessionStatus.CLOSED
+    db.commit()
+    with patch("app.services.notifications.send_fcm_notification", new=AsyncMock()):
+        await widget_chat.handle_widget_chat("visitor", {"message": "Me again"})
+
+    db.refresh(held_chat)
+    assert held_chat.handed_over_at is not None
+    assert [n.title for n in _notifications(db, inbox_viewer)] == ["Chat reopened"]
+
+
+@pytest.mark.asyncio
+async def test_with_ai_answers_off_a_reopened_held_chat_notifies_its_holder(
+    db, visitor, held_chat, ai_answers_off, test_user
+):
+    await visitor()
+    held_chat.status = SessionStatus.CLOSED
+    db.commit()
+    with patch("app.services.notifications.send_fcm_notification", new=AsyncMock()):
+        await widget_chat.handle_widget_chat("visitor", {"message": "Me again"})
+
+    assert [n.title for n in _notifications(db, test_user)] == ["Chat reopened"]
+
+
+@pytest.mark.asyncio
+async def test_with_ai_answers_off_a_new_chat_pages_the_team_by_default(
+    db, visitor, test_widget, test_customer, ai_answers_off, inbox_viewer
+):
+    """No AI, so the chat is the team's from its first message: paged like a
+    transfer (on by default), not only by the opt-in new-chat notice. A second
+    line straight after is the same burst."""
+    await visitor()
+    with patch("app.services.notifications.send_fcm_notification", new=AsyncMock()) as push:
+        await widget_chat.handle_widget_chat("visitor", {"message": "Hello?"})
+        await widget_chat.handle_widget_chat("visitor", {"message": "Anyone there?"})
+
+    assert [n.title for n in _notifications(db, inbox_viewer)] == ["Chat waiting for a human"]
+    push.assert_awaited_once()

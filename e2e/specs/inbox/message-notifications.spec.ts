@@ -1,4 +1,4 @@
-import { test, expect, askForAPerson } from '@e2e'
+import { test, expect, askForAPerson, setAiAnswers } from '@e2e'
 
 // Issue #543: once you hold a chat, the customer's later replies (and a closed
 // chat they reopen) reach you as notifications, not just as a quiet new line.
@@ -34,5 +34,21 @@ test.describe('notifications in a chat you hold', () => {
     await inbox.openNotificationsFromPeople()
     await expect(inbox.notices.drawer).toContainText('Chat reopened')
     await expect(inbox.notices.drawer).toContainText(`${widget.customer.name} reopened a closed conversation.`)
+  })
+
+  test('with Let AI answer off, a chat the AI closed and the customer reopens notifies the team @inbox', async ({ agent, widget, inbox, llm, adminApi }) => {
+    await llm.script(agent, (s) => s
+      .when(/that is all/i).endChat('Glad I could help. Goodbye!')
+      .otherwise().reply('Sure thing.'))
+    await widget.embed()
+    await widget.open()
+    await widget.send('That is all, thanks')
+    await expect(widget.lastAgentMessage()).toContainText('Glad I could help.')
+    await setAiAnswers(adminApi, agent.id, false)
+
+    await widget.send('Sorry, one more thing')
+
+    await inbox.openNotificationsFromPeople()
+    await expect(inbox.notices.drawer).toContainText('Chat reopened')
   })
 })

@@ -127,16 +127,20 @@ async def test_an_agent_set_offline_mid_chat_pages_the_team_once(db, routed_acco
     fake_agent.safe_cleanup_mcp_tools = AsyncMock()
     with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
          patch.object(channel_chat, "deliver_to_customer", AsyncMock()), \
-         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as paged:
+         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as new_chat, \
+         patch("app.services.chat_notifications.notify_chat_event", AsyncMock()) as paged:
         await process_channel_message(routed_account.id, make_inbound("hi"))
-        assert paged.await_count == 1  # the new chat, as before
+        assert new_chat.await_count == 1  # the new chat, as before
+        assert paged.await_count == 0
 
         test_agent.is_active = False
         db.commit()
         await process_channel_message(routed_account.id, make_inbound("still there?"))
         await process_channel_message(routed_account.id, make_inbound("hello?"))
-        # Once for the chat that now waits for them, not for every message
-        assert paged.await_count == 2
+        # Once for the chat that now waits for them (as a waiting chat, on by
+        # default), not for every message
+        assert paged.await_count == 1
+        assert paged.await_args.kwargs["event"].value == "notify_chat_transfer"
 
     session = db.query(SessionToAgent).one()
     assert session.handed_over_at is not None

@@ -676,18 +676,20 @@ async def handle_widget_chat(sid, data):
         # transfer either — the chat was never with the AI, so there is nothing
         # to hand over. Every automated branch below is gated on this, leaving
         # the message to fall through to the plain store-and-relay at the end,
-        # exactly like a chat a human already holds. notify_new_chat above has
-        # already told the team it is waiting.
+        # exactly like a chat a human already holds. notify_team_chat_waits
+        # below tells the team it is waiting.
         # Read per message, not at connect: setting the agent Offline (or AI
         # replies off) must stop the AI in chats that are already open.
         agent = AgentRepository(db).get_agent(active_session.agent_id)
         agent_uses_ai = agent is not None and agent.answers_with_ai
-        # The team already hears about this message as a new or waiting chat
+        # The team already hears about this message as a new or waiting chat.
+        # A reopened chat is told as such below (notify_customer_message), so
+        # handing it to the team doesn't also page it as waiting.
         team_paged = is_first_customer_message
         waiting_message = None
         if not agent_uses_ai:
-            team_paged = (await notify_team_chat_waits(db, active_session, announced=is_first_customer_message)
-                          or team_paged)
+            handed_now = await notify_team_chat_waits(db, active_session, announced=reopened)
+            team_paged = team_paged or (handed_now and not reopened)
         # The plan can switch the AI off too, for this message only. Read per
         # message, not at connect: a socket can stay open past the limit.
         # Asked for human-only agents as well: a queued chat's availability

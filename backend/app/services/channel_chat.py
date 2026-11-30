@@ -148,7 +148,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         # The team already hears about this message as a new or waiting chat
         team_paged = announced or is_new_session
         if not agent_uses_ai:
-            team_paged = await notify_team_chat_waits(db, session_record, announced=announced) or team_paged
+            team_paged = await notify_team_chat_waits(db, session_record, announced=False) or team_paged
 
         # Human is handling (or a transfer is pending, or this agent never uses
         # AI): store + relay to the agent dashboard, never run the bot.

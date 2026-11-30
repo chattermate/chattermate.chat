@@ -40,6 +40,9 @@ UNASSIGNED_CHAT_VIEWERS = (
     "super_admin",
 )
 
+# The team's notice for a chat that waits for a human (transfer or no AI)
+WAITING_CHAT_TITLE = "Chat waiting for a human"
+
 CHANNEL_LABELS = {
     "web": "the web widget",
     "whatsapp": "WhatsApp",
@@ -114,9 +117,11 @@ async def notify_team_chat_waits(db: Session, session, announced: bool) -> bool:
     """An open chat nobody holds, whose agent doesn't answer with AI (Offline,
     AI replies off, or no agent): it is the team's now. Stamps when it was
     handed to them, which starts its wait and keeps it out of "resolved by
-    AI", and pages them once. The stamp is the "told" mark: a chat switched
-    Offline mid-conversation pages on its next message, not on every one.
-    `announced` is True when the same message already paged them as a new chat.
+    AI", and pages them once, like a transfer (on by default; the opt-in
+    new-chat notice alone left a human-only inbox silent). The stamp is the
+    "told" mark: a chat switched Offline mid-conversation pages on its next
+    message, not on every one. `announced` is True when the team hears about
+    this message another way (a reopened chat).
     Returns whether this message handed the chat to the team just now.
 
     Never raises — the customer's message must still be stored."""
@@ -127,7 +132,14 @@ async def notify_team_chat_waits(db: Session, session, announced: bool) -> bool:
         session.handed_over_at = datetime.now(timezone.utc)
         db.commit()
         if not announced:
-            await notify_new_chat(db, session)
+            await notify_chat_event(
+                db=db,
+                user_ids=waiting_chat_recipients(db, session, session.group_id),
+                event=ChatNotificationEvent.CHAT_TRANSFER,
+                title=WAITING_CHAT_TITLE,
+                message="A chat is waiting for someone to take it over.",
+                metadata={"session_id": str(session.session_id)},
+            )
         return True
     except Exception as e:
         logger.error(f"Error telling the team a chat waits: {e}")
