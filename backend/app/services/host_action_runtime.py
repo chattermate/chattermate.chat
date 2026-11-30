@@ -54,6 +54,7 @@ from app.repositories.agent_action import AgentActionRepository
 from app.repositories.agent_action_call import AgentActionCallRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.widget import WidgetRepository
+from app.services.reply_turns import writing_reply
 from app.services.widget_embed_policy import allows_embedder
 from app.services.journey_runtime import step_actions_hint
 from app.services.widget_journeys import sync_journey
@@ -464,13 +465,14 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
             for kind in shows:
                 events.add(kind)
     try:
-        response = await agent.continue_response(
-            run_id, results,
-            session_id=session['session_id'],
-            org_id=session['org_id'],
-            agent_id=session['agent_id'],
-            customer_id=session['customer_id'],
-        )
+        with writing_reply(session['session_id']):
+            response = await agent.continue_response(
+                run_id, results,
+                session_id=session['session_id'],
+                org_id=session['org_id'],
+                agent_id=session['agent_id'],
+                customer_id=session['customer_id'],
+            )
     finally:
         await agent.safe_cleanup_mcp_tools()
 

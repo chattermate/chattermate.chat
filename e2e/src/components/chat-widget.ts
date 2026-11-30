@@ -882,10 +882,18 @@ export class ChatWidget {
     })
   }
 
-  /** The site's own code reporting something the user did: ChatterMate.notify(event). */
-  async siteReports(event: string): Promise<void> {
-    await step(`The site reports "${event}"`, async () => {
-      await this.page.evaluate((name) => (window as unknown as { ChatterMate: { notify: (e: string) => void } }).ChatterMate.notify(name), event)
+  /**
+   * The site's own code reporting something the user did: ChatterMate.notify(event).
+   * With { reply: true, data } the site asks the agent to reply now. Several events
+   * are sent in one go, as the site's code would send them back to back.
+   */
+  async siteReports(event: string | string[], options?: { reply?: boolean; data?: Record<string, unknown> }): Promise<void> {
+    const events = Array.isArray(event) ? event : [event]
+    await step(`The site reports ${events.map((e) => `"${e}"`).join(', ')}`, async () => {
+      await this.page.evaluate(([names, opts]) => {
+        const api = (window as unknown as { ChatterMate: { notify: (e: string, o?: unknown) => void } }).ChatterMate
+        for (const name of names) api.notify(name, opts)
+      }, [events, options] as const)
     })
   }
 

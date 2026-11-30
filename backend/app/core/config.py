@@ -252,6 +252,13 @@ class Settings(BaseSettings):
     # Host context passed with ChatterMate.setContext.
     HOST_CONTEXT_MAX_BYTES: int = int(os.getenv("HOST_CONTEXT_MAX_BYTES", "4096"))
     HOST_CONTEXT_MAX_KEYS: int = int(os.getenv("HOST_CONTEXT_MAX_KEYS", "50"))
+    # App events that ask the agent to reply: ChatterMate.notify(event, { reply: true, data }).
+    HOST_EVENT_DATA_MAX_BYTES: int = int(os.getenv("HOST_EVENT_DATA_MAX_BYTES", "4096"))
+    # One conversation's event replies: at least this long apart, at most so many a minute.
+    HOST_EVENT_REPLY_GAP_S: float = float(os.getenv("HOST_EVENT_REPLY_GAP_S", "3"))
+    HOST_EVENT_REPLIES_PER_MINUTE: int = int(os.getenv("HOST_EVENT_REPLIES_PER_MINUTE", "6"))
+    # How long an event waits for a reply that is under way before it is dropped.
+    HOST_EVENT_REPLY_MAX_WAIT_S: float = float(os.getenv("HOST_EVENT_REPLY_MAX_WAIT_S", "30"))
 
     # Journeys: step-by-step guides a widget agent runs for the site's users.
     JOURNEY_MAX_STEPS: int = int(os.getenv("JOURNEY_MAX_STEPS", "10"))

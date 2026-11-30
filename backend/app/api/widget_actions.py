@@ -18,6 +18,8 @@ Socket events for host actions and host context on the widget namespace.
 The widget sends:
   actions_available {names, host_origin}  which actions this page supplied code for
   set_context {context}                    unverified page state for the agent
+  app_event {event, data?}                 ChatterMate.notify(event, {reply: true, data}):
+                                           journeys hear the event, and the agent replies
   action_result {call_id, status, result?, error?, confirmed?}
 The server sends:
   actions_ready {names}                    what the agent may use on this page
@@ -33,11 +35,12 @@ from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.database import close_session, session_off_loop
 from app.repositories.journey import AgentContextKeyRepository
+from app.services.host_events import clean_event_data, event_replies
 from app.services.host_action_runtime import (
     OFFERED_KEY, handle_page_result, page_may_offer_actions, register_page_actions,
 )
 from app.services.socket_rate_limit import socket_rate_limit
-from app.services.widget_journeys import sync_journey
+from app.services.widget_journeys import EVENT_NAME, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
 logger = get_logger(__name__)
@@ -126,3 +129,22 @@ async def handle_action_result(sid, data):
         }, to=sid, namespace=WIDGET_NAMESPACE)
     finally:
         close_session(db)
+
+
+@sio.on('app_event', namespace=WIDGET_NAMESPACE)
+@socket_rate_limit(namespace=WIDGET_NAMESPACE)
+async def handle_app_event(sid, data):
+    """An app event that asks the agent to reply. Journeys hear it first, as from
+    notify(event), so a step it finishes moves on; then the reply is queued."""
+    session = await authenticated_session(sid)
+    if session is None or not isinstance(data, dict):
+        return
+    event = data.get('event')
+    if not isinstance(event, str) or not EVENT_NAME.match(event):
+        return
+    db = await session_off_loop()
+    try:
+        await sync_journey(sid, session, db, events=[event])
+    finally:
+        close_session(db)
+    event_replies.queue(sid, session['session_id'], event, clean_event_data(data.get('data')))
