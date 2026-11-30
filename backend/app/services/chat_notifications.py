@@ -181,10 +181,15 @@ def _utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
+# What breaks a burst: a person answering. The AI's holding replies to a chat
+# waiting for a human don't, or each line would page the group again.
+CONVERSATION_TURNS = ('user', 'agent')
+
+
 def _continues_burst(db: Session, message) -> bool:
     """Whether `message` follows the customer's own message from moments ago,
-    which was already announced."""
-    previous = ChatRepository(db).message_before(message.session_id, message.id)
+    with no one from the team answering in between: already announced."""
+    previous = ChatRepository(db).message_before(message.session_id, message.id, CONVERSATION_TURNS)
     if previous is None or previous.message_type != 'user' or previous.created_at is None:
         return False
     sent_at = _utc(message.created_at) if message.created_at else datetime.now(timezone.utc)

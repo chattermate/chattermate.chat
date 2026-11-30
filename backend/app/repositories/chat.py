@@ -92,11 +92,14 @@ class ChatRepository:
             ChatHistory.message_type == 'user'
         ).first() is not None
 
-    def message_before(self, session_id: UUID | str, message_id: int) -> Optional[ChatHistory]:
-        """The message stored just before `message_id` in this session."""
+    def message_before(self, session_id: UUID | str, message_id: int,
+                       message_types: Iterable[str]) -> Optional[ChatHistory]:
+        """The latest message of one of `message_types` stored before
+        `message_id` in this session."""
         return self.db.query(ChatHistory).filter(
             ChatHistory.session_id == as_uuid(session_id),
             ChatHistory.id < message_id,
+            ChatHistory.message_type.in_(list(message_types)),
         ).order_by(ChatHistory.id.desc()).first()
 
     def has_message_flag(self, session_id: str, flag: str) -> bool:

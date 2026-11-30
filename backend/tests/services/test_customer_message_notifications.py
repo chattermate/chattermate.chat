@@ -120,6 +120,34 @@ async def test_a_burst_of_lines_notifies_once(
 
 
 @pytest.mark.asyncio
+async def test_holding_replies_between_lines_do_not_page_again(
+    db, test_organization, test_agent, test_customer, test_user
+):
+    """A chat waiting for a human gets the AI's holding line after each message;
+    that is no answer, so the lines are still one burst."""
+    session = _session(db, test_organization, test_agent, test_customer, user_id=test_user.id)
+    now = datetime.now(timezone.utc)
+    await _notify(db, session, _message(db, session, created_at=now - timedelta(minutes=2)))
+    _message(db, session, "bot", created_at=now - timedelta(minutes=1))
+    await _notify(db, session, _message(db, session, created_at=now))
+
+    assert len(_notified(db, test_user)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_teammate_reply_starts_a_new_burst(
+    db, test_organization, test_agent, test_customer, test_user
+):
+    session = _session(db, test_organization, test_agent, test_customer, user_id=test_user.id)
+    now = datetime.now(timezone.utc)
+    await _notify(db, session, _message(db, session, created_at=now - timedelta(minutes=2)))
+    _message(db, session, "agent", created_at=now - timedelta(minutes=1))
+    await _notify(db, session, _message(db, session, created_at=now))
+
+    assert len(_notified(db, test_user)) == 2
+
+
+@pytest.mark.asyncio
 async def test_a_reply_after_a_quiet_spell_notifies_again(
     db, test_organization, test_agent, test_customer, test_user
 ):

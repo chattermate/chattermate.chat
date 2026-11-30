@@ -117,3 +117,25 @@ async def test_a_closed_chat_the_visitor_reopens_notifies_its_holder(db, visitor
     assert held_chat.status == SessionStatus.OPEN
     [notification] = _notifications(db, test_user)
     assert notification.title == "Chat reopened"
+
+
+@pytest.mark.asyncio
+async def test_a_message_in_a_chat_waiting_for_the_team_notifies_after_the_reply(
+    db, visitor, held_chat, mock_sio, monkeypatch
+):
+    """Queued for the team, nobody on it: the visitor gets the holding reply
+    first, then the team hears about the message."""
+    held_chat.user_id = None
+    held_chat.status = SessionStatus.TRANSFERRED
+    db.commit()
+    await visitor()
+    order = []
+    mock_sio.emit.side_effect = lambda event, *a, **k: order.append(event)
+    notify = AsyncMock(side_effect=lambda *a, **k: order.append('notified'))
+    monkeypatch.setattr(widget_chat, "notify_customer_message", notify)
+
+    await widget_chat.handle_widget_chat("visitor", {"message": "Still waiting"})
+
+    notify.assert_awaited_once()
+    assert notify.await_args.args[2].message == "Still waiting"
+    assert order.index('chat_response') < order.index('notified')
