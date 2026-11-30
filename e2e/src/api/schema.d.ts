@@ -5824,6 +5824,8 @@ export interface components {
             };
             /** @default never */
             confirm: components["schemas"]["ActionConfirmPolicy"];
+            /** Confirm Text */
+            confirm_text?: string | null;
             /** Timeout S */
             timeout_s?: number;
             /**
@@ -5877,6 +5879,8 @@ export interface components {
             };
             /** @default never */
             confirm: components["schemas"]["ActionConfirmPolicy"];
+            /** Confirm Text */
+            confirm_text?: string | null;
             /** Timeout S */
             timeout_s?: number;
             /**
@@ -5923,6 +5927,8 @@ export interface components {
             };
             /** @default never */
             confirm: components["schemas"]["ActionConfirmPolicy"];
+            /** Confirm Text */
+            confirm_text?: string | null;
             /** Timeout S */
             timeout_s?: number;
             /**

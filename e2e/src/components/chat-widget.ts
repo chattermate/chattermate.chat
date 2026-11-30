@@ -811,6 +811,11 @@ export class ChatWidget {
     return this.frame.getByRole('group', { name: label })
   }
 
+  /** A link in the card's own text ("I accept the [terms](…)"). */
+  actionConfirmLink(label: string, name: string): Locator {
+    return this.actionConfirm(label).getByRole('link', { name })
+  }
+
   /** The card's buttons say what happens ("Send an invoice", "Change to GBP"); the first one goes ahead. */
   async approveAction(label: string): Promise<void> {
     await step(`Customer approves "${label}"`, async () => {
