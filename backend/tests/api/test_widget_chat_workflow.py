@@ -359,7 +359,7 @@ def handover_session(db, test_workflow, test_agent, test_customer, test_ai_confi
     from app.agents.chat_agent import ChatAgent
     hand_over = ChatAgent.handle_workflow_transfer
     monkeypatch.setattr(ChatAgent, "handle_workflow_transfer", lambda self, **kw: hand_over(
-        self, **{**kw, "transfer_group_id": _UuidText(kw["transfer_group_id"])}))
+        self, **{**kw, "transfer_group_id": kw["transfer_group_id"] and _UuidText(kw["transfer_group_id"])}))
 
     def add_node(config):
         db.add(WorkflowNode(id=uuid4(), workflow_id=test_workflow.id, node_type=NodeType.HUMAN_TRANSFER,
@@ -438,3 +438,33 @@ class TestWorkflowHandoverNode:
         [reply] = _sent_replies(sio)
         assert reply["message"] == "Let me find someone for you."
         assert reply["handover"] == {"state": "connecting"}
+
+    @pytest.mark.asyncio
+    async def test_agent_with_no_team_still_stores_the_reply_with_its_card(self, db, handover_session,
+                                                                           monkeypatch):
+        """A node with no team falls back to the agent's default one. With none at
+        all the reply was neither stored nor carried a card."""
+        from app.api import widget_chat
+        from app.models.session_to_agent import SessionToAgent
+        from app.repositories.session_to_agent import SessionToAgentRepository
+        sio, session_id, add_node = handover_session
+        # The session id arrives as text, which SQLite's uuid column can't bind
+        set_status = SessionToAgentRepository.update_session_status
+        monkeypatch.setattr(SessionToAgentRepository, "update_session_status",
+                            lambda self, sid, status: set_status(self, _UuidText(sid), status))
+        add_node({"transfer_group_id": None, "transfer_message": "Hold on, a person is coming."})
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Hold on, a person is coming."
+        # Nobody can take it yet: the "we'll get back to you" card
+        assert reply["handover"] == {"state": "offline"}
+        stored = db.query(ChatHistory).filter(ChatHistory.session_id == UUID(session_id),
+                                              ChatHistory.message_type == "bot").one()
+        assert stored.message == "Hold on, a person is coming."
+        assert reply["message_id"] == stored.id
+        assert stored.attributes["handover"] == {"state": "offline"}
+        assert stored.attributes["workflow_transfer"] is True
+        session = db.query(SessionToAgent).filter(SessionToAgent.session_id == UUID(session_id)).one()
+        assert session.status.value == "transferred"

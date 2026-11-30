@@ -289,11 +289,18 @@ class WorkflowChatService:
             return transfer_response
         except ValueError as e:
             # The agent has no groups at all, so there is nobody to route to.
-            # Mark it transferred anyway — an admin can still see and claim it.
+            # Mark it transferred anyway — an admin can still see and claim it —
+            # and answer as a handover nobody can take yet: the node's line, the
+            # "we'll get back to you" card and the contact form.
             logger.error(
                 f"Workflow transfer for session {session_id} could not be routed to a group: {e}")
             self.session_repo.update_session_status(session_id, "TRANSFERRED")
-            return response
+            unrouted = response.model_copy(update={"transfer_to_human": False})
+            chat_agent.store_handover_reply(
+                unrouted, session_id, org_id, session['agent_id'], customer_id, self.chat_repo,
+                workflow_transfer=True)
+            self.reply_agent = chat_agent
+            return unrouted
         finally:
             await chat_agent.safe_cleanup_mcp_tools()
     

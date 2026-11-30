@@ -1360,6 +1360,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
             shopify_output=None
         )
 
+        self.store_handover_reply(
+            updated_response, session_id, org_id, agent_id, customer_id, chat_repo,
+            workflow_transfer=is_workflow_transfer, transfer_group_id=transfer_group_id)
+        return updated_response
+
+    def store_handover_reply(self, updated_response: ChatResponse, session_id: str, org_id: str, agent_id: str,
+                             customer_id: str, chat_repo: ChatRepository, workflow_transfer: bool = False,
+                             transfer_group_id: Optional[str] = None) -> None:
+        """Store a handover's reply with its card, and ask the widget for the
+        visitor's contact details. A workflow handover records its group (None
+        when the agent has no team to route to)."""
         # Signal the widget to collect the visitor's contact details (handoff happened,
         # whether or not a live agent was available).
         updated_response.request_contact = True
@@ -1379,7 +1390,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         attributes.update(self._widget_extras(updated_response))
 
         # Add workflow-specific attributes
-        if is_workflow_transfer:
+        if workflow_transfer:
             attributes["workflow_transfer"] = True
             attributes["transfer_group_id"] = transfer_group_id
         
@@ -1393,8 +1404,6 @@ Keep your responses concise and focused. Provide clear, actionable information i
             "customer_id": customer_id,
             "attributes": attributes
         })
-
-        return updated_response
 
     def _shopify_fallback_cache_key(self):
         """Redis key for products a Shopify tool fetched during THIS turn, else None.

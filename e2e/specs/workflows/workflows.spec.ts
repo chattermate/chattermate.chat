@@ -1,4 +1,4 @@
-import { test, expect, expectUnchanged, publishWorkflow, AI_REPLY, type WorkflowGraph } from '@e2e'
+import { test, expect, expectUnchanged, createGroup, publishWorkflow, unique, AI_REPLY, type WorkflowGraph } from '@e2e'
 
 // A published workflow runs instead of the model: scripted steps, no AI calls.
 
@@ -130,6 +130,39 @@ test.describe('workflows', () => {
       // The same form every other handover shows an anonymous visitor (#536).
       await widget.shareContactDetails()
       expect(await llm.requests(agent)).toHaveLength(0)
+
+      await inbox.goto()
+      await inbox.openConversationWith(widget.customer.name)
+      await expect(inbox.lastCustomerMessage()).toContainText('A refund')
+    })
+
+    test('a handover node set to a team in the builder routes the chat to that team, not the agent\'s default @workflows @handover', async ({ adminApi, makeAgent, makeWidget, handoverTeam, inbox, workflowBuilder }) => {
+      // The inbox member is only in the team the builder picks
+      const chosen = await handoverTeam()
+      const defaultTeam = await createGroup(adminApi, unique('Default team'), [])
+      const agent = await makeAgent({ transferToHuman: true }, [defaultTeam])
+      const workflowId = await publishWorkflow(adminApi, agent.id, {
+        nodes: [
+          { id: 'ask', node_type: 'user_input', name: 'Ask Need', config: { prompt_message: 'What do you need help with?' } },
+          { id: 'hand-over', node_type: 'human_transfer', name: 'To A Person', config: { transfer_message: 'Hold on, a person is on the way.' } },
+        ],
+        connections: [{ id: 'c1', source_node_id: 'ask', target_node_id: 'hand-over' }],
+      })
+
+      await workflowBuilder.open(agent.id)
+      await workflowBuilder.selectNode('To A Person')
+      await workflowBuilder.chooseTeam(workflowId, chosen.name)
+      await workflowBuilder.save()
+      await workflowBuilder.selectNode('To A Person')
+      await expect(workflowBuilder.team).toHaveValue(chosen.groupId)
+
+      const widget = await makeWidget(agent.id)
+      await widget.embed()
+      await widget.open()
+      await expect(widget.lastAgentMessage()).toHaveText('What do you need help with?', AI_REPLY)
+      await widget.send('A refund')
+      await expect(widget.handoverCard).toContainText('Hold on, a person is on the way.')
+      await widget.shareContactDetails()
 
       await inbox.goto()
       await inbox.openConversationWith(widget.customer.name)
