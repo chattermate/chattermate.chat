@@ -157,7 +157,7 @@ function submit() {
 
       <label v-if="form.confirm !== 'never'" class="field full">
         <span class="field-label">Confirm text <span class="field-note">(shown on the card the user taps; Markdown links allowed)</span></span>
-        <textarea id="action-confirm-text" v-model="form.confirm_text" class="input textarea" rows="2" :maxlength="CONFIRM_TEXT_MAX_CHARS"
+        <textarea id="action-confirm-text" v-model="form.confirm_text" class="input textarea" rows="3" :maxlength="CONFIRM_TEXT_MAX_CHARS"
           placeholder="I have read and accept the [terms](https://example.com/terms) & [privacy policy](https://example.com/privacy)." />
       </label>
 
