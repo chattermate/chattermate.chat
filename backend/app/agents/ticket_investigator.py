@@ -22,7 +22,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.agents.structured_output import (
     build_groq_json_tool,
-    lenient_json_load,
+    first_json_object,
 )
 from app.core.config import settings
 from app.core.logger import get_logger
@@ -320,8 +320,7 @@ class TicketInvestigatorAgent:
             if self._use_json_tool_output:
                 data = dict(capture)
                 if not data:
-                    content = str(getattr(response, "content", None) or "")
-                    data = lenient_json_load(content[content.find("{"):])
+                    data = first_json_object(str(getattr(response, "content", None) or ""))
                 return response_model.model_validate(data)
             content = getattr(response, "content", None)
             if isinstance(content, response_model):
@@ -329,9 +328,7 @@ class TicketInvestigatorAgent:
             if isinstance(content, dict):
                 return response_model.model_validate(content)
             if isinstance(content, str):
-                start = content.find("{")
-                if start != -1:
-                    return response_model.model_validate(lenient_json_load(content[start:]))
+                return response_model.model_validate(first_json_object(content))
         except (ValidationError, ValueError, TypeError) as e:
             logger.error(f"{name} output unparseable: {e}")
         return None

@@ -28,6 +28,7 @@ reply text stays exactly what it wrote, and only the action fields are taken.
 """
 
 import asyncio
+import re
 from typing import Callable, Optional
 
 from app.agents.structured_output import build_groq_json_tool, lenient_json_load
@@ -41,9 +42,10 @@ logger = get_logger(__name__)
 _TRANSFER_FIELDS = ("transfer_to_human", "transfer_reason", "transfer_description")
 _END_CHAT_FIELDS = ("end_chat", "end_chat_reason", "end_chat_description")
 
-# Not `json`: Ollama 0.40 drops a qwen2.5 call to a tool of that name about
-# half the time (the turn comes back empty), and parses the same call to any
-# other name.
+# Not `json`: in this short re-ask, Ollama 0.40 often returned an empty turn
+# for a qwen2.5 call to a tool of that name and parsed the same call to
+# `record_turn`. (The main chat run showed no difference by name, so its tool
+# stays `json`, Groq's convention.)
 TOOL_NAME = "record_turn"
 
 _BASE_RULES = (
@@ -98,6 +100,30 @@ def last_visitor_message(response) -> Optional[str]:
     return None
 
 
+_WORDS = re.compile(r"[A-Za-z_]+")
+_JSON_LITERALS = {"true", "false", "null"}
+
+
+def is_field_residue(text: Optional[str], schema: dict) -> bool:
+    """True when a "reply" is only the tool's field names and JSON scraps
+    (`transfer_to_human:`), i.e. the model started writing the call as text and
+    stopped. That is never something to show a visitor."""
+    words = _WORDS.findall(text or "")
+    if not words:
+        return False
+    names = set(schema.get("properties", {}))
+    return all(word in names or word.lower() in _JSON_LITERALS for word in words)
+
+
+def _with_implied_flags(fields: dict) -> dict:
+    """A reason with no flag means the flag: the model filled transfer_reason
+    (or end_chat_reason) and left transfer_to_human (end_chat) unset."""
+    for flag, reason in (("transfer_to_human", "transfer_reason"), ("end_chat", "end_chat_reason")):
+        if fields.get(flag) is None and fields.get(reason):
+            fields = {**fields, flag: True}
+    return fields
+
+
 def _fields_from_text(text: str) -> Optional[dict]:
     """A model that still answers in text may have written the call's
     arguments as JSON."""
@@ -146,4 +172,4 @@ async def ask_for_json_tool(
         logger.warning("json-tool re-ask: the model answered without calling the tool")
         return None
     allowed = set(schema["properties"]) - {"message"}
-    return {name: value for name, value in fields.items() if name in allowed}
+    return _with_implied_flags({name: value for name, value in fields.items() if name in allowed})

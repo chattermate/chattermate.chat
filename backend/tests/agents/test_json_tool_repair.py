@@ -19,6 +19,7 @@ now asks once more for the `json` tool and keeps the turn's actions.
 """
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -28,6 +29,7 @@ from app.agents import json_tool_repair
 from app.agents.chat_agent import _GROQ_JSON_TOOL_SCHEMA, _build_chat_response_from_capture
 from app.agents.json_tool_repair import (
     ask_for_json_tool,
+    is_field_residue,
     last_visitor_message,
     repair_instructions,
     repair_schema,
@@ -105,7 +107,7 @@ class TestReask:
         assert VISITOR in prompt and DRAFT in prompt
 
     def test_the_tool_is_not_named_json_and_runs_cold(self, fake_agent):
-        """Ollama drops about half of qwen2.5's calls to a tool named `json`."""
+        """In the re-ask, Ollama often returned an empty turn for a call to `json`."""
         fake_agent.args = {"message": DRAFT}
         reask()
         assert fake_agent.seen[0].tool.name == json_tool_repair.TOOL_NAME != "json"
@@ -143,10 +145,31 @@ class TestReask:
         assert reask(can_transfer=False) == {"end_chat": False}
         assert "transfer" not in fake_agent.seen[0].instructions
 
+    def test_a_reason_without_its_flag_counts_as_the_flag(self, fake_agent):
+        """Seen live: qwen2.5 set transfer_reason and transfer_description and
+        left transfer_to_human out, so the handover never happened."""
+        fake_agent.args = {"message": DRAFT, "transfer_reason": "DIRECT_REQUEST",
+                           "transfer_description": "Wants a person"}
+        assert reask()["transfer_to_human"] is True
+
+    def test_an_explicit_false_flag_is_kept(self, fake_agent):
+        fake_agent.args = {"message": DRAFT, "transfer_to_human": False, "transfer_reason": "DIRECT_REQUEST"}
+        assert reask()["transfer_to_human"] is False
+
     def test_no_end_chat_while_a_lead_capture_is_pending(self, fake_agent):
         fake_agent.args = {"message": DRAFT, "end_chat": True}
         assert reask(can_end_chat=False) == {}
         assert "end_chat" not in fake_agent.seen[0].instructions
+
+
+class TestFieldResidue:
+    @pytest.mark.parametrize("text", ["transfer_to_human:", '{"message":', "end_chat: true", "  message  "])
+    def test_field_names_and_json_scraps_are_residue(self, text):
+        assert is_field_residue(text, _GROQ_JSON_TOOL_SCHEMA)
+
+    @pytest.mark.parametrize("text", ["We close at 13:00.", "Yes", "", None, "4", "message me later"])
+    def test_real_replies_are_not(self, text):
+        assert not is_field_residue(text, _GROQ_JSON_TOOL_SCHEMA)
 
 
 class TestSchemaAndPrompt:
@@ -249,6 +272,51 @@ class TestHandoverSurvivesAPlainTextReply:
              patch("app.agents.chat_agent.settings.AGENT_RUN_TIMEOUT", 600):
             finish(agent, plain_text_run(visitor="hi", draft="Hello!"))
         assert ask.await_args.kwargs["timeout"] == 120
+
+    def test_a_field_name_reply_is_never_shown_and_still_hands_over(self):
+        agent = json_tool_agent()
+        handed_over = ChatResponse(message="Connecting you now.", transfer_to_human=True)
+        agent._handle_transfer = AsyncMock(return_value=handed_over)
+        fields = {"transfer_to_human": True, "transfer_reason": "DIRECT_REQUEST"}
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=fields)):
+            reply = finish(agent, plain_text_run(draft="transfer_to_human:"))
+        sent = agent._handle_transfer.await_args.kwargs["response_content"]
+        assert "transfer_to_human" not in sent.message
+        assert reply is handed_over
+
+    def test_a_field_name_reply_without_actions_gets_the_fallback_line(self):
+        from app.agents.chat_agent import _EMPTY_TURN_FALLBACK
+        agent = json_tool_agent()
+        agent._handle_transfer = AsyncMock()
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=None)):
+            reply = finish(agent, plain_text_run(draft="transfer_to_human:"))
+        assert reply.message == _EMPTY_TURN_FALLBACK
+
+    def test_the_reask_gets_only_what_is_left_of_the_turn(self):
+        agent = json_tool_agent()
+        agent._turn_started = time.monotonic() - 550
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=None)) as ask, \
+             patch("app.agents.chat_agent.settings.AGENT_RUN_TIMEOUT", 600):
+            finish(agent, plain_text_run(visitor="hi", draft="Hello!"))
+        assert 45 <= ask.await_args.kwargs["timeout"] <= 50
+
+    def test_no_reask_when_the_turn_has_run_out_of_time(self):
+        agent = json_tool_agent()
+        agent._turn_started = time.monotonic() - 595
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock()) as ask, \
+             patch("app.agents.chat_agent.settings.AGENT_RUN_TIMEOUT", 600):
+            reply = finish(agent, plain_text_run(visitor="hi", draft="Hello!"))
+        ask.assert_not_awaited()
+        assert reply.message == "Hello!"
+
+    def test_no_reask_when_there_is_nothing_it_could_record(self):
+        """No handover on this agent and a lead capture pending: neither a
+        transfer nor end_chat may be set, so the extra call would be wasted."""
+        agent = json_tool_agent(transfer=False)
+        agent.lead_capture_enabled, agent.lead_already_captured = True, False
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock()) as ask:
+            finish(agent, plain_text_run())
+        ask.assert_not_awaited()
 
     def test_a_json_tool_call_needs_no_reask(self):
         agent = json_tool_agent()

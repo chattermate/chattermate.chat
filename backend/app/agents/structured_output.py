@@ -128,6 +128,20 @@ def lenient_json_load(s: str):
     return None
 
 
+
+def first_json_object(text: str) -> dict:
+    """The first {...} object in a text blob (tolerates code fences, prose and
+    truncation via lenient_json_load — the providers that need this fallback are
+    exactly the ones likely to emit imperfect JSON). Raises ValueError when the
+    text holds no parseable object, e.g. a model that answered in prose."""
+    start = (text or "").find("{")
+    if start == -1:
+        raise ValueError("no JSON object in model output")
+    data = lenient_json_load(text[start:])
+    if not isinstance(data, dict):
+        raise ValueError("no JSON object in model output")
+    return data
+
 def salvage_groq_json_error(exc: Exception):
     """Recover structured-output arguments from a Groq `tool_use_failed` error.
 
