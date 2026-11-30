@@ -46,7 +46,7 @@ test.describe('Ask anything agents', () => {
     await expect(widget.lastAnswer()).toHaveText('Great, let us start with billing.', AI_REPLY)
   })
 
-  test('a guide walks the visitor through in the panel: its card, step messages, a reply that runs an action @journeys @widget', async ({ agent, widget, adminApi, llm }) => {
+  test('a guide walks the visitor through in the panel: its card, step messages, a reply that runs an action, and its button @journeys @widget', async ({ agent, widget, adminApi, llm }) => {
     await declareAction(adminApi, agent.id, 'open_page')
     await createJourney(adminApi, agent.id, {
       key: 'ask_guide', name: 'First invoice', autoOpen: true, finish: "You're all set!",
@@ -75,5 +75,9 @@ test.describe('Ask anything agents', () => {
     await expect(widget.journeyProgress).toContainText('Done')
     await expect(widget.lastAnswer()).toHaveText("You're all set!")
     expect(await llm.requests(agent)).toHaveLength(0)
+
+    // Its button works from the panel too.
+    await widget.hideJourney()
+    await expect(widget.journeyProgress).toBeHidden()
   })
 })

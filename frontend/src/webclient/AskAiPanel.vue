@@ -21,10 +21,12 @@ limitations under the License.
   know from every "Ask AI" search box.
 
   Presentational only: all state and socket work stays in WidgetBuilder, which passes
-  it in and handles the emitted intents. What the page adds (a guide's card, its
-  step message and replies, action receipts, a confirm card) is drawn here too, so
-  an Ask anything visitor never has to leave the palette for the chat panel (#535). Colours come from the --cm-* theme tokens
+  it in and handles the emitted intents. Colours come from the --cm-* theme tokens
   (widget-theme.ts), so both styles and any custom accent are handled for free.
+
+  What the page adds (a guide's card, its step message and replies, action receipts,
+  a confirm card) is drawn here too, through props and slots, so an Ask anything
+  visitor never has to leave the palette for the chat panel (#535).
 -->
 
 <script setup lang="ts">
@@ -203,13 +205,14 @@ const reportHeight = () => {
 let contentObserver: ResizeObserver | null = null
 
 // Keep the tail in view as an answer types itself out. Measures REVEALED length, so
-// the scroll follows the typewriter rather than jumping once on arrival.
+// the scroll follows the typewriter rather than jumping once on arrival. A new page
+// message or set of replies is new content at the tail too.
 const revealedLength = computed(() =>
     turns.value.reduce((n, { message, index }) => n + props.displayText(index, message.message || '').length, 0)
 )
 
 watch(
-    () => [turns.value.length, revealedLength.value, props.loading] as const,
+    () => [turns.value.length, revealedLength.value, props.loading, props.pageMessage, props.pageReplies?.length] as const,
     () => nextTick(() => {
         if (bodyEl.value) bodyEl.value.scrollTop = bodyEl.value.scrollHeight
     })
@@ -521,9 +524,21 @@ onBeforeUnmount(() => {
     color: var(--cm-muted);
 }
 
-.askai__turn + .askai__turn { margin-top: 20px; }
+.askai__turn + .askai__turn,
+.cm-receipt + .askai__turn { margin-top: 20px; }
 .askai__follow-ups { margin-top: 14px; }
-.askai__top { margin-bottom: 16px; }
+/* The guide stays in view while the answers scroll under it; the shadow paints over
+   the body's top padding so nothing shows through above the card. */
+.askai__top {
+    position: sticky;
+    /* Into the body's top padding, so it pins as close to the bar as it starts. */
+    top: -16px;
+    z-index: 1;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    background: var(--cm-card);
+    box-shadow: 0 -24px 0 var(--cm-card);
+}
 
 .askai__question {
     margin: 0 0 10px;
