@@ -457,43 +457,6 @@ const handleSave = () => {
       <p class="helper-text">On your website, ask visitors we have no email for, so your reply reaches them.</p>
     </section>
 
-    <!-- What a channel customer gets when someone on the team takes over -->
-    <section class="detail-section handover-message-section">
-      <div class="toggle-header">
-        <h4 class="section-title">Teammate Joined Message</h4>
-        <label class="switch">
-          <input type="checkbox" v-model="localHandoverNoticeEnabled" :disabled="!isEditing" aria-label="Teammate joined message">
-          <span class="slider"></span>
-        </label>
-      </div>
-      <p class="helper-text">
-        Sent on messaging channels when someone on your team takes over a chat. Your website chat shows this on its own.
-        Turn it off if your team introduces themselves.
-      </p>
-      <template v-if="localHandoverNoticeEnabled">
-        <template v-if="isHandoverMessageLocked">
-          <!-- The lock is on the wording only: the switch above works on every plan -->
-          <p class="default-notice-text">
-            {{ defaultHandoverMessage }}
-            <font-awesome-icon icon="fa-solid fa-lock" class="lock-icon" />
-          </p>
-          <LockedNote feature="handover_message" action="to write your own message." />
-        </template>
-        <template v-else>
-          <textarea
-            class="instructions-textarea"
-            v-model="localHandoverMessage"
-            rows="2"
-            maxlength="500"
-            aria-label="Teammate joined message text"
-            :placeholder="defaultHandoverMessage"
-            :readonly="!isEditing"
-          ></textarea>
-          <p class="helper-text">Leave empty to send the default shown.</p>
-        </template>
-      </template>
-    </section>
-
     <!-- Transfer and Rating Section -->
     <section class="detail-section">
       <div class="transfer-section">
@@ -566,6 +529,43 @@ const handleSave = () => {
             </label>
           </div>
           <p class="helper-text">Collect contact details when a chat is handed to a human, so your team can follow up.</p>
+        </div>
+
+        <!-- What a channel customer gets when someone on the team takes over -->
+        <div v-if="localAiRepliesEnabled && localTransferToHuman" class="handoff-collect handover-message-section">
+          <div class="toggle-header">
+            <span class="subsection-title">Teammate joined message</span>
+            <label class="switch">
+              <input type="checkbox" v-model="localHandoverNoticeEnabled" :disabled="!isEditing" aria-label="Teammate joined message">
+              <span class="slider"></span>
+            </label>
+          </div>
+          <p class="helper-text">
+            Sent on messaging channels when someone on your team takes over a chat. Your website chat shows this on its own.
+            Turn it off if your team introduces themselves.
+          </p>
+          <template v-if="localHandoverNoticeEnabled">
+            <template v-if="isHandoverMessageLocked">
+              <!-- The lock is on the wording only: the switch above works on every plan -->
+              <p class="default-notice-text">
+                {{ defaultHandoverMessage }}
+                <font-awesome-icon icon="fa-solid fa-lock" class="lock-icon" />
+              </p>
+              <LockedNote feature="handover_message" action="to write your own message." />
+            </template>
+            <template v-else>
+              <textarea
+                class="instructions-textarea"
+                v-model="localHandoverMessage"
+                rows="2"
+                maxlength="500"
+                aria-label="Teammate joined message text"
+                :placeholder="defaultHandoverMessage"
+                :readonly="!isEditing"
+              ></textarea>
+              <p class="helper-text">Leave empty to send the default shown.</p>
+            </template>
+          </template>
         </div>
 
         <!-- Group selection -->

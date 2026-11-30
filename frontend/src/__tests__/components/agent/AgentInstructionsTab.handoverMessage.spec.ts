@@ -36,7 +36,7 @@ import AgentInstructionsTab from '@/components/agent/AgentInstructionsTab.vue'
 
 const mountTab = async (props: Record<string, unknown> = {}) => {
   const wrapper = mount(AgentInstructionsTab, {
-    props: { instructions: 'Be helpful', transferToHuman: false, askForRating: false, isEditing: true,
+    props: { instructions: 'Be helpful', transferToHuman: true, askForRating: false, isEditing: true,
              agent: { id: 'agent-1', name: 'Ava', display_name: 'Ava' }, userGroups: [], selectedGroupIds: [],
              ...props },
     global: { directives: { tooltip: {} }, stubs: { 'font-awesome-icon': true, 'router-link': true } },
@@ -86,6 +86,13 @@ describe('AgentInstructionsTab teammate joined message', () => {
     const wrapper = await mountTab({ handoverNoticeEnabled: false })
     expect((toggle(wrapper).element as HTMLInputElement).checked).toBe(false)
     expect(box(wrapper).exists()).toBe(false)
+  })
+
+  it('sits under Transfer to Human, shown only while that is on', async () => {
+    expect(section(await mountTab({ transferToHuman: false })).exists()).toBe(false)
+    expect(section(await mountTab({ aiRepliesEnabled: false })).exists()).toBe(false)
+    const wrapper = await mountTab()
+    expect(wrapper.find('.transfer-section .handover-message-section').exists()).toBe(true)
   })
 
   it('shows the default text and an upgrade line, with no box, on a plan without own text', async () => {
