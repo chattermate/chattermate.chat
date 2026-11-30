@@ -688,7 +688,8 @@ async def handle_widget_chat(sid, data):
         team_paged = is_first_customer_message
         waiting_message = None
         if not agent_uses_ai:
-            handed_now = await notify_team_chat_waits(db, active_session, announced=reopened)
+            handed_now = await notify_team_chat_waits(db, active_session, announced=reopened,
+                                                       paged_as_new=is_first_customer_message)
             team_paged = team_paged or (handed_now and not reopened)
         # The plan can switch the AI off too, for this message only. Read per
         # message, not at connect: a socket can stay open past the limit.

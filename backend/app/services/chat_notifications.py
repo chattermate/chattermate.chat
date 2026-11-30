@@ -24,6 +24,7 @@ from app.models.session_to_agent import SessionStatus
 from app.repositories.channels import ChannelConversationRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.group import GroupRepository
+from app.repositories.notification_settings import UserNotificationSettingsRepository
 from app.repositories.user import UserRepository
 from app.utils.uuids import as_uuid
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
@@ -113,7 +114,7 @@ async def notify_new_channel_chat_once(db: Session, session, conversation) -> bo
     return True
 
 
-async def notify_team_chat_waits(db: Session, session, announced: bool) -> bool:
+async def notify_team_chat_waits(db: Session, session, announced: bool, paged_as_new: bool = False) -> bool:
     """An open chat nobody holds, whose agent doesn't answer with AI (Offline,
     AI replies off, or no agent): it is the team's now. Stamps when it was
     handed to them, which starts its wait and keeps it out of "resolved by
@@ -121,7 +122,8 @@ async def notify_team_chat_waits(db: Session, session, announced: bool) -> bool:
     new-chat notice alone left a human-only inbox silent). The stamp is the
     "told" mark: a chat switched Offline mid-conversation pages on its next
     message, not on every one. `announced` is True when the team hears about
-    this message another way (a reopened chat).
+    this message another way (a reopened chat). `paged_as_new`: the same
+    message just paged it as a new chat, so whoever got that isn't told twice.
     Returns whether this message handed the chat to the team just now.
 
     Never raises — the customer's message must still be stored."""
@@ -132,9 +134,13 @@ async def notify_team_chat_waits(db: Session, session, announced: bool) -> bool:
         session.handed_over_at = datetime.now(timezone.utc)
         db.commit()
         if not announced:
+            recipients = set(waiting_chat_recipients(db, session, session.group_id))
+            if paged_as_new:
+                recipients -= UserNotificationSettingsRepository(db).filter_enabled(
+                    recipients, ChatNotificationEvent.NEW_CHAT.value)
             await notify_chat_event(
                 db=db,
-                user_ids=waiting_chat_recipients(db, session, session.group_id),
+                user_ids=recipients,
                 event=ChatNotificationEvent.CHAT_TRANSFER,
                 title=WAITING_CHAT_TITLE,
                 message="A chat is waiting for someone to take it over.",

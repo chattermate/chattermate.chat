@@ -213,3 +213,17 @@ async def test_with_ai_answers_off_a_new_chat_pages_the_team_by_default(
 
     assert [n.title for n in _notifications(db, inbox_viewer)] == ["Chat waiting for a human"]
     push.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_with_ai_answers_off_whoever_got_new_chat_is_not_paged_again(
+    db, visitor, ai_answers_off, inbox_viewer
+):
+    from app.models.notification_settings import UserNotificationSettings
+    db.add(UserNotificationSettings(user_id=inbox_viewer.id, notify_new_chat=True))
+    db.commit()
+    await visitor()
+    with patch("app.services.notifications.send_fcm_notification", new=AsyncMock()):
+        await widget_chat.handle_widget_chat("visitor", {"message": "Hello?"})
+
+    assert [n.title for n in _notifications(db, inbox_viewer)] == ["New chat"]
