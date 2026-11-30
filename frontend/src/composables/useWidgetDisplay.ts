@@ -41,6 +41,9 @@ export interface WidgetDisplayOptions {
     messages: Ref<DisplayMessage[]>
     /** Screens that gate the conversation (workflow screens, the email gate, ...). */
     gatingScreens: Readonly<Ref<boolean>>[]
+    /** Live conversation parts the palette has no place for (a confirm card, a step's
+     *  reply buttons, the journey card, action receipts): set or non-empty = shown. */
+    chatOnlyParts?: Readonly<Ref<unknown>>[]
     /** The frame's viewport width, read when the Ask AI size is worked out. */
     viewportWidth: () => number
     /** Tells the embedder which surface is on screen (true: the Ask AI palette). */
@@ -67,6 +70,8 @@ const needsChatPanel = (attributes: unknown): boolean =>
         const value = (attributes as Record<string, unknown>)[key]
         return Array.isArray(value) ? value.length > 0 : !!value
     })
+
+const isShown = (value: unknown): boolean => (Array.isArray(value) ? value.length > 0 : !!value)
 
 /** Whether the host container has geometry beyond the classic floating window. */
 export const isCustomDisplay = (display: WidgetDisplay | null): boolean => {
@@ -111,6 +116,7 @@ export function useWidgetDisplay({
     isExpanded,
     messages,
     gatingScreens,
+    chatOnlyParts = [],
     viewportWidth,
     reportSurface,
 }: WidgetDisplayOptions) {
@@ -143,12 +149,25 @@ export function useWidgetDisplay({
         return { ...BASE_STYLES }
     })
 
+    // An action's confirm card or a journey would otherwise never show, and the
+    // chat waits on an answer nobody can give (#535). Once one has shown, the chat
+    // panel stays until the conversation starts over: reply buttons clear for a
+    // moment on every tap, and the surface must not bounce back meanwhile.
+    const handedToChatPanel = ref(false)
+    const chatOnlyPartShown = () => chatOnlyParts.some(part => isShown(part.value))
+    watch(chatOnlyPartShown, (shown) => { if (shown) handedToChatPanel.value = true },
+        { immediate: true, flush: 'sync' })
+    watch(() => messages.value.length === 0, (empty) => {
+        if (empty && !chatOnlyPartShown()) handedToChatPanel.value = false
+    }, { flush: 'sync' })
+
     const conversationNeedsChatPanel = computed(() =>
         messages.value.some(m =>
             CHAT_ONLY_MESSAGE_TYPES.includes(m.message_type as string)
             || (Array.isArray(m.attachments) && m.attachments.length > 0)
             || needsChatPanel(m.attributes)
         )
+        || handedToChatPanel.value
     )
 
     // The Ask AI palette is the surface for the ask-anything styles AND for the

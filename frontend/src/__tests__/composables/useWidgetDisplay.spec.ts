@@ -24,6 +24,8 @@ import { useWidgetDisplay, isCustomDisplay, CLASSIC_DISPLAY, type DisplayMessage
 const setup = (chatStyle = 'CHATBOT', allowAttachments = false, metadata?: Record<string, unknown>) => {
     const messages = ref<DisplayMessage[]>([])
     const gate = ref(false)
+    const confirm = ref<unknown>(null)
+    const chips = ref<unknown[]>([])
     const display = useWidgetDisplay({
         customization: ref({ chat_style: chatStyle as any, customization_metadata: metadata as any }),
         isAskAnythingStyle: ref(chatStyle === 'ASK_ANYTHING'),
@@ -31,10 +33,11 @@ const setup = (chatStyle = 'CHATBOT', allowAttachments = false, metadata?: Recor
         isExpanded: ref(true),
         messages,
         gatingScreens: [gate],
+        chatOnlyParts: [confirm, chips],
         viewportWidth: () => window.innerWidth,
         reportSurface: (palette: boolean) => postToHost({ type: 'WIDGET_SURFACE', palette }),
     })
-    return { ...display, messages, gate }
+    return { ...display, messages, gate, confirm, chips }
 }
 
 describe('useWidgetDisplay', () => {
@@ -94,6 +97,32 @@ describe('useWidgetDisplay', () => {
         display.messages.value = []
         display.gate.value = true
         expect(display.useAskAiPanel.value).toBe(false)
+    })
+
+    it('hands the palette to the chat panel while a confirm card or reply buttons show (#535)', async () => {
+        const display = setup('ASK_ANYTHING')
+        display.confirm.value = { action: 'create_payment_link' }
+        await nextTick()
+        expect(display.useAskAiPanel.value).toBe(false)
+        expect(postToHost).toHaveBeenLastCalledWith({ type: 'WIDGET_SURFACE', palette: false })
+
+        display.confirm.value = null
+        display.chips.value = [{ label: 'Yes' }]
+        expect(display.useAskAiPanel.value).toBe(false)
+    })
+
+    it('keeps the chat panel once it took over, until the conversation starts over', async () => {
+        const display = setup('ASK_ANYTHING')
+        display.messages.value = [{ message_type: 'bot' }]
+        display.chips.value = [{ label: 'Yes' }]
+        expect(display.useAskAiPanel.value).toBe(false)
+
+        // A tap clears the buttons for a moment: no bounce back to the palette
+        display.chips.value = []
+        expect(display.useAskAiPanel.value).toBe(false)
+
+        display.messages.value = []
+        expect(display.useAskAiPanel.value).toBe(true)
     })
 
     it('moves to the chat panel while a gating screen is up, and back after', async () => {
