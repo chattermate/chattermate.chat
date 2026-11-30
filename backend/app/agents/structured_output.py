@@ -36,7 +36,7 @@ from app.core.logger import get_logger
 logger = get_logger(__name__)
 
 
-def build_groq_json_tool(capture: dict, parameters: dict, description: str):
+def build_groq_json_tool(capture: dict, parameters: dict, description: str, name: str = "json"):
     """Return an agno `json` tool that records its call arguments into `capture`.
 
     `capture` is mutated in place with the model's tool-call arguments; the
@@ -51,7 +51,7 @@ def build_groq_json_tool(capture: dict, parameters: dict, description: str):
         return "recorded"
 
     return Function(
-        name="json",
+        name=name,
         description=description,
         parameters=parameters,
         entrypoint=_record,
