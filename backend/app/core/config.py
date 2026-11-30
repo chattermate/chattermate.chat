@@ -390,7 +390,9 @@ class Settings(BaseSettings):
     # Channel webhook tasks (an inbound message, a receipt, a Slack event)
     # processed at once per worker; the rest of a burst queues. Each running
     # task can hold about two pool connections from the event loop, so keep
-    # this x 2 within what requests leave of the pool (database.py).
+    # this x 2 within what requests leave of the pool (database.py's
+    # OTHER_SESSIONS_HEADROOM + LOOP_OVERFLOW). One channel account (or org)
+    # gets at most half of these places.
     MAX_CONCURRENT_CHANNEL_TASKS: int = int(os.getenv("MAX_CONCURRENT_CHANNEL_TASKS", "4"))
     # Subdomain labels reserved for infrastructure — must mirror the DNS/nginx
     # records that exist on the base domain, hence env-configurable.

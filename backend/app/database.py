@@ -32,6 +32,7 @@ from app.core.loop_safe_pool import LoopSafeQueuePool
 # max_connections, with some left for admin
 POOL_SIZE = 5  # Conservative pool size for t3.micro
 MAX_OVERFLOW = 10  # Allow up to 15 total connections from this pool
+LOOP_OVERFLOW = 5  # Opened past that only for the event loop, which never waits
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
@@ -39,7 +40,7 @@ engine = create_engine(
     poolclass=LoopSafeQueuePool,
     pool_size=POOL_SIZE,
     max_overflow=MAX_OVERFLOW,
-    loop_overflow=5,  # Opened past that only for the event loop, which never waits
+    loop_overflow=LOOP_OVERFLOW,
     pool_timeout=30,  # Timeout waiting for connection
     pool_recycle=1800,  # Recycle connections after 30 minutes
     # Unicode, and UTC: naive timestamp columns default to now(), which is the

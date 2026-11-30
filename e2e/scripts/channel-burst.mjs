@@ -2,15 +2,16 @@
 // A burst of WhatsApp webhooks, all at once: messages from different customers
 // plus the delivery receipts that come with busy sending, while a probe times
 // the dashboard API. Every customer must get the AI's reply and the API must
-// keep answering: channel background tasks once took their database
-// connection on the event loop, and a full pool then refused them (the
-// customer never heard back), or held the request slots through slow calls
-// (the dashboard stalled behind the webhooks).
+// keep answering, without the pool ever running out: channel background
+// tasks once took their database connection on the event loop, so a full pool
+// refused them (the customer never heard back), or held the request slots
+// through slow calls (the dashboard stalled behind the webhooks).
 //
 // OSS edition, on a fresh database (it runs the first-run setup):
 //
 //   scripts/stack.sh reset && node scripts/channel-burst.mjs [messages=100]
 import { createHmac, randomInt } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 
 const BACKEND = 'http://127.0.0.1:18000'
 const API = `${BACKEND}/api/v1`
@@ -23,6 +24,9 @@ const REPLY_TIMEOUT_MS = 120_000
 const PROBE_EVERY_MS = 100
 // The API answering slower than this during the burst counts as a stall
 const STALL_MS = 5_000
+// stack.sh's backend log: the pool warns there when it overflows onto the event loop
+const BACKEND_LOG = new URL('../.stack/backend.log', import.meta.url)
+const POOL_FULL = 'Connection pool full'
 
 function digits(n) {
   let out = String(randomInt(1, 10))
@@ -87,12 +91,13 @@ function receipt(phoneNumberId, status) {
     statuses: [{ id: `wamid.burst-out-${digits(12)}`, status, timestamp: String(Math.floor(Date.now() / 1000)), recipient_id: digits(12) }] })
 }
 
-/** The customers the number has sent a text reply to so far. */
+/** The customers the number has sent a reply to so far (text, or buttons). */
 async function answered(phoneNumberId, waIds) {
   const params = new URLSearchParams({ provider: 'graph', action: 'messages', contains: phoneNumberId })
   const calls = await (await fetch(`${FAKE_EXTERNALS}/__calls?${params}`)).json()
   const replied = new Set(calls
-    .filter(c => c.status === 200 && c.path.includes(`/${phoneNumberId}/messages`) && c.body?.type === 'text')
+    .filter(c => c.status === 200 && c.path.includes(`/${phoneNumberId}/messages`)
+      && (c.body?.type === 'text' || c.body?.type === 'interactive'))
     .map(c => String(c.body.to).replace(/^\+/, '')))
   return waIds.filter(waId => replied.has(waId))
 }
@@ -120,7 +125,17 @@ function startProbe(admin) {
   return probe
 }
 
+/** How often the pool has warned it was full, so far. */
+function poolFullWarnings() {
+  try {
+    return readFileSync(BACKEND_LOG, 'utf8').split(POOL_FULL).length - 1
+  } catch {
+    return 0 // not run under stack.sh: the probe and the replies still decide
+  }
+}
+
 const { admin, phoneNumberId } = await setUpNumber()
+const warningsBefore = poolFullWarnings()
 const waIds = Array.from({ length: MESSAGES }, () => digits(12))
 const probe = startProbe(admin)
 const started = Date.now()
@@ -138,11 +153,13 @@ while (Date.now() - started < REPLY_TIMEOUT_MS) {
 const seconds = (Date.now() - started) / 1000
 probe.running = false
 await probe.done
+const poolFull = poolFullWarnings() - warningsBefore
 
 const problems = deliveries.filter(Boolean)
 const counts = problems.reduce((all, problem) => ({ ...all, [problem]: (all[problem] ?? 0) + 1 }), {})
 console.log(`${replied.length}/${MESSAGES} customers answered in ${seconds.toFixed(1)}s ` +
-  `(${MESSAGES * RECEIPTS_PER_MESSAGE} receipts alongside); API worst ${probe.worstMs}ms, ${probe.failures} probe failures`)
+  `(${MESSAGES * RECEIPTS_PER_MESSAGE} receipts alongside); API worst ${probe.worstMs}ms, ${probe.failures} probe failures, ` +
+  `${poolFull} "${POOL_FULL}" warnings`)
 for (const [problem, count] of Object.entries(counts)) console.log(`  ${count} × ${problem}`)
 const unanswered = replied.length < MESSAGES
-process.exit(unanswered || problems.length || probe.failures || probe.worstMs > STALL_MS ? 1 : 0)
+process.exit(unanswered || problems.length || probe.failures || probe.worstMs > STALL_MS || poolFull ? 1 : 0)

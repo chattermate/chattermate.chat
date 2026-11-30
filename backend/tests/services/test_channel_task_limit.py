@@ -18,6 +18,7 @@ import asyncio
 
 import pytest
 
+from app import database
 from app.core.config import settings
 from app.services import channel_chat, channel_status, channel_task_limit, slack_events, ticket_email_reply
 from app.services.channel_task_limit import channel_task
@@ -41,7 +42,7 @@ def test_every_channel_webhook_task_queues_for_a_place(task):
 @pytest.mark.asyncio
 async def test_a_burst_runs_a_few_at_a_time_and_the_rest_wait_their_turn(monkeypatch):
     monkeypatch.setattr(settings, "MAX_CONCURRENT_CHANNEL_TASKS", 2)
-    channel_task_limit._slots_per_loop.clear()
+    channel_task_limit._places_per_loop.clear()
     running, finished, go = [], [], asyncio.Event()
 
     @channel_task
@@ -50,6 +51,7 @@ async def test_a_burst_runs_a_few_at_a_time_and_the_rest_wait_their_turn(monkeyp
         await go.wait()
         finished.append(i)
 
+    # different accounts, so only the overall limit applies
     tasks = [asyncio.create_task(handle(i)) for i in range(5)]
     await asyncio.sleep(0.05)
     assert running == [0, 1]  # the rest queue, holding nothing
@@ -62,7 +64,7 @@ async def test_a_burst_runs_a_few_at_a_time_and_the_rest_wait_their_turn(monkeyp
 @pytest.mark.asyncio
 async def test_a_failing_task_gives_its_place_back(monkeypatch):
     monkeypatch.setattr(settings, "MAX_CONCURRENT_CHANNEL_TASKS", 1)
-    channel_task_limit._slots_per_loop.clear()
+    channel_task_limit._places_per_loop.clear()
 
     @channel_task
     async def fail():
@@ -75,3 +77,35 @@ async def test_a_failing_task_gives_its_place_back(monkeypatch):
     with pytest.raises(RuntimeError):
         await fail()
     assert await asyncio.wait_for(succeed(), 5) == "ran"
+
+
+@pytest.mark.asyncio
+async def test_one_account_cannot_take_every_place(monkeypatch):
+    """Its AI provider hanging must not keep every other business waiting."""
+    monkeypatch.setattr(settings, "MAX_CONCURRENT_CHANNEL_TASKS", 4)
+    channel_task_limit._places_per_loop.clear()
+    running, hung, done = [], asyncio.Event(), asyncio.Event()
+
+    @channel_task
+    async def handle(account_id, i):
+        running.append((account_id, i))
+        await (hung.wait() if account_id == "stuck" else asyncio.sleep(0))
+        if account_id == "other":
+            done.set()
+
+    stuck = [asyncio.create_task(handle("stuck", i)) for i in range(4)]
+    await asyncio.sleep(0.05)
+    assert [r for r in running if r[0] == "stuck"] == [("stuck", 0), ("stuck", 1)]  # half the places
+
+    other = asyncio.create_task(handle("other", 0))
+    await asyncio.wait_for(done.wait(), 5)  # gets a place while "stuck" hangs
+
+    hung.set()
+    await asyncio.wait_for(asyncio.gather(*stuck, other), 5)
+
+
+def test_the_default_fits_what_requests_leave_of_the_pool():
+    """Each running task can hold about two connections from the event loop:
+    the default must fit the pool's headroom plus its event-loop overflow."""
+    room = database.OTHER_SESSIONS_HEADROOM + database.LOOP_OVERFLOW
+    assert settings.MAX_CONCURRENT_CHANNEL_TASKS * 2 <= room
