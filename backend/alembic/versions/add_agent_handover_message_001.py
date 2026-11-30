@@ -17,7 +17,7 @@ limitations under the License.
 """add agents.handover_notice_enabled + agents.handover_message
 
 Revision ID: add_agent_handover_message_001
-Revises: channel_opt_outs_001
+Revises: agent_action_confirm_text_001
 Create Date: 2026-11-27
 
 What a messaging-channel customer is told when a teammate joins the chat: on
@@ -28,7 +28,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision = 'add_agent_handover_message_001'
-down_revision = 'channel_opt_outs_001'
+down_revision = 'agent_action_confirm_text_001'
 branch_labels = None
 depends_on = None
 
