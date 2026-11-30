@@ -80,7 +80,7 @@ const pickReply = (index: number) => {
         @close="ctrl.minimizeWidget"
     >
         <template v-if="journeyProgress" #top>
-            <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @hide="ctrl.dismissJourney" />
+            <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
         </template>
         <template #afterTurn="{ index }">
             <!-- What the turn above set off, threaded under it. -->
