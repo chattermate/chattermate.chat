@@ -239,8 +239,12 @@ async def get_agent_availability_response(
     model_type: str,
     session_id: str,
     transfer_group_id: str = None,
-    base_url: str = None
+    base_url: str = None,
+    fixed_message: Optional[str] = None
 ) -> dict:
+    """The handover line for the visitor and whether a teammate can take the chat
+    now. `fixed_message` (a workflow handover node's own text) is sent as it is,
+    with no model call; otherwise the model words the line."""
     customer_repo = CustomerRepository(db)
     group_repo = GroupRepository(db)
 
@@ -299,6 +303,11 @@ async def get_agent_availability_response(
     business_hours = getattr(org, 'business_hours', None) or DEFAULT_BUSINESS_HOURS
     is_business_hours = is_within_business_hours(org)
 
+    if fixed_message:
+        return {
+            "message": fixed_message,
+            "transfer_to_human": is_business_hours and len(available_users) > 0,
+        }
 
     # Create transfer response agent
     # The caller already loaded the agent; the name comes from it rather than a

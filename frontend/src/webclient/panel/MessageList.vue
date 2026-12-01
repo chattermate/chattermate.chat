@@ -67,7 +67,7 @@ defineExpose({ follow, scrollToBottom, remember, restore })
         @scroll.passive="onScroll"
     >
         <div ref="content" class="cm-thread__content">
-            <JourneyPlan v-if="journeyProgress" :progress="journeyProgress" @skip="ctrl.skipStep" @hide="ctrl.dismissJourney" />
+            <JourneyPlan v-if="journeyProgress" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
 
             <template v-for="(message, index) in messages" :key="index">
                 <AnswerMessage v-if="promptPlace.isBefore(message)" class="cm-host-prompt" :message="pageMessage" :index="-1" />

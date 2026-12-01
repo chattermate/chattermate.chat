@@ -19,8 +19,9 @@ limitations under the License.
  * by the model, so a reply can't approve on the visitor's behalf.
  */
 import { computed } from 'vue'
-import type { PendingConfirm } from './actions/hostActionsClient'
+import { CONFIRM_TEXT_MAX_CHARS, type PendingConfirm } from './actions/hostActionsClient'
 import { confirmWording } from './actions/receipts'
+import { renderMarkdown } from './markdown'
 
 const props = defineProps<{ pending: PendingConfirm }>()
 const emit = defineEmits<{ (e: 'approve'): void; (e: 'decline'): void }>()
@@ -43,6 +44,13 @@ const details = computed(() =>
   props.pending.details
   ?? Object.entries(props.pending.request.args || {}).map(([key, value]) => ({ key: readable(key), value: show(value) })),
 )
+
+/** The business's own text ("I accept the [terms](…)"), as sanitised markdown:
+ *  links are http(s) only and open in a new tab, never in the chat frame. */
+const confirmHtml = computed(() => {
+  const text = props.pending.request.confirm_text?.trim()
+  return text ? renderMarkdown(text.slice(0, CONFIRM_TEXT_MAX_CHARS)) : ''
+})
 
 /** The buttons say what happens: "Send an invoice" / "Not now", "Change to GBP" / "Keep USD". */
 const wording = computed(() => {
@@ -72,6 +80,7 @@ const wording = computed(() => {
         <dd>{{ item.value }}</dd>
       </template>
     </dl>
+    <div v-if="confirmHtml" class="cm-action-note" v-html="confirmHtml"></div>
     <div class="cm-action-buttons">
       <button type="button" class="cm-action-apply" @click="emit('approve')">{{ wording.approve }}</button>
       <button type="button" class="cm-action-cancel" @click="emit('decline')">{{ wording.decline }}</button>
@@ -114,6 +123,22 @@ const wording = computed(() => {
 }
 .cm-action-args dt { color: var(--cm-muted); }
 .cm-action-args dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.cm-action-note {
+  padding: 9px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.cm-action-args + .cm-action-note,
+.cm-action-row + .cm-action-note { border-top: 1px solid var(--cm-hairline); }
+.cm-action-note :deep(p) { margin: 0; }
+.cm-action-note :deep(p + p) { margin-top: 6px; }
+.cm-action-note :deep(a) {
+  color: var(--cm-accent-ink, var(--cm-accent));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cm-action-note :deep(a:focus-visible) { outline: 2px solid var(--cm-accent-ink, var(--cm-accent)); outline-offset: 2px; border-radius: 2px; }
 .cm-action-buttons {
   display: flex;
   gap: 8px;

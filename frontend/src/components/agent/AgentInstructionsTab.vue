@@ -58,6 +58,14 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  handoverNoticeEnabled: {
+    type: Boolean,
+    default: true
+  },
+  handoverMessage: {
+    type: String as () => string | null,
+    default: null
+  },
   channelQuickReplies: {
     type: Boolean,
     default: false
@@ -125,6 +133,8 @@ const isRatingLocked = computed(() => {
 // Your own offline text is a paid feature; Free sends the default
 const { isLocked } = useFeatureLock()
 const isOfflineMessageLocked = computed(() => isLocked('offline-message'))
+// The same for the teammate-joined text; switching it off is on every plan
+const isHandoverMessageLocked = computed(() => isLocked('handover-message'))
 
 // Upgrade modal state
 const showUpgradeModal = ref(false)
@@ -160,6 +170,10 @@ const localAiRepliesEnabled = ref(props.aiRepliesEnabled)
 const localOfflineMessage = ref(props.offlineMessage ?? '')
 const defaultOfflineMessage = ref('')
 const localOfflineAskEmail = ref(props.offlineAskEmail)
+// The same default-as-placeholder rule as the offline message
+const localHandoverNoticeEnabled = ref(props.handoverNoticeEnabled)
+const localHandoverMessage = ref(props.handoverMessage ?? '')
+const defaultHandoverMessage = ref('')
 const localChannelQuickReplies = ref(props.channelQuickReplies)
 const localAskForRating = ref(props.askForRating)
 const localHandoffCollectEmail = ref(props.handoffCollectEmail)
@@ -190,8 +204,18 @@ onMounted(async () => {
   }
 })
 
+onMounted(async () => {
+  try {
+    defaultHandoverMessage.value = await agentService.getHandoverMessageDefault()
+  } catch (e) {
+    console.error('Could not load the default teammate joined message:', e)
+  }
+})
+
 watch(() => props.offlineMessage, (v) => { localOfflineMessage.value = v ?? '' })
 watch(() => props.offlineAskEmail, (v) => { localOfflineAskEmail.value = v })
+watch(() => props.handoverNoticeEnabled, (v) => { localHandoverNoticeEnabled.value = v })
+watch(() => props.handoverMessage, (v) => { localHandoverMessage.value = v ?? '' })
 
 watch(() => props.guardrailPrompt, (v) => {
   localGuardrailPrompt.value = v ?? defaultGuardrailPrompt.value
@@ -293,6 +317,8 @@ const handleSave = () => {
     // null goes back to the default, which follows any improvement to it
     offlineMessage: localOfflineMessage.value.trim() || null,
     offlineAskEmail: localOfflineAskEmail.value,
+    handoverNoticeEnabled: localHandoverNoticeEnabled.value,
+    handoverMessage: localHandoverMessage.value.trim() || null,
     channelQuickReplies: localChannelQuickReplies.value,
     askForRating: localAskForRating.value,
     handoffCollectEmail: localHandoffCollectEmail.value,
@@ -406,7 +432,7 @@ const handleSave = () => {
       </p>
       <!-- On a plan without it: the text customers get, and how to change it -->
       <template v-if="isOfflineMessageLocked">
-        <p class="offline-message-default">{{ defaultOfflineMessage }}</p>
+        <p class="default-notice-text">{{ defaultOfflineMessage }}</p>
         <LockedNote feature="offline_message" action="to write your own offline message." />
       </template>
       <template v-else>
@@ -486,54 +512,101 @@ const handleSave = () => {
           <p class="helper-text">Enable automatic transfer to human agents when needed</p>
         </div>
 
-        <!-- Collect contact details at handoff -->
-        <div v-if="localAiRepliesEnabled && localTransferToHuman" class="handoff-collect">
-          <div class="toggle-header">
-            <span class="subsection-title">Ask for email at handoff</span>
-            <label class="switch">
-              <input type="checkbox" v-model="localHandoffCollectEmail" :disabled="!isEditing">
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-header">
-            <span class="subsection-title">Ask for name at handoff (optional)</span>
-            <label class="switch">
-              <input type="checkbox" v-model="localHandoffCollectName" :disabled="!isEditing">
-              <span class="slider"></span>
-            </label>
-          </div>
-          <p class="helper-text">Collect contact details when a chat is handed to a human, so your team can follow up.</p>
-        </div>
+        <!-- What applies while Transfer to Human is on, grouped under it.
+             Also shown for a human-only agent: its Transfer Groups are the
+             queue its chats land in, so that one setting still matters. -->
+        <div
+          v-if="localTransferToHuman || !localAiRepliesEnabled"
+          class="transfer-options"
+          :class="{ 'transfer-options--nested': localAiRepliesEnabled }"
+        >
+          <template v-if="localAiRepliesEnabled && localTransferToHuman">
+            <!-- Collect contact details at handoff -->
+            <div class="transfer-option handoff-collect">
+              <div class="option-row">
+                <span class="option-label">Ask for email at handoff</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="localHandoffCollectEmail" :disabled="!isEditing">
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="option-row">
+                <span class="option-label">Ask for name at handoff (optional)</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="localHandoffCollectName" :disabled="!isEditing">
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <p class="option-hint">Collect contact details when a chat is handed to a human, so your team can follow up.</p>
+            </div>
 
-        <!-- Group selection -->
-        <!-- Also shown for a human-only agent: this is the queue its chats
-             land in, so it is the one setting that still matters. -->
-        <div v-if="localTransferToHuman || !localAiRepliesEnabled" class="transfer-groups">
-          <h4 class="subsection-title">Transfer Groups</h4>
-          <p v-if="userGroups.length" class="helper-text">Select groups that can handle transferred chats</p>
-          
-          <div v-if="!loadingGroups">
-            <div v-if="userGroups.length" class="groups-list">
-              <label v-for="group in userGroups" :key="group.id" class="group-item">
-                <input 
-                  type="checkbox" 
-                  :value="group.id"
-                  v-model="localSelectedGroupIds"
-                  :disabled="!isEditing"
-                >
-                <span>{{ group.name }}</span>
-              </label>
+            <!-- What a channel customer gets when someone on the team takes over -->
+            <div class="transfer-option handover-message-section">
+              <div class="option-row">
+                <span class="option-label">Teammate joined message</span>
+                <label class="switch">
+                  <input type="checkbox" v-model="localHandoverNoticeEnabled" :disabled="!isEditing" aria-label="Teammate joined message">
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <p class="option-hint">
+                Sent on messaging channels when someone on your team takes over a chat. Your website chat shows this on its own.
+                Turn it off if your team introduces themselves.
+              </p>
+              <template v-if="localHandoverNoticeEnabled">
+                <template v-if="isHandoverMessageLocked">
+                  <!-- The text customers get, shaped like the box Starter+ edits;
+                       the lock is on the wording only, the switch works on every plan -->
+                  <div class="notice-preview" aria-readonly="true">
+                    <span class="default-notice-text">{{ defaultHandoverMessage }}</span>
+                    <font-awesome-icon icon="fa-solid fa-lock" class="lock-icon" />
+                  </div>
+                  <LockedNote class="option-upgrade" feature="handover_message" action="to write your own message." />
+                </template>
+                <template v-else>
+                  <textarea
+                    class="instructions-textarea notice-textarea"
+                    v-model="localHandoverMessage"
+                    rows="2"
+                    maxlength="500"
+                    aria-label="Teammate joined message text"
+                    :placeholder="defaultHandoverMessage"
+                    :readonly="!isEditing"
+                  ></textarea>
+                  <p class="option-hint option-hint--after">Leave empty to send the default shown.</p>
+                </template>
+              </template>
             </div>
-            <div v-else class="no-groups-message">
-              <p>No groups available.</p>
-              <router-link to="/human-agents" class="create-group-link">
-                Create Group <font-awesome-icon icon="fa-solid fa-arrow-right" />
-              </router-link>
+          </template>
+
+          <!-- Group selection -->
+          <div class="transfer-option transfer-groups">
+            <span class="option-label">Transfer Groups</span>
+            <p v-if="userGroups.length" class="option-hint">Select groups that can handle transferred chats</p>
+
+            <div v-if="!loadingGroups">
+              <div v-if="userGroups.length" class="groups-list">
+                <label v-for="group in userGroups" :key="group.id" class="group-item">
+                  <input
+                    type="checkbox"
+                    :value="group.id"
+                    v-model="localSelectedGroupIds"
+                    :disabled="!isEditing"
+                  >
+                  <span>{{ group.name }}</span>
+                </label>
+              </div>
+              <div v-else class="no-groups-message">
+                <p>No groups available.</p>
+                <router-link to="/human-agents" class="create-group-link">
+                  Create Group <font-awesome-icon icon="fa-solid fa-arrow-right" />
+                </router-link>
+              </div>
             </div>
-          </div>
-          
-          <div v-else class="loading-groups">
-            Loading groups...
+
+            <div v-else class="loading-groups">
+              Loading groups...
+            </div>
           </div>
         </div>
 
@@ -801,7 +874,7 @@ const handleSave = () => {
   margin-top: var(--space-md);
 }
 
-.offline-message-default {
+.default-notice-text {
   margin: 0;
   color: var(--text-color);
   font-size: var(--text-sm);
@@ -879,14 +952,115 @@ input:checked + .slider:before {
   transform: translateX(24px);
 }
 
-.transfer-groups {
-  padding: var(--space-lg);
-  background: var(--background-alt);
-  border-radius: var(--radius-md);
+/* The settings that apply while Transfer to Human is on, one panel under it */
+.transfer-options {
+  display: flex;
+  flex-direction: column;
   margin-bottom: var(--space-lg);
+}
+
+.transfer-options--nested {
+  margin-top: calc(-1 * var(--space-md));
+  margin-left: var(--space-xs);
+  padding-left: var(--space-lg);
+  border-left: 2px solid var(--border-color);
+}
+
+.transfer-option {
+  padding: var(--space-md) 0;
+}
+
+.transfer-option + .transfer-option {
+  border-top: 1px solid var(--border-color);
+}
+
+.transfer-option:first-child {
+  padding-top: 0;
+}
+
+.option-row + .option-row {
+  margin-top: var(--space-xs);
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 32px;
+}
+
+.option-label {
+  display: block;
+  color: var(--text-color);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.option-row .switch {
+  flex-shrink: 0;
+}
+
+.option-hint {
+  margin: var(--space-xs) 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.option-hint--after {
+  margin-top: var(--space-xs);
+}
+
+.notice-preview {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--background-alt);
   border: 1px solid var(--border-color);
-  width: 100%;
-  box-sizing: border-box;
+  border-radius: var(--radius-md);
+}
+
+.notice-preview .lock-icon {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.notice-textarea {
+  min-height: 0;
+  margin-top: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  font-size: var(--text-sm);
+}
+
+.transfer-option .option-upgrade {
+  margin-top: var(--space-xs);
+  font-size: var(--text-xs);
+}
+
+.transfer-groups .groups-list,
+.transfer-groups .no-groups-message,
+.transfer-groups .loading-groups {
+  margin-top: var(--space-sm);
+}
+
+.transfer-groups .no-groups-message,
+.transfer-groups .loading-groups {
+  padding: var(--space-md);
+  background: var(--background-alt);
+  border: 1px solid var(--border-color);
+}
+
+.transfer-groups .no-groups-message p {
+  margin: 0;
+}
+
+.transfer-groups .create-group-link {
+  margin-top: var(--space-xs);
 }
 
 .groups-list {

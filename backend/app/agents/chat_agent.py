@@ -1340,7 +1340,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             
         return response_content
 
-    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None) -> ChatResponse:
+    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None, handover_message: Optional[str] = None) -> ChatResponse:
         """
         Handle transfer to human logic including session updates, notifications, and availability checks.
         
@@ -1353,6 +1353,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             db: Database session
             chat_repo: Chat repository instance
             transfer_group_id: Optional specific group ID to transfer to (for workflow transfers)
+            handover_message: A workflow handover node's own line, sent instead of a model-written one
             
         Returns:
             Updated ChatResponse object
@@ -1425,7 +1426,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             model_type=self.model_type,
             base_url=self.base_url,
             session_id=session_id,
-            transfer_group_id=transfer_group_id if is_workflow_transfer else None
+            transfer_group_id=transfer_group_id if is_workflow_transfer else None,
+            fixed_message=handover_message
         )
         
         # Create ChatResponse object
@@ -1459,6 +1461,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         }
         
         attributes.update(self._widget_extras(updated_response))
+        attributes.update(getattr(self, '_turn_reply_attributes', None) or {})
 
         # Add workflow-specific attributes
         if is_workflow_transfer:
@@ -1490,7 +1493,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return tools.product_cache_key
         return agent_extensions.cached_products_key(getattr(self, 'extra_toolkits', []))
 
-    async def handle_workflow_transfer(self, session_id: str, org_id: str, agent_id: str, customer_id: str, transfer_group_id: str, db, chat_repo: ChatRepository, llm_response: ChatResponse = None) -> ChatResponse:
+    async def handle_workflow_transfer(self, session_id: str, org_id: str, agent_id: str, customer_id: str, transfer_group_id: str, db, chat_repo: ChatRepository, llm_response: ChatResponse = None, handover_message: Optional[str] = None) -> ChatResponse:
         """
         Handle transfer to human from workflow with specific group ID.
         This is a convenience wrapper around _handle_transfer for workflow transfers.
@@ -1504,6 +1507,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             db: Database session
             chat_repo: Chat repository instance
             llm_response: The LLM response containing transfer reason and description
+            handover_message: The handover node's own line; None has the model word it
             
         Returns:
             ChatResponse object with transfer response
@@ -1516,7 +1520,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             customer_id=customer_id,
             db=db,
             chat_repo=chat_repo,
-            transfer_group_id=transfer_group_id
+            transfer_group_id=transfer_group_id,
+            handover_message=handover_message
         )
 
     def _shows_product_cards(self) -> bool:
@@ -1630,49 +1635,76 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     })
                     return blocked_response
 
-                # Reset citation collection and shown chunks for this turn
-                if self.knowledge_tool is not None:
-                    self.knowledge_tool.reset_turn()
-
                 # Get AI response; storing the message left a read open,
                 # which mustn't hold the connection through the model call
                 release_connection(db)
-                self._json_tool_capture.clear()
-                _salvaged_content = None
-                try:
-                    response = await self._arun(message, session_id)
-                except asyncio.TimeoutError:
-                    logger.warning(
-                        f"Agent run timed out after {settings.AGENT_RUN_TIMEOUT}s and was cancelled "
-                        f"(session_id={session_id}, agent_id={agent_id}, org_id={org_id})"
-                    )
-                    raise
-                except Exception as arun_exc:
-                    # json-tool path only: salvage a truncated `json` tool call (see get_response).
-                    salvaged = _salvage_groq_json_error(arun_exc) if self._use_json_tool_output else None
-                    # Empty salvage → nothing usable; re-raise for the normal error reply.
-                    if not salvaged:
-                        raise
-                    logger.warning("json tool call unparseable (likely truncated); salvaged structured fields")
-                    _salvaged_content = _build_chat_response_from_capture(salvaged, self._response_model)
-                    response = None
-
-                # The model called host actions: nothing is stored or sent until
-                # the page answers and continue_response finishes the reply.
-                paused = paused_turn(response)
-                if paused is not None:
-                    return paused
-
-                return await self._finish_turn(response, _salvaged_content, session_id, org_id,
-                                               agent_id, customer_id, db, chat_repo)
+                return await self._run_turn(message, session_id, org_id, agent_id, customer_id, db, chat_repo)
 
         except Exception as e:
             return self._error_turn(e, session_id, org_id, agent_id, customer_id)
 
+    async def answer_app_event(self, message: str, session_id: str, org_id: str, agent_id: str,
+                               customer_id: str, reply_attributes: Optional[dict] = None):
+        """A turn the embedding page asked for (services/host_events.py). `message`
+        carries the app's event, fenced as data, for the model only: nothing is
+        stored as the user's. The reply is stored with `reply_attributes`."""
+        self.last_bot_message_id = None
+        self.last_handover = None
+        self.last_ui_extras = {}
+        self.session_id, self.org_id, self.agent_id, self.customer_id = session_id, org_id, agent_id, customer_id
+        try:
+            with SessionLocal() as db:
+                chat_repo = ChatRepository(db)
+                self.agent.session_id = session_id
+                release_connection(db)
+                return await self._run_turn(message, session_id, org_id, agent_id, customer_id, db, chat_repo,
+                                            reply_attributes=reply_attributes)
+        except Exception as e:
+            return self._error_turn(e, session_id, org_id, agent_id, customer_id)
+
+    async def _run_turn(self, message: str, session_id: str, org_id: str, agent_id: str, customer_id: str,
+                        db, chat_repo: ChatRepository, reply_attributes: Optional[dict] = None):
+        """Run the model on `message` and finish the reply, or return the pause
+        when it called host actions."""
+        # Reset citation collection and shown chunks for this turn
+        if self.knowledge_tool is not None:
+            self.knowledge_tool.reset_turn()
+        self._json_tool_capture.clear()
+        _salvaged_content = None
+        try:
+            response = await self._arun(message, session_id)
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"Agent run timed out after {settings.AGENT_RUN_TIMEOUT}s and was cancelled "
+                f"(session_id={session_id}, agent_id={agent_id}, org_id={org_id})"
+            )
+            raise
+        except Exception as arun_exc:
+            # json-tool path only: salvage a truncated `json` tool call (see get_response).
+            salvaged = _salvage_groq_json_error(arun_exc) if self._use_json_tool_output else None
+            # Empty salvage → nothing usable; re-raise for the normal error reply.
+            if not salvaged:
+                raise
+            logger.warning("json tool call unparseable (likely truncated); salvaged structured fields")
+            _salvaged_content = _build_chat_response_from_capture(salvaged, self._response_model)
+            response = None
+
+        # The model called host actions: nothing is stored or sent until
+        # the page answers and continue_response finishes the reply.
+        paused = paused_turn(response)
+        if paused is not None:
+            return paused
+
+        return await self._finish_turn(response, _salvaged_content, session_id, org_id,
+                                       agent_id, customer_id, db, chat_repo, reply_attributes)
+
     async def _finish_turn(self, response, _salvaged_content, session_id: str, org_id: str, agent_id: str,
-                           customer_id: str, db, chat_repo: ChatRepository) -> ChatResponse:
+                           customer_id: str, db, chat_repo: ChatRepository,
+                           reply_attributes: Optional[dict] = None) -> ChatResponse:
         """Turn a finished agno run into the reply: parse it, attach citations,
         apply the output guardrail, handle end-chat and transfer, store it."""
+        # Stored on the reply row, a handover's too (answer_app_event)
+        self._turn_reply_attributes = dict(reply_attributes or {})
         # The json-tool path returns the structured turn via the `json` tool; everything
         # else parses agno's native structured output.
         if _salvaged_content is not None:
@@ -1766,6 +1798,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         if response_content.sources:
             attributes["sources"] = [s.model_dump() for s in response_content.sources]
         attributes.update(self._widget_extras(response_content))
+        attributes.update(self._turn_reply_attributes)
 
         # Add ticket attributes if present
         if response_content.create_ticket:

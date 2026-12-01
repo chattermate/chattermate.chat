@@ -35,6 +35,8 @@ class WorkflowChatService:
         self.chat_repo = ChatRepository(db)
         self.session_repo = SessionToAgentRepository(db)
         self.workflow_service = WorkflowExecutionService(db)
+        # The ChatAgent that stored this turn's reply, when one did (a handover)
+        self.reply_agent = None
     
     async def handle_workflow_chat(
         self,
@@ -276,12 +278,14 @@ class WorkflowChatService:
                 transfer_group_id=workflow_result.transfer_group_id,
                 db=self.db,
                 chat_repo=self.chat_repo,
-                llm_response=llm_response
+                llm_response=llm_response,
+                handover_message=workflow_result.handover_message
             )
+            # It stored the reply, so the widget's copy carries its row id and
+            # the live handover card, as a reload would show them
+            self.reply_agent = chat_agent
 
             logger.info(f"Transfer completed for session {session_id} to group {workflow_result.transfer_group_id}")
-            # Mark this as a transfer response so widget_chat.py can handle it properly
-            transfer_response._is_transfer_response = True
             return transfer_response
         except ValueError as e:
             # The agent has no groups at all, so there is nobody to route to.

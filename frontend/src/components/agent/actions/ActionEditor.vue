@@ -19,7 +19,7 @@ import { agentActionsService } from '@/services/agentActions'
 import { apiErrorMessage } from '@/utils/apiError'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import type { AgentAction, AgentActionInput, AgentActionModelView } from '@/types/agentActions'
-import { ACTION_NAME_PATTERN, CONFIRM_POLICIES, blankAction, parseParameters } from './actionPolicies'
+import { ACTION_NAME_PATTERN, CONFIRM_POLICIES, CONFIRM_TEXT_MAX_CHARS, blankAction, parseParameters } from './actionPolicies'
 
 const props = defineProps<{
   agentId: string
@@ -48,6 +48,7 @@ function reset() {
     description: source.description,
     parameters: source.parameters,
     confirm: source.confirm,
+    confirm_text: source.confirm_text ?? null,
     timeout_s: source.timeout_s,
     sensitive_form: source.sensitive_form,
     enabled: source.enabled,
@@ -91,6 +92,8 @@ function submit() {
   emit('save', {
     ...form.value,
     parameters: parsed.value.value,
+    // No card is drawn for an action that never asks, so no hidden text is kept.
+    confirm_text: form.value.confirm === 'never' ? null : form.value.confirm_text?.trim() || null,
     timeout_s: Number.isInteger(timeout) && timeout > 0 ? timeout : undefined,
   })
 }
@@ -152,6 +155,12 @@ function submit() {
           <div class="toggle-title">On</div>
         </div>
       </div>
+
+      <label v-if="form.confirm !== 'never'" class="field full">
+        <span class="field-label">Confirm text <span class="field-note">(shown on the card the user taps; Markdown links allowed)</span></span>
+        <textarea id="action-confirm-text" v-model="form.confirm_text" class="input textarea" rows="3" :maxlength="CONFIRM_TEXT_MAX_CHARS"
+          placeholder="I have read and accept the [terms](https://example.com/terms) & [privacy policy](https://example.com/privacy)." />
+      </label>
 
       <div v-if="action" class="field full">
         <span class="field-label">Preview what the model sees</span>

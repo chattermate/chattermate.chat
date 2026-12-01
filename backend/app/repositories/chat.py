@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from typing import Any, Dict, Iterable, List, Optional
 from app.models.channels import ChannelConversation
 from app.models.chat_history import ChatHistory
+from app.utils.uuids import as_uuid
 from app.models.customer import Customer
 from uuid import UUID
 from sqlalchemy import func, or_, select, text, and_
@@ -90,6 +91,16 @@ class ChatRepository:
             ChatHistory.session_id == session_id,
             ChatHistory.message_type == 'user'
         ).first() is not None
+
+    def message_before(self, session_id: UUID | str, message_id: int,
+                       message_types: Iterable[str]) -> Optional[ChatHistory]:
+        """The latest message of one of `message_types` stored before
+        `message_id` in this session."""
+        return self.db.query(ChatHistory).filter(
+            ChatHistory.session_id == as_uuid(session_id),
+            ChatHistory.id < message_id,
+            ChatHistory.message_type.in_(list(message_types)),
+        ).order_by(ChatHistory.id.desc()).first()
 
     def has_message_flag(self, session_id: str, flag: str) -> bool:
         """Whether any message in the session carries this attribute as true."""

@@ -715,6 +715,43 @@ def test_route_to_human_queues_the_chat_without_claiming_it(
     assert mock_notify.called
 
 
+def test_route_to_human_asks_an_anonymous_visitor_for_contact_details(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session, test_customer
+):
+    """Handed to the team, nobody on it yet: the widget asks for the name and
+    email we lack, so the team can still reach a visitor who leaves (#543)."""
+    from unittest.mock import AsyncMock
+    session = create_chat_session()
+    test_customer.full_name = None
+    test_customer.email = f"{test_customer.id}@noemail.com"
+    db.commit()
+
+    with patch('app.services.human_routing.notify_chat_event', new=AsyncMock()), \
+         patch('app.services.widget_reply.sio.emit', new=AsyncMock()) as emit:
+        response = _route_to_human(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_200_OK
+    forms = [c for c in emit.await_args_list if c.args[0] == 'display_form']
+    assert len(forms) == 1
+    form = forms[0].args[1]
+    assert form['session_id'] == str(session.session_id)
+    assert [f['name'] for f in form['form_data']['fields']] == ['email', 'name']
+    assert forms[0].kwargs['room'] == str(session.session_id)
+
+
+def test_route_to_human_asks_a_known_visitor_nothing(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
+):
+    from unittest.mock import AsyncMock
+    session = create_chat_session()
+
+    with patch('app.services.human_routing.notify_chat_event', new=AsyncMock()), \
+         patch('app.services.widget_reply.sio.emit', new=AsyncMock()) as emit:
+        assert _route_to_human(client_with_error_mock, session).status_code == status.HTTP_200_OK
+
+    assert not [c for c in emit.await_args_list if c.args[0] == 'display_form']
+
+
 def test_route_to_human_is_idempotent(
     client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
 ):
@@ -813,6 +850,8 @@ def test_takeover_notifies_a_channel_customer_but_not_the_widget(
     web_session = create_chat_session()
     channel_session = create_chat_session()
     channel_session.channel = 'telegram'
+    # The message comes with Transfer to Human (services/handover_notice.py)
+    channel_session.agent.transfer_to_human = True
     db.commit()
 
     with patch('app.services.human_routing.deliver_to_customer',
@@ -1282,3 +1321,47 @@ def test_a_notice_sent_in_your_name_is_not_yours_to_edit(
 def test_which_channels_can_edit(channel, minutes):
     from app.services.message_edits import edit_window_minutes
     assert edit_window_minutes(channel) == minutes
+
+
+@pytest.mark.parametrize("transfer, enabled, own_text, expected", [
+    (True, True, None, "You're now connected with a member of our team."),
+    (True, True, "Hi, this is the Thailiving team.", "Hi, this is the Thailiving team."),
+    (True, False, "Hi, this is the Thailiving team.", None),
+    (False, True, None, None),
+])
+def test_takeover_on_a_channel_sends_the_agents_handover_message(
+    client, db, test_agent, create_chat_session, transfer, enabled, own_text, expected
+):
+    """Default text, the agent's own, or nothing when it is switched off or the
+    agent has no Transfer to Human; the thread holds exactly what the customer got."""
+    test_agent.transfer_to_human = transfer
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    test_agent.handover_notice_enabled = enabled
+    test_agent.handover_message = own_text
+    session = create_chat_session()
+    session.channel = 'line'
+    db.commit()
+
+    with patch('app.services.human_routing.deliver_to_customer',
+               new=AsyncMock(return_value=DeliveryResult(ok=True))) as deliver:
+        response = client.post(f"/api/v1/session-to-agent/{session.session_id}/takeover")
+
+    assert response.status_code == status.HTTP_200_OK
+    notices = [m["message"] for m in response.json()["messages"]
+               if (m.get("attributes") or {}).get("handover_notice")]
+    if expected is None:
+        assert notices == []
+        deliver.assert_not_awaited()
+    else:
+        assert notices == [expected]
+        assert deliver.await_args.args[2]["message"] == expected
+
+
+def test_a_website_takeover_sends_no_handover_message(client, db, create_chat_session):
+    """The widget shows a person joining in its own UI."""
+    from unittest.mock import AsyncMock
+    session = create_chat_session()
+    with patch('app.services.human_routing.deliver_to_customer', new=AsyncMock()) as deliver:
+        assert client.post(f"/api/v1/session-to-agent/{session.session_id}/takeover").status_code == 200
+    deliver.assert_not_awaited()

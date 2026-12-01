@@ -127,16 +127,20 @@ async def test_an_agent_set_offline_mid_chat_pages_the_team_once(db, routed_acco
     fake_agent.safe_cleanup_mcp_tools = AsyncMock()
     with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
          patch.object(channel_chat, "deliver_to_customer", AsyncMock()), \
-         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as paged:
+         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as new_chat, \
+         patch("app.services.chat_notifications.notify_chat_event", AsyncMock()) as paged:
         await process_channel_message(routed_account.id, make_inbound("hi"))
-        assert paged.await_count == 1  # the new chat, as before
+        assert new_chat.await_count == 1  # the new chat, as before
+        assert paged.await_count == 0
 
         test_agent.is_active = False
         db.commit()
         await process_channel_message(routed_account.id, make_inbound("still there?"))
         await process_channel_message(routed_account.id, make_inbound("hello?"))
-        # Once for the chat that now waits for them, not for every message
-        assert paged.await_count == 2
+        # Once for the chat that now waits for them (as a waiting chat, on by
+        # default), not for every message
+        assert paged.await_count == 1
+        assert paged.await_args.kwargs["event"].value == "notify_chat_transfer"
 
     session = db.query(SessionToAgent).one()
     assert session.handed_over_at is not None
@@ -432,6 +436,32 @@ async def test_human_handling_relays_and_skips_bot(db, routed_account, use_test_
     rooms = [call.kwargs.get("room") for call in mock_sio.emit.await_args_list]
     assert f"user_{test_user.id}" in rooms
     assert str(session.session_id) in rooms
+
+
+@pytest.mark.asyncio
+async def test_a_message_in_a_held_chat_notifies_the_human(db, routed_account, use_test_db,
+                                                          test_ai_config, test_user, mock_sio):
+    """The human holding a channel chat hears about the customer's reply (#543)."""
+    response = SimpleNamespace(message="ok", transfer_to_human=False,
+                               end_chat=False, request_lead_capture=False)
+    fake_agent = MagicMock()
+    fake_agent.get_response = AsyncMock(return_value=response)
+    fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock()):
+        await process_channel_message(routed_account.id, make_inbound("first"))
+    conversation = db.query(ChannelConversation).one()
+    session = db.query(SessionToAgent).filter_by(session_id=conversation.session_id).one()
+    session.user_id = test_user.id
+    db.commit()
+
+    with patch.object(channel_chat, "notify_customer_message", AsyncMock()) as notify:
+        await process_channel_message(routed_account.id, make_inbound("for the human"))
+
+    notify.assert_awaited_once()
+    held, stored = notify.await_args.args[1:]
+    assert held.session_id == session.session_id
+    assert stored.message == "for the human"
 
 
 @pytest.mark.asyncio
