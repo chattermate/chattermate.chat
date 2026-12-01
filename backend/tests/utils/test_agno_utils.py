@@ -115,7 +115,8 @@ class TestCreateModel:
                 api_key="test-api-key",
                 id="local-model",
                 base_url="https://openrouter.ai/api/v1",
-                max_tokens=1000
+                max_tokens=1000,
+                role_map=agno_utils.SYSTEM_ROLE_MAP
             )
             assert result == mock_model
 
@@ -136,7 +137,8 @@ class TestCreateModel:
                 api_key="test-api-key",
                 id="local-model",
                 base_url="https://openrouter.ai/api/v1",
-                max_tokens=1000
+                max_tokens=1000,
+                role_map=agno_utils.SYSTEM_ROLE_MAP
             )
 
     def test_create_model_openai_compatible_gateway_reasoning_model(self):
@@ -154,8 +156,20 @@ class TestCreateModel:
                 id="openai/gpt-6-luna",
                 base_url="https://openrouter.ai/api/v1",
                 max_completion_tokens=1000,
-                reasoning_effort="none"
+                reasoning_effort="none",
+                role_map=agno_utils.SYSTEM_ROLE_MAP
             )
+
+    def test_openai_compatible_sends_the_system_prompt_as_system(self):
+        """agno's OpenAIChat sends it as "developer", which Ollama ignores: the
+        local model then never sees the agent's instructions."""
+        model = agno_utils.create_model(
+            model_type="OPENAI_COMPATIBLE", api_key="ollama", model_name="qwen2.5:7b",
+            base_url="https://models.example.com/v1")
+        assert model.role_map["system"] == "system"
+        assert model.role_map["user"] == "user" and model.role_map["tool"] == "tool"
+        openai = agno_utils.create_model(model_type="OPENAI", api_key="k", model_name="gpt-4o")
+        assert openai.role_map is None
 
     def test_create_model_openai_compatible_requires_base_url(self):
         """OPENAI_COMPATIBLE without a base_url raises"""

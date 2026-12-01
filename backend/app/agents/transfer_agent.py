@@ -26,7 +26,7 @@ from app.utils.business_hours import DEFAULT_BUSINESS_HOURS, is_within_business_
 from app.repositories.group import GroupRepository
 from app.tools.jira_toolkit import JiraTools
 from app.models.schemas.chat import ChatResponse
-from app.utils.response_parser import parse_response_content
+from app.utils.response_parser import parse_response_content, strip_prose_fence
 from app.core.config import settings
 from app.database import release_connection
 logger = get_logger(__name__)
@@ -50,6 +50,12 @@ BUSY_TEAM_INSTRUCTION = (
 BUSY_TEAM_TIMEOUT_MESSAGE = (
     "All our team members are busy right now, but your request is important to us. "
     "I've already notified them, and someone will be with you as soon as possible."
+)
+# The handoff line is a chat message in the widget. Without this, local models
+# write it as a letter ("Dear Sam, ... Best regards") inside a code fence.
+CHAT_MESSAGE_STYLE = (
+    "Write it as a short chat message of two or three sentences, not an email or letter: "
+    "no greeting such as 'Dear', no sign-off or signature, no placeholders, and no code block."
 )
 _CONNECT_INSTRUCTION = (
     "If within business hours and agents are available, explain that you need to transfer to a better qualified agent to help."
@@ -78,6 +84,7 @@ class TransferResponseAgent:
             "If outside business hours or no agents available, apologize and explain that the team will contact them via email.",
             "Be empathetic and professional in your response.",
             "Keep responses concise and clear.",
+            CHAT_MESSAGE_STYLE,
             "If already transferred, do not transfer again. Tell that someone will get back to them shortly."
         ]
 
@@ -89,7 +96,7 @@ class TransferResponseAgent:
             name="Transfer Response Agent",
             model=model,
             instructions=instructions,
-            markdown=True,
+            markdown=False,
             debug_mode=settings.ENVIRONMENT == "development",
             system_message_role="system",
             user_message_role="user",
@@ -199,7 +206,7 @@ class TransferResponseAgent:
         response_content = parse_response_content(response)
 
         return {
-            "message": response_content.message,
+            "message": strip_prose_fence(response_content.message),
             "transfer_to_human": will_transfer
         }
 

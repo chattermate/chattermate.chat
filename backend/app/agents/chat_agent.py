@@ -14,8 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import time
 import traceback
 from typing import Optional, Type
+from pydantic import ValidationError
 from agno.agent import Agent
 from app.utils.agno_utils import create_model
 from app.core.logger import get_logger
@@ -51,6 +53,7 @@ from app.agents.structured_output import (
 from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
+from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -121,6 +124,18 @@ _GROQ_JSON_TOOL_SCHEMA = {
     "additionalProperties": False,
 }
 
+# json-tool path, after the output rule: small local models (qwen2.5:7b on
+# Ollama) almost never searched once they could see the full system prompt
+# (1 in 18 questions) and answered prices and hours from memory, wrongly. The
+# general knowledge prompt sits mid-prompt and says "only use the tool if
+# required"; this firmer rule, last in the prompt, brought it to 12 in 12.
+_SEARCH_FIRST_INSTRUCTION = (
+    "\n\nBefore you answer any question about the business, its products, services, prices, "
+    "opening hours or policies, call the `search_knowledge_base` tool and answer only from what "
+    "it returns. Skip the search only for a greeting or small talk. Never answer such a question "
+    "from memory."
+)
+
 _GROQ_JSON_INSTRUCTION = (
     "\n\nCRITICAL OUTPUT RULE: You MUST end every single turn by calling the `json` tool "
     "with your final structured reply. Never write the reply as plain text and never put the "
@@ -173,9 +188,18 @@ def _build_chat_response_from_capture(capture: dict,
     cleaned = {k: v for k, v in capture.items() if v is not None}
     try:
         return model(**cleaned)
+    except ValidationError as e:
+        # Drop only the fields that failed (e.g. a reason outside the enum), so
+        # one bad value doesn't cost the turn its transfer or end_chat.
+        bad = {err["loc"][0] for err in e.errors() if err.get("loc")}
+        logger.warning(f"json-tool args failed validation; dropping {sorted(map(str, bad))}: {e}")
+        try:
+            return model(**{k: v for k, v in cleaned.items() if k not in bad})
+        except Exception as e2:
+            logger.error(f"Groq json-tool args failed ChatResponse validation: {e2}; args={cleaned}")
     except Exception as e:
         logger.error(f"Groq json-tool args failed ChatResponse validation: {e}; args={cleaned}")
-        return ChatResponse(message=str(cleaned.get("message") or "").strip() or "No response generated")
+    return ChatResponse(message=str(cleaned.get("message") or "").strip() or "No response generated")
 
 
 def drop_stale_choices(response_content: ChatResponse, model_message: str) -> None:
@@ -187,6 +211,11 @@ def drop_stale_choices(response_content: ChatResponse, model_message: str) -> No
     if response_content.message != model_message or response_content.end_chat:
         response_content.quick_replies = None
 
+
+# Upper bound for the json-tool re-ask (see _recover_without_json_tool), and
+# the least time left in the turn worth starting one with
+_REASK_TIMEOUT_SECONDS = 120
+_REASK_MIN_SECONDS = 10
 
 _EMPTY_TURN_FALLBACK = (
     "I'm sorry, I didn't quite catch that. Could you rephrase or give me a bit more detail?"
@@ -834,7 +863,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             
             # Without a group the handover is dropped at the end of the turn, so a
             # ticket stays the way to reach the team
-            can_reach_a_person = bool(self.transfer_to_human and getattr(self.agent_data, 'groups', None))
+            can_reach_a_person = self._can_reach_a_person()
 
             # Add native ticketing instructions when AI ticketing drives the
             # ticket tools (explicit agent Jira config takes precedence below)
@@ -1014,14 +1043,18 @@ Keep your responses concise and focused. Provide clear, actionable information i
         # catalog sets that floor per provider; an opted-in self-hosted server gets
         # none, as its context window may not fit one.
         base_max_tokens = max(base_max_tokens, min_output_tokens(model_type))
-        model = create_model(
-            model_type=model_type,
-            api_key=api_key,
-            model_name=model_name,
-            max_tokens=base_max_tokens,
-            base_url=base_url,
-            # response_format={"type": "json_object"} if model_type.upper() != 'GROQ' else {"type": "text"}
-        )
+        def make_model():
+            return create_model(
+                model_type=model_type,
+                api_key=api_key,
+                model_name=model_name,
+                max_tokens=base_max_tokens,
+                base_url=base_url,
+            )
+        model = make_model()
+        # The json-tool re-ask runs on its own model instance (agno sets
+        # tools and response format on the model it runs).
+        self._make_model = make_model
 
         # Use shared database engine to avoid connection leaks
         # Previously this created a new engine per ChatAgent instance, exhausting connections
@@ -1049,6 +1082,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
         if self._use_json_tool_output:
             all_tools.append(build_groq_response_tool(self._json_tool_capture, choice_limits is not None))
             system_message = (system_message or "") + _GROQ_JSON_INSTRUCTION
+            if self.knowledge_tool is not None:
+                system_message += _SEARCH_FIRST_INSTRUCTION
             response_model = None
             structured_outputs = False
         else:
@@ -1079,6 +1114,54 @@ Keep your responses concise and focused. Provide clear, actionable information i
            show_tool_calls=settings.ENVIRONMENT == "development"
           )
 
+    async def _recover_without_json_tool(self, response) -> ChatResponse:
+        """json-tool path: the model ended with plain text. Keep that text as the
+        reply, and ask once more for the turn's structured fields so its actions
+        (a handover above all) aren't lost. See app.agents.json_tool_repair."""
+        recovered = recover_groq_no_capture(response)
+        draft = _salvage_groq_answer_text(response)
+        if is_field_residue(recovered.message, _GROQ_JSON_TOOL_SCHEMA):
+            # The model began writing the tool call as text ("transfer_to_human:")
+            logger.warning(f"json-tool path: the reply was only field names ({recovered.message!r}); not shown")
+            recovered.message = _EMPTY_TURN_FALLBACK
+        visitor_message = last_visitor_message(response)
+        if not draft or not visitor_message:
+            return recovered
+        # The text already held the structured reply (JSON written as text)
+        if recovered.transfer_to_human or recovered.end_chat or isinstance(_lenient_json_load(draft), dict):
+            return recovered
+        can_transfer = self._can_reach_a_person()
+        # A pending lead capture must ask for details before the chat ends
+        can_end_chat = not (getattr(self, 'lead_capture_enabled', False)
+                            and not getattr(self, 'lead_already_captured', False))
+        timeout = self._reask_budget()
+        # Nothing it could record, or no time left in the turn for it
+        if not (can_transfer or can_end_chat) or timeout < _REASK_MIN_SECONDS:
+            return recovered
+        fields = await ask_for_json_tool(
+            self._make_model,
+            _GROQ_JSON_TOOL_SCHEMA,
+            visitor_message,
+            draft,
+            can_transfer=can_transfer,
+            can_end_chat=can_end_chat,
+            timeout=timeout,
+        )
+        if not fields:
+            return recovered
+        logger.info(f"json-tool re-ask recovered the turn's actions: {sorted(k for k, v in fields.items() if v)}")
+        return _build_chat_response_from_capture({**fields, "message": recovered.message}, self._response_model)
+
+    def _can_reach_a_person(self) -> bool:
+        return bool(self.agent_data and self.transfer_to_human and getattr(self.agent_data, 'groups', None))
+
+    def _reask_budget(self) -> float:
+        """Seconds the re-ask may take: what is left of the turn's
+        AGENT_RUN_TIMEOUT, capped, so a slow turn isn't made much slower."""
+        started = getattr(self, '_turn_started', None)
+        left = settings.AGENT_RUN_TIMEOUT - (time.monotonic() - started if started else 0)
+        return max(0.0, min(left, _REASK_TIMEOUT_SECONDS))
+
     def _reset_turn(self) -> None:
         """Before a context-overflow retry: what the failed attempt searched must be
         searchable again, and its cards are not this turn's."""
@@ -1091,6 +1174,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         """One agent run under AGENT_RUN_TIMEOUT, with the context-overflow
         retry. The retry is a fresh turn, so what the failed attempt searched
         must be searchable again."""
+        self._turn_started = time.monotonic()
         return await run_with_overflow_recovery(
             self.agent,
             message,
@@ -1159,7 +1243,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     response_content = _build_chat_response_from_capture(self._json_tool_capture, self._response_model)
                 elif self._use_json_tool_output:
                     # The model finished without the `json` tool — recover its answer text.
-                    response_content = recover_groq_no_capture(response)
+                    response_content = await self._recover_without_json_tool(response)
                 else:
                     response_content = parse_response_content(response, self._response_model)
 
@@ -1629,7 +1713,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             response_content = _build_chat_response_from_capture(self._json_tool_capture, self._response_model)
         elif self._use_json_tool_output:
             # The model finished without the `json` tool — recover its answer text.
-            response_content = recover_groq_no_capture(response)
+            response_content = await self._recover_without_json_tool(response)
         else:
             response_content = parse_response_content(response, self._response_model)
 

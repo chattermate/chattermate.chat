@@ -284,3 +284,28 @@ async def test_opted_in_faq_generation_falls_back_to_plain_json():
         faqs = await _faq_agent().generate_from_text("Shipping policy...")
     assert calls == ["json-tool", "plain-json"]
     assert [f.question for f in faqs] == ["Do you ship abroad?"]
+
+
+class TestFirstJsonObject:
+    """Shared by the FAQ generator and the ticket investigator."""
+
+    def test_prose_has_no_object(self):
+        import pytest
+        from app.agents.structured_output import first_json_object
+        with pytest.raises(ValueError, match="no JSON object"):
+            first_json_object("I think this is a hardware fault.")
+
+    def test_empty_or_none_has_no_object(self):
+        import pytest
+        from app.agents.structured_output import first_json_object
+        for text in ("", None):
+            with pytest.raises(ValueError):
+                first_json_object(text)
+
+    def test_object_inside_prose_and_fences_parses(self):
+        from app.agents.structured_output import first_json_object
+        assert first_json_object('Sure:\n```json\n{"a": 1}\n```') == {"a": 1}
+
+    def test_a_truncated_object_keeps_its_complete_fields(self):
+        from app.agents.structured_output import first_json_object
+        assert first_json_object('{"a": 1, "b": "cut') ["a"] == 1
