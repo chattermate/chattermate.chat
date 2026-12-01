@@ -344,6 +344,29 @@ async def download_file_from_s3(s3_url: str) -> bytes:
     return await asyncio.to_thread(_download)
 
 
+class S3ObjectTooLarge(ValueError):
+    """The object is bigger than the caller is willing to hold in memory."""
+
+
+def read_s3_object(s3_url: str, max_bytes: int) -> bytes:
+    """An object's bytes, refusing anything over max_bytes. Synchronous, for code
+    already off the event loop. Only objects in OUR bucket: the URL is read with
+    owned_s3_key, so a stored address pointing anywhere else is never fetched."""
+    key = owned_s3_key(s3_url)
+    if not key:
+        raise ValueError("Not an object in our bucket")
+    # Ask for one byte past the cap: getting it back is how we know it's too big.
+    response = get_s3_client().get_object(Bucket=settings.S3_BUCKET, Key=key, Range=f"bytes=0-{max_bytes}")
+    body = response['Body']
+    try:
+        content = body.read(max_bytes + 1)
+    finally:
+        body.close()
+    if len(content) > max_bytes:
+        raise S3ObjectTooLarge(f"Object is over {max_bytes} bytes")
+    return content
+
+
 async def delete_file_from_s3(s3_url: str) -> bool:
     """Delete a file from our S3 bucket. Anything else is left alone: a photo
     can be an inline data: image (the built-in avatars) or an external URL,

@@ -28,7 +28,7 @@ from typing import Optional
 from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -53,7 +53,7 @@ from app.database import get_db
 from app.models.schemas.widget import WidgetEmbedSettings, WidgetEmbedSettingsResponse
 from app.models.user import User
 from app.repositories.widget import WidgetRepository
-from app.services import conversation_token, launcher, widget_bootstrap, widget_embed_policy
+from app.services import conversation_token, launcher, launcher_logo_file, widget_bootstrap, widget_embed_policy
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -293,21 +293,32 @@ async def update_embed_settings(
 
 
 @router.get("/{widget_id}/launcher-logo")
-def launcher_logo(widget_id: str, db: Session = Depends(get_db)):
-    """The launcher logo for the embed loader's image: a redirect to the current file.
+def launcher_logo(widget_id: str, db: Session = Depends(get_db),
+                  if_none_match: Optional[str] = Header(default=None)):
+    """The launcher logo for the embed loader's image, as bytes from this host.
 
     The loader builds this address itself, so the page never puts a URL it was sent
-    in a message into an image, and an expired signature is never its problem.
-    Served only while the plan covers the logo, like everything else visitors get.
+    in a message into an image. Serving the file here rather than redirecting to
+    storage keeps storefronts to hosts they can declare (Shopify's network_access
+    refuses shared ones like s3.amazonaws.com). Served only while the plan covers
+    the logo, like everything else visitors get.
     """
     widgets = WidgetRepository(db)
     widget = widgets.get_widget(widget_id)
     agent = widgets.get_widget_agent(widget) if widget else None
-    logo_url = launcher.for_visitors(db, agent)[1] if agent and agent.customization else None
-    if not logo_url:
+    stored = launcher.visitor_logo_file(db, agent) if agent and agent.customization else None
+    if not stored:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No launcher logo")
-    return RedirectResponse(
-        logo_url,
-        status_code=status.HTTP_302_FOUND,
-        headers={"Cache-Control": f"public, max-age={launcher.LOGO_REDIRECT_MAX_AGE}"},
-    )
+    try:
+        logo = launcher_logo_file.logo_file(stored)
+    except launcher_logo_file.LogoUnavailable:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No launcher logo")
+    headers = {
+        "Cache-Control": f"public, max-age={launcher_logo_file.LOGO_MAX_AGE}",
+        "ETag": logo.etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    # Weak comparison, as RFC 9110 asks of If-None-Match: a proxy may have added W/.
+    if if_none_match and logo.etag in (tag.strip().removeprefix("W/") for tag in if_none_match.split(",")):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return Response(content=logo.content, media_type=logo.content_type, headers=headers)
