@@ -21,15 +21,30 @@ limitations under the License.
 
 import { buildUploadUrl } from '@/utils/avatars'
 
+/**
+ * Same-origin fallbacks. When neither window.APP_CONFIG nor a build-time
+ * VITE_ env var is set (the published self-host image's state), the app talks
+ * to the domain it is served from instead of a developer's localhost:8000.
+ * Self-hosters on a separate API domain must set VITE_API_URL / VITE_WS_URL /
+ * VITE_WIDGET_URL as runtime env vars on the frontend container.
+ */
+function sameOrigin(path = ''): string {
+  if (typeof window === 'undefined' || !window.location?.origin) return ''
+  return `${window.location.origin}${path}`
+}
+
+function sameOriginWs(): string {
+  if (typeof window === 'undefined' || !window.location?.host) return ''
+  return `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}`
+}
+
 // API URLs - Dynamic functions..
 export function getApiUrl(): string {
-  return (
-    window.APP_CONFIG?.API_URL || import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
-  )
+  return window.APP_CONFIG?.API_URL || import.meta.env.VITE_API_URL || sameOrigin('/api/v1')
 }
 
 export function getWsUrl(): string {
-  return window.APP_CONFIG?.WS_URL || import.meta.env.VITE_WS_URL || 'ws://localhost:8000'
+  return window.APP_CONFIG?.WS_URL || import.meta.env.VITE_WS_URL || sameOriginWs()
 }
 
 /**
@@ -72,7 +87,7 @@ export function myAvatarUrl(cacheBuster?: string | number): string {
 }
 
 export function getWidgetUrl(): string {
-  return window.APP_CONFIG?.WIDGET_URL || import.meta.env.VITE_WIDGET_URL || 'http://localhost:8000'
+  return window.APP_CONFIG?.WIDGET_URL || import.meta.env.VITE_WIDGET_URL || sameOrigin()
 }
 
 // Razorpay Checkout - Dynamic function
