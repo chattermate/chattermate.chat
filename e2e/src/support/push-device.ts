@@ -118,6 +118,15 @@ export class PushDevice {
     return this.stored.filter((token) => this.minted.includes(token))
   }
 
+  /**
+   * Waits until the app's service worker is active. Push binds to it, so a
+   * device can't register before then, and a cold install precaches the whole
+   * build: 20s and more on CI for the enterprise one.
+   */
+  async appWorkerActive(): Promise<void> {
+    await this.page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+  }
+
   /** The notification permission, as if changed in the browser's site settings. */
   async setPermission(setting: NotificationSetting): Promise<void> {
     const { session, browserContextId } = await (this.cdp ??= this.openCdp())
