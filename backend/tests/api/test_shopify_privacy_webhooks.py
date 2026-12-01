@@ -377,6 +377,42 @@ class TestShopRedact:
         assert remaining(db, storefront) == {}
         assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
 
+    def test_a_stale_row_newer_than_an_old_uninstall_record_is_erased(
+            self, client, db, test_organization, test_agent):
+        """Uninstalled, reinstalled, then uninstalled again with the webhook
+        missed: the surviving row is newer than the first uninstall's record,
+        but older than shop/redact's window, so the store did leave."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_APP_UNINSTALLED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(days=60)))
+        db.commit()
+        reinstall(db, test_organization.id, days=30)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
+
+    def test_a_row_inside_the_window_but_older_than_a_later_disconnect_is_erased(
+            self, client, db, test_organization, test_agent):
+        """The bound is the later of the two: a disconnect after this row was
+        made means the row is not the store's current install."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        reinstall(db, test_organization.id, hours=20)
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_SHOP_DISCONNECTED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(hours=10)))
+        db.commit()
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+
     def test_a_store_that_stayed_uninstalled_is_erased(
             self, client, db, shop, test_organization, test_agent):
         storefront = seed_footprint(db, test_organization.id, test_agent.id,

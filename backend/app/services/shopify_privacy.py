@@ -207,11 +207,12 @@ def reinstalled_at(db: Session, shop_domain: Optional[str],
     is about, or None when it has not.
 
     Uninstalling deletes the shop row, so an installed row with a token is a
-    new install, or a stale row whose uninstall webhook never arrived. The
-    install is newer than the uninstall when the row was created after the
-    store's latest uninstall or disconnect record. With no record, the uninstall
-    was at least SHOP_REDACT_DELAY before this request, so only a row created
-    within that window is certainly a reinstall; an older row is erased.
+    new install, or a stale row whose uninstall webhook never arrived. Shopify
+    sends shop/redact SHOP_REDACT_DELAY after the uninstall, so a row created
+    within that window postdates it. The row must also be newer than the
+    store's latest uninstall or disconnect record. The record alone is not
+    enough: it can be from an earlier uninstall, when this one's webhook was
+    missed and the row survived it.
     """
     if not shop_domain:
         return None
@@ -226,10 +227,9 @@ def reinstalled_at(db: Session, shop_domain: Optional[str],
         .order_by(ShopifyComplianceEvent.created_at.desc())
         .first()
     )
+    uninstalled_by = (now or datetime.now(timezone.utc)) - SHOP_REDACT_DELAY
     if uninstall is not None:
-        uninstalled_by = _as_utc(uninstall.created_at)
-    else:
-        uninstalled_by = (now or datetime.now(timezone.utc)) - SHOP_REDACT_DELAY
+        uninstalled_by = max(uninstalled_by, _as_utc(uninstall.created_at))
     return installed_at if installed_at > uninstalled_by else None
 
 
