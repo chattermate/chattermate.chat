@@ -68,7 +68,7 @@ const CHIP_ICONS: Record<string, string> = { waiting: 'clock', negative: 'frown'
         <svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path :d="channel.path" /></svg>
       </span>
     </span>
-    <span class="body">
+    <span class="row-body">
       <span class="line">
         <span class="name">{{ name }}</span>
         <span class="time">{{ time }}</span>
@@ -167,7 +167,8 @@ const CHIP_ICONS: Record<string, string> = { waiting: 'clock', negative: 'frown'
   box-sizing: border-box;
 }
 
-.body {
+/* Not `.body`: a browser extension styling `.body` (seen: a 180px bottom margin) made every row tall */
+.row-body {
   flex: 1;
   min-width: 0;
   display: flex;
