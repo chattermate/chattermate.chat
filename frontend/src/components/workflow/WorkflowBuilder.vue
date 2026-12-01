@@ -34,6 +34,7 @@ import { useBreakpoint } from '@/composables/useBreakpoint'
 // Import Vue Flow styles
 import '@vue-flow/core/dist/style.css'
 import '@vue-flow/core/dist/theme-default.css'
+import '@vue-flow/controls/dist/style.css'
 
 const props = defineProps<{
   workflow: WorkflowResponse
@@ -1410,6 +1411,42 @@ onUnmounted(() => {
 :deep(.vue-flow__controls) {
   bottom: var(--space-md);
   left: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--background-soft);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+:deep(.vue-flow__controls-button) {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+:deep(.vue-flow__controls-button:hover) {
+  background: var(--background-alt);
+  color: var(--text-color);
+}
+
+:deep(.vue-flow__controls-button:focus-visible) {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
+}
+
+:deep(.vue-flow__controls-button svg) {
+  max-width: 14px;
+  max-height: 14px;
+  fill: currentColor;
 }
 
 :deep(.vue-flow__minimap) {
