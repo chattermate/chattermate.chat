@@ -29,6 +29,7 @@ import PropertiesPanel from './PropertiesPanel.vue'
 import { workflowCacheStorage } from '@/utils/storage'
 import { useWorkflowValidation, type NodeTypeInfo } from '@/composables/useWorkflowValidation'
 import { useWorkflowManagement } from '@/composables/useWorkflowManagement'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 
 // Import Vue Flow styles
 import '@vue-flow/core/dist/style.css'
@@ -43,7 +44,7 @@ const emit = defineEmits<{
 }>()
 
 // Vue Flow setup
-const { onConnect, addNodes, removeNodes, addEdges, getNodes, getEdges, vueFlowRef } = useVueFlow({
+const { onConnect, addNodes, removeNodes, addEdges, getNodes, getEdges, vueFlowRef, screenToFlowCoordinate } = useVueFlow({
   id: 'workflow-builder',
   nodes: [],
   edges: [],
@@ -183,6 +184,14 @@ const showPropertiesPanel = ref(false)
 const selectedNode = ref<Node | null>(null)
 const workflowStatus = ref<WorkflowStatus>(props.workflow.status)
 const publishLoading = ref(false)
+
+// Narrow screens: the node list becomes a drawer and nodes are added by tap,
+// since touch browsers don't fire HTML5 drag-and-drop.
+const { isMobile: isCompactLayout } = useBreakpoint()
+const showNodeDrawer = ref(false)
+watch(isCompactLayout, (compact) => {
+  if (!compact) showNodeDrawer.value = false
+})
 
 // Variables state for PropertiesPanel
 const availableVariables = ref<Array<{
@@ -370,11 +379,26 @@ const handleDrop = (event: DragEvent) => {
   const vueFlowBounds = vueFlowRef.value?.getBoundingClientRect()
   if (!vueFlowBounds) return
 
-  const position = {
+  createNodeAt(type, {
     x: event.clientX - vueFlowBounds.left,
     y: event.clientY - vueFlowBounds.top
-  }
+  })
+}
 
+// Tap a node type in the drawer: add it at the centre of the visible canvas
+const handleNodeTypeTap = (type: string) => {
+  if (!isCompactLayout.value) return
+  const vueFlowBounds = vueFlowRef.value?.getBoundingClientRect()
+  if (!vueFlowBounds) return
+
+  createNodeAt(type, screenToFlowCoordinate({
+    x: vueFlowBounds.left + vueFlowBounds.width / 2,
+    y: vueFlowBounds.top + vueFlowBounds.height / 3
+  }))
+  showNodeDrawer.value = false
+}
+
+const createNodeAt = (type: string, position: { x: number, y: number }) => {
   const nodeType = availableNodeTypes.find(t => t.type === type)
   const uniqueName = generateUniqueNodeName(nodeType?.label || 'Node')
   
@@ -730,18 +754,33 @@ onUnmounted(() => {
         </span>
       </div>
       <div class="header-actions">
-        <button class="action-btn secondary" @click="closeBuilder">
+        <button
+          type="button"
+          class="action-btn secondary nodes-toggle"
+          :aria-expanded="showNodeDrawer"
+          aria-controls="workflow-node-types"
+          aria-label="Node types"
+          @click="showNodeDrawer = !showNodeDrawer"
+        >
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span class="btn-label">Nodes</span>
+        </button>
+        <button class="action-btn secondary" aria-label="Close" @click="closeBuilder">
           <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
-          Close
+          <span class="btn-label">Close</span>
         </button>
         
         <!-- Publish/Unpublish button -->
         <button 
           v-if="isPublished" 
           class="action-btn warning" 
+          aria-label="Unpublish"
           @click="unpublishWorkflow" 
           :disabled="publishLoading"
         >
@@ -751,12 +790,13 @@ onUnmounted(() => {
             <line x1="15" y1="9" x2="9" y2="15"></line>
             <line x1="9" y1="9" x2="15" y2="15"></line>
           </svg>
-          Unpublish
+          <span class="btn-label">Unpublish</span>
         </button>
         
         <button 
           v-else 
           class="action-btn success" 
+          aria-label="Publish"
           @click="publishWorkflow" 
           :disabled="!canPublish || publishLoading"
           :title="!hasNodes ? 'Add nodes to the workflow before publishing' : 
@@ -767,27 +807,28 @@ onUnmounted(() => {
           <svg v-else class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"></path>
           </svg>
-          Publish
+          <span class="btn-label">Publish</span>
         </button>
         
-        <button class="action-btn primary" @click="saveWorkflow" :disabled="loading">
+        <button class="action-btn primary" aria-label="Save" @click="saveWorkflow" :disabled="loading">
           <div v-if="loading" class="btn-spinner"></div>
           <svg v-else class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
             <polyline points="17,21 17,13 7,13 7,21"></polyline>
             <polyline points="7,3 7,8 15,8"></polyline>
           </svg>
-          Save
+          <span class="btn-label">Save</span>
         </button>
       </div>
     </div>
 
     <div class="builder-content">
-      <!-- Sidebar -->
-      <div class="sidebar">
+      <!-- Sidebar (a drawer on narrow screens) -->
+      <div v-if="showNodeDrawer" class="sidebar-backdrop" @click="showNodeDrawer = false"></div>
+      <div id="workflow-node-types" class="sidebar" :class="{ open: showNodeDrawer }">
         <div class="sidebar-header">
           <h3>Node Types</h3>
-          <p>Drag nodes to canvas</p>
+          <p>{{ isCompactLayout ? 'Tap a node to add it' : 'Drag nodes to canvas' }}</p>
         </div>
         
         <div class="node-types">
@@ -797,6 +838,7 @@ onUnmounted(() => {
             class="node-type-item"
             draggable="true"
             @dragstart="handleDragStart($event, nodeType.type)"
+            @click="handleNodeTypeTap(nodeType.type)"
           >
             <div class="node-type-icon" :style="{ backgroundColor: nodeType.color }">
               {{ nodeType.icon }}
@@ -841,7 +883,7 @@ onUnmounted(() => {
           <div v-if="!hasNodes" class="empty-state">
             <div class="empty-icon">🎯</div>
             <h3>Start Building Your Workflow</h3>
-            <p>Drag nodes from the sidebar to create your conversation flow</p>
+            <p>{{ isCompactLayout ? 'Tap Nodes to add the first step of your conversation flow' : 'Drag nodes from the sidebar to create your conversation flow' }}</p>
             <div v-if="isPublished" class="empty-state-warning">
               <svg class="warning-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
@@ -1193,6 +1235,110 @@ onUnmounted(() => {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* Only shown in the compact layout below */
+.nodes-toggle,
+.sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .builder-header {
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .header-left {
+    min-width: 0;
+    gap: var(--space-sm);
+  }
+
+  .header-title {
+    font-size: 1rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-status {
+    flex-shrink: 0;
+  }
+
+  .header-actions {
+    flex-shrink: 0;
+  }
+
+  .nodes-toggle {
+    display: flex;
+  }
+
+  .builder-content {
+    position: relative;
+  }
+
+  .sidebar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 20;
+    width: min(300px, 85%);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0.2s;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 19;
+    background: var(--scrim);
+  }
+
+  .node-type-item {
+    cursor: pointer;
+  }
+
+  .empty-state {
+    width: calc(100% - 2 * var(--space-lg));
+  }
+
+  :deep(.vue-flow__minimap) {
+    display: none;
+  }
+}
+
+/* Phones: icon-only actions so Save and Publish stay on screen */
+@media (max-width: 480px) {
+  .builder-header {
+    padding: var(--space-sm);
+  }
+
+  .header-actions {
+    gap: var(--space-xs);
+  }
+
+  .action-btn {
+    padding: var(--space-sm);
+  }
+
+  .action-btn .btn-label {
+    display: none;
+  }
+
+  .btn-icon,
+  .btn-spinner {
+    width: 18px;
+    height: 18px;
   }
 }
 
