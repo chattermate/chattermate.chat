@@ -814,6 +814,11 @@ export class ChatWidget {
     return this.frame.getByRole('link', { name: 'Powered by ChatterMate' })
   }
 
+  /** The AI handing the chat to the team: "Connecting you to the team", or "Our team will get back to you" when nobody is online. */
+  get handoverCard(): Locator {
+    return this.messageLog.getByRole('status').filter({ hasText: /Connecting you to the team|Our team will get back to you/ })
+  }
+
   get contactForm(): Locator {
     return this.frame.locator('.form-message').filter({ hasText: 'Before we connect you to a teammate' })
   }

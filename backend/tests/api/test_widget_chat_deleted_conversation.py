@@ -143,7 +143,11 @@ class TestConversationDeletedVisitorKept:
         sio.leave_room.side_effect = yields
         sio.enter_room.side_effect = yields
 
-        await asyncio.gather(send("one"), send("two"))
+        # One patch around both: two overlapping patches restore out of order
+        # and leave ChatAgent.create_async mocked for every later test
+        with patch("app.services.widget_reply.ChatAgent.create_async", AsyncMock()):
+            await asyncio.gather(widget_chat.handle_widget_chat("sid", {"message": "one"}),
+                                 widget_chat.handle_widget_chat("sid", {"message": "two"}))
 
         [new] = sessions_of(db, test_customer.id)
         user_messages = db.query(ChatHistory).filter(ChatHistory.session_id == new.session_id,

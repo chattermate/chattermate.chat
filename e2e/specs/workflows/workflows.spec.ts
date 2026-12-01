@@ -104,4 +104,36 @@ test.describe('workflows', () => {
     await expect(widget.agentMessages.filter({ hasText: 'dedicated account manager' })).toHaveCount(0)
     expect(await llm.requests(agent)).toHaveLength(0)
   })
+
+  test.describe('handing over', () => {
+    test.use({ agentSettings: { transferToHuman: true } })
+
+    test('a workflow that hands over says its own line with no AI call, shows the handover card, asks for contact details, and the chat reaches the team @workflows @handover', async ({ agent, adminApi, widget, inbox, handoverTeam, llm }) => {
+      const { groupId } = await handoverTeam()
+      // Only used if the node's own line is ignored and the model is asked instead
+      await llm.script(agent, (s) => s.otherwise().reply('A line the model wrote.'))
+      await publishWorkflow(adminApi, agent.id, {
+        nodes: [
+          { id: 'ask', node_type: 'user_input', name: 'Ask Need', config: { prompt_message: 'What do you need help with?' } },
+          { id: 'hand-over', node_type: 'human_transfer', name: 'To Support', config: { transfer_group_id: groupId, transfer_rules: { message: 'Hold on, a person from Support is on the way.' } } },
+        ],
+        connections: [{ id: 'c1', source_node_id: 'ask', target_node_id: 'hand-over' }],
+      })
+
+      await widget.embed()
+      await widget.open()
+      await expect(widget.lastAgentMessage()).toHaveText('What do you need help with?', AI_REPLY)
+      await widget.send('A refund')
+      await expect(widget.lastAgentMessage()).toHaveText('Hold on, a person from Support is on the way.', AI_REPLY)
+      // The live reply is the handover card, as a reload would show it
+      await expect(widget.handoverCard).toContainText('Hold on, a person from Support is on the way.')
+      // The same form every other handover shows an anonymous visitor (#536).
+      await widget.shareContactDetails()
+      expect(await llm.requests(agent)).toHaveLength(0)
+
+      await inbox.goto()
+      await inbox.openConversationWith(widget.customer.name)
+      await expect(inbox.lastCustomerMessage()).toContainText('A refund')
+    })
+  })
 })

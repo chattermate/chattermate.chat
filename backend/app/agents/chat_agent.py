@@ -1256,7 +1256,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             
         return response_content
 
-    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None) -> ChatResponse:
+    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None, handover_message: Optional[str] = None) -> ChatResponse:
         """
         Handle transfer to human logic including session updates, notifications, and availability checks.
         
@@ -1269,6 +1269,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             db: Database session
             chat_repo: Chat repository instance
             transfer_group_id: Optional specific group ID to transfer to (for workflow transfers)
+            handover_message: A workflow handover node's own line, sent instead of a model-written one
             
         Returns:
             Updated ChatResponse object
@@ -1341,7 +1342,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             model_type=self.model_type,
             base_url=self.base_url,
             session_id=session_id,
-            transfer_group_id=transfer_group_id if is_workflow_transfer else None
+            transfer_group_id=transfer_group_id if is_workflow_transfer else None,
+            fixed_message=handover_message
         )
         
         # Create ChatResponse object
@@ -1407,7 +1409,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return tools.product_cache_key
         return agent_extensions.cached_products_key(getattr(self, 'extra_toolkits', []))
 
-    async def handle_workflow_transfer(self, session_id: str, org_id: str, agent_id: str, customer_id: str, transfer_group_id: str, db, chat_repo: ChatRepository, llm_response: ChatResponse = None) -> ChatResponse:
+    async def handle_workflow_transfer(self, session_id: str, org_id: str, agent_id: str, customer_id: str, transfer_group_id: str, db, chat_repo: ChatRepository, llm_response: ChatResponse = None, handover_message: Optional[str] = None) -> ChatResponse:
         """
         Handle transfer to human from workflow with specific group ID.
         This is a convenience wrapper around _handle_transfer for workflow transfers.
@@ -1421,6 +1423,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             db: Database session
             chat_repo: Chat repository instance
             llm_response: The LLM response containing transfer reason and description
+            handover_message: The handover node's own line; None has the model word it
             
         Returns:
             ChatResponse object with transfer response
@@ -1433,7 +1436,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             customer_id=customer_id,
             db=db,
             chat_repo=chat_repo,
-            transfer_group_id=transfer_group_id
+            transfer_group_id=transfer_group_id,
+            handover_message=handover_message
         )
 
     def _shows_product_cards(self) -> bool:

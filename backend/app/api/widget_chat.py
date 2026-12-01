@@ -83,7 +83,6 @@ from app.services.widget_reply import (
     create_widget_agent,
     deliver_ai_reply,
     emit_bot_typing,
-    reply_payload,
     send_handoff_contact_form,
     widget_agent_kwargs,
 )
@@ -712,12 +711,10 @@ async def handle_widget_chat(sid, data):
             # If response is None, it means a form was displayed and no regular response should be sent
             if response is None:
                 return
-            
-            # If this is a transfer response, send it and return
-            if response.transfer_to_human and hasattr(response, '_is_transfer_response'):
-                await sio.emit('chat_response', reply_payload(response, session_id),
-                               room=session_id, namespace='/widget')
-                return
+            # A workflow's handover is delivered like any AI reply (deliver_ai_reply,
+            # below), so it asks for the visitor's contact details too (#536), and
+            # from the agent that stored it, so it carries the live handover card.
+            chat_agent = workflow_chat_service.reply_agent
         elif ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None: # open and user has not taken over
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.
