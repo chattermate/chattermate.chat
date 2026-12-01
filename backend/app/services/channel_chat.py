@@ -48,7 +48,7 @@ from app.services import customer_memory
 from app.services.app_first_routing import announce_inbound, app_claims, button_reply, text_reply
 from app.services.channel_opt_outs import opt_out_reply
 from app.services.chat_notifications import (
-    notify_new_channel_chat_once, notify_team_chat_waits, team_not_yet_notified,
+    notify_customer_message, notify_new_channel_chat_once, notify_team_chat_waits, team_not_yet_notified,
 )
 from app.services.agent_offline import should_tell_offline, tell_customer_agent_offline
 from app.services.human_routing import HUMAN_ONLY_ACK, notify_customer
@@ -145,8 +145,11 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
 
         # From here the team (AI or inbox) is answering
         announced = await notify_new_channel_chat_once(db, session_record, conversation)
+        # The team already hears about this message as a new or waiting chat
+        team_paged = announced or is_new_session
         if not agent_uses_ai:
-            await notify_team_chat_waits(db, session_record, announced=announced)
+            team_paged = await notify_team_chat_waits(db, session_record, announced=False,
+                                                     paged_as_new=announced) or team_paged
 
         # Human is handling (or a transfer is pending, or this agent never uses
         # AI): store + relay to the agent dashboard, never run the bot.
@@ -170,6 +173,8 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
                                       channels_only=False)
             elif agent_uses_ai and not plan_allows and session_record.user_id is None:
                 await tell_customer_ai_is_off(db, session_record)
+            if not team_paged:
+                await notify_customer_message(db, session_record, stored)
             return
 
         await announce_inbound(account, session_record, customer_id, inbound,

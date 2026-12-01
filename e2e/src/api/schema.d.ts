@@ -8671,6 +8671,8 @@ export interface components {
             notify_chat_transfer: boolean;
             /** Notify Chat Assigned */
             notify_chat_assigned: boolean;
+            /** Notify New Message */
+            notify_new_message: boolean;
         };
         /**
          * NotificationSettingsUpdate
@@ -8683,6 +8685,8 @@ export interface components {
             notify_chat_transfer?: boolean | null;
             /** Notify Chat Assigned */
             notify_chat_assigned?: boolean | null;
+            /** Notify New Message */
+            notify_new_message?: boolean | null;
         };
         /**
          * NotificationType
