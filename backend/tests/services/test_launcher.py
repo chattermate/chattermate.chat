@@ -40,7 +40,7 @@ from app.services.launcher_logo import MAX_LOGO_BYTES
 @pytest.fixture(autouse=True)
 def _empty_caches():
     launcher._signed_url_cache.clear()
-    launcher_logo_file._cache.clear()
+    launcher_logo_file.clear()
 
 
 def _agent(metadata, icon_url=None):
@@ -347,6 +347,14 @@ class TestLogoRoute:
         assert again.status_code == 304
         assert again.body == b""
         assert again.headers["etag"] == first.headers["etag"]
+
+    def test_any_etag_matches_a_star(self):
+        response, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(), if_none_match="*")
+        assert response.status_code == 304
+
+    def test_a_different_etag_gets_the_bytes(self):
+        response, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(), if_none_match='"stale"')
+        assert response.status_code == 200 and response.body == self.WEBP
 
     def test_a_weakened_etag_still_matches(self):
         first, _ = self._serve(TestBothVisitorRoutesAreGated()._agent())

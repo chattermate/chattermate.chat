@@ -15,6 +15,8 @@ limitations under the License.
 """
 
 import io
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,7 +36,7 @@ from app.services.launcher_logo_file import (
 
 @pytest.fixture(autouse=True)
 def _empty_cache():
-    launcher_logo_file._cache.clear()
+    launcher_logo_file.clear()
 
 
 def _image(fmt):
@@ -82,11 +84,54 @@ class TestLogoFile:
         with patch.object(launcher_logo_file, "read_upload_capped", side_effect=[_image("WEBP"), _image("PNG")]):
             assert logo_file("a").etag != logo_file("b").etag
 
-    def test_a_failed_read_is_unavailable_and_not_cached(self):
-        with patch.object(launcher_logo_file, "read_upload_capped", side_effect=[OSError("gone"), _image("WEBP")]):
+    def test_a_failed_read_is_not_retried_for_a_while(self):
+        with patch.object(launcher_logo_file, "read_upload_capped",
+                          side_effect=[OSError("gone"), _image("WEBP")]) as read:
             with pytest.raises(LogoUnavailable):
                 logo_file("a")
-            assert logo_file("a").content_type == "image/webp"
+            with pytest.raises(LogoUnavailable):
+                logo_file("a")
+            assert read.call_count == 1
+            with patch.object(launcher_logo_file.time, "monotonic",
+                              return_value=time.monotonic() + launcher_logo_file.FAILURE_RETRY_SECONDS + 1):
+                assert logo_file("a").content_type == "image/webp"
+
+    def test_one_read_per_logo_at_a_time(self):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+
+        def slow_read(stored, max_bytes):
+            calls.append(stored)
+            started.set()
+            release.wait(5)
+            return _image("WEBP")
+
+        results = []
+        with patch.object(launcher_logo_file, "read_upload_capped", side_effect=slow_read):
+            first = threading.Thread(target=lambda: results.append(logo_file("a")))
+            first.start()
+            started.wait(5)
+            second = threading.Thread(target=lambda: results.append(logo_file("a")))
+            second.start()
+            time.sleep(0.2)  # the second request is now waiting on the first's read
+            assert len(results) == 0
+            release.set()
+            first.join(5)
+            second.join(5)
+        assert calls == ["a"]
+        assert len(results) == 2 and results[0] is results[1]
+
+    def test_a_request_behind_a_slow_read_gives_up(self):
+        lock = launcher_logo_file._load_lock("a")
+        lock.acquire()
+        try:
+            with patch.object(launcher_logo_file, "LOAD_WAIT_SECONDS", 0.01), \
+                    patch.object(launcher_logo_file, "read_upload_capped") as read, \
+                    pytest.raises(LogoUnavailable):
+                logo_file("a")
+            read.assert_not_called()
+        finally:
+            lock.release()
 
     def test_bytes_that_are_not_an_image_are_unavailable(self):
         with patch.object(launcher_logo_file, "read_upload_capped", return_value=b"<script>"):
@@ -137,6 +182,15 @@ class TestReadUploadCapped:
 
 
 class TestReadS3Object:
+    def test_the_quick_client_has_short_timeouts(self):
+        with patch("boto3.client") as build:
+            s3.get_s3_quick_read_client.cache_clear()
+            s3.get_s3_quick_read_client()
+            s3.get_s3_quick_read_client.cache_clear()
+        config = build.call_args.kwargs["config"]
+        assert config.connect_timeout <= 2 and config.read_timeout <= 5
+        assert config.retries == {"max_attempts": 2}
+
     @staticmethod
     def _client(content):
         client = MagicMock()
@@ -145,21 +199,21 @@ class TestReadS3Object:
 
     def test_asks_for_one_byte_past_the_cap(self):
         client = self._client(b"abc")
-        with patch.object(s3, "get_s3_client", return_value=client), \
+        with patch.object(s3, "get_s3_quick_read_client", return_value=client), \
                 patch.object(s3.settings, "S3_BUCKET", "app.example.com"):
             assert s3.read_s3_object("https://s3.amazonaws.com/app.example.com/agents/o/a.webp", 5) == b"abc"
         client.get_object.assert_called_once_with(
             Bucket="app.example.com", Key="agents/o/a.webp", Range="bytes=0-5")
 
     def test_refuses_an_object_over_the_cap(self):
-        with patch.object(s3, "get_s3_client", return_value=self._client(b"123456")), \
+        with patch.object(s3, "get_s3_quick_read_client", return_value=self._client(b"123456")), \
                 patch.object(s3.settings, "S3_BUCKET", "app.example.com"), \
                 pytest.raises(s3.S3ObjectTooLarge):
             s3.read_s3_object("https://s3.amazonaws.com/app.example.com/a.webp", 5)
 
     def test_never_fetches_from_another_bucket(self):
         client = self._client(b"abc")
-        with patch.object(s3, "get_s3_client", return_value=client), \
+        with patch.object(s3, "get_s3_quick_read_client", return_value=client), \
                 patch.object(s3.settings, "S3_BUCKET", "app.example.com"), \
                 pytest.raises(ValueError):
             s3.read_s3_object("https://s3.amazonaws.com/someone-else/a.webp", 5)

@@ -292,6 +292,14 @@ async def update_embed_settings(
     return WidgetEmbedSettings(allowed_domains=widget.allowed_domains or [])
 
 
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """Weak comparison, as RFC 9110 asks of If-None-Match: a proxy may have added W/."""
+    if not if_none_match:
+        return False
+    tags = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
+    return "*" in tags or etag in tags
+
+
 @router.get("/{widget_id}/launcher-logo")
 def launcher_logo(widget_id: str, db: Session = Depends(get_db),
                   if_none_match: Optional[str] = Header(default=None)):
@@ -318,7 +326,6 @@ def launcher_logo(widget_id: str, db: Session = Depends(get_db),
         "ETag": logo.etag,
         "X-Content-Type-Options": "nosniff",
     }
-    # Weak comparison, as RFC 9110 asks of If-None-Match: a proxy may have added W/.
-    if if_none_match and logo.etag in (tag.strip().removeprefix("W/") for tag in if_none_match.split(",")):
+    if _etag_matches(if_none_match, logo.etag):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=logo.content, media_type=logo.content_type, headers=headers)

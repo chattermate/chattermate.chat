@@ -23,6 +23,8 @@ bytes: they are cached in memory by that address, bounded by total size.
 
 import hashlib
 import threading
+import time
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional
@@ -37,6 +39,12 @@ logger = get_logger(__name__)
 # makes the recheck a 304. The loader's ?v= only changes within one page view.
 LOGO_MAX_AGE = 300
 CACHE_MAX_BYTES = 16 * 1024 * 1024
+# A request behind another's read waits this long, then gets a 404 (the visitor
+# sees the free icon). Kept far below the read's own timeouts (core/s3.py, ~14 s
+# worst case), since each waiter holds a thread every sync route shares.
+LOAD_WAIT_SECONDS = 1
+FAILURE_RETRY_SECONDS = 60
+MAX_REMEMBERED_FAILURES = 2048
 
 _PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 _JPEG_SIGNATURE = b'\xff\xd8\xff'
@@ -99,6 +107,10 @@ class _SizeBoundedCache:
 
 
 _cache = _SizeBoundedCache(CACHE_MAX_BYTES)
+_guard = threading.Lock()
+# A key's lock lives only while someone holds or waits for it.
+_loading: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
+_failures: dict = {}
 
 
 def _load(stored: str) -> LogoFile:
@@ -115,12 +127,58 @@ def _load(stored: str) -> LogoFile:
     return LogoFile(content=content, content_type=content_type, etag=etag)
 
 
+def _load_lock(stored: str) -> threading.Lock:
+    with _guard:
+        lock = _loading.get(stored)
+        if lock is None:
+            lock = _loading[stored] = threading.Lock()
+        return lock
+
+
+def _failed_recently(stored: str) -> bool:
+    with _guard:
+        return _failures.get(stored, 0) > time.monotonic()
+
+
+def _note_failure(stored: str) -> None:
+    with _guard:
+        if len(_failures) >= MAX_REMEMBERED_FAILURES:
+            _failures.clear()
+        _failures[stored] = time.monotonic() + FAILURE_RETRY_SECONDS
+
+
 def logo_file(stored: str) -> LogoFile:
     """The bytes behind a stored logo address. Blocking (storage read on a miss):
-    call it from a sync route or a thread."""
+    call it from a sync route or a thread.
+
+    Every page view of a store asks for its logo, and each waits in a threadpool
+    thread, so one storage read runs per logo at a time, a request waits for it
+    only briefly, and a failed read isn't retried for a minute."""
     hit = _cache.get(stored)
     if hit:
         return hit
-    logo = _load(stored)
-    _cache.put(stored, logo)
-    return logo
+    lock = _load_lock(stored)
+    if not lock.acquire(timeout=LOAD_WAIT_SECONDS):
+        raise LogoUnavailable()
+    try:
+        hit = _cache.get(stored)
+        if hit:
+            return hit
+        if _failed_recently(stored):
+            raise LogoUnavailable()
+        try:
+            logo = _load(stored)
+        except LogoUnavailable:
+            _note_failure(stored)
+            raise
+        _cache.put(stored, logo)
+        return logo
+    finally:
+        lock.release()
+
+
+def clear() -> None:
+    """Forget every cached logo and failure (tests, and a storage switch)."""
+    _cache.clear()
+    with _guard:
+        _failures.clear()
