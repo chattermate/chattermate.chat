@@ -26,6 +26,7 @@ import { workflowService } from '../../services/workflow'
 import type { WorkflowResponse } from '@/types/workflow'
 import { WorkflowStatus, ExitCondition } from '@/types/workflow'
 import PropertiesPanel from './PropertiesPanel.vue'
+import NodeTypeIcon from './NodeTypeIcon.vue'
 import { workflowCacheStorage } from '@/utils/storage'
 import { useWorkflowValidation, type NodeTypeInfo } from '@/composables/useWorkflowValidation'
 import { useWorkflowManagement } from '@/composables/useWorkflowManagement'
@@ -841,8 +842,8 @@ onUnmounted(() => {
             @dragstart="handleDragStart($event, nodeType.type)"
             @click="handleNodeTypeTap(nodeType.type)"
           >
-            <div class="node-type-icon" :style="{ backgroundColor: nodeType.color }">
-              {{ nodeType.icon }}
+            <div class="node-type-icon" :style="{ '--node-color': nodeType.color }">
+              <NodeTypeIcon :type="nodeType.type" />
             </div>
             <div class="node-type-content">
               <h4>{{ nodeType.label }}</h4>
@@ -1143,8 +1144,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.2rem;
-  color: white;
+  color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--node-color) 28%, transparent);
   flex-shrink: 0;
 }
 
