@@ -15,6 +15,7 @@ test.describe('notifications off on this device', () => {
     await pushDevice.setPermission('prompt')
     await pushNotices.firstAskPutOff(8)
     await dashboard.goto('/ai-agents')
+    await pushDevice.appWorkerActive()
 
     await expect(pushNotices.landing).toContainText(`${OFF}. You won't hear about chats waiting for your team.`)
     await expect(pushNotices.bell).toHaveAccessibleName(/off on this device$/)
@@ -35,6 +36,7 @@ test.describe('notifications off on this device', () => {
     await pushDevice.setPermission('prompt')
     await pushNotices.firstAskPutOff(8)
     await dashboard.goto('/ai-agents')
+    await pushDevice.appWorkerActive()
 
     pushDevice.answerPromptWith('denied')
     await pushNotices.act(pushNotices.landing, 'Turn on')
@@ -106,6 +108,7 @@ test.describe('notifications off on this device', () => {
     await pushDevice.setPermission('prompt')
     await pushNotices.firstAskPutOff(8)
     await dashboard.goto('/conversations')
+    await pushDevice.appWorkerActive()
 
     await expect(pushNotices.landing).toHaveText(/^Notifications are off\s*Turn on$/)
 
@@ -120,6 +123,7 @@ test.describe('notifications off on this device', () => {
     pushDevice.failRegistrations()
     await pushNotices.firstAskPutOff(8)
     await dashboard.goto('/ai-agents')
+    await pushDevice.appWorkerActive()
 
     await expect(pushNotices.landing).toContainText(`${FAILED}. This device isn't receiving them yet.`)
     await pushNotices.openDrawer()
