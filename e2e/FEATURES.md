@@ -24,7 +24,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Inbox | Assigning a chat gives it to the teammate and takes it out of your inbox; one taken from you leaves your inbox live, without a reload | `specs/inbox/handling.spec.ts` | P1 | ✅ |
 | Inbox | Close asks first, tells the customer and files the chat under Closed; Send and close sends the reply, then closes once confirmed | `specs/inbox/handling.spec.ts` | P1 | ✅ |
 | Inbox | A half-written note never becomes the reply when the chat is taken over | `specs/inbox/handling.spec.ts` | P1 | ✅ |
-| Inbox | The reply box grows with a long pasted reply up to half the pane; dragging its top edge makes it taller and the height is remembered; the reply still sends; on a phone it only grows (no handle) | `specs/inbox/composer.spec.ts` | P2 | ✅ |
+| Inbox | The reply box grows with a long pasted reply up to half the pane; dragging its top edge makes it taller and the height is remembered; the reply still sends; on a phone it only grows (no handle); on a touch keyboard Enter starts a new line and the lines reach the widget | `specs/inbox/composer.spec.ts` | P2 | ✅ |
 | Inbox | J/K move through the list, / finds, ? shows the shortcuts, E then Enter closes a chat you hold and moves on to the next (E on one you don't says why); a closed chat reopens as yours; on a phone the list and thread take turns | `specs/inbox/handling.spec.ts` | P2 | ✅ |
 | Inbox | Edit a reply you sent (15 minutes): the widget and Telegram show the new text marked Edited; WhatsApp and the other channels that can't change a sent message offer no Edit | `specs/inbox/handling.spec.ts`, `specs/channels/edits.spec.ts` | P1 | ✅ |
 | Setup and auth | Agent role is denied AI settings | `specs/auth/login.spec.ts` | P1 | ✅ |
@@ -34,11 +34,15 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Team | The Agent role is refused every admin API; sees channels without secrets; assigned-only sees just its group's handovers | `specs/team/permissions.spec.ts` | P1 | ✅ |
 | In-app actions | The agent runs a site action and answers from its result; two actions in a row; a failing action is reported; arguments that break the schema never reach the site | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | Always-ask shows what the site says it will do and waits for the visitor (no stops it, yes runs it once); an overwrite shows current vs new | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
+| In-app actions | An action's own confirm text shows its links on the card (new tab, noopener), and approving still runs it once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | A dropped connection mid-action still runs it exactly once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | No actions on a widget not limited to the site, or once turned off | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
+| In-app actions | Ask anything agents keep the palette: an always-ask action's card shows and a yes runs it once; a site message keeps its chip; a guide's card, steps, action reply and receipt | `specs/actions/ask-anything.spec.ts` | P1 | ✅ |
 | In-app actions | A site message is answered with a chip; page context reaches the agent as data; a pasted password is held back | `specs/actions/site-messages.spec.ts` | P1 | ✅ |
+| In-app actions | An app event with data gets the agent's reply (data fenced, no visitor message); events sent together get one reply and still move the journey; an event without reply never calls the model | `specs/actions/app-events.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: the form refuses a bad name or JSON, saves, turns an action off and deletes it | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: a name already taken is refused by the server and the form stays open | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
+| In-app actions | Actions tab: an asking action saves its confirm text; an unsafe link in it is refused by the server | `specs/actions/actions-tab.spec.ts` | P1 | ✅ |
 | In-app actions | Actions tab: switches and delete buttons stay in view beside the open form; the tab fits a phone | `specs/actions/actions-tab.spec.ts` | P2 | ✅ |
 | Journeys | A journey opens by itself with its plan, moves on app events and a tapped reply (shown as the visitor's answer, with a line saying what the action did), then finishes, without calling the model; keeping a value leaves the step and offers the reply again | `specs/journeys/journeys.spec.ts` | P1 | ✅ |
 | Journeys | A reply to a step reaches the agent with the step's message, stored once; the step stays until done | `specs/journeys/journeys.spec.ts` | P1 | ✅ |
@@ -66,6 +70,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Widget chat | Scoping keeps a visitor's own conversation: a second tab joins it; a visitor the site signed in finds it in another browser, and after `ChatterMate.identify()` | `specs/widget/conversation-ownership.spec.ts` | P1 | ✅ |
 | Widget chat | Provider error, provider timeout and malformed reply each end in an apology; the next message works | `specs/widget/ai-failures.spec.ts` | P1 | ✅ |
 | Human handover | AI hands over → contact form → agent takes over → two-way messages → the AI stays silent | `specs/handover/handover.spec.ts` | P1 | ✅ |
+| Human handover | Hand to my team asks the visitor for the name and email we lack, and the team sees them | `specs/handover/hand-to-team.spec.ts` | P1 | ✅ |
 | Human handover | After hours, or nobody online: the chat waits in the team's queue with a reply that says so | `specs/handover/after-hours.org.spec.ts`, `nobody-online.spec.ts` | P1 | ✅ |
 | Human handover | A visitor's attachment reaches the teammate through a signed link | `specs/handover/attachments.spec.ts` | P2 | ✅ |
 | Agents | Create in the dashboard → edit instructions → they reach the model | `specs/agents/agent-editor.spec.ts` | P1 | ✅ |
@@ -107,7 +112,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Workflows | One-message flow greets once and answers once with no AI call; a question branches on the answer; AND across two answers (true, false, an answer that looks like code, a non-number); a missing branch stops instead of taking the other; a handover node says its own line with no AI call, shows the handover card live, asks for contact details and reaches the team | `specs/workflows/workflows.spec.ts` | P2 | ✅ |
 | MCP connectors | An agent answers from a real MCP server's tool; header secrets masked on read, kept on save; a server that is down costs only its own tools, and Test says it could not connect | `specs/mcp/connectors.spec.ts` | P2 | ✅ |
 | Channels | Telegram, WhatsApp, Messenger, Instagram, Slack, LINE, SMS (Twilio, Plivo), email: a signed inbound message gets the AI reply on the same channel | `specs/channels/replies.spec.ts` | P2 | ✅ |
-| Channels | WhatsApp customer asks for a person → agent takes over in the inbox → reply goes out on WhatsApp | `specs/channels/handover.spec.ts` | P2 | ✅ |
+| Channels | WhatsApp customer asks for a person → agent takes over in the inbox → reply goes out on WhatsApp; the teammate-joined message written on the Agent tab in the agent's own words, or switched off there; none when the agent has no Transfer to Human | `specs/channels/handover.spec.ts` | P2 | ✅ |
 | Channels | Several WhatsApp numbers: Manage lists each with its agent; manage or disconnect one alone; Add number opens a blank form; an expired one leads to Reconnect | `specs/channels/whatsapp-numbers.spec.ts`, `specs/channels/needs-reconnect.spec.ts` | P2 | ✅ |
 | Channels | Email reply is threaded (Re: subject, In-Reply-To) | `specs/channels/email.spec.ts` | P2 | ✅ |
 | Channels | Forged webhooks refused on every channel; echoes, receipts and bot messages never reach the model | `specs/channels/forged-webhooks.spec.ts` | P2 | ✅ |

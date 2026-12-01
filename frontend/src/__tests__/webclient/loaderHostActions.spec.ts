@@ -221,6 +221,22 @@ describe('ChatterMate.notify and startJourney', () => {
     expect(signals).toEqual([{ type: 'HOST_EVENT', event: 'invoice_sent' }, { type: 'HOST_JOURNEY_START', key: 'first_invoice' }])
   })
 
+  it('asks for a reply with plain JSON data only when reply is true', async () => {
+    await loadLoader()
+    api().notify('form_checked', { reply: true, data: { step: 3, errors: [{ field: 'postcode' }], fn: () => 1 } })
+    api().notify('saved', { data: { ignored: true } })
+    api().notify('checked', { reply: true, data: ['not', 'an', 'object'] })
+    handshake()
+    const post = spyOnFrame()
+    fromFrame({ type: 'WIDGET_READY' })
+    const events = post.mock.calls.map(([m]: any) => m).filter((m: any) => m.type === 'HOST_EVENT')
+    expect(events).toEqual([
+      { type: 'HOST_EVENT', event: 'form_checked', reply: true, data: { step: 3, errors: [{ field: 'postcode' }] } },
+      { type: 'HOST_EVENT', event: 'saved' },
+      { type: 'HOST_EVENT', event: 'checked', reply: true },
+    ])
+  })
+
   it('opens the chat when the frame asks', async () => {
     await loadLoader()
     bringUp()

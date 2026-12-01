@@ -31,6 +31,12 @@ from app.models.agent_action import ActionConfirmPolicy
 # Same shape the model sees as a tool name, so no translation is needed.
 ACTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 EMPTY_PARAMETERS: Dict[str, Any] = {"type": "object", "properties": {}}
+# Where a Markdown link points: "[text](url" inline, "[ref]: url" as a reference.
+# A reference may sit in a quote or list item ("> [1]: url", "- [1]: url").
+LINK_TARGET_PATTERN = re.compile(r"\]\(\s*<?([^\s)>]*)|^(?:[\s>*+-]|\d+[.)])*\[[^\]]+\]:\s*<?(\S*?)>?(?:\s|$)", re.MULTILINE)
+SAFE_LINK_PATTERN = re.compile(r"^https?://", re.IGNORECASE)
+# A tag or comment; "a < b" and the "<https://...>" autolink are not.
+HTML_TAG_PATTERN = re.compile(r"<(?!https?://)[a-zA-Z!/?]", re.IGNORECASE)
 
 
 def validate_parameters_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -50,12 +56,33 @@ def validate_parameters_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
     return schema
 
 
+def validate_confirm_text(text: Optional[str]) -> Optional[str]:
+    """The confirm card's text: plain Markdown, short, links to http(s) only.
+    The widget sanitises it again; this keeps a bad value from being saved."""
+    if text is None:
+        return None
+    text = text.strip()
+    if not text:
+        return None
+    if len(text) > settings.ACTION_CONFIRM_TEXT_MAX_CHARS:
+        raise ValueError(f"Confirm text must be at most {settings.ACTION_CONFIRM_TEXT_MAX_CHARS} characters")
+    if HTML_TAG_PATTERN.search(text):
+        raise ValueError("Confirm text can't contain HTML; use Markdown links like [terms](https://example.com/terms)")
+    for match in LINK_TARGET_PATTERN.finditer(text):
+        target = match.group(1) if match.group(1) is not None else match.group(2)
+        if not SAFE_LINK_PATTERN.match(target or ""):
+            raise ValueError("Links in the confirm text must start with http:// or https://")
+    return text
+
+
 class AgentActionFields(BaseModel):
     name: str
     label: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=1000)
     parameters: Dict[str, Any] = Field(default_factory=lambda: dict(EMPTY_PARAMETERS))
     confirm: ActionConfirmPolicy = ActionConfirmPolicy.NEVER
+    # Shown on the confirm card above its buttons (Markdown links allowed).
+    confirm_text: Optional[str] = None
     timeout_s: int = Field(default_factory=lambda: settings.ACTION_TIMEOUT_DEFAULT_S, ge=1)
     sensitive_form: bool = False
     enabled: bool = True
@@ -84,6 +111,11 @@ class AgentActionWrite(AgentActionFields):
     @classmethod
     def _valid_parameters(cls, value: Dict[str, Any]) -> Dict[str, Any]:
         return validate_parameters_schema(value)
+
+    @field_validator("confirm_text")
+    @classmethod
+    def _valid_confirm_text(cls, value: Optional[str]) -> Optional[str]:
+        return validate_confirm_text(value)
 
     @field_validator("timeout_s")
     @classmethod

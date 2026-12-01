@@ -17,6 +17,7 @@ Sending a visitor's journey step to their widget (journey_state). Shared by the
 journey socket events and by host actions, whose success can finish a step.
 """
 
+import re
 from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
@@ -27,6 +28,9 @@ from app.services.journey_runtime import JourneyRunner
 from app.services.widget_reply import WIDGET_NAMESPACE
 
 logger = get_logger(__name__)
+
+# An app event's or a journey's name, as the page's notify() and startJourney() send it
+EVENT_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
 async def emit_journey_state(sid: str, view: Optional[dict]) -> None:

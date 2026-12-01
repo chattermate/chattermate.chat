@@ -137,3 +137,25 @@ async def test_a_paused_reply_waits_for_the_page(db, sio, socket_session, open_p
     assert agent.get_response.await_count == 1
     open_call = AgentActionCallRepository(db).open_call(UUID(socket_session["session_id"]))
     assert str(open_call.id) == request["call_id"]
+
+
+@pytest.mark.asyncio
+async def test_an_app_event_moves_the_journey_then_asks_for_a_reply(sio, socket_session, monkeypatch):
+    synced = AsyncMock()
+    queue = MagicMock()
+    monkeypatch.setattr(widget_actions, "sync_journey", synced)
+    monkeypatch.setattr(widget_actions.event_replies, "queue", queue)
+
+    await widget_actions.handle_app_event("sid", {"event": "form_checked", "data": {"step": 3, "bad key": 1}})
+
+    assert synced.await_args.kwargs["events"] == ["form_checked"]
+    queue.assert_called_once_with("sid", socket_session["session_id"], "form_checked", {"step": 3})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [{"event": "Bad Name"}, {"event": 3}, {}, "form_checked"])
+async def test_an_app_event_with_a_bad_name_is_ignored(sio, socket_session, monkeypatch, data):
+    queue = MagicMock()
+    monkeypatch.setattr(widget_actions.event_replies, "queue", queue)
+    await widget_actions.handle_app_event("sid", data)
+    queue.assert_not_called()

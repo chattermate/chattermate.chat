@@ -258,6 +258,15 @@ export class InboxPage {
     await this.page.setViewportSize({ width: 375, height: 812 })
   }
 
+  /** A touch screen with an on-screen keyboard: no hover, a coarse pointer (Chromium's device emulation) */
+  async useTouchScreen(): Promise<void> {
+    await step('Agent is on a touch screen', async () => {
+      const cdp = await this.page.context().newCDPSession(this.page)
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+      await expect.poll(() => this.page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)).toBe(true)
+    })
+  }
+
   /** The handover summary the AI left for the team */
   get handoverSummary(): Locator {
     return this.page.getByRole('region', { name: /Handover summary/ })
@@ -287,6 +296,17 @@ export class InboxPage {
       await this.messageInput.fill(text)
       await this.page.getByRole('button', { name: 'Send', exact: true }).click()
       await expect(this.page.locator('.message.agent .message-bubble').last()).toContainText(text)
+    })
+  }
+
+  /** Types into the reply box as on a keyboard, pressing Enter between the lines */
+  async typeReplyLines(lines: string[]): Promise<void> {
+    await step(`Agent types ${lines.length} lines, pressing Enter between them`, async () => {
+      await this.messageInput.click()
+      for (const [i, line] of lines.entries()) {
+        if (i > 0) await this.page.keyboard.press('Enter')
+        await this.page.keyboard.type(line)
+      }
     })
   }
 
