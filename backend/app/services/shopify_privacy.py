@@ -26,6 +26,11 @@ deleted on uninstall, before shop/redact arrives 48 hours later, so the
 uninstall is recorded with the organization it belonged to and every request
 falls back to that record.
 
+Shopify sends shop/redact 48 hours after an uninstall even when the merchant
+has installed the app again since. A store whose current install postdates
+that uninstall is a live customer again: its request is recorded as
+skipped_reinstalled and nothing is erased.
+
 An installed extension that keeps its own records of a store's shoppers
 registers a redact hook (register_redact_hook): customers/redact and
 shop/redact run every hook in the same transaction as the core erasure. It
@@ -34,6 +39,7 @@ customers/data_request counts what it holds about that customer.
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from uuid import UUID
 
@@ -67,6 +73,11 @@ STATUS_NO_MATCH = "no_match"
 STATUS_NO_SHOP = "no_shop"
 # A data request needs a person to send the export to the merchant.
 STATUS_AWAITING_EXPORT = "awaiting_export"
+# shop/redact for a store that has installed the app again since the uninstall.
+STATUS_SKIPPED_REINSTALLED = "skipped_reinstalled"
+
+# How long after an uninstall Shopify sends shop/redact.
+SHOP_REDACT_DELAY = timedelta(hours=48)
 
 # The channel widget_chat stamps on a conversation served by an agent wired to
 # a Shopify store — the conversations shop/redact is about.
@@ -190,6 +201,38 @@ def resolve_shop_organization(db: Session, shop_domain: Optional[str]) -> Option
     return remembered.organization_id if remembered else None
 
 
+def reinstalled_at(db: Session, shop_domain: Optional[str],
+                   now: Optional[datetime] = None) -> Optional[datetime]:
+    """When the store installed the app again after the uninstall a shop/redact
+    is about, or None when it has not.
+
+    Uninstalling deletes the shop row, so an installed row with a token is a
+    new install, or a stale row whose uninstall webhook never arrived. The
+    install is newer than the uninstall when the row was created after the
+    store's latest uninstall or disconnect record. With no record, the uninstall
+    was at least SHOP_REDACT_DELAY before this request, so only a row created
+    within that window is certainly a reinstall; an older row is erased.
+    """
+    if not shop_domain:
+        return None
+    shop = db.query(ShopifyShop).filter(ShopifyShop.shop_domain == shop_domain).first()
+    if shop is None or not shop.is_installed or not shop.access_token or shop.created_at is None:
+        return None
+    installed_at = _as_utc(shop.created_at)
+    uninstall = (
+        db.query(ShopifyComplianceEvent.created_at)
+        .filter(ShopifyComplianceEvent.shop_domain == shop_domain,
+                ShopifyComplianceEvent.topic.in_(OWNERSHIP_TOPICS))
+        .order_by(ShopifyComplianceEvent.created_at.desc())
+        .first()
+    )
+    if uninstall is not None:
+        uninstalled_by = _as_utc(uninstall.created_at)
+    else:
+        uninstalled_by = (now or datetime.now(timezone.utc)) - SHOP_REDACT_DELAY
+    return installed_at if installed_at > uninstalled_by else None
+
+
 def handle_customers_redact(db: Session, payload: Dict[str, Any],
                             webhook_id: Optional[str]) -> ComplianceOutcome:
     """Erase one customer of one shop: every record of theirs in the
@@ -280,13 +323,17 @@ def _run(db: Session, topic: str, payload: Dict[str, Any], webhook_id: Optional[
 
     shop_domain = payload.get("shop_domain")
     organization_id = resolve_shop_organization(db, shop_domain)
-    if organization_id is None:
+    reinstalled = reinstalled_at(db, shop_domain) if topic == TOPIC_SHOP_REDACT else None
+    if reinstalled is not None:
+        status = STATUS_SKIPPED_REINSTALLED
+        outcome = ErasureResult(details={"reinstalled_at": reinstalled.isoformat()})
+    elif organization_id is None:
         status, outcome = STATUS_NO_SHOP, ErasureResult()
         if topic == TOPIC_SHOP_REDACT:
             _delete_shop_row(db, shop_domain)
     else:
         status, outcome = work(organization_id)
-    if topic in REDACT_TOPICS and shop_domain:
+    if topic in REDACT_TOPICS and shop_domain and reinstalled is None:
         customer = payload.get("customer") or {}
         erased = _run_redact_hooks(db, RedactRequest(
             topic=topic, shop_domain=shop_domain, organization_id=organization_id,
@@ -357,6 +404,11 @@ def _delete_shop_row(db: Session, shop_domain: Optional[str]) -> None:
     db.query(AgentShopifyConfig).filter(AgentShopifyConfig.shop_id == str(shop.id)).delete(
         synchronize_session=False)
     db.delete(shop)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    """shopify_shops stores naive UTC timestamps; compliance records are aware."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
 
 
 def _find_by_webhook_id(db: Session, webhook_id: Optional[str]) -> Optional[ShopifyComplianceEvent]:

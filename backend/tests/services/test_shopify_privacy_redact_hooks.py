@@ -144,6 +144,17 @@ def test_customers_redact_passes_the_orders_shopify_names(db, shop, hooks):
     assert hooks[-1].order_ids == ("1001", "1002")
 
 
+def test_shop_redact_of_a_reinstalled_store_runs_no_hooks(db, hooks, test_organization):
+    db.add(ShopifyShop(shop_domain=SHOP, is_installed=True, access_token="shpat_new",
+                       organization_id=test_organization.id))
+    db.commit()
+
+    outcome = shopify_privacy.handle_shop_redact(db, {"shop_domain": SHOP, "shop_id": 1}, "wh-reinstalled")
+
+    assert hooks == []
+    assert outcome.status == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+
+
 def test_shop_redact_names_no_orders(db, shop, hooks):
     shopify_privacy.handle_shop_redact(db, {"shop_domain": SHOP, "shop_id": 1}, "wh-shop-orders")
     assert hooks[-1].order_ids == ()
