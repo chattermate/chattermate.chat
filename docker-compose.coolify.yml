@@ -1,0 +1,254 @@
+# docker-compose.coolify.yml
+#
+# Coolify-specific variant of docker-compose.prod.yml.
+#
+# How Coolify differs from a plain `docker compose up`:
+#   - NO `version:` key (obsolete, and Coolify rejects/warns on it)
+#   - NO host port publishing (`ports:`) — Coolify exposes services itself
+#     through its reverse proxy (Traefik/Caddy) and assigns domains/ports in
+#     the UI. Services only `expose:` their internal ports.
+#   - All deployment-specific values are `${VAR:-default}` placeholders,
+#     which Coolify substitutes from the application's Environment tab.
+#   - Images are BUILT from this repo's prod Dockerfiles, not pulled from
+#     Docker Hub (chattermate/* images are not public).
+#   - No `env_file:` references — Coolify sets env vars in the UI, and a
+#     missing env file would fail the deployment.
+#
+# Deploy as a "Docker Compose" resource in Coolify pointing at your fork,
+# this file, and set the variables below in the Environment tab:
+#
+#   # Frontend (browser-facing URLs, runtime-injected into /config.js)
+#   VITE_API_URL=https://api.yourdomain.com/api/v1
+#   VITE_WS_URL=wss://api.yourdomain.com
+#   VITE_WIDGET_URL=https://api.yourdomain.com
+#
+#   # Backend
+#   POSTGRES_PASSWORD=<strong password>
+#   JWT_SECRET_KEY=<strong secret>
+#   CONVERSATION_SECRET_KEY=<strong secret>
+#   ENCRYPTION_KEY=<strong secret>
+#   FRONTEND_URL=https://app.yourdomain.com
+#   BACKEND_URL=https://api.yourdomain.com
+#   CORS_ORIGINS=https://app.yourdomain.com
+#   ...plus your LLM provider keys (OPENAI_API_KEY etc.) and channel
+#   credentials, same as backend/.env.example
+#
+# Then in Coolify's UI: give the `frontend` service the app domain and the
+# `backend` service the api domain (Coolify labels services by name).
+
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend.prod
+    # Coolify publishes this through its proxy; never publish ports here.
+    expose:
+      - "80"
+    environment:
+      # Runtime config baked into /config.js by docker-entrypoint.sh at
+      # container startup. Set these to the PUBLIC backend URLs (the ones
+      # the user's browser reaches), not internal service names.
+      - VITE_API_URL=${VITE_API_URL:-}
+      - VITE_WS_URL=${VITE_WS_URL:-}
+      - VITE_WIDGET_URL=${VITE_WIDGET_URL:-}
+      - VITE_WIDGET_FRAME_URL=${VITE_WIDGET_FRAME_URL:-}
+      # Nginx /api/ proxy target (internal Docker network name).
+      # Only used when the browser calls same-origin /api/ — with a
+      # separate api subdomain the VITE_* URLs above take precedence.
+      - BACKEND_HOST=${BACKEND_HOST:-backend}
+      - BACKEND_PORT=${BACKEND_PORT:-8000}
+    depends_on:
+      - backend
+    networks:
+      - chattermate-network
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.prod
+    expose:
+      - "8000"
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/chattermate}
+      - REDIS_ENABLED=true
+      - REDIS_URL=redis://redis:6379/0
+      - WORKERS=1
+      - TIMEOUT=120
+      - LOG_LEVEL=info
+      - ENVIRONMENT=production
+      - FRONTEND_URL=${FRONTEND_URL:-}
+      - BACKEND_URL=${BACKEND_URL:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-change-me}
+      - CONVERSATION_SECRET_KEY=${CONVERSATION_SECRET_KEY:-change-me}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-change-me}
+      - WIDGET_FRAME_URL=${WIDGET_FRAME_URL:-}
+      # HuggingFace caching configuration
+      - HF_HOME=/app/.cache/huggingface
+      - HF_HUB_CACHE=/app/.cache/huggingface/hub
+      - HF_HUB_DISABLE_TELEMETRY=1
+      # Reduce parallelism to avoid conflicts
+      - EMBEDDING_MAX_WORKERS=4
+      - KB_MAX_WORKERS=4
+      # Enable safe embedding mode for Docker
+      - EMBEDDING_SINGLE_THREADED=true
+      - EMBEDDING_SEQUENTIAL_FALLBACK=true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - chattermate-network
+    restart: unless-stopped
+    volumes:
+      - backend_data:/app/uploads
+      - temp_data:/app/temp
+      - huggingface_cache:/app/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "curl", "-X", "GET", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  knowledge_processor:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.prod
+    command: python -m app.workers.knowledge_processor
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/chattermate}
+      - REDIS_ENABLED=true
+      - REDIS_URL=redis://redis:6379/0
+      - LOG_LEVEL=info
+      - PYTHONUNBUFFERED=1
+      - HF_HOME=/app/.cache/huggingface
+      - HF_HUB_CACHE=/app/.cache/huggingface/hub
+      - HF_HUB_DISABLE_TELEMETRY=1
+      - EMBEDDING_MAX_WORKERS=2
+      - KB_MAX_WORKERS=2
+      - EMBEDDING_SINGLE_THREADED=true
+      - EMBEDDING_SEQUENTIAL_FALLBACK=true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - chattermate-network
+    restart: always
+    volumes:
+      - backend_data:/app/uploads
+      - temp_data:/app/temp
+      - huggingface_cache:/app/.cache/huggingface
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  crm_sync:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.prod
+    command: python -m app.workers.crm_sync
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/chattermate}
+      - LOG_LEVEL=info
+      - PYTHONUNBUFFERED=1
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - chattermate-network
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ticket_investigator:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend.prod
+    command: python -m app.workers.ticket_investigator
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-postgres}@db:5432/chattermate}
+      - REDIS_ENABLED=true
+      - REDIS_URL=redis://redis:6379/0
+      - LOG_LEVEL=info
+      - PYTHONUNBUFFERED=1
+      - HF_HOME=/app/.cache/huggingface
+      - HF_HUB_CACHE=/app/.cache/huggingface/hub
+      - HF_HUB_DISABLE_TELEMETRY=1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - chattermate-network
+    restart: always
+    volumes:
+      - huggingface_cache:/app/.cache/huggingface
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres
+    # No host port: the database stays on the internal network only.
+    # To admin it from outside, tunnel through Coolify or run a temporary
+    # `docker compose exec db psql` — do NOT add a ports: mapping.
+    expose:
+      - "5432"
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-chattermate}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - chattermate-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    expose:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - chattermate-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+
+networks:
+  chattermate-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_data:
+  temp_data:
+  huggingface_cache:
