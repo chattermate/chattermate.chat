@@ -77,7 +77,7 @@ test.describe('Ask anything agents', () => {
     expect(await llm.requests(agent)).toHaveLength(0)
 
     // Its button works from the panel too.
-    await widget.hideJourney()
+    await widget.endJourney()
     await expect(widget.journeyProgress).toBeHidden()
   })
 })
