@@ -2,16 +2,15 @@
 // (docker-entrypoint.sh) with values from VITE_* env vars.
 // Assigned to `self` so the service worker can importScripts() it too;
 // in a page self === window, so window.APP_CONFIG still works.
-// Defaults are SAME-ORIGIN (the domain this file is served from), never
-// localhost:8000, so a self-hosted deployment that doesn't set the VITE_*
-// env vars talks to its own domain. Works in pages and in service workers.
+// Defaults are EMPTY so the app's resolution chain in src/config/api.ts
+// applies: APP_CONFIG -> import.meta.env.VITE_* (dev .env / build env) ->
+// same-origin. Never localhost:8000, so a self-hosted deployment that
+// doesn't set the VITE_* env vars talks to its own domain.
 self.APP_CONFIG = {
   // API URLs
-  API_URL: self.location ? self.location.origin + '/api/v1' : '',
-  WS_URL: self.location
-    ? (self.location.protocol === 'https:' ? 'wss://' : 'ws://') + self.location.host
-    : '',
-  WIDGET_URL: self.location ? self.location.origin : '',
+  API_URL: "",
+  WS_URL: "",
+  WIDGET_URL: "",
   
   // Firebase Configuration
   FIREBASE_API_KEY: "",

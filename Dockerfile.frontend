@@ -1,3 +1,11 @@
+# DEVELOPMENT-ONLY image: runs the Vite dev server (npm run dev, port 3000)
+# with hot reload, used by docker-compose.yml (the dev stack).
+#
+# DO NOT use this for production or Coolify — it ships no nginx, no
+# docker-entrypoint.sh, and no runtime config.js generation, so VITE_API_URL
+# env changes require a full rebuild and nothing protects against stale
+# build-time config. Use Dockerfile.frontend.prod (as docker-compose.prod.yml
+# and docker-compose.coolify.yml do) for real deployments.
 FROM node:20-slim
 
 WORKDIR /app
