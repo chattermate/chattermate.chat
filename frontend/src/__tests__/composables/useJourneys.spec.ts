@@ -48,6 +48,18 @@ describe('useJourneys', () => {
     ])
   })
 
+  it('sends an event that asks for a reply as app_event, not a journey sync', () => {
+    const { listeners, emitted } = setup()
+    listeners.session_initialized()
+    emitted.length = 0
+    hostMessage({ type: 'HOST_EVENT', event: 'form_checked', reply: true, data: { step: 3 } })
+    hostMessage({ type: 'HOST_EVENT', event: 'saved', reply: true })
+    expect(emitted).toEqual([
+      ['app_event', { event: 'form_checked', data: { step: 3 } }],
+      ['app_event', { event: 'saved', data: null }],
+    ])
+  })
+
   it("never wipes or replaces a message the page showed with ChatterMate.prompt()", () => {
     const pagePrompt: HostPrompt = { message: 'Need help with billing?', chips: [], open: false, source: 'host' }
     const { listeners, prompt } = setup(pagePrompt)

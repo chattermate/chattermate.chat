@@ -356,7 +356,11 @@ def handover_session(db, test_workflow, test_agent, test_customer, test_ai_confi
     monkeypatch.setattr(transfer_agent, "is_within_business_hours", lambda org: True)
     # The node's group id is JSON text, which Postgres binds as a uuid. SQLite's
     # uuid column reads .hex, so the test hands it text that has one.
+    from app.agents import chat_agent
     from app.agents.chat_agent import ChatAgent
+    # The handover builds a real agent, whose run storage opens the app's own
+    # Postgres engine: stub it, or the test needs a local Postgres (CI has none).
+    monkeypatch.setattr(chat_agent, "EncryptedPostgresAgentStorage", MagicMock())
     hand_over = ChatAgent.handle_workflow_transfer
     monkeypatch.setattr(ChatAgent, "handle_workflow_transfer", lambda self, **kw: hand_over(
         self, **{**kw, "transfer_group_id": kw["transfer_group_id"] and _UuidText(kw["transfer_group_id"])}))

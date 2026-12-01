@@ -132,6 +132,7 @@ class AgentActionRepository:
         action.description = data.description
         action.parameters = data.parameters
         action.confirm = data.confirm.value
+        action.confirm_text = data.confirm_text
         action.timeout_s = data.timeout_s
         action.sensitive_form = data.sensitive_form
         action.enabled = data.enabled

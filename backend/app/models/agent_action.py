@@ -82,6 +82,9 @@ class AgentAction(Base):
     # JSON Schema (type: object) for the arguments, validated on write.
     parameters = Column(JSON, nullable=False)
     confirm = Column(String(24), nullable=False, default=ActionConfirmPolicy.NEVER.value, server_default=ActionConfirmPolicy.NEVER.value)
+    # Shown on the confirm card above its buttons; Markdown links allowed.
+    # Written by the business here, never by the model.
+    confirm_text = Column(Text, nullable=True)
     timeout_s = Column(Integer, nullable=False)
     # Opens a host form for IDs, bank or health details; never takes them as arguments.
     sensitive_form = Column(Boolean, nullable=False, default=False, server_default=false())

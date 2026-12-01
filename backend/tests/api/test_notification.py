@@ -262,6 +262,7 @@ def test_get_settings_creates_defaults(
         "notify_new_chat": False,
         "notify_chat_transfer": True,
         "notify_chat_assigned": True,
+        "notify_new_message": True,
     }
 
     settings = db.query(UserNotificationSettings)\

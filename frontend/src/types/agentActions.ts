@@ -22,6 +22,8 @@ export interface AgentActionInput {
   description: string
   parameters: Record<string, unknown>
   confirm: ActionConfirmPolicy
+  /** Shown on the confirm card above its buttons; Markdown links allowed. */
+  confirm_text: string | null
   /** Omitted on create to take the server default. */
   timeout_s?: number
   sensitive_form: boolean

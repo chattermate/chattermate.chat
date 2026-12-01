@@ -15,6 +15,8 @@ export interface ActionForm {
   /** JSON Schema text, as typed into the Arguments box. */
   parameters?: string
   confirm?: ConfirmPolicy
+  /** The confirm card's own text (Markdown links); the box shows once the action asks. */
+  confirmText?: string
 }
 
 /** The agent editor's Actions tab: the declared actions, and the form beside them. */
@@ -64,7 +66,12 @@ export class AgentActionsTab {
       if (form.description !== undefined) await this.editor.getByRole('textbox', { name: 'What it does' }).fill(form.description)
       if (form.parameters !== undefined) await this.editor.getByRole('textbox', { name: 'Arguments' }).fill(form.parameters)
       if (form.confirm) await this.editor.getByRole('radio', { name: POLICY_LABELS[form.confirm] }).check()
+      if (form.confirmText !== undefined) await this.confirmTextBox.fill(form.confirmText)
     })
+  }
+
+  get confirmTextBox(): Locator {
+    return this.editor.getByRole('textbox', { name: 'Confirm text' })
   }
 
   get saveButton(): Locator {

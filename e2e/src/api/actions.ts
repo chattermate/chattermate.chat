@@ -7,6 +7,7 @@ export interface AgentAction {
   name: string
   label: string
   confirm: ConfirmPolicy
+  confirm_text: string | null
   enabled: boolean
   last_registered_at: string | null
 }
@@ -23,7 +24,7 @@ const SITE_ACTIONS: Record<string, { label: string; description: string; propert
 export type SiteAction = keyof typeof SITE_ACTIONS
 
 /** Declares `name` on the agent, the way the Actions tab does, matching the site's code. */
-export async function declareAction(api: ApiClient, agentId: string, name: SiteAction, overrides: Partial<{ confirm: ConfirmPolicy; enabled: boolean; timeout_s: number }> = {}): Promise<AgentAction> {
+export async function declareAction(api: ApiClient, agentId: string, name: SiteAction, overrides: Partial<{ confirm: ConfirmPolicy; confirm_text: string; enabled: boolean; timeout_s: number }> = {}): Promise<AgentAction> {
   const action = SITE_ACTIONS[name]
   return api.post<AgentAction>(`/agent/${agentId}/actions`, {
     data: {

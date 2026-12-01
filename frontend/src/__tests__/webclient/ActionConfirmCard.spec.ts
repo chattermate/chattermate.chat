@@ -37,6 +37,50 @@ describe('ActionConfirmCard', () => {
     expect(wrapper.emitted('approve')).toHaveLength(1)
   })
 
+  it('shows the action\'s confirm text with safe links above the buttons', async () => {
+    const card = pending()
+    const wrapper = mount(ActionConfirmCard, { props: { pending: { ...card, request: { ...card.request, confirm_text:
+      'I have read and accept the [terms](https://example.com/terms) & [privacy policy](https://example.com/privacy).' } } } })
+    const note = wrapper.find('.cm-action-note')
+    expect(note.text()).toBe('I have read and accept the terms & privacy policy.')
+    const links = note.findAll('a')
+    expect(links.map((a) => a.attributes('href'))).toEqual(['https://example.com/terms', 'https://example.com/privacy'])
+    for (const link of links) {
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toContain('noopener')
+    }
+    // Above the buttons, and the card still approves as before.
+    expect(note.element.nextElementSibling?.classList.contains('cm-action-buttons')).toBe(true)
+    await wrapper.find('.cm-action-apply').trigger('click')
+    expect(wrapper.emitted('approve')).toHaveLength(1)
+  })
+
+  it('drops unsafe links and markup from the confirm text', () => {
+    const card = pending()
+    const wrapper = mount(ActionConfirmCard, { props: { pending: { ...card, request: { ...card.request, confirm_text:
+      'Accept [terms](javascript:alert(1)) <img src=x onerror=alert(1)><script>alert(2)</script><button>x</button>' } } } })
+    const note = wrapper.find('.cm-action-note')
+    expect(note.find('a').attributes('href')).toBeUndefined()
+    expect(note.find('img').exists()).toBe(false)
+    expect(note.find('script').exists()).toBe(false)
+    expect(note.find('button').exists()).toBe(false)
+    expect(note.html()).not.toContain('onerror')
+  })
+
+  it('caps the confirm text', () => {
+    const card = pending()
+    const wrapper = mount(ActionConfirmCard, { props: { pending: { ...card, request: { ...card.request, confirm_text: 'x'.repeat(2000) } } } })
+    expect(wrapper.find('.cm-action-note').text().length).toBe(500)
+  })
+
+  it('draws no note when there is no confirm text', () => {
+    for (const confirm_text of [undefined, null, '   ']) {
+      const card = pending()
+      const wrapper = mount(ActionConfirmCard, { props: { pending: { ...card, request: { ...card.request, confirm_text } } } })
+      expect(wrapper.find('.cm-action-note').exists()).toBe(false)
+    }
+  })
+
   it('shows the page\'s details instead of the arguments', () => {
     const wrapper = mount(ActionConfirmCard, { props: { pending: pending(null, [{ key: 'Invoice', value: 'INV-001' }, { key: 'To', value: '<b>x</b>' }]) } })
     expect(wrapper.findAll('dt').map((d) => d.text())).toEqual(['Invoice', 'To'])

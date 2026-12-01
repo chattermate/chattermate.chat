@@ -30,6 +30,9 @@ export function policyLabel(policy: ActionConfirmPolicy): string {
 /** Same rule as the server, so bad names are caught before saving. */
 export const ACTION_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 
+/** Same cap as the server's ACTION_CONFIRM_TEXT_MAX_CHARS default. */
+export const CONFIRM_TEXT_MAX_CHARS = 500
+
 export const EMPTY_PARAMETERS = { type: 'object', properties: {} }
 
 export function blankAction(): AgentActionInput {
@@ -39,6 +42,7 @@ export function blankAction(): AgentActionInput {
     description: '',
     parameters: { ...EMPTY_PARAMETERS, properties: {} },
     confirm: 'never',
+    confirm_text: null,
     sensitive_form: false,
     enabled: true,
   }

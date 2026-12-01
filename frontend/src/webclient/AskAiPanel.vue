@@ -23,6 +23,10 @@ limitations under the License.
   Presentational only: all state and socket work stays in WidgetBuilder, which passes
   it in and handles the emitted intents. Colours come from the --cm-* theme tokens
   (widget-theme.ts), so both styles and any custom accent are handled for free.
+
+  What the page adds (a guide's card, its step message and replies, action receipts,
+  a confirm card) is drawn here too, through props and slots, so an Ask anything
+  visitor never has to leave the palette for the chat panel (#535).
 -->
 
 <script setup lang="ts">
@@ -32,7 +36,10 @@ import { postToHost } from './host-bridge'
 import NewChatConfirm from './NewChatConfirm.vue'
 import { NEW_CHAT_LABEL } from './new-chat'
 import { citationLabel, citationTooltip, uniqueCitations } from './citations'
+import { followUpsOf } from './panel/answer-extras'
+import AskAiChoices from './AskAiChoices.vue'
 import type { Message } from '../types/chat'
+import type { WidgetMessage } from '../types/widget'
 
 const props = defineProps<{
     messages: Message[]
@@ -67,6 +74,13 @@ const props = defineProps<{
     newChatArmed: boolean
     /** Set when the last attempt to start a new chat failed. */
     newChatError?: string
+    /** The page's own message (ChatterMate.prompt or a guide's step), '' when none. */
+    pageMessage?: string
+    /** Where it sits: before this message, or after the last one when none matches. */
+    pageMessageBefore?: (message: Message) => boolean
+    /** The replies the page offers with it; picking one emits pageReply with its index. */
+    pageReplies?: string[]
+    pageRepliesDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,10 +91,21 @@ const emit = defineEmits<{
     (e: 'newChat'): void
     (e: 'confirmNewChat'): void
     (e: 'cancelNewChat'): void
+    (e: 'pageReply', index: number): void
+}>()
+
+defineSlots<{
+    /** Pinned above everything else: the guide's card. */
+    top?: () => unknown
+    /** After the message at `index` (what an action did, as it ran). */
+    afterTurn?: (scope: { index: number }) => unknown
+    /** Below the conversation: a card the visitor has to answer. */
+    tail?: () => unknown
 }>()
 
 const inputEl = ref<HTMLInputElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
+const topEl = ref<HTMLElement | null>(null)
 const contentEl = ref<HTMLElement | null>(null)
 
 // Questions, answers and system notes. Interactive kinds (forms, ratings, product
@@ -95,7 +120,22 @@ const turns = computed(() =>
         .filter(({ message }) => RENDERABLE.includes(message.message_type))
 )
 
-const hasConversation = computed(() => turns.value.length > 0)
+const placedBefore = (message: Message) => !!props.pageMessage && !!props.pageMessageBefore?.(message)
+const pageMessageLast = computed(() =>
+    !!props.pageMessage && !turns.value.some(({ message }) => placedBefore(message)))
+
+const hasConversation = computed(() => turns.value.length > 0 || !!props.pageMessage)
+
+/** A reply the visitor tapped on a page step (useHostPrompt marks it), not a question they asked. */
+const isPickedReply = (message: Message) => message.message_type === 'user' && message.attributes?.source === 'journey'
+
+// The latest answer's follow-up choices, once it has typed out (#535): a tap asks it.
+const followUps = computed(() => {
+    const lastIndex = props.messages.length - 1
+    const last = props.messages[lastIndex]
+    if (!last || last.message_type !== 'bot' || props.loading || props.isStreaming(lastIndex)) return []
+    return followUpsOf(last as WidgetMessage)
+})
 
 const onInput = (event: Event) => {
     emit('update:draft', (event.target as HTMLInputElement).value)
@@ -168,14 +208,24 @@ const reportHeight = () => {
 
 let contentObserver: ResizeObserver | null = null
 
+// The pinned guide is chrome too: it comes and goes, and folds open and shut, without
+// the content changing size, so it is watched on its own.
+const observeTop = (el: HTMLElement | null, old?: HTMLElement | null) => {
+    if (old) contentObserver?.unobserve(old)
+    if (el) contentObserver?.observe(el)
+    nextTick(() => reportHeight())
+}
+watch(topEl, (el, old) => observeTop(el, old))
+
 // Keep the tail in view as an answer types itself out. Measures REVEALED length, so
-// the scroll follows the typewriter rather than jumping once on arrival.
+// the scroll follows the typewriter rather than jumping once on arrival. A new page
+// message or set of replies is new content at the tail too.
 const revealedLength = computed(() =>
     turns.value.reduce((n, { message, index }) => n + props.displayText(index, message.message || '').length, 0)
 )
 
 watch(
-    () => [turns.value.length, revealedLength.value, props.loading] as const,
+    () => [turns.value.length, revealedLength.value, props.loading, props.pageMessage, props.pageReplies?.length] as const,
     () => nextTick(() => {
         if (bodyEl.value) bodyEl.value.scrollTop = bodyEl.value.scrollHeight
     })
@@ -200,6 +250,7 @@ onMounted(() => {
         contentObserver = new ResizeObserver(() => reportHeight())
         contentObserver.observe(contentEl.value)
     }
+    observeTop(topEl.value)
     reportHeight()
 })
 
@@ -261,6 +312,9 @@ onBeforeUnmount(() => {
             @cancel="emit('cancelNewChat')"
         />
 
+        <!-- Pinned under the bar, outside the scroll area: answers scroll beneath it. -->
+        <div v-if="$slots.top" ref="topEl" class="askai__top"><slot name="top" /></div>
+
         <div ref="bodyEl" class="askai__body">
           <!-- flow-root so child margins don't collapse out of this box: its measured
                height is what the palette asks the loader to size itself to. -->
@@ -274,23 +328,13 @@ onBeforeUnmount(() => {
                 </div>
                 <!-- Hidden once the visitor starts typing: picking a suggestion
                      replaces the draft, so offering both would discard their text. -->
-                <div v-if="suggestions.length && !draft.trim()" class="askai__suggestions">
-                    <p class="askai__label">Suggested</p>
-                    <button
-                        v-for="question in suggestions"
-                        :key="question"
-                        type="button"
-                        class="askai__suggestion"
-                        :disabled="!inputEnabled"
-                        @click="askSuggestion(question)"
-                    >
-                        <span>{{ question }}</span>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M5 12h14M13 6l6 6-6 6" />
-                        </svg>
-                    </button>
-                </div>
+                <AskAiChoices
+                    v-if="suggestions.length && !draft.trim()"
+                    label="Suggested"
+                    :choices="suggestions"
+                    :disabled="!inputEnabled"
+                    @pick="askSuggestion"
+                />
             </template>
 
             <!-- Answers. Questions read as headings, answers as prose — a document,
@@ -298,13 +342,21 @@ onBeforeUnmount(() => {
             <template v-else>
                 <!-- Announced only once the reveal finishes: a live region on text that
                      mutates per character makes screen readers re-read the whole answer. -->
+                <template v-for="{ message, index } in turns" :key="index">
+                <div v-if="placedBefore(message)" class="askai__turn askai__answer askai__page" v-html="renderMarkdown(pageMessage || '')"></div>
                 <div
-                    v-for="{ message, index } in turns"
-                    :key="index"
                     class="askai__turn"
+                    :class="{ 'askai__turn--picked': isPickedReply(message) }"
                     :aria-live="isStreaming(index) ? 'off' : 'polite'"
                 >
-                    <p v-if="message.message_type === 'user'" class="askai__question">{{ message.message }}</p>
+                    <p v-if="isPickedReply(message)" class="askai__picked">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 5v7a4 4 0 0 0 4 4h12M15 11l5 5-5 5" />
+                        </svg>
+                        <span><span class="cm-visually-hidden">You chose: </span>{{ message.message }}</span>
+                    </p>
+                    <p v-else-if="message.message_type === 'user'" class="askai__question">{{ message.message }}</p>
                     <p v-else-if="message.message_type === 'system'" class="askai__system">{{ message.message }}</p>
                     <template v-else>
                         <!-- Revealed progressively while streaming, so an answer types
@@ -325,6 +377,26 @@ onBeforeUnmount(() => {
                         </div>
                     </template>
                 </div>
+                <slot name="afterTurn" :index="index" />
+                </template>
+                <div v-if="pageMessageLast" class="askai__turn askai__answer askai__page" v-html="renderMarkdown(pageMessage || '')"></div>
+                <AskAiChoices
+                    v-if="followUps.length"
+                    class="askai__follow-ups"
+                    aria-label="Follow-up questions"
+                    :choices="followUps"
+                    :disabled="!inputEnabled"
+                    @pick="askSuggestion"
+                />
+                <AskAiChoices
+                    v-if="pageReplies?.length"
+                    class="askai__follow-ups"
+                    aria-label="Suggested replies"
+                    :choices="pageReplies"
+                    :disabled="pageRepliesDisabled"
+                    @pick="(_choice, index) => emit('pageReply', index)"
+                />
+                <slot name="tail" />
                 <div v-if="loading" class="askai__thinking" role="status" aria-live="polite">
                     <span class="askai__dot"></span><span class="askai__dot"></span><span class="askai__dot"></span>
                     <span class="askai__thinking-text">{{ showCitations ? 'Searching the knowledge base' : 'Thinking' }}</span>
@@ -476,35 +548,32 @@ onBeforeUnmount(() => {
     color: var(--cm-muted);
 }
 
-.askai__suggestions { display: flex; flex-direction: column; gap: 6px; }
+.askai__turn + .askai__turn,
+.askai-receipts + .askai__turn { margin-top: 20px; }
+/* A tapped reply answers the step message just above it: keep the two together. */
+.askai__turn + .askai__turn--picked { margin-top: 12px; }
 
-.askai__suggestion {
-    display: flex;
+.askai__picked {
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    text-align: left;
-    padding: 11px 13px;
+    gap: 7px;
+    margin: 0;
+    padding: 6px 12px 6px 10px;
     border: 1px solid var(--cm-border);
-    border-radius: 10px;
+    border-radius: 999px;
     background: var(--cm-agent-bg);
     color: var(--cm-text);
-    font-size: 14px;
-    font-family: inherit;
-    cursor: pointer;
-    transition: border-color 0.15s ease, transform 0.15s ease;
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 1.3;
 }
-
-.askai__suggestion:hover:not(:disabled) {
-    border-color: var(--cm-accent-ink, var(--cm-accent));
-    transform: translateX(2px);
+.askai__picked svg { color: var(--cm-muted); flex-shrink: 0; }
+.cm-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.askai__follow-ups { margin-top: 14px; }
+.askai__top {
+    flex-shrink: 0;
+    padding: 14px 20px 0;
 }
-
-.askai__suggestion:disabled { opacity: 0.55; cursor: default; }
-.askai__suggestion svg { color: var(--cm-muted); flex-shrink: 0; }
-
-.askai__turn + .askai__turn { margin-top: 20px; }
 
 .askai__question {
     margin: 0 0 10px;
@@ -612,7 +681,6 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
     .askai__dot { animation: none; }
-    .askai__suggestion:hover:not(:disabled) { transform: none; }
     .askai__answer--streaming :deep(> :last-child)::after { display: none; }
 }
 
@@ -648,6 +716,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
     .askai__body { padding: 16px 16px 20px; }
+    .askai__top { padding: 12px 16px 0; }
     /* 16px keeps iOS from zooming the page when the input takes focus. */
     .askai__input { font-size: 16px; }
 }

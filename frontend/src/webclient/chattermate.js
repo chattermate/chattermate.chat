@@ -2812,8 +2812,9 @@ import {
     unregisterActions: function () { hostActions.reset() },
     // Page state the agent may use, e.g. setContext({ plan: 'free', step: 'billing' }).
     setContext: function (context) { hostActions.setContext(context) },
-    // Tell journeys something happened in the app, e.g. notify('invoice_sent').
-    notify: function (event) { hostActions.notify(event) },
+    // Tell journeys something happened in the app, e.g. notify('invoice_sent'). With
+    // { reply: true, data: {...} } the agent also replies now, using the data.
+    notify: function (event, options) { hostActions.notify(event, options) },
     // Start a journey from the app's own code, e.g. startJourney('first_invoice').
     startJourney: function (key) { hostActions.startJourney(key) },
     // Show a message from the page, e.g. prompt({ message: 'Need help with billing?',

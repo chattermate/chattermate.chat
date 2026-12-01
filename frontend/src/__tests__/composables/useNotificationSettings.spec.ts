@@ -31,6 +31,7 @@ const defaults = {
   notify_new_chat: false,
   notify_chat_transfer: true,
   notify_chat_assigned: true,
+  notify_new_message: true,
 }
 
 describe('useNotificationSettings', () => {

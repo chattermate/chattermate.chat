@@ -132,6 +132,56 @@ def test_rejects_timeout_over_cap_and_blank_label(client, test_agent):
     assert _create(client, test_agent, label="   ").status_code == 422
 
 
+TERMS = "I have read and accept the [terms](https://example.com/terms) & [privacy policy](https://example.com/privacy)."
+
+
+def test_confirm_text_is_saved_trimmed_and_cleared(client, test_agent):
+    created = _create(client, test_agent, confirm_text=f"  {TERMS}\n").json()
+    assert created["confirm_text"] == TERMS
+    assert client.get(f"{BASE}/{test_agent.id}/actions").json()["actions"][0]["confirm_text"] == TERMS
+
+    r = client.put(f"{BASE}/{test_agent.id}/actions/{created['id']}", json=_payload(confirm_text="   "))
+    assert r.status_code == 200
+    assert r.json()["confirm_text"] is None
+
+
+def test_confirm_text_defaults_to_none(client, test_agent):
+    assert _create(client, test_agent).json()["confirm_text"] is None
+
+
+def test_confirm_text_is_not_shown_to_the_model(client, test_agent):
+    action = _create(client, test_agent, confirm_text=TERMS).json()
+    view = client.get(f"{BASE}/{test_agent.id}/actions/{action['id']}/model-view").json()
+    assert "terms" not in view["description"]
+
+
+@pytest.mark.parametrize("text", [
+    "x" * (settings.ACTION_CONFIRM_TEXT_MAX_CHARS + 1),
+    "[terms](javascript:alert(1))",
+    "[terms]( JavaScript:alert(1))",
+    "[terms](/terms)",
+    "[terms](mailto:a@b.example)",
+    "[terms][1]\n\n[1]: javascript:alert(1)",
+    "[terms][1]\n\n> [1]: javascript:alert(1)",
+    "[terms][1]\n\n- [1]: javascript:alert(1)",
+    "<a href='https://example.com'>terms</a>",
+    "I accept <script>alert(1)</script>",
+    "<!-- hidden -->",
+])
+def test_confirm_text_rejects_unsafe_or_long_text(client, test_agent, text):
+    assert _create(client, test_agent, confirm_text=text).status_code == 422
+
+
+@pytest.mark.parametrize("text", [
+    "x" * settings.ACTION_CONFIRM_TEXT_MAX_CHARS,
+    "Prices < 10 and > 2 are fine",
+    "See <https://example.com/terms>",
+    "[terms][1]\n\n[1]: https://example.com/terms",
+])
+def test_confirm_text_accepts_plain_markdown(client, test_agent, text):
+    assert _create(client, test_agent, confirm_text=text).status_code == 201
+
+
 def test_update_and_rename_conflict(client, test_agent):
     first = _create(client, test_agent).json()
     _create(client, test_agent, name="send_invoice")

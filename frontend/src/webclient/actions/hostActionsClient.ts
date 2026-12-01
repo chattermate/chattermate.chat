@@ -45,6 +45,9 @@ export interface ActionRequest {
   details?: unknown
   /** A server-run action's wording for the "no" button. */
   decline_label?: string
+  /** The business's own text for the card (Markdown links), from the action's
+   *  declaration on the server; never from the model. */
+  confirm_text?: string | null
 }
 
 /** The server's report on an action it ran after the visitor approved it. */
@@ -78,6 +81,8 @@ export interface ActionDetail {
 /** Most detail lines a page can put on a card, and the longest value. */
 export const DETAILS_MAX = 8
 export const DETAIL_MAX_CHARS = 200
+/** Longest confirm text the card draws (the server caps it when saved). */
+export const CONFIRM_TEXT_MAX_CHARS = 500
 
 /** A server-run action's detail lines ([{key, value}]): strings only, within the same limits. */
 export function serverDetailsOf(details: unknown): ActionDetail[] | null {

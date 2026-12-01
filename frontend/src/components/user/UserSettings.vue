@@ -54,6 +54,11 @@ const NOTIFICATION_TOGGLES: { key: keyof NotificationSettings; title: string; de
     key: 'notify_chat_assigned',
     title: 'Chats assigned to me',
     desc: 'When a teammate reassigns a conversation to you.'
+  },
+  {
+    key: 'notify_new_message',
+    title: 'New messages in my chats',
+    desc: 'When a customer writes in a chat you hold or one waiting for your group, or reopens a closed chat.'
   }
 ]
 

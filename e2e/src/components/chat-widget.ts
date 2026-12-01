@@ -637,6 +637,16 @@ export class ChatWidget {
     return this.frame.locator('.askai__answer').last()
   }
 
+  /** What the visitor asked (or a text reply they tapped) in the "Ask anything" panel. CSS: headings with no role. */
+  lastQuestion(): Locator {
+    return this.frame.locator('.askai__question').last()
+  }
+
+  /** A page step's reply the visitor tapped, in the "Ask anything" panel ("You chose: …"). */
+  pickedReply(text: string): Locator {
+    return this.frame.getByText(`You chose: ${text}`, { exact: true })
+  }
+
   get messageInput(): Locator {
     return this.frame.getByPlaceholder('Type a message...', { exact: true })
   }
@@ -768,6 +778,12 @@ export class ChatWidget {
     return this.agentMessages.last()
   }
 
+  /** The last person's reply as it reads on screen, one entry per line */
+  async lastAgentMessageLines(): Promise<string[]> {
+    const text = await this.lastAgentMessage().innerText()
+    return text.split('\n').map((line) => line.trim()).filter(Boolean)
+  }
+
   /** The "Edited" mark under a person's reply they changed after sending */
   get editedMarks(): Locator {
     return this.messageLog.getByText('Edited', { exact: true })
@@ -814,6 +830,11 @@ export class ChatWidget {
   /** The card asking the visitor before the site runs an action, named after the action. */
   actionConfirm(label: string): Locator {
     return this.frame.getByRole('group', { name: label })
+  }
+
+  /** A link in the card's own text ("I accept the [terms](…)"). */
+  actionConfirmLink(label: string, name: string): Locator {
+    return this.actionConfirm(label).getByRole('link', { name })
   }
 
   /** The card's buttons say what happens ("Send an invoice", "Change to GBP"); the first one goes ahead. */
@@ -867,7 +888,7 @@ export class ChatWidget {
     return this.frame.getByRole('region', { name: /^Guide: / })
   }
 
-  /** Folded by default; its steps, Skip and Hide show once opened. */
+  /** Folded by default; its steps, Skip and End show once opened. */
   async openJourneyPlan(): Promise<void> {
     const toggle = this.journeyProgress.getByRole('button', { expanded: false })
     if (await toggle.count()) await toggle.click()
@@ -880,17 +901,25 @@ export class ChatWidget {
     })
   }
 
-  async hideJourney(): Promise<void> {
-    await step('Customer hides the guide', async () => {
+  async endJourney(): Promise<void> {
+    await step('Customer ends the guide', async () => {
       await this.openJourneyPlan()
-      await this.journeyProgress.getByRole('button', { name: 'Hide guide' }).click()
+      await this.journeyProgress.getByRole('button', { name: 'End guide' }).click()
     })
   }
 
-  /** The site's own code reporting something the user did: ChatterMate.notify(event). */
-  async siteReports(event: string): Promise<void> {
-    await step(`The site reports "${event}"`, async () => {
-      await this.page.evaluate((name) => (window as unknown as { ChatterMate: { notify: (e: string) => void } }).ChatterMate.notify(name), event)
+  /**
+   * The site's own code reporting something the user did: ChatterMate.notify(event).
+   * With { reply: true, data } the site asks the agent to reply now. Several events
+   * are sent in one go, as the site's code would send them back to back.
+   */
+  async siteReports(event: string | string[], options?: { reply?: boolean; data?: Record<string, unknown> }): Promise<void> {
+    const events = Array.isArray(event) ? event : [event]
+    await step(`The site reports ${events.map((e) => `"${e}"`).join(', ')}`, async () => {
+      await this.page.evaluate(([names, opts]) => {
+        const api = (window as unknown as { ChatterMate: { notify: (e: string, o?: unknown) => void } }).ChatterMate
+        for (const name of names) api.notify(name, opts)
+      }, [events, options] as const)
     })
   }
 
