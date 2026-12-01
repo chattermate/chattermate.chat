@@ -4174,11 +4174,13 @@ export interface paths {
         };
         /**
          * Launcher Logo
-         * @description The launcher logo for the embed loader's image: a redirect to the current file.
+         * @description The launcher logo for the embed loader's image, as bytes from this host.
          *
          *     The loader builds this address itself, so the page never puts a URL it was sent
-         *     in a message into an image, and an expired signature is never its problem.
-         *     Served only while the plan covers the logo, like everything else visitors get.
+         *     in a message into an image. Serving the file here rather than redirecting to
+         *     storage keeps storefronts to hosts they can declare (Shopify's network_access
+         *     refuses shared ones like s3.amazonaws.com). Served only while the plan covers
+         *     the logo, like everything else visitors get.
          */
         get: operations["launcher_logo_api_v1_widgets__widget_id__launcher_logo_get"];
         put?: never;
@@ -19101,7 +19103,9 @@ export interface operations {
     launcher_logo_api_v1_widgets__widget_id__launcher_logo_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "if-none-match"?: string | null;
+            };
             path: {
                 widget_id: string;
             };
