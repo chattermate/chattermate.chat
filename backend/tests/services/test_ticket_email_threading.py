@@ -34,7 +34,7 @@ from app.services.ticket_email import (
     ticket_root_message_id,
 )
 from app.services.ticket_email_reply import find_ticket_for_reply, record_ticket_email_reply
-from tests.session_db import serve_session_off_loop
+from tests.socket_db import serve_session_off_loop
 
 
 @pytest.fixture(autouse=True)

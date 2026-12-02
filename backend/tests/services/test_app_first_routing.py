@@ -39,7 +39,7 @@ from app.services.channel_chat import process_channel_message
 from app.services.chat_notifications import notify_new_channel_chat_once
 from app.services.message_delivery import DeliveryResult
 from app import database
-from tests.session_db import serve_session_off_loop, session_slots_taken
+from tests.socket_db import serve_session_off_loop, session_slots_taken
 
 
 def _inbound(text="present", wamid="wamid.IN1"):

@@ -30,7 +30,7 @@ from app import database
 from app.core.application import app
 from app.database import close_session, get_db, session_off_loop
 from app.repositories.channels import ChannelAccountRepository
-from tests.session_db import session_slots_taken
+from tests.socket_db import session_slots_taken
 
 WEBHOOK_MODULES = ["telegram", "slack", "email", "sms", "line", "meta"]
 

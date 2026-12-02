@@ -33,7 +33,7 @@ from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import agent_rooms, channel_status
 from app.services.channel_status import process_status_event, record_sent, replaceable_by
 from app import database
-from tests.session_db import serve_session_off_loop, session_slots_taken
+from tests.socket_db import serve_session_off_loop, session_slots_taken
 
 
 class _FakePipeline:
