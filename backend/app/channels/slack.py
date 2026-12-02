@@ -88,6 +88,11 @@ _FOLLOWED_CHANNEL_TYPES = frozenset({"channel", "group"})
 # Subtypes still read as a reply: "also send to channel" stays in the thread
 _FOLLOW_UP_SUBTYPES = frozenset({"thread_broadcast"})
 
+# How much of a thread the bot reads when it is brought into one: a single
+# conversations.replies call. Apps outside the Slack Marketplace get one such
+# call a minute, of at most 15 messages.
+CATCH_UP_LIMIT = 15
+
 # What kind of customer message a Slack event is (see _message_kind)
 _MENTION = "mention"
 _DM = "dm"
@@ -415,6 +420,8 @@ class SlackAdapter(ChannelAdapter):
             timestamp=timestamp,
             starts_thread=starts_thread,
             thread_follow_up=kind == _THREAD_REPLY,
+            # A mention posted as a reply: the thread was under way without the bot
+            catch_up_before=ts if is_mention and event.get("thread_ts") not in (None, ts) else None,
         )]
 
     async def expand_inbound(self, account: ChannelAccount, inbound: InboundMessage) -> InboundMessage:
@@ -447,6 +454,54 @@ class SlackAdapter(ChannelAdapter):
                 logger.debug(f"Slack thread hint not posted: {data.get('error')}")
         except Exception as e:
             logger.debug(f"Slack thread hint failed (non-critical): {e}")
+
+    async def catch_up(self, account: ChannelAccount, inbound: InboundMessage) -> List[InboundMessage]:
+        """The thread up to the mention that brought the bot in: the first
+        CATCH_UP_LIMIT messages from its start (one call, see CATCH_UP_LIMIT),
+        without bots' messages or edits and joins. A failure — the workspace
+        hasn't granted channels:history yet, a rate limit, the bot not in the
+        channel — gives nothing: the mention is answered all the same."""
+        if not inbound.catch_up_before:
+            return []
+        channel, thread_ts = self._split_conversation(inbound.external_conversation_id)
+        if not thread_ts:
+            return []
+        try:
+            data = await slack_api("conversations.replies", self._access_token(account),
+                                   {"channel": channel, "ts": thread_ts, "latest": inbound.catch_up_before,
+                                    "inclusive": "false", "limit": CATCH_UP_LIMIT}, form=True)
+        except Exception as e:
+            logger.debug(f"Slack thread catch-up failed: {e}")
+            return []
+        if not data.get("ok"):
+            logger.debug(f"Slack thread catch-up refused: {data.get('error')}")
+            return []
+        bot_id = bot_user_id(account)
+        earlier = [self._earlier_message(inbound, message, bot_id) for message in data.get("messages") or []]
+        return [message for message in earlier if message is not None][:CATCH_UP_LIMIT]
+
+    @staticmethod
+    def _earlier_message(inbound: InboundMessage, message: dict, bot_id: Optional[str]) -> Optional[InboundMessage]:
+        """One message from conversations.replies as a person's message in
+        the thread, or None for anything else."""
+        ts, user = str(message.get("ts") or ""), str(message.get("user") or "")
+        if message.get("bot_id") or message.get("subtype") not in (None, *_FOLLOW_UP_SUBTYPES) or not user:
+            return None
+        try:
+            # Slack's latest is exclusive already; a message at or after the
+            # mention would be one the mention event itself brings
+            if float(ts) >= float(inbound.catch_up_before):
+                return None
+            timestamp = datetime.fromtimestamp(float(ts), tz=timezone.utc)
+        except ValueError:
+            return None
+        text = _without_bot_mention(message.get("text") or "", bot_id)
+        if not text:
+            return None
+        return InboundMessage(external_account_id=inbound.external_account_id,
+                              external_conversation_id=inbound.external_conversation_id,
+                              external_user_id=user, external_message_id=ts, text=text,
+                              timestamp=timestamp, thread_history=True)
 
     async def fetch_profile(self, account: ChannelAccount, external_user_id: str) -> dict:
         """Resolve the Slack user's real name (and email, if the scope allows)

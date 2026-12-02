@@ -73,6 +73,11 @@ class InboundMessage:
     # Set when someone other than the person whose conversation this is wrote
     # it (a colleague in a Slack thread): {"id", "name"}
     thread_author: Optional[dict] = None
+    # A mention that brings the bot into a thread already under way: where
+    # this message sits in it (a Slack ts). catch_up reads what came before.
+    catch_up_before: Optional[str] = None
+    # Said in the thread before the bot was brought in (read by catch_up)
+    thread_history: bool = False
 
 
 class InteractiveKind(str, enum.Enum):
@@ -295,6 +300,12 @@ class ChannelAdapter(ABC):
         """Turn platform references in the message text into what a reader
         understands (Slack's <@U…> mentions become @Name). Default: unchanged."""
         return inbound
+
+    async def catch_up(self, account: ChannelAccount, inbound: InboundMessage) -> List[InboundMessage]:
+        """What a thread said before the bot was brought into it (see
+        InboundMessage.catch_up_before), oldest first; the caller names the
+        authors and keeps them. Never raises. Default: nothing."""
+        return []
 
     async def fetch_profile(self, account: ChannelAccount, external_user_id: str) -> dict:
         """Look up the customer's real name/email from the platform API when the

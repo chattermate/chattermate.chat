@@ -18,6 +18,8 @@ person who mentioned it is answered without a mention, anyone else's reply is
 kept for the record (inbox, and what the AI is told) but not answered.
 """
 
+from dataclasses import replace
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -195,3 +197,58 @@ async def test_the_ai_is_told_only_the_newest_colleague_messages(db, slack_accou
     context = ai.await_args.kwargs["extra_context"]
     assert context.count("- Grace Hopper:") == MAX_MESSAGES
     assert '"note 1"' not in context and f'"note {MAX_MESSAGES + 1}"' in context
+
+
+def thread_so_far(*messages):
+    """Slack's answer to conversations.replies; every other call accepted."""
+    async def answer(method, token, payload, form=False):
+        if method == "conversations.replies":
+            return {"ok": True, "messages": list(messages)}
+        return {"ok": True, "ts": "1720000099.000100"}
+    return answer
+
+
+@pytest.mark.asyncio
+async def test_brought_into_a_thread_the_bot_keeps_what_was_said_before(db, slack_account, use_test_db, sio, ai,
+                                                                        slack_api):
+    slack_api.side_effect = thread_so_far(
+        {"user": COLLEAGUE, "ts": "1720000000.000100", "text": "VPN is down again"},
+        {"user": REQUESTER, "ts": "1720000030.000100", "text": "since 9, ask <@UCOL>"},
+        {"bot_id": "B1", "ts": "1720000040.000100", "text": "Another bot"})
+
+    await process_channel_message(slack_account.id, replace(mention(), catch_up_before="1720000050.000100"))
+
+    history = [row for row in stored_rows(db) if row.attributes.get("thread_history")]
+    assert [(row.attributes["thread_author"]["name"], row.message) for row in history] == [
+        ("Grace Hopper", "VPN is down again"), ("Ada Lovelace", "since 9, ask @Grace Hopper")]
+    assert history[0].created_at.replace(tzinfo=None) == datetime(2024, 7, 3, 9, 46, 40, 100)
+    session = db.query(SessionToAgent).one()
+    assert all(row.session_id == session.session_id for row in history)
+    # The AI's first answer already knows
+    context = ai.await_args.kwargs["extra_context"]
+    assert '- Grace Hopper: "VPN is down again"' in context
+    assert '- Ada Lovelace: "since 9, ask @Grace Hopper"' in context
+
+
+@pytest.mark.asyncio
+async def test_a_thread_that_cannot_be_read_still_gets_its_answer(db, slack_account, use_test_db, sio, ai,
+                                                                 slack_api):
+    async def refused(method, token, payload, form=False):
+        return {"ok": False, "error": "missing_scope"} if method == "conversations.replies" else {"ok": True}
+    slack_api.side_effect = refused
+
+    await process_channel_message(slack_account.id, replace(mention(), catch_up_before="1720000050.000100"))
+
+    assert ai.await_count == 1
+    assert stored_rows(db) == []
+
+
+@pytest.mark.asyncio
+async def test_the_thread_is_read_only_when_the_bot_joins_it(db, slack_account, use_test_db, sio, ai, slack_api):
+    slack_api.side_effect = thread_so_far({"user": COLLEAGUE, "ts": "1720000000.000100", "text": "VPN is down"})
+    await process_channel_message(slack_account.id, replace(mention(), catch_up_before="1720000050.000100"))
+    await process_channel_message(slack_account.id, replace(
+        mention("still down", message_id="Ev2"), catch_up_before="1720000060.000100"))
+
+    reads = [c for c in slack_api.await_args_list if c.args[0] == "conversations.replies"]
+    assert len(reads) == 1

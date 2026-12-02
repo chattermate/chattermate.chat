@@ -150,6 +150,8 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             # their words aren't the customer's
             if adapter.shared_conversations and conversation.external_user_id != inbound.external_user_id:
                 inbound = replace(inbound, thread_author=await _thread_author(adapter, account, inbound))
+            if is_new_session and inbound.catch_up_before:
+                await _catch_up_thread(db, adapter, account, session_record, inbound)
 
         # An installed extension (an external app) may answer first. Its reply
         # can land while we wait, so the customer's message keeps the time it
@@ -508,6 +510,19 @@ async def _record_thread_participant(db: Session, adapter, account: ChannelAccou
         return
     await relay_stored_message(session_record, stored, USER_MESSAGE)
     await notify_customer_message(db, session_record, stored)
+
+
+async def _catch_up_thread(db: Session, adapter, account: ChannelAccount, session_record,
+                           inbound: InboundMessage) -> None:
+    """The bot was just brought into a thread already under way: keep what
+    was said before it (the inbox shows it in place; thread_context gives it
+    to the AI), each message under its author and at the time it was said."""
+    for earlier in await adapter.catch_up(account, inbound):
+        earlier = await adapter.expand_inbound(account, earlier)
+        earlier = replace(earlier, thread_author=await _thread_author(adapter, account, earlier))
+        _store_customer_message(db, earlier, session_record, session_record.agent_id,
+                                _id_or_none(session_record.customer_id), str(account.organization_id),
+                                account, created_at=earlier.timestamp)
 
 
 async def _thread_author(adapter, account: ChannelAccount, inbound: InboundMessage) -> dict:

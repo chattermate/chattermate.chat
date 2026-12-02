@@ -53,11 +53,12 @@ export const noAgentWarning = (accounts: ChannelAccount[]): string | undefined =
 
 /** The account a card's Manage opens: one that needs fixing first, so the
  *  card's warning leads to its fix (credentials, then sending, then a missing
- *  agent), else the first connected. */
+ *  agent, then permissions to grant), else the first connected. */
 export const accountToManage = (accounts: ChannelAccount[]): ChannelAccount | null =>
   accounts.find(a => a.needs_reconnect)
   ?? accounts.find(a => a.send_problem)
   ?? accounts.find(a => !a.agent_id)
+  ?? accounts.find(a => a.permissions_outdated)
   ?? accounts[0]
   ?? null
 

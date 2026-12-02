@@ -160,6 +160,9 @@ const connect = async () => {
   }
 }
 
+// Slack: a workspace installed before the app's current permissions reconnects to grant them
+const slackInstallUrl = channelsService.getSlackInstallUrl()
+
 // Slack: answer each top-level DM in its own thread (saved on change)
 const dmThreads = ref(!!props.existingAccount?.dm_threads)
 const savingDmThreads = ref(false)
@@ -246,6 +249,10 @@ const saveAgent = async () => {
                    label="Webhook URL — set this on your provider" name="Webhook URL"
                    :value="account.webhook_url" />
         <NoAgentNotice v-if="!account.agent_id" />
+        <p v-if="channel === 'slack' && account.permissions_outdated" class="cc-reconnect" data-testid="slack-reconnect">
+          <span>Reconnect Slack so the agent can follow the threads it's mentioned in.</span>
+          <a class="cc-btn cc-btn-secondary" :href="slackInstallUrl">Reconnect</a>
+        </p>
         <label class="cc-label" for="cc-agent">AI agent that answers this channel</label>
         <select id="cc-agent" v-model="selectedAgentId" class="cc-input">
           <option v-for="agent in agents" :key="String(agent.id)" :value="String(agent.id)">
@@ -353,6 +360,25 @@ const saveAgent = async () => {
 .cc-check input {
   margin-top: 3px;
   accent-color: var(--accent-solid);
+}
+
+.cc-reconnect {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--background-soft);
+  border: 1px solid var(--border-color);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.cc-reconnect .cc-btn {
+  flex-shrink: 0;
+  text-decoration: none;
 }
 
 .cc-check-hint {
