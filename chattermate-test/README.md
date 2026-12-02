@@ -4,7 +4,7 @@ This is a test project for the ChatterMate chat widget integration.
 
 ## UI options gallery
 
-`ui-options.html` has one card per widget placement/behaviour (floating left/right,
+`public/ui-options.html` has one card per widget placement/behaviour (floating left/right,
 custom size and offsets, sidebar drawers, search-bar trigger, hidden launcher + own
 button, custom z-index, dashboard defaults, page-overrides-beat-dashboard, mobile).
 Each opens `ui-test.html` with that configuration plus buttons for the whole JS API
@@ -17,7 +17,7 @@ widget ID + API URL on the gallery page). The Loader URL setting controls where
 
 ## Journeys demo (Ledgerly)
 
-`journeys-demo.html` is a pretend invoicing app (a single-page app with real
+`public/journeys-demo.html` is a pretend invoicing app (a single-page app with real
 `pushState` routing) that embeds the widget with in-app actions, page context,
 app events, signed-in demo users (Maya on Free, Leo on Pro, or anonymous) and
 three journeys. The panel on the left lists 13 scenarios, each with what to do
@@ -64,6 +64,9 @@ npm start
 - CORS is enabled to allow loading the widget script from a different origin
 
 ## Where things are served from
+
+- **Test pages** — only `public/` is served. Keep scripts, keys and anything else
+  out of it: `journeys-demo/.env.local` holds a widget-app key.
 
 - **Loader** (`chattermate.min.js`) — the **frontend** (`http://localhost:5173/webclient/…`),
   the same origin the dashboard's embed snippet points at. The backend does **not**
