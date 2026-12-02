@@ -1371,9 +1371,9 @@ export interface paths {
         put?: never;
         /**
          * Slack Webhook
-         * @description Slack Events API endpoint: URL verification handshake plus @mention and
-         *     DM events, verified against the app signing secret, acked immediately and
-         *     processed in the background.
+         * @description Slack Events API endpoint: URL verification handshake plus @mention,
+         *     DM and channel-thread events, verified against the app signing secret,
+         *     acked immediately and processed in the background.
          */
         post: operations["slack_webhook_api_v1_webhooks_slack_post"];
         delete?: never;
@@ -6695,6 +6695,8 @@ export interface components {
             webhook_auto_configured?: boolean | null;
             /** Dm Threads */
             dm_threads?: boolean | null;
+            /** Permissions Outdated */
+            permissions_outdated?: boolean | null;
         };
         /** ChatDetailResponse */
         ChatDetailResponse: {
