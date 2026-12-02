@@ -28,6 +28,7 @@ from app.knowledge.crawler_identity import CRAWLER_USER_AGENT
 from app.knowledge.url_safety import BlockedHostError
 from app.knowledge.deadline import Deadline
 from app.knowledge.page_fetch import NotAPage, fetch_page
+from app.knowledge.tls_check import certificate_names_another_host
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from bs4 import BeautifulSoup, Tag
@@ -149,6 +150,8 @@ class EnhancedWebsiteReader(WebsiteReader):
     # Pages are crawled on up to max_workers threads, and "read, add one, write
     # back" loses increments when two of them fail at once.
     _failure_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    # {host: served a certificate for another host}, so a crawl checks each once
+    _wrong_certificate_hosts: Dict[str, bool] = field(default_factory=dict, repr=False)
     # Each page's title and description, read before cleaning strips <head>,
     # for the widget's link cards. Keyed by URL: pages are read on many threads.
     _page_meta: Dict[str, Dict[str, str]] = field(default_factory=dict, repr=False)
@@ -178,9 +181,9 @@ class EnhancedWebsiteReader(WebsiteReader):
                 # Chromium reports ERR_NAME_NOT_RESOLVED for exactly these.
                 return FailureCause.DNS, False, False
             if _is_certificate_error(error):
-                # Chromium rejects the same certificate, and a retry gets the
-                # same one; without this the browser's error page was read as
-                # bot protection and the user told to upload a PDF.
+                # A retry gets the same certificate, and the browser only
+                # reaches the same wrong server's error page, which read as
+                # bot protection and told the user to upload a PDF.
                 return FailureCause.TLS, False, False
             return FailureCause.CONNECTION, False, True
 
@@ -199,6 +202,17 @@ class EnhancedWebsiteReader(WebsiteReader):
         # Not a transport failure: a bug in our own parsing, most likely. Retry
         # and let the browser try, but do not tell the user their site is down.
         return FailureCause.UNKNOWN, True, True
+
+    def _serves_another_hosts_certificate(self, url: str) -> bool:
+        """Whether a failed page's host serves a certificate issued for some
+        other host. Only asked when certificate checks are off: with them on,
+        httpx already failed with the certificate error."""
+        if self.verify_ssl:
+            return False
+        host = urlparse(url).hostname or ''
+        if host not in self._wrong_certificate_hosts:
+            self._wrong_certificate_hosts[host] = certificate_names_another_host(url)
+        return self._wrong_certificate_hosts[host]
 
     @property
     def out_of_time(self) -> bool:
@@ -1017,6 +1031,15 @@ class EnhancedWebsiteReader(WebsiteReader):
                 # "add it manually" advice rather than "check the URL".
                 last_cause = FailureCause.BOT_BLOCKED if status_code in (401, 403, 429) else FailureCause.HTTP_ERROR
 
+                # With checks off, a domain pointed at a server that doesn't
+                # host it answers with that server's error page. Neither a
+                # retry nor the browser reaches the real site.
+                if self._serves_another_hosts_certificate(str(e.response.url)):
+                    logger.warning(f"{current_url} serves a certificate for another host; not retrying")
+                    last_cause = FailureCause.TLS
+                    browser_can_help = False
+                    break
+
                 # Special handling for 403 Forbidden (bot detection)
                 if status_code == 403:
                     logger.warning(f"⚠️  403 Forbidden - Server may be blocking bot requests")
@@ -1156,6 +1179,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         self._failed_crawls = 0
         self._challenge_blocked = 0
         self._failure_causes = {}
+        self._wrong_certificate_hosts = {}
 
         crawl_start_time = time.time()
         logger.info(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Starting parallel crawl of {url} with max_depth={self.max_depth}, max_links={self.max_links}, and max_workers={self.max_workers}")

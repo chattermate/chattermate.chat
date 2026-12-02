@@ -609,6 +609,43 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
         self.assertEqual(self.reader._failure_causes, {FailureCause.TLS: 1})
         self.assertIn("HTTPS certificate", FAILURE_ADVICE[FailureCause.TLS])
 
+    @staticmethod
+    def _forbidden():
+        request = httpx.Request("GET", "https://example.com")
+        return httpx.HTTPStatusError(
+            "403 Forbidden", request=request, response=httpx.Response(403, request=request))
+
+    def test_with_checks_off_a_wrong_hosts_certificate_is_reported_not_a_block(self):
+        """How the queue really crawls: verify_ssl=False, so httpx accepts the
+        *.wordpress.com certificate and gets WordPress's 403 page instead."""
+        self.reader.verify_ssl = False
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host',
+                   return_value=True) as probe:
+            result, get, browser, _ = self._crawl_with(self._forbidden())
+
+        self.assertIsNone(result)
+        self.assertEqual(get.call_count, 1)
+        browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.TLS: 1})
+        probe.assert_called_once_with("https://example.com")
+
+    def test_with_checks_off_a_403_from_the_right_host_is_still_a_block(self):
+        self.reader.verify_ssl = False
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host',
+                   return_value=False):
+            result, _, browser, _ = self._crawl_with(self._forbidden())
+
+        self.assertIsNone(result)
+        browser.return_value.fetch_with_browser.assert_called_once()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.BOT_BLOCKED: 1})
+
+    def test_with_checks_on_the_certificate_is_not_probed_again(self):
+        """httpx already verified it, so a 403 is the site's own answer."""
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host') as probe:
+            self._crawl_with(self._forbidden())
+        probe.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.BOT_BLOCKED: 1})
+
     def test_a_certificate_error_is_found_from_the_message_alone(self):
         """httpx does not always chain the ssl error; its text still says so."""
         error = httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
