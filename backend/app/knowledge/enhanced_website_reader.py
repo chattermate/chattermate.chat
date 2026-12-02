@@ -16,6 +16,7 @@ limitations under the License.
 
 import re
 import socket
+import ssl
 import threading
 import time
 from copy import deepcopy
@@ -67,6 +68,26 @@ class EmptyCrawlError(SourceUnreadable):
     zero pages, so nobody learns the agent has no content to answer from."""
 
 
+def _cause_chain(error: Exception):
+    """The error and everything it was raised from, each once."""
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
+def _is_certificate_error(error: Exception) -> bool:
+    """True when the site's HTTPS certificate failed verification: wrong
+    name, expired, self-signed. That is the site's setup, not a crawler
+    block, and it fails the same way every attempt and in the browser too.
+    """
+    if any(isinstance(e, ssl.SSLCertVerificationError) for e in _cause_chain(error)):
+        return True
+    return 'certificate_verify_failed' in str(error).lower()
+
+
 def _is_name_resolution_error(error: Exception) -> bool:
     """True when a connection failed because the name has no address.
 
@@ -74,13 +95,8 @@ def _is_name_resolution_error(error: Exception) -> bool:
     message, which would also catch any other error whose text happens to
     mention a "name" and wrongly skip the browser fallback for it.
     """
-    seen = set()
-    current = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, socket.gaierror):
-            return True
-        current = current.__cause__ or current.__context__
+    if any(isinstance(e, socket.gaierror) for e in _cause_chain(error)):
+        return True
 
     text = str(error).lower()
     return 'nodename' in text or 'name or service not known' in text or 'name resolution' in text
@@ -161,6 +177,11 @@ class EnhancedWebsiteReader(WebsiteReader):
             if _is_name_resolution_error(error):
                 # Chromium reports ERR_NAME_NOT_RESOLVED for exactly these.
                 return FailureCause.DNS, False, False
+            if _is_certificate_error(error):
+                # Chromium rejects the same certificate, and a retry gets the
+                # same one; without this the browser's error page was read as
+                # bot protection and the user told to upload a PDF.
+                return FailureCause.TLS, False, False
             return FailureCause.CONNECTION, False, True
 
         if isinstance(error, httpx.PoolTimeout):

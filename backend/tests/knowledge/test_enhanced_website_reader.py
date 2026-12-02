@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import socket
+import ssl
 import unittest
 from unittest.mock import patch
 from bs4 import BeautifulSoup
@@ -592,6 +593,27 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
         self.assertEqual(get.call_count, 1)
         browser.return_value.fetch_with_browser.assert_not_called()
         self.assertEqual(self.reader._failure_causes, {FailureCause.TIMEOUT: 1})
+
+    def test_a_bad_certificate_is_reported_as_such_not_as_a_crawler_block(self):
+        """lanterntech.com serves a *.wordpress.com certificate. Chromium hit
+        the same wall and its error page was read as bot protection, so the
+        user was told to upload a PDF instead of fixing their certificate."""
+        error = httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        error.__cause__ = ssl.SSLCertVerificationError(
+            1, "certificate verify failed: Hostname mismatch")
+        result, get, browser, _ = self._crawl_with(error)
+
+        self.assertIsNone(result)
+        self.assertEqual(get.call_count, 1, "the certificate will be the same next time")
+        browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.TLS: 1})
+        self.assertIn("HTTPS certificate", FAILURE_ADVICE[FailureCause.TLS])
+
+    def test_a_certificate_error_is_found_from_the_message_alone(self):
+        """httpx does not always chain the ssl error; its text still says so."""
+        error = httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        cause, retry, browser = EnhancedWebsiteReader._classify_transport_error(error)
+        self.assertEqual((cause, retry, browser), (FailureCause.TLS, False, False))
 
     def test_a_refused_connection_still_gets_the_browser(self):
         """Could be a TLS quirk rather than a dead host, so give Chromium a turn."""
