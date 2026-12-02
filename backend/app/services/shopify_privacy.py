@@ -202,7 +202,7 @@ def resolve_shop_organization(db: Session, shop_domain: Optional[str]) -> Option
 
 
 def reinstalled_at(db: Session, shop_domain: Optional[str],
-                   now: Optional[datetime] = None) -> Optional[datetime]:
+                   triggered_at: Optional[datetime] = None) -> Optional[datetime]:
     """When the store installed the app again after the uninstall a shop/redact
     is about, or None when it has not.
 
@@ -213,6 +213,11 @@ def reinstalled_at(db: Session, shop_domain: Optional[str],
     store's latest uninstall or disconnect record. The record alone is not
     enough: it can be from an earlier uninstall, when this one's webhook was
     missed and the row survived it.
+
+    The window is counted back from when Shopify triggered the shop/redact
+    (X-Shopify-Triggered-At), not from when it reached us: a late delivery or
+    a retry must not turn a reinstall made minutes after the uninstall into
+    an erasure. Without that header it is counted from now.
     """
     if not shop_domain:
         return None
@@ -227,7 +232,10 @@ def reinstalled_at(db: Session, shop_domain: Optional[str],
         .order_by(ShopifyComplianceEvent.created_at.desc())
         .first()
     )
-    uninstalled_by = (now or datetime.now(timezone.utc)) - SHOP_REDACT_DELAY
+    now = datetime.now(timezone.utc)
+    # The header isn't covered by the webhook's signature: never later than now
+    triggered = min(_as_utc(triggered_at), now) if triggered_at else now
+    uninstalled_by = triggered - SHOP_REDACT_DELAY
     if uninstall is not None:
         uninstalled_by = max(uninstalled_by, _as_utc(uninstall.created_at))
     return installed_at if installed_at > uninstalled_by else None
@@ -250,7 +258,8 @@ def handle_customers_redact(db: Session, payload: Dict[str, Any],
 
 
 def handle_shop_redact(db: Session, payload: Dict[str, Any],
-                       webhook_id: Optional[str]) -> ComplianceOutcome:
+                       webhook_id: Optional[str],
+                       triggered_at: Optional[datetime] = None) -> ComplianceOutcome:
     """Erase what the store's visitors left with us: the storefront
     conversations, and the customers who have no other conversation.
 
@@ -280,7 +289,7 @@ def handle_shop_redact(db: Session, payload: Dict[str, Any],
         return STATUS_COMPLETED, result
 
     return _run(db, TOPIC_SHOP_REDACT, payload, webhook_id,
-                subject_ref=payload.get("shop_id"), work=work)
+                subject_ref=payload.get("shop_id"), work=work, triggered_at=triggered_at)
 
 
 def handle_data_request(db: Session, payload: Dict[str, Any],
@@ -314,7 +323,7 @@ def handle_data_request(db: Session, payload: Dict[str, Any],
 
 
 def _run(db: Session, topic: str, payload: Dict[str, Any], webhook_id: Optional[str],
-         subject_ref: Any, work) -> ComplianceOutcome:
+         subject_ref: Any, work, triggered_at: Optional[datetime] = None) -> ComplianceOutcome:
     """Answer a retry from its record, otherwise do the work and record it in
     the same transaction — the record exists exactly when the work committed."""
     previous = _find_by_webhook_id(db, webhook_id)
@@ -323,7 +332,7 @@ def _run(db: Session, topic: str, payload: Dict[str, Any], webhook_id: Optional[
 
     shop_domain = payload.get("shop_domain")
     organization_id = resolve_shop_organization(db, shop_domain)
-    reinstalled = reinstalled_at(db, shop_domain) if topic == TOPIC_SHOP_REDACT else None
+    reinstalled = reinstalled_at(db, shop_domain, triggered_at) if topic == TOPIC_SHOP_REDACT else None
     if reinstalled is not None:
         status = STATUS_SKIPPED_REINSTALLED
         outcome = ErasureResult(details={"reinstalled_at": reinstalled.isoformat()})
@@ -404,6 +413,17 @@ def _delete_shop_row(db: Session, shop_domain: Optional[str]) -> None:
     db.query(AgentShopifyConfig).filter(AgentShopifyConfig.shop_id == str(shop.id)).delete(
         synchronize_session=False)
     db.delete(shop)
+
+
+def parse_triggered_at(value: Optional[str]) -> Optional[datetime]:
+    """A webhook's X-Shopify-Triggered-At (ISO 8601), or None when it is
+    missing or unreadable: the caller then counts from now."""
+    if not value:
+        return None
+    try:
+        return _as_utc(datetime.fromisoformat(value.strip().replace("Z", "+00:00")))
+    except ValueError:
+        return None
 
 
 def _as_utc(moment: datetime) -> datetime:

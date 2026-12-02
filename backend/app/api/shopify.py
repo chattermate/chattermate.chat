@@ -913,9 +913,15 @@ async def _handle_privacy_webhook(topic: str, request: Request, db: Session):
     if not isinstance(payload, dict) or not isinstance(payload.get("customer") or {}, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
+    # shop/redact counts its 48-hour window from when Shopify triggered it,
+    # which a late delivery or a retry does not move.
+    extra = {}
+    if topic == shopify_privacy.TOPIC_SHOP_REDACT:
+        extra["triggered_at"] = shopify_privacy.parse_triggered_at(
+            request.headers.get("X-Shopify-Triggered-At"))
     try:
         outcome = await run_in_threadpool(
-            PRIVACY_HANDLERS[topic], db, payload, request.headers.get("X-Shopify-Webhook-Id"))
+            PRIVACY_HANDLERS[topic], db, payload, request.headers.get("X-Shopify-Webhook-Id"), **extra)
     except Exception as e:
         db.rollback()
         logger.error(f"Error processing {topic} webhook: {str(e)}")

@@ -92,10 +92,12 @@ def reinstall(db, organization_id, **ago):
     return row
 
 
-def post(client, topic, payload, webhook_id=None):
+def post(client, topic, payload, webhook_id=None, triggered_at=None):
     headers = {"Content-Type": "application/json"}
     if webhook_id:
         headers["X-Shopify-Webhook-Id"] = webhook_id
+    if triggered_at:
+        headers["X-Shopify-Triggered-At"] = triggered_at.isoformat()
     return client.post(f"{BASE}/{topic}", content=json.dumps(payload).encode(), headers=headers)
 
 
@@ -424,6 +426,39 @@ class TestShopRedact:
         assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
         assert remaining(db, storefront) == {}
         assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
+
+    def test_a_late_shop_redact_keeps_a_store_reinstalled_minutes_after_the_uninstall(
+            self, client, db, test_organization, test_agent):
+        """Shopify triggered shop/redact on time but it reached us hours later
+        (or as a retry): the window counts from the trigger, so a reinstall a
+        minute after the uninstall is still a reinstall."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        before = remaining(db, storefront)
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_APP_UNINSTALLED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(hours=54)))
+        db.commit()
+        reinstall(db, test_organization.id, hours=53, minutes=59)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP},
+                        triggered_at=datetime.now(timezone.utc) - timedelta(hours=6))
+
+        assert response.json()["status"] == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+        assert remaining(db, storefront) == before
+
+    def test_an_unreadable_triggered_at_counts_from_now(
+            self, client, db, shop, test_organization, test_agent):
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        uninstall(client)
+        response = client.post(f"{BASE}/shop/redact",
+                               content=json.dumps({"shop_id": 954889, "shop_domain": SHOP}).encode(),
+                               headers={"Content-Type": "application/json",
+                                        "X-Shopify-Triggered-At": "not a date"})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
 
     def test_a_customers_redact_still_erases_on_a_reinstalled_store(
             self, client, db, shop, test_organization, test_agent):
