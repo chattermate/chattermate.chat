@@ -28,6 +28,7 @@ from app.core.local_file_urls import sign_local_key
 from app.core.s3 import (
     delete_file_from_s3,
     download_file_from_s3,
+    read_s3_object,
     sign_s3_url,
     upload_file_to_s3,
 )
@@ -107,6 +108,22 @@ async def load_upload(stored: str) -> bytes:
         return await download_file_from_s3(stored)
     async with aiofiles.open(local_upload_path(stored), "rb") as f:
         return await f.read()
+
+
+class UploadTooLarge(ValueError):
+    """A stored upload is bigger than the caller will read."""
+
+
+def read_upload_capped(stored: str, max_bytes: int) -> bytes:
+    """A stored upload's bytes, refusing anything over max_bytes. Synchronous:
+    for routes that already run in the threadpool (sync DB), not the event loop."""
+    if stored.startswith("http"):
+        return read_s3_object(stored, max_bytes)
+    with open(local_upload_path(stored), "rb") as f:
+        content = f.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise UploadTooLarge(f"Upload is over {max_bytes} bytes")
+    return content
 
 
 async def delete_upload(stored: str) -> None:

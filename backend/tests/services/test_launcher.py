@@ -32,12 +32,15 @@ from app.models.schemas.agent_customization import (
     CustomizationResponse,
     WidgetPosition,
 )
-from app.services import launcher, widget_bootstrap
+from app.services import launcher, launcher_logo_file, widget_bootstrap
+from app.services.file_storage import UploadTooLarge
+from app.services.launcher_logo import MAX_LOGO_BYTES
 
 
 @pytest.fixture(autouse=True)
 def _empty_caches():
     launcher._signed_url_cache.clear()
+    launcher_logo_file.clear()
 
 
 def _agent(metadata, icon_url=None):
@@ -310,24 +313,58 @@ class TestBothVisitorRoutesAreGated:
         assert _visitor_customization(MagicMock(), agent) is None
 
 
-class TestLogoRedirect:
-    """The embed loader's image loads this route, never an address sent to the page."""
+class TestLogoRoute:
+    """The embed loader's image loads this route, never an address sent to the page,
+    and gets the bytes from our host rather than a redirect to storage."""
 
-    def _serve(self, agent, allowed=True, widget=True):
+    WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"\x00" * 8
+
+    def _serve(self, agent, allowed=True, widget=True, if_none_match=None, content=WEBP):
         repo = MagicMock()
         repo.get_widget.return_value = SimpleNamespace(id="w") if widget else None
         repo.get_widget_agent.return_value = agent
         with patch("app.api.widget_frame.WidgetRepository", return_value=repo), \
                 patch("app.services.launcher.plan_feature_on", return_value=allowed), \
-                patch("app.services.launcher.settings.S3_FILE_STORAGE", False):
-            return launcher_logo("w", MagicMock())
+                patch("app.services.launcher_logo_file.read_upload_capped", return_value=content) as read:
+            response = launcher_logo("w", MagicMock(), if_none_match=if_none_match)
+        return response, read
 
-    def test_redirects_to_the_current_logo_with_a_short_cache(self):
-        response = self._serve(TestBothVisitorRoutesAreGated()._agent())
-        assert response.status_code == 302
-        assert response.headers["location"].endswith("/api/v1/uploads/agents/x/a.webp")
-        assert response.headers["cache-control"] == f"public, max-age={launcher.LOGO_REDIRECT_MAX_AGE}"
-        assert launcher.LOGO_REDIRECT_MAX_AGE < launcher.SIGNED_URL_CACHE_SECONDS
+    def test_serves_the_logo_bytes_with_a_cacheable_type(self):
+        response, read = self._serve(TestBothVisitorRoutesAreGated()._agent())
+        assert response.status_code == 200
+        assert response.body == self.WEBP
+        assert response.media_type == "image/webp"
+        assert response.headers["cache-control"] == f"public, max-age={launcher_logo_file.LOGO_MAX_AGE}"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["etag"]
+        assert "location" not in response.headers
+        read.assert_called_once_with("/api/v1/uploads/agents/x/a.webp", MAX_LOGO_BYTES)
+
+    def test_a_matching_etag_is_a_304(self):
+        first, _ = self._serve(TestBothVisitorRoutesAreGated()._agent())
+        again, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(),
+                               if_none_match=f'W/"other", {first.headers["etag"]}')
+        assert again.status_code == 304
+        assert again.body == b""
+        assert again.headers["etag"] == first.headers["etag"]
+
+    def test_any_etag_matches_a_star(self):
+        response, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(), if_none_match="*")
+        assert response.status_code == 304
+
+    def test_a_different_etag_gets_the_bytes(self):
+        response, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(), if_none_match='"stale"')
+        assert response.status_code == 200 and response.body == self.WEBP
+
+    def test_a_weakened_etag_still_matches(self):
+        first, _ = self._serve(TestBothVisitorRoutesAreGated()._agent())
+        again, _ = self._serve(TestBothVisitorRoutesAreGated()._agent(), if_none_match=f'W/{first.headers["etag"]}')
+        assert again.status_code == 304
+
+    def test_the_bytes_are_cached_by_stored_address(self):
+        self._serve(TestBothVisitorRoutesAreGated()._agent())
+        _, read = self._serve(TestBothVisitorRoutesAreGated()._agent())
+        read.assert_not_called()
 
     @pytest.mark.parametrize("case", ["no plan", "no widget", "no agent", "no customization"])
     def test_nothing_to_serve_is_a_404(self, case):
@@ -340,6 +377,28 @@ class TestLogoRedirect:
         }[case]
         with pytest.raises(HTTPException) as refused:
             self._serve(**kwargs)
+        assert refused.value.status_code == 404
+
+    def test_a_lapsed_plan_is_refused_even_with_the_bytes_cached(self):
+        self._serve(TestBothVisitorRoutesAreGated()._agent())
+        with pytest.raises(HTTPException) as refused:
+            self._serve(TestBothVisitorRoutesAreGated()._agent(), allowed=False)
+        assert refused.value.status_code == 404
+
+    def test_a_file_that_is_not_an_image_is_a_404(self):
+        with pytest.raises(HTTPException) as refused:
+            self._serve(TestBothVisitorRoutesAreGated()._agent(), content=b"<svg onload=alert(1)>")
+        assert refused.value.status_code == 404
+
+    def test_an_unreadable_file_is_a_404(self):
+        repo = MagicMock()
+        repo.get_widget.return_value = SimpleNamespace(id="w")
+        repo.get_widget_agent.return_value = TestBothVisitorRoutesAreGated()._agent()
+        with patch("app.api.widget_frame.WidgetRepository", return_value=repo), \
+                patch("app.services.launcher.plan_feature_on", return_value=True), \
+                patch("app.services.launcher_logo_file.read_upload_capped", side_effect=UploadTooLarge("big")), \
+                pytest.raises(HTTPException) as refused:
+            launcher_logo("w", MagicMock(), if_none_match=None)
         assert refused.value.status_code == 404
 
 

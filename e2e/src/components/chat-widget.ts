@@ -565,6 +565,11 @@ export class ChatWidget {
     return this.launcher.locator('.cm-icon img')
   }
 
+  /** True once the launcher's logo has decoded (a broken image has no natural width). */
+  async launcherLogoLoaded(): Promise<boolean> {
+    return this.launcherLogo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)
+  }
+
   /** The default three dots. */
   get launcherDots(): Locator {
     return this.launcher.locator('.cm-dots')

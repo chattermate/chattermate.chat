@@ -22,6 +22,7 @@ import re
 import time
 from functools import lru_cache, partial
 import boto3
+from botocore.config import Config
 from app.core.config import settings
 from app.core.logger import get_logger
 from fastapi import HTTPException
@@ -144,11 +145,27 @@ def get_s3_client():
     boto3 fall through to its default chain and pick up an IAM instance or
     container role. See the note on AWS_ACCESS_KEY_ID in core/config.py.
     """
+    return _build_client()
+
+
+# Reads made while a visitor's request waits: fail fast rather than hold a request
+# thread through boto's default 60 s timeouts and retries.
+QUICK_READ_CONFIG = Config(connect_timeout=2, read_timeout=5, retries={'max_attempts': 2})
+
+
+@lru_cache(maxsize=1)
+def get_s3_quick_read_client():
+    """A client for small reads on a visitor's request path (QUICK_READ_CONFIG)."""
+    return _build_client(QUICK_READ_CONFIG)
+
+
+def _build_client(config: Optional[Config] = None):
     return boto3.client(
         's3',
         aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
         aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
-        region_name=settings.S3_REGION
+        region_name=settings.S3_REGION,
+        **({'config': config} if config else {}),
     )
 
 
@@ -342,6 +359,30 @@ async def download_file_from_s3(s3_url: str) -> bytes:
         return response['Body'].read()
 
     return await asyncio.to_thread(_download)
+
+
+class S3ObjectTooLarge(ValueError):
+    """The object is bigger than the caller is willing to hold in memory."""
+
+
+def read_s3_object(s3_url: str, max_bytes: int) -> bytes:
+    """An object's bytes, refusing anything over max_bytes, with short timeouts.
+    Synchronous, for code already off the event loop. Only objects in OUR bucket:
+    the URL is read with owned_s3_key, so a stored address pointing anywhere else
+    is never fetched."""
+    key = owned_s3_key(s3_url)
+    if not key:
+        raise ValueError("Not an object in our bucket")
+    # Ask for one byte past the cap: getting it back is how we know it's too big.
+    response = get_s3_quick_read_client().get_object(Bucket=settings.S3_BUCKET, Key=key, Range=f"bytes=0-{max_bytes}")
+    body = response['Body']
+    try:
+        content = body.read(max_bytes + 1)
+    finally:
+        body.close()
+    if len(content) > max_bytes:
+        raise S3ObjectTooLarge(f"Object is over {max_bytes} bytes")
+    return content
 
 
 async def delete_file_from_s3(s3_url: str) -> bool:
