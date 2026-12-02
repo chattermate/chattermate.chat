@@ -44,6 +44,7 @@ def certificate_names_another_host(url: str) -> bool:
         return False
 
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with socket.create_connection((host, parsed.port or 443), timeout=_HANDSHAKE_TIMEOUT_SECONDS) as sock:
             with context.wrap_socket(sock, server_hostname=host):
