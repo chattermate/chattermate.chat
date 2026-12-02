@@ -38,6 +38,8 @@ class FailureCause:
 
     DNS = "dns"
     CONNECTION = "connection"
+    # The HTTPS certificate failed verification (wrong name, expired, self-signed)
+    TLS = "tls"
     TIMEOUT = "timeout"
     BOT_BLOCKED = "bot_blocked"
     HTTP_ERROR = "http_error"
@@ -66,6 +68,11 @@ FAILURE_ADVICE = {
     FailureCause.CONNECTION: (
         "{url} refused the connection. Check the site is online and reachable "
         "from the public internet."
+    ),
+    FailureCause.TLS: (
+        "{url} has an HTTPS certificate that doesn't match its address or "
+        "isn't valid. Ask your web host to fix the site's SSL certificate, "
+        "then add it again."
     ),
     FailureCause.TIMEOUT: (
         "{url} did not respond in time. If the site is usually slow, try again "

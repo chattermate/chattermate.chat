@@ -35,16 +35,33 @@ export const isShopifyEmbedded = (): boolean => {
 const UPDATE_TAKEOVER_TIMEOUT_MS = 4000
 
 /**
+ * Whether an update prompt is up. registerSW calls onNeedRefresh for every new
+ * worker it sees — and twice for one installed by another tab (`installed`
+ * then `waiting`). A tab left open across several deploys, or woken after a
+ * gap, stacked one toast per call, and closing one left the rest. One prompt
+ * covers them all: Reload activates whichever worker is waiting now.
+ * 'reloading' keeps it closed while the page is about to refresh.
+ */
+let updatePrompt: 'none' | 'showing' | 'reloading' = 'none'
+
+/**
  * Offer the new build rather than forcing it: an agent mid-reply should not
  * have the page reloaded under them. vue-sonner is imported lazily so the
  * registration path stays off the startup critical path.
  */
 async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) {
+  // Claimed before the lazy import, so calls that land while it loads don't
+  // each open their own toast
+  if (updatePrompt !== 'none') return
+  updatePrompt = 'showing'
   try {
     const { toast } = await import('vue-sonner')
     const id = toast('A new version of ChatterMate is available', {
       description: 'Reload to pick up the latest changes.',
       duration: Number.POSITIVE_INFINITY,
+      onDismiss: () => {
+        if (updatePrompt === 'showing') updatePrompt = 'none'
+      },
       action: {
         label: 'Reload',
         onClick: () => {
@@ -58,6 +75,7 @@ async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) 
           // so the next load re-dispatched `waiting` and the prompt returned.
           // That is why the toast reappeared on every release and no amount of
           // clicking Reload cleared it.
+          updatePrompt = 'reloading'
           toast.dismiss(id)
           void reload()
           window.setTimeout(() => window.location.reload(), UPDATE_TAKEOVER_TIMEOUT_MS)
@@ -65,6 +83,7 @@ async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) 
       },
     })
   } catch (err) {
+    updatePrompt = 'none'
     console.error('Failed to show update prompt:', err)
   }
 }
