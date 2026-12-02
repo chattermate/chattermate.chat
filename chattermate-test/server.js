@@ -2,6 +2,7 @@ import express from "express";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import cors from "cors";
+import { rateLimit } from "express-rate-limit";
 import { readFile } from "fs/promises";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +19,10 @@ const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:5173";
 
 // Enable CORS for the widget script
 app.use(cors());
+
+// Every route reads a file or calls the backend; cap requests so a loop or a
+// stray client can't hammer them. Generous enough for the demo's check script.
+app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: "draft-8", legacyHeaders: false }));
 
 // Serve only the test pages. The rest of this folder (server.js, package.json,
 // journeys-demo/.env.local with its widget-app key) must never be reachable.
