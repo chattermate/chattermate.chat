@@ -29,7 +29,7 @@ export const accountWarning = (accounts: ChannelAccount[]): string | undefined =
       ? `Access expired for ${expired.map(accountName).join(', ')} — reconnect to resume replies.`
       : '',
     blocked.length
-      ? `${blocked.map(accountName).join(', ')} can't send replies — open it to see why.`
+      ? `Meta is blocking replies from ${blocked.map(accountName).join(', ')}. Open it for the fix.`
       : '',
   ].filter(Boolean)
   return warnings.length ? warnings.join(' ') : undefined

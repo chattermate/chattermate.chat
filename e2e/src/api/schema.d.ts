@@ -6689,6 +6689,7 @@ export interface components {
             needs_reconnect: boolean;
             /** Send Problem */
             send_problem?: string | null;
+            send_problem_advice?: components["schemas"]["SendProblemAdviceOut"] | null;
             /** Webhook Verify Token */
             webhook_verify_token?: string | null;
             /** Webhook Auto Configured */
@@ -9388,6 +9389,32 @@ export interface components {
          * @enum {string}
          */
         SSLStatus: "none" | "pending" | "active" | "failed";
+        /**
+         * SendProblemAdviceOut
+         * @description How to fix what stops a number sending, from whatsapp_send_problems.
+         */
+        SendProblemAdviceOut: {
+            /** Code */
+            code?: string | null;
+            /** Title */
+            title: string;
+            /** Meta Side */
+            meta_side: string;
+            /** Meta Message */
+            meta_message: string;
+            /** Steps */
+            steps: string[];
+            /** Notes */
+            notes: string[];
+            /** Action Label */
+            action_label: string;
+            /** Action Url */
+            action_url: string;
+            /** Help Url */
+            help_url: string;
+            /** Reconnect */
+            reconnect: boolean;
+        };
         /**
          * SessionStatus
          * @enum {string}

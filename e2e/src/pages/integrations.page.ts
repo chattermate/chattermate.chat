@@ -1,6 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 
+/** Said with every fix for a number Meta blocks: the fix is the business's, in Meta */
+export const META_SIDE = 'This is a setting in your Meta account, not a ChatterMate issue.'
+
 /** `text` as a literal inside a RegExp (account names carry +, parentheses). */
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -34,7 +37,7 @@ export class IntegrationsPage {
   /** The card's warning for a number the platform won't let send. */
   cannotSendFor(account: string): RegExp {
     const name = escapeRegExp(account)
-    return new RegExp(`${name}[^—]*can't send replies — open it to see why\\.`)
+    return new RegExp(`Meta is blocking replies from [^.]*${name}[^.]*\\. Open it for the fix\\.`)
   }
 
   /**
@@ -70,8 +73,9 @@ export class IntegrationsPage {
   }
 
   /** The Manage dialog's explanation of why WhatsApp won't send from a number, quoting Meta. */
-  cannotSendPrompt(): Locator {
-    return this.page.getByText(/WhatsApp can't send replies from this number\. Meta said:/)
+  /** The Manage dialog's steps for a number Meta won't let send. */
+  sendProblemGuide(): Locator {
+    return this.page.getByRole('status').filter({ hasText: META_SIDE })
   }
 
   /** Opens the card's Manage dialog. */

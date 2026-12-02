@@ -34,10 +34,11 @@ from app.core.config import webhooks_base_url
 from app.database import get_db
 from app.models.channels import ChannelType
 from app.models.organization import Organization
-from app.models.schemas.channel import ChannelAccountOut
+from app.channels.whatsapp_send_problems import HELP_URL, META_SIDE, SendProblem, advice_for
+from app.models.schemas.channel import ChannelAccountOut, SendProblemAdviceOut
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, AgentChannelConfigRepository
-from app.repositories.channels.accounts import needs_reconnect, send_problem
+from app.repositories.channels.accounts import needs_reconnect, send_problem_record
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -86,7 +87,9 @@ def to_account_out(
     out.agent_id = config.agent_id if config and config.is_active else None
     out.webhook_url = channel_webhook_url(account) if include_webhook_url else None
     out.needs_reconnect = needs_reconnect(account)
-    out.send_problem = send_problem(account)
+    problem = send_problem_record(account)
+    out.send_problem = problem.error if problem else None
+    out.send_problem_advice = send_problem_advice_out(problem) if problem else None
     # Meta asks for this token when the customer points their app at us
     if include_webhook_url and is_own_app(account):
         out.webhook_verify_token = account.webhook_secret
@@ -94,6 +97,14 @@ def to_account_out(
     if account.channel_type == ChannelType.SLACK.value:
         out.dm_threads = dm_threads_enabled(account)
     return out
+
+
+def send_problem_advice_out(problem: SendProblem) -> SendProblemAdviceOut:
+    advice = advice_for(problem)
+    return SendProblemAdviceOut(
+        code=problem.code, title=advice.title, meta_side=META_SIDE, meta_message=problem.error,
+        steps=list(advice.steps), notes=list(advice.notes), action_label=advice.action_label,
+        action_url=advice.action_url, help_url=HELP_URL, reconnect=advice.reconnect)
 
 
 @router.get("/limits", response_model=Dict[str, Optional[int]])

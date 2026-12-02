@@ -175,7 +175,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     onConnected(account)
     const name = account.display_name || 'WhatsApp'
     if (account.send_problem) {
-      toast.warning(`Connected ${name}, but WhatsApp can't send replies from it`)
+      toast.warning(`Connected ${name}, but Meta is blocking replies from it. See the fix below.`)
     } else {
       toast.success(`Connected ${name}`)
     }

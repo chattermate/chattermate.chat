@@ -106,6 +106,24 @@ export interface MessengerSignupPages {
   unavailable_notice?: string | null
 }
 
+/** How to fix what stops a number sending (backend whatsapp_send_problems) */
+export interface SendProblemAdvice {
+  /** Meta's error code, e.g. 141006 */
+  code?: string | null
+  title: string
+  /** "This is a setting in your Meta account, not a ChatterMate issue." */
+  meta_side: string
+  /** Meta's own words */
+  meta_message: string
+  steps: string[]
+  notes: string[]
+  action_label: string
+  action_url: string
+  help_url: string
+  /** The fix ends with reconnecting the number in ChatterMate */
+  reconnect: boolean
+}
+
 export interface ChannelAccount {
   id: string
   channel_type: ChannelType
@@ -119,8 +137,10 @@ export interface ChannelAccount {
   webhook_url?: string
   /** The platform refused this account's credentials; replies fail until it is reconnected */
   needs_reconnect?: boolean
-  /** WhatsApp: Meta connected the number but would not register it for sending (its reason) */
-  send_problem?: string
+  /** WhatsApp: why Meta won't let this number send, in Meta's words */
+  send_problem?: string | null
+  /** What to do about send_problem, from the backend's single mapping */
+  send_problem_advice?: SendProblemAdvice | null
   /** Meta accounts from the customer's own app: the verify token Meta asks for */
   webhook_verify_token?: string
   /** WhatsApp from the customer's own app: whether Meta took our callback */
