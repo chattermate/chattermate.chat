@@ -329,6 +329,26 @@ async def test_reuses_open_session_for_same_conversation(db, routed_account, use
     assert db.query(ChannelConversation).count() == 1
 
 
+@pytest.mark.asyncio
+async def test_the_adapter_hears_only_when_a_conversation_starts(db, routed_account, use_test_db,
+                                                                 test_ai_config, mock_sio):
+    response = SimpleNamespace(message="ok", transfer_to_human=False,
+                               end_chat=False, request_lead_capture=False)
+    fake_agent = MagicMock()
+    fake_agent.get_response = AsyncMock(return_value=response)
+    fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+    adapter = channel_chat.get_adapter("telegram")
+
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock()), \
+         patch.object(type(adapter), "on_conversation_started", AsyncMock()) as started:
+        await process_channel_message(routed_account.id, make_inbound("first"))
+        await process_channel_message(routed_account.id, make_inbound("second"))
+
+    started.assert_awaited_once()
+    assert started.await_args.args[2].text == "first"
+
+
 class TestAgentChangeStartsANewSession:
     """A session belongs to one agent: its history, and the AI runtime's memory
     for that session id, are that agent's. Reusing it after the channel is

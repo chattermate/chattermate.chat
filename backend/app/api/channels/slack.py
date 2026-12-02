@@ -23,14 +23,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404
-from app.channels.slack import SLACK_API_BASE, slack_api
+from app.api.channels.accounts import get_org_account_or_404, to_account_out
+from app.channels.slack import DM_THREADS_SETTING, SLACK_API_BASE, slack_api
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
 from app.core.oauth_state import pop_state, store_state
 from app.database import get_db
 from app.models.channels import ChannelAccount, ChannelType
 from app.models.organization import Organization
+from app.models.schemas.channel import ChannelAccountOut, SlackSettingsRequest
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_access import channels_allowed
@@ -161,6 +162,32 @@ async def _revoke_token(repo: ChannelAccountRepository, account: ChannelAccount)
     await _revoke(token)
 
 
+def _get_slack_account_or_404(db: Session, account_id: UUID, organization: Organization) -> ChannelAccount:
+    account = get_org_account_or_404(db, account_id, organization)
+    if account.channel_type != ChannelType.SLACK.value:
+        raise HTTPException(status_code=404, detail="Channel account not found")
+    return account
+
+
+@router.patch("/{account_id}/settings", response_model=ChannelAccountOut)
+async def update_slack_settings(
+    account_id: UUID,
+    request: SlackSettingsRequest,
+    current_user: User = Depends(require_permissions("manage_organization")),
+    organization: Organization = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    """Change how the workspace's DMs are grouped into conversations. Applies
+    to messages from now on; open conversations keep their current keying."""
+    account = _get_slack_account_or_404(db, account_id, organization)
+    try:
+        account = ChannelAccountRepository(db).update_settings(
+            account, {DM_THREADS_SETTING: request.dm_threads})
+    except Exception:
+        raise HTTPException(status_code=500, detail="Could not save Slack settings")
+    return to_account_out(db, account)
+
+
 @router.delete("/{account_id}")
 async def disconnect_slack(
     account_id: UUID,
@@ -168,9 +195,7 @@ async def disconnect_slack(
     organization: Organization = Depends(get_current_organization),
     db: Session = Depends(get_db),
 ):
-    account = get_org_account_or_404(db, account_id, organization)
-    if account.channel_type != ChannelType.SLACK.value:
-        raise HTTPException(status_code=404, detail="Channel account not found")
+    account = _get_slack_account_or_404(db, account_id, organization)
     repo = ChannelAccountRepository(db)
     await _revoke_token(repo, account)
     repo.delete(account)

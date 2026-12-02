@@ -66,6 +66,11 @@ export async function installSlack(api: ApiClient, code: string): Promise<void> 
   if (!location.includes('status=success')) throw new Error(`Slack callback → ${location || callback.status()}`)
 }
 
+/** Slack: answer each top-level DM in its own thread, as its own conversation. */
+export async function setSlackDmThreads(api: ApiClient, accountId: string, on: boolean): Promise<void> {
+  await api.patch(`/channels/slack/${accountId}/settings`, { data: { dm_threads: on } })
+}
+
 export async function listChannelAccounts(api: ApiClient): Promise<ChannelAccount[]> {
   const accounts = await api.get<ChannelAccount[]>('/channels/accounts')
   return accounts.map((a) => ({ ...a, id: String(a.id) }))

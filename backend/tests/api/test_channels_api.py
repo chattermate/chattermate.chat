@@ -458,3 +458,54 @@ class TestSlackInstallOnAPlanWithoutChannels:
         r = self.callback(client, "T2", test_organization.id)
 
         assert "status=success" in r.headers["location"]
+
+
+class TestSlackDmThreads:
+    DM = {"type": "event_callback", "team_id": "T9", "event_id": "Ev1",
+          "event": {"type": "message", "channel_type": "im", "user": "U1",
+                    "text": "my VPN drops", "channel": "D1", "ts": "1720000001.000200"}}
+
+    @pytest.fixture
+    def slack_account(self, db, test_organization):
+        return ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="slack", external_account_id="T9",
+            credentials={"access_token": "x"}, display_name="Acme")
+
+    def post_dm(self, client):
+        with patch("app.api.webhooks.slack.verify_slack_signature", return_value=True), \
+             patch("app.api.webhooks.slack.is_duplicate_message", return_value=False), \
+             patch("app.api.webhooks.slack.process_channel_message", AsyncMock()) as process:
+            response = client.post(f"{WEBHOOK_BASE}/slack", json=self.DM)
+        assert response.status_code == 200
+        process.assert_awaited_once()
+        return process.await_args.args[1]
+
+    def test_listed_off_by_default(self, client, slack_account):
+        listed = {a["id"]: a for a in client.get(f"{BASE}/accounts").json()}
+        assert listed[str(slack_account.id)]["dm_threads"] is False
+
+    def test_turning_it_on_threads_each_dm(self, client, slack_account):
+        assert self.post_dm(client).external_conversation_id == "D1"
+
+        r = client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": True})
+
+        assert r.status_code == 200 and r.json()["dm_threads"] is True
+        assert self.post_dm(client).external_conversation_id == "D1:1720000001.000200"
+
+    def test_turning_it_off_again(self, client, db, slack_account):
+        client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": True})
+        r = client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": False})
+
+        assert r.json()["dm_threads"] is False
+        assert self.post_dm(client).external_conversation_id == "D1"
+
+    def test_other_channel_accounts_are_404(self, client, telegram_account):
+        r = client.patch(f"{BASE}/slack/{telegram_account.id}/settings", json={"dm_threads": True})
+        assert r.status_code == 404
+
+    def test_unknown_workspace_is_acked_without_processing(self, client):
+        with patch("app.api.webhooks.slack.verify_slack_signature", return_value=True), \
+             patch("app.api.webhooks.slack.process_channel_message", AsyncMock()) as process:
+            response = client.post(f"{WEBHOOK_BASE}/slack", json=self.DM)
+        assert response.status_code == 200
+        process.assert_not_awaited()

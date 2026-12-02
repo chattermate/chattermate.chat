@@ -573,6 +573,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/slack/{account_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Slack Settings
+         * @description Change how the workspace's DMs are grouped into conversations. Applies
+         *     to messages from now on; open conversations keep their current keying.
+         */
+        patch: operations["update_slack_settings_api_v1_channels_slack__account_id__settings_patch"];
+        trace?: never;
+    };
     "/api/v1/channels/slack/{account_id}": {
         parameters: {
             query?: never;
@@ -6672,6 +6693,8 @@ export interface components {
             webhook_verify_token?: string | null;
             /** Webhook Auto Configured */
             webhook_auto_configured?: boolean | null;
+            /** Dm Threads */
+            dm_threads?: boolean | null;
         };
         /** ChatDetailResponse */
         ChatDetailResponse: {
@@ -9496,6 +9519,14 @@ export interface components {
             /** Shop Domain */
             shop_domain: string;
         };
+        /**
+         * SlackSettingsRequest
+         * @description Slack workspace options the settings UI can change.
+         */
+        SlackSettingsRequest: {
+            /** Dm Threads */
+            dm_threads: boolean;
+        };
         /** SmsConnectRequest */
         SmsConnectRequest: {
             /** Provider */
@@ -11852,6 +11883,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_slack_settings_api_v1_channels_slack__account_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
                 };
             };
             /** @description Validation Error */

@@ -125,6 +125,8 @@ export interface ChannelAccount {
   webhook_verify_token?: string
   /** WhatsApp from the customer's own app: whether Meta took our callback */
   webhook_auto_configured?: boolean
+  /** Slack: each top-level DM starts its own conversation, answered in its thread */
+  dm_threads?: boolean
 }
 
 const channelsService = {
@@ -355,6 +357,12 @@ const channelsService = {
 
   async disconnectSlack(accountId: string): Promise<void> {
     await api.delete(`/channels/slack/${accountId}`)
+  },
+
+  /** Slack: answer each top-level DM in its own thread as a separate conversation */
+  async setSlackDmThreads(accountId: string, dmThreads: boolean): Promise<ChannelAccount> {
+    const response = await api.patch(`/channels/slack/${accountId}/settings`, { dm_threads: dmThreads })
+    return response.data
   },
 
   /** Route a connected account to an AI agent */

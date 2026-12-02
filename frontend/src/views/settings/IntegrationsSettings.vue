@@ -1101,6 +1101,7 @@ onMounted(async () => {
     :existing-account="credentialModalAccount"
     @close="credentialModalChannel = null; credentialModalAccount = null"
     @connected="onChannelConnected"
+    @updated="fetchChannelAccounts"
   />
 
 </template>

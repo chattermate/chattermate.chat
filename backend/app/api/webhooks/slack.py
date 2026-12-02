@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.api.webhooks.common import is_duplicate_message
 from app.channels import get_adapter
-from app.channels.slack import verify_slack_signature
+from app.channels.slack import dm_threads_enabled, verify_slack_signature
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.channels import ChannelType
@@ -160,11 +160,19 @@ async def slack_webhook(
 
     adapter = get_adapter(ChannelType.SLACK.value)
 
-    for inbound in adapter.parse_inbound(payload):
-        account = account_repo.get_by_external_id(ChannelType.SLACK.value, inbound.external_account_id)
-        if account is None or not account.is_active:
-            logger.info(f"No active Slack account for team {inbound.external_account_id}")
-            continue
+    # Bot echoes, edits and other non-messages need no workspace lookup
+    if not adapter.parse_inbound(payload):
+        return {"status": "ok"}
+
+    # Every message in a callback belongs to the envelope's workspace; its
+    # settings decide how a DM is keyed, so resolve it before keying.
+    team_id = payload.get("team_id", "")
+    account = account_repo.get_by_external_id(ChannelType.SLACK.value, team_id) if team_id else None
+    if account is None or not account.is_active:
+        logger.info(f"No active Slack account for team {team_id}")
+        return {"status": "ok"}
+
+    for inbound in adapter.parse_inbound(payload, thread_dms=dm_threads_enabled(account)):
         # event_id is globally unique; Slack redelivers with X-Slack-Retry-Num
         if is_duplicate_message(ChannelType.SLACK.value,
                                 f"{account.id}:{inbound.external_message_id}"):
