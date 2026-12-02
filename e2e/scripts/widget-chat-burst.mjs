@@ -25,6 +25,7 @@ const SCENARIO = `chat-burst-${Date.now()}`
 const REPLY = 'Your order is on its way.'
 // About as long as a real model takes, so the burst's replies overlap
 const MODEL_DELAY_MS = 1_500
+const SOCKET_TIMEOUT_MS = 60_000
 const REPLY_TIMEOUT_MS = 120_000
 const PROBE_EVERY_MS = 100
 // The API answering slower than this during the burst counts as a stall
@@ -79,8 +80,10 @@ function connect(token) {
       transports: ['websocket'], reconnection: false,
       auth: { conversation_token: token, page_url: `${SITE}/` }, extraHeaders: { origin: BACKEND },
     })
-    socket.on('connect', () => resolve(socket))
-    socket.on('connect_error', error => reject(new Error(`socket refused: ${error?.data?.type || error?.message}`)))
+    const fail = problem => { clearTimeout(timer); socket.close(); reject(new Error(problem)) }
+    const timer = setTimeout(() => fail('socket timed out'), SOCKET_TIMEOUT_MS)
+    socket.on('connect', () => { clearTimeout(timer); resolve(socket) })
+    socket.on('connect_error', error => fail(`socket refused: ${error?.data?.type || error?.message}`))
   })
 }
 
@@ -114,7 +117,7 @@ function startProbe(admin) {
           fetch(`${BACKEND}/health`),
           fetch(`${API}/agent/list`, { headers: { authorization: `Bearer ${admin}` } }),
         ])
-        if (answers.some(answer => answer.status >= 500)) probe.failures++
+        if (answers.some(answer => !answer.ok)) probe.failures++
         await Promise.all(answers.map(answer => answer.text()))
       } catch {
         probe.failures++
