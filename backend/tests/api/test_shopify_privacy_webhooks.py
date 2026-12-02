@@ -18,6 +18,7 @@ shop/redact and customers/data_request, including after the app is gone.
 """
 
 import json
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -66,19 +67,37 @@ def storage():
         yield delete
 
 
+def utc_naive(**ago):
+    """A shopify_shops timestamp (naive UTC) that long ago."""
+    return (datetime.now(timezone.utc) - timedelta(**ago)).replace(tzinfo=None)
+
+
 @pytest.fixture
 def shop(db, test_organization):
+    """Installed weeks ago, so a shop/redact reaching it with no uninstall
+    record is about a stale row whose uninstall webhook was missed."""
     row = ShopifyShop(shop_domain=SHOP, is_installed=True, access_token="shpat_live",
-                      organization_id=test_organization.id)
+                      organization_id=test_organization.id, created_at=utc_naive(days=30))
     db.add(row)
     db.commit()
     return row
 
 
-def post(client, topic, payload, webhook_id=None):
+def reinstall(db, organization_id, **ago):
+    """The store installs the app again: a new row, as the OAuth callback makes."""
+    row = ShopifyShop(shop_domain=SHOP, is_installed=True, access_token="shpat_new",
+                      organization_id=organization_id, created_at=utc_naive(**ago))
+    db.add(row)
+    db.commit()
+    return row
+
+
+def post(client, topic, payload, webhook_id=None, triggered_at=None):
     headers = {"Content-Type": "application/json"}
     if webhook_id:
         headers["X-Shopify-Webhook-Id"] = webhook_id
+    if triggered_at:
+        headers["X-Shopify-Triggered-At"] = triggered_at.isoformat()
     return client.post(f"{BASE}/{topic}", content=json.dumps(payload).encode(), headers=headers)
 
 
@@ -307,6 +326,150 @@ class TestShopRedact:
 
         assert same.json()["duplicate"] is True
         assert fresh.json()["status"] == shopify_privacy.STATUS_NO_MATCH
+
+    def test_a_store_reinstalled_since_the_uninstall_keeps_everything(
+            self, client, db, shop, test_organization, test_agent):
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        before = remaining(db, storefront)
+        uninstall(client)
+        new_row = reinstall(db, test_organization.id, seconds=0)
+        db.add(AgentShopifyConfig(id="cfg-new", agent_id=str(test_agent.id),
+                                  shop_id=str(new_row.id), enabled=True))
+        db.commit()
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP},
+                        webhook_id="redact-1")
+
+        assert response.json()["status"] == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+        assert remaining(db, storefront) == before
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).one().access_token == "shpat_new"
+        assert db.query(AgentShopifyConfig).filter_by(id="cfg-new").count() == 1
+        [record] = events(db, shopify_privacy.TOPIC_SHOP_REDACT)
+        assert record.status == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+        assert record.organization_id == test_organization.id
+        assert "reinstalled_at" in record.result
+
+    def test_a_reinstall_without_an_uninstall_record_is_kept_inside_the_window(
+            self, client, db, test_organization, test_agent):
+        """The uninstall left no record (the store was unlinked then); a row
+        younger than shop/redact's 48-hour delay must postdate the uninstall."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        before = remaining(db, storefront)
+        reinstall(db, test_organization.id, hours=47)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+        assert remaining(db, storefront) == before
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 1
+
+    def test_a_row_older_than_the_uninstall_record_is_erased(
+            self, client, db, shop, test_organization, test_agent):
+        """The uninstall was recorded but the row survived it: not a reinstall."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        shopify_privacy.remember_shop_owner(db, shop, shopify_privacy.TOPIC_APP_UNINSTALLED)
+        db.commit()
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
+
+    def test_a_stale_row_newer_than_an_old_uninstall_record_is_erased(
+            self, client, db, test_organization, test_agent):
+        """Uninstalled, reinstalled, then uninstalled again with the webhook
+        missed: the surviving row is newer than the first uninstall's record,
+        but older than shop/redact's window, so the store did leave."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_APP_UNINSTALLED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(days=60)))
+        db.commit()
+        reinstall(db, test_organization.id, days=30)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
+
+    def test_a_row_inside_the_window_but_older_than_a_later_disconnect_is_erased(
+            self, client, db, test_organization, test_agent):
+        """The bound is the later of the two: a disconnect after this row was
+        made means the row is not the store's current install."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        reinstall(db, test_organization.id, hours=20)
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_SHOP_DISCONNECTED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(hours=10)))
+        db.commit()
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+
+    def test_a_store_that_stayed_uninstalled_is_erased(
+            self, client, db, shop, test_organization, test_agent):
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        uninstall(client)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+        assert db.query(ShopifyShop).filter_by(shop_domain=SHOP).count() == 0
+
+    def test_a_late_shop_redact_keeps_a_store_reinstalled_minutes_after_the_uninstall(
+            self, client, db, test_organization, test_agent):
+        """Shopify triggered shop/redact on time but it reached us hours later
+        (or as a retry): the window counts from the trigger, so a reinstall a
+        minute after the uninstall is still a reinstall."""
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        before = remaining(db, storefront)
+        db.add(ShopifyComplianceEvent(topic=shopify_privacy.TOPIC_APP_UNINSTALLED, shop_domain=SHOP,
+                                      organization_id=test_organization.id, status="recorded",
+                                      created_at=datetime.now(timezone.utc) - timedelta(hours=54)))
+        db.commit()
+        reinstall(db, test_organization.id, hours=53, minutes=59)
+
+        response = post(client, "shop/redact", {"shop_id": 954889, "shop_domain": SHOP},
+                        triggered_at=datetime.now(timezone.utc) - timedelta(hours=6))
+
+        assert response.json()["status"] == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+        assert remaining(db, storefront) == before
+
+    def test_an_unreadable_triggered_at_counts_from_now(
+            self, client, db, shop, test_organization, test_agent):
+        storefront = seed_footprint(db, test_organization.id, test_agent.id,
+                                    email="ada@example.com", channel="shopify")
+        uninstall(client)
+        response = client.post(f"{BASE}/shop/redact",
+                               content=json.dumps({"shop_id": 954889, "shop_domain": SHOP}).encode(),
+                               headers={"Content-Type": "application/json",
+                                        "X-Shopify-Triggered-At": "not a date"})
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, storefront) == {}
+
+    def test_a_customers_redact_still_erases_on_a_reinstalled_store(
+            self, client, db, shop, test_organization, test_agent):
+        fp = seed_footprint(db, test_organization.id, test_agent.id, email="ada@example.com")
+        uninstall(client)
+        reinstall(db, test_organization.id, seconds=0)
+
+        response = post(client, "customers/redact", customer_payload())
+
+        assert response.json()["status"] == shopify_privacy.STATUS_COMPLETED
+        assert remaining(db, fp) == {}
 
     def test_a_shop_never_linked_to_an_organization(self, client, db):
         db.add(ShopifyShop(shop_domain=SHOP, is_installed=True, organization_id=None))
