@@ -29,6 +29,7 @@ from app.core.auth import (
 )
 from app.services.channel_limits import display_caps
 from app.services.meta_own_app import AUTO_WEBHOOK_SETTING, is_own_app, own_app_webhook_url
+from app.channels.slack import dm_threads_enabled
 from app.core.config import webhooks_base_url
 from app.database import get_db
 from app.models.channels import ChannelType
@@ -90,6 +91,8 @@ def to_account_out(
     if include_webhook_url and is_own_app(account):
         out.webhook_verify_token = account.webhook_secret
         out.webhook_auto_configured = (account.settings or {}).get(AUTO_WEBHOOK_SETTING)
+    if account.channel_type == ChannelType.SLACK.value:
+        out.dm_threads = dm_threads_enabled(account)
     return out
 
 

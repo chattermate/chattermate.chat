@@ -47,9 +47,16 @@ class ChannelAccountOut(BaseModel):
     # WhatsApp from the customer's own app: whether Meta took our per-number
     # callback (else the customer sets the URL and token by hand)
     webhook_auto_configured: Optional[bool] = None
+    # Slack: each top-level DM starts its own conversation in its own thread
+    dm_threads: Optional[bool] = None
 
     class Config:
         from_attributes = True
+
+
+class SlackSettingsRequest(BaseModel):
+    """Slack workspace options the settings UI can change."""
+    dm_threads: bool
 
 
 class TelegramConnectRequest(BaseModel):

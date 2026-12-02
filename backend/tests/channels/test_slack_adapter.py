@@ -25,7 +25,13 @@ import app.api.webhooks.slack as slack_webhook
 import app.services.slack_events as slack_events
 from app.api.webhooks.slack import _handle_lifecycle_event
 from app.channels import get_adapter
-from app.channels.slack import SlackAdapter, build_home_view, verify_slack_signature
+from app.channels.slack import (
+    DM_THREADS_SETTING,
+    SlackAdapter,
+    build_home_view,
+    dm_threads_enabled,
+    verify_slack_signature,
+)
 from app.core.config import settings
 
 
@@ -275,6 +281,41 @@ def test_parse_dm_with_thread_keys_by_thread(adapter):
                      "thread_ts": "1719999999.0001"})
     m = adapter.parse_inbound(ev)[0]
     assert m.external_conversation_id == "D7:1719999999.0001"
+
+
+class TestThreadedDms:
+    """With dm_threads on, each top-level DM is its own conversation, answered
+    in that message's thread; replies in the thread continue it."""
+
+    def test_top_level_dm_opens_its_own_thread(self, adapter):
+        m = adapter.parse_inbound(DM_EVENT, thread_dms=True)[0]
+        assert m.external_conversation_id == "D7:1720000001.000200"
+
+    def test_reply_in_the_thread_continues_it(self, adapter):
+        ev = make_event({**DM_EVENT["event"], "ts": "1720000050.000900",
+                         "thread_ts": "1720000001.000200"})
+        m = adapter.parse_inbound(ev, thread_dms=True)[0]
+        assert m.external_conversation_id == "D7:1720000001.000200"
+
+    def test_next_top_level_dm_is_a_separate_conversation(self, adapter):
+        first = adapter.parse_inbound(DM_EVENT, thread_dms=True)[0]
+        second = adapter.parse_inbound(
+            make_event({**DM_EVENT["event"], "ts": "1720000099.000100"}, event_id="Ev2"),
+            thread_dms=True)[0]
+        assert first.external_conversation_id != second.external_conversation_id
+
+    def test_off_by_default_keeps_one_dm_conversation(self, adapter):
+        assert adapter.parse_inbound(DM_EVENT)[0].external_conversation_id == "D7"
+
+    def test_mentions_are_unchanged(self, adapter):
+        m = adapter.parse_inbound(MENTION_EVENT, thread_dms=True)[0]
+        assert m.external_conversation_id == "C9:1720000000.000100"
+
+    def test_setting_read_from_the_account(self):
+        assert dm_threads_enabled(MagicMock(settings={DM_THREADS_SETTING: True}))
+        assert not dm_threads_enabled(MagicMock(settings={}))
+        assert not dm_threads_enabled(MagicMock(settings=None))
+        assert not dm_threads_enabled(None)
 
 
 DASH = "https://app.chattermate.chat"

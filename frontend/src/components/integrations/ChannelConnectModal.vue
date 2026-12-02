@@ -34,6 +34,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'connected', account: ChannelAccount): void
+  (e: 'updated', account: ChannelAccount): void
 }>()
 
 const FORMS = {
@@ -159,6 +160,26 @@ const connect = async () => {
   }
 }
 
+// Slack: answer each top-level DM in its own thread (saved on change)
+const dmThreads = ref(!!props.existingAccount?.dm_threads)
+const savingDmThreads = ref(false)
+
+const saveDmThreads = async () => {
+  if (!account.value) return
+  const wanted = dmThreads.value
+  try {
+    savingDmThreads.value = true
+    account.value = await channelsService.setSlackDmThreads(account.value.id, wanted)
+    emit('updated', account.value)
+    toast.success(wanted ? 'Each direct message now gets its own thread.' : 'Direct messages now continue one conversation.')
+  } catch (error: any) {
+    dmThreads.value = !wanted
+    toast.error(error?.response?.data?.detail || 'Failed to save Slack settings')
+  } finally {
+    savingDmThreads.value = false
+  }
+}
+
 const saveAgent = async () => {
   if (!account.value || !selectedAgentId.value) return
   try {
@@ -231,6 +252,14 @@ const saveAgent = async () => {
             {{ agent.display_name || agent.name }}
           </option>
         </select>
+        <label v-if="channel === 'slack'" class="cc-check" for="cc-dm-threads">
+          <input id="cc-dm-threads" v-model="dmThreads" type="checkbox"
+                 :disabled="savingDmThreads" @change="saveDmThreads" />
+          <span>
+            <strong>Thread each direct message</strong>
+            <span class="cc-check-hint">Every new DM to the bot starts its own conversation, answered in that message's thread. Replies in the thread continue it.</span>
+          </span>
+        </label>
         <div class="cc-actions">
           <button v-if="isManage && channel !== 'slack'" class="cc-btn cc-btn-secondary" @click="account = null">
             Reconfigure credentials
@@ -310,6 +339,28 @@ const saveAgent = async () => {
   background: var(--background-soft);
   color: inherit;
   font-size: 14px;
+}
+
+.cc-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 16px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.cc-check input {
+  margin-top: 3px;
+  accent-color: var(--accent-solid);
+}
+
+.cc-check-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .cc-actions {

@@ -1065,6 +1065,7 @@ onMounted(async () => {
     :existing-account="telegramModalAccount"
     @close="showTelegramModal = false; telegramModalAccount = null"
     @connected="onChannelConnected"
+    @updated="fetchChannelAccounts"
   />
 
   <!-- Meta Channel Connect Modal (WhatsApp / Messenger / Instagram) -->
