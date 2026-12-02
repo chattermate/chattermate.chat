@@ -15,7 +15,7 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, type Ref } from 'vue'
 import { VueFlow, useVueFlow, type Node, type Edge, type NodeMouseEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
@@ -180,7 +180,9 @@ const loading = ref(false)
 const draggedType = ref<string | null>(null)
 const nodeIdCounter = ref(1)
 const showPropertiesPanel = ref(false)
-const selectedNode = ref<Node | null>(null)
+// Typed as Ref<Node> directly: ref<Node>() would deep-unwrap vue-flow's Node type,
+// which TypeScript gives up on (TS2589). Runtime is the same deep ref.
+const selectedNode = ref(null) as Ref<Node | null>
 const workflowStatus = ref<WorkflowStatus>(props.workflow.status)
 const publishLoading = ref(false)
 
