@@ -16,13 +16,12 @@ limitations under the License.
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.api.webhooks.common import is_duplicate_message
+from app.api.webhooks.common import is_duplicate_message, webhook_db
 from app.channels import get_adapter
 from app.core.logger import get_logger
-from app.database import get_db
 from app.models.channels import ChannelType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_chat import process_channel_message
@@ -36,7 +35,7 @@ async def line_webhook(
     account_id: UUID,
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """LINE Messaging API webhook, verified via X-Line-Signature."""
     account = ChannelAccountRepository(db).get_by_id(account_id)

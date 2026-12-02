@@ -11,7 +11,8 @@ name: E2E
 #   visual     widget screenshots (run by hand with update_snapshots to refresh them)
 #   upgrade    the last release's schema upgraded to HEAD equals a fresh install
 #   api-fuzz   every read endpoint fuzzed against the OpenAPI schema
-#   burst      150 widget page loads at once all get in, and the API never stalls
+#   burst      150 widget page loads at once all get in, and 100 WhatsApp messages with
+#              200 receipts at once all get answered; the API never stalls under either
 # A failed nightly opens (or comments on) one "E2E nightly failed" issue.
 
 on:
@@ -216,6 +217,13 @@ jobs:
         run: |
           ./scripts/stack.sh up
           node scripts/widget-burst.mjs 150
+
+      - name: Burst — channel messages and receipts all at once against a fresh install
+        if: matrix.variant == 'burst'
+        working-directory: e2e
+        run: |
+          ./scripts/stack.sh reset
+          node scripts/channel-burst.mjs 100
 
       - name: Upload results
         if: ${{ !cancelled() }}
