@@ -393,6 +393,16 @@ class ChatRepository:
         )
         return [row.message for row in rows]
 
+    def get_recent_customer_rows(self, session_id: str | UUID, limit: int) -> List[ChatHistory]:
+        """The newest customer-side rows of a conversation, newest first."""
+        return (
+            self.db.query(ChatHistory)
+            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user")
+            .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+            .limit(limit)
+            .all()
+        )
+
     async def get_session_history(self, session_id: str | UUID) -> List[ChatHistory]:
         """Get chat history for a session with joined relationships"""
         if isinstance(session_id, str):

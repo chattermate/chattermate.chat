@@ -70,6 +70,8 @@ def fake_adapter(monkeypatch):
     adapter.send_text = AsyncMock()
     adapter.send_typing = AsyncMock()
     adapter.request_phone = AsyncMock()
+    adapter.expand_inbound = AsyncMock(side_effect=lambda account, inbound: inbound)
+    adapter.shared_conversations = False
     monkeypatch.setattr(channel_chat, "get_adapter", lambda ct: adapter)
     return adapter
 

@@ -192,3 +192,11 @@ def sanitize_message(message: Optional[str]) -> Optional[str]:
     message = re.sub(r'[\u202a-\u202e\u2066-\u2069]', '', message)
     
     return message
+
+
+def quoted_line(text: str, limit: int) -> str:
+    """Untrusted text made fit to quote inside an agent's instructions: one
+    line (no faked instruction blocks), no double quotes to close the quote
+    with, and at most `limit` characters."""
+    collapsed = " ".join(str(text).split()).replace('"', "'")
+    return collapsed[:limit] + "…" if len(collapsed) > limit else collapsed

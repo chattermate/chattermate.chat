@@ -49,6 +49,10 @@ class ChannelAccountOut(BaseModel):
     webhook_auto_configured: Optional[bool] = None
     # Slack: each top-level DM starts its own conversation in its own thread
     dm_threads: Optional[bool] = None
+    # Slack: installed before the app asked for some of its scopes, so a
+    # reconnect is needed for what they bring (following threads); replies
+    # still work, unlike needs_reconnect
+    permissions_outdated: Optional[bool] = None
 
     class Config:
         from_attributes = True

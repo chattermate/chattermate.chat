@@ -33,6 +33,11 @@ from app.repositories.chat import ChatRepository
 # text is already the (encrypted) message, and a shared location's details
 # live there too — nothing customer-identifying goes in plaintext attributes.
 REPLY_ATTRIBUTE = "interactive_reply"
+# chat_history.attributes key for a message someone other than the
+# conversation's customer wrote (a colleague in a Slack thread): {"id", "name"}.
+# The name is their platform display name, kept beside the row as the
+# customer's own name is kept on the customer, so the inbox can say who wrote it.
+THREAD_AUTHOR = "thread_author"
 # How far back a tap without reply context is matched to the reply that offered it
 RECENT_OFFERS = 10
 
@@ -50,6 +55,8 @@ def inbound_attributes(inbound: InboundMessage, channel_type: str) -> dict:
         }
     if inbound.reply_to_message_id:
         attributes["reply_to_message_id"] = inbound.reply_to_message_id
+    if inbound.thread_author:
+        attributes[THREAD_AUTHOR] = inbound.thread_author
     return attributes
 
 

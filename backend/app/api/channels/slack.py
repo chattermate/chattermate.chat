@@ -24,7 +24,9 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.api.channels.accounts import get_org_account_or_404, to_account_out
-from app.channels.slack import DM_THREADS_SETTING, SLACK_API_BASE, slack_api
+from app.channels.slack import (
+    DM_THREADS_SETTING, GRANTED_SCOPES_SETTING, OAUTH_SCOPES, SLACK_API_BASE, slack_api,
+)
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
 from app.core.oauth_state import pop_state, store_state
@@ -40,15 +42,6 @@ from app.core.logger import get_logger
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-# Bot scopes for the customer-chat use case. Keep this minimal — the
-# Marketplace review asks us to justify each one, and once listed the app can
-# only use approved scopes:
-#   app_mentions:read  receive app_mention, so the agent answers when @mentioned
-#   chat:write         post the reply and the "typing…" placeholder
-#   im:history         receive message.im, so the agent answers DMs
-#   users:read         users.info, so a customer shows as a name not a raw U0… id
-OAUTH_SCOPES = "app_mentions:read,chat:write,im:history,users:read"
 
 def _redirect_uri() -> str:
     return f"{settings.BACKEND_URL.rstrip('/')}{settings.API_V1_STR}/channels/slack/callback"
@@ -132,6 +125,13 @@ async def slack_oauth_callback(
             credentials=credentials,
             display_name=team.get("name", team_id),
         )
+    # What this install granted: a workspace connected before a scope was
+    # added is asked to reconnect (permissions_outdated). The workspace is
+    # connected either way; unsaved, it just reads as outdated.
+    try:
+        account = repo.update_settings(account, {GRANTED_SCOPES_SETTING: str(data.get("scope") or "")})
+    except Exception as e:
+        logger.error(f"Could not record Slack scopes for team {team_id}: {e}")
     assign_sole_agent(db, account)
     logger.info(f"Connected Slack workspace {team.get('name')} for org {org_id}")
     return _settings_redirect("success")
