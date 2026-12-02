@@ -99,6 +99,8 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             db, account, inbound, agent_id, customer_id, org_id
         )
         session_id = str(session_record.session_id)
+        if is_new_session and adapter is not None:
+            await adapter.on_conversation_started(account, conversation, inbound)
 
         # Merge channel-specific per-conversation state (e.g. email threading
         # headers) so outbound replies can use it.

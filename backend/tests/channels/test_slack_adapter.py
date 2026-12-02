@@ -311,6 +311,47 @@ class TestThreadedDms:
         m = adapter.parse_inbound(MENTION_EVENT, thread_dms=True)[0]
         assert m.external_conversation_id == "C9:1720000000.000100"
 
+    def test_only_a_top_level_dm_starts_a_thread(self, adapter):
+        assert adapter.parse_inbound(DM_EVENT, thread_dms=True)[0].starts_thread
+        reply = make_event({**DM_EVENT["event"], "thread_ts": "1720000001.000200"})
+        assert not adapter.parse_inbound(reply, thread_dms=True)[0].starts_thread
+        assert not adapter.parse_inbound(DM_EVENT)[0].starts_thread
+        assert not adapter.parse_inbound(MENTION_EVENT, thread_dms=True)[0].starts_thread
+
+    @pytest.mark.asyncio
+    async def test_hint_posted_in_the_new_thread(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        api = AsyncMock(return_value={"ok": True})
+        monkeypatch.setattr(slk, "slack_api", api)
+        monkeypatch.setattr(SlackAdapter, "_access_token", staticmethod(lambda a: "tok"))
+        inbound = adapter.parse_inbound(DM_EVENT, thread_dms=True)[0]
+        conv = MagicMock(external_conversation_id=inbound.external_conversation_id)
+
+        await adapter.on_conversation_started(MagicMock(), conv, inbound)
+
+        method, token, payload = api.await_args.args
+        assert method == "chat.postMessage"
+        assert payload["channel"] == "D7" and payload["thread_ts"] == "1720000001.000200"
+        assert payload["text"] == slk.DM_THREAD_HINT
+
+    @pytest.mark.asyncio
+    async def test_no_hint_without_a_new_thread(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        api = AsyncMock()
+        monkeypatch.setattr(slk, "slack_api", api)
+        inbound = adapter.parse_inbound(DM_EVENT)[0]
+        await adapter.on_conversation_started(MagicMock(), MagicMock(external_conversation_id="D7"), inbound)
+        api.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_hint_failure_is_swallowed(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        monkeypatch.setattr(slk, "slack_api", AsyncMock(side_effect=RuntimeError("down")))
+        monkeypatch.setattr(SlackAdapter, "_access_token", staticmethod(lambda a: "tok"))
+        inbound = adapter.parse_inbound(DM_EVENT, thread_dms=True)[0]
+        conv = MagicMock(external_conversation_id=inbound.external_conversation_id)
+        await adapter.on_conversation_started(MagicMock(), conv, inbound)  # no raise
+
     def test_setting_read_from_the_account(self):
         assert dm_threads_enabled(MagicMock(settings={DM_THREADS_SETTING: True}))
         assert not dm_threads_enabled(MagicMock(settings={}))

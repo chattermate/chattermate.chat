@@ -63,6 +63,9 @@ class InboundMessage:
     # The platform message this one replies to (WhatsApp context.id) — ties a
     # button tap back to the message that offered the button.
     reply_to_message_id: Optional[str] = None
+    # The message opened a new platform thread that the replies go into
+    # (a Slack top-level DM answered in its own thread)
+    starts_thread: bool = False
 
 
 class InteractiveKind(str, enum.Enum):
@@ -264,6 +267,12 @@ class ChannelAdapter(ABC):
 
     async def send_typing(self, account: ChannelAccount, conversation: ChannelConversation) -> None:
         """Show a 'typing…' indicator while the agent composes a reply."""
+        return None
+
+    async def on_conversation_started(self, account: ChannelAccount, conversation: ChannelConversation,
+                                      inbound: InboundMessage) -> None:
+        """A customer message just opened a new conversation — a chance to
+        post a channel-only notice before the reply. Default: nothing."""
         return None
 
     async def mark_read(self, account: ChannelAccount, external_message_id: str) -> None:

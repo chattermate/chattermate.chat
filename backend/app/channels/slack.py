@@ -66,6 +66,9 @@ _MENTION_RE = re.compile(r"<@[A-Z0-9]+>")
 # Account setting: each top-level DM starts its own conversation, answered in
 # that message's thread (like an @mention), instead of one flat DM conversation.
 DM_THREADS_SETTING = "dm_threads"
+# Posted once in a DM thread that opens a conversation, so a follow-up lands
+# in the thread rather than starting a new request at top level
+DM_THREAD_HINT = "_Reply in this thread to continue this request._"
 
 
 def dm_threads_enabled(account: Optional[ChannelAccount]) -> bool:
@@ -269,10 +272,12 @@ class SlackAdapter(ChannelAdapter):
 
         channel = event.get("channel", "")
         ts = event.get("ts", "")
+        starts_thread = False
         if is_mention or thread_dms:
             # The message opens its own thread unless it is a reply in one
             thread_ts = event.get("thread_ts") or ts
             conversation_id = f"{channel}:{thread_ts}"
+            starts_thread = is_dm and not event.get("thread_ts")
         elif event.get("thread_ts"):
             # Assistant-sidebar messages are DMs that carry the assistant thread's
             # ts; key by thread so the reply posts back into that thread. Plain
@@ -294,7 +299,24 @@ class SlackAdapter(ChannelAdapter):
             external_message_id=payload.get("event_id") or ts,
             text=text,
             timestamp=timestamp,
+            starts_thread=starts_thread,
         )]
+
+    async def on_conversation_started(self, account: ChannelAccount, conversation: ChannelConversation,
+                                      inbound: InboundMessage) -> None:
+        """Tell the customer to reply in the thread a top-level DM just opened.
+        Channel-only and cosmetic: a failure is logged, never raised."""
+        if not inbound.starts_thread:
+            return
+        channel, thread_ts = self._split_conversation(conversation.external_conversation_id)
+        try:
+            data = await slack_api("chat.postMessage", self._access_token(account),
+                                   {"channel": channel, "thread_ts": thread_ts,
+                                    "text": DM_THREAD_HINT, "mrkdwn": True})
+            if not data.get("ok"):
+                logger.debug(f"Slack thread hint not posted: {data.get('error')}")
+        except Exception as e:
+            logger.debug(f"Slack thread hint failed (non-critical): {e}")
 
     async def fetch_profile(self, account: ChannelAccount, external_user_id: str) -> dict:
         """Resolve the Slack user's real name (and email, if the scope allows)
