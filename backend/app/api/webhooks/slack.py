@@ -160,8 +160,12 @@ async def slack_webhook(
 
     adapter = get_adapter(ChannelType.SLACK.value)
 
+    # Bot echoes, edits and other non-messages need no workspace lookup
+    if not adapter.parse_inbound(payload):
+        return {"status": "ok"}
+
     # Every message in a callback belongs to the envelope's workspace; its
-    # settings decide how a DM is keyed, so resolve it before parsing.
+    # settings decide how a DM is keyed, so resolve it before keying.
     team_id = payload.get("team_id", "")
     account = account_repo.get_by_external_id(ChannelType.SLACK.value, team_id) if team_id else None
     if account is None or not account.is_active:
