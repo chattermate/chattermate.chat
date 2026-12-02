@@ -27,6 +27,7 @@ from app.api.channels.accounts import get_org_account_or_404, to_account_out
 from app.channels.slack import DM_THREADS_SETTING, SLACK_API_BASE, slack_api
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
+from app.core.oauth_redirect import OAUTH_FAILED, integrations_redirect
 from app.core.oauth_state import pop_state, store_state
 from app.database import get_db
 from app.models.channels import ChannelAccount, ChannelType
@@ -55,10 +56,7 @@ def _redirect_uri() -> str:
 
 
 def _settings_redirect(status: str, reason: str = None) -> RedirectResponse:
-    params = {"status": status, "integration": "slack"}
-    if reason:
-        params["reason"] = reason
-    return RedirectResponse(f"{settings.FRONTEND_URL}/settings/integrations?{urlencode(params)}")
+    return integrations_redirect(status, "slack", reason)
 
 
 @router.get("/install")
@@ -91,7 +89,7 @@ async def slack_oauth_callback(
     """Complete the OAuth install: exchange the code, store the workspace as a
     channel account, and bounce back to the settings page."""
     if error:
-        return _settings_redirect("failure", "cancelled" if error == "access_denied" else error)
+        return _settings_redirect("failure", error)
     org_id = pop_state("slack", state or "")
     if org_id is None or not code:
         return _settings_redirect("failure", "invalid_state")
@@ -106,7 +104,7 @@ async def slack_oauth_callback(
     data = response.json()
     if not data.get("ok"):
         logger.error(f"Slack OAuth exchange failed: {data.get('error')}")
-        return _settings_redirect("failure", str(data.get("error", "oauth_failed")))
+        return _settings_redirect("failure", OAUTH_FAILED)
 
     team = data.get("team") or {}
     team_id = team.get("id", "")
