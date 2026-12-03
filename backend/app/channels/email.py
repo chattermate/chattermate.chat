@@ -91,7 +91,8 @@ def sender_name(account: ChannelAccount) -> Optional[str]:
 
 def set_sender(message: EmailMessage, cfg: dict) -> None:
     """From (with its name), Reply-To and any provider headers for `cfg`."""
-    name = cfg.get("from_name")
+    # A display name is the user's text: one line, or the header is refused
+    name = " ".join(str(cfg.get("from_name") or "").split())
     message["From"] = formataddr((name, cfg["from_email"])) if name else cfg["from_email"]
     if cfg.get("reply_to"):
         message["Reply-To"] = cfg["reply_to"]

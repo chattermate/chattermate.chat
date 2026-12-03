@@ -52,6 +52,9 @@ const FORMS = {
     ],
     connect: (v: Record<string, string>) => {
       const payload: any = { inbound_address: v.inbound_address }
+      if (useWebhook.value) payload.inbound_mode = 'webhook'
+      // Unticking it on a webhook inbox moves it to a forwarding address
+      else if (props.existingAccount?.email?.hosting_available) payload.inbound_mode = 'hosted'
       if (ownSmtp.value && v.smtp_host?.trim()) {
         payload.smtp_host = v.smtp_host.trim()
         if (v.smtp_port?.trim()) payload.smtp_port = Number(v.smtp_port)
@@ -113,6 +116,9 @@ const selectedProvider = ref('twilio')
 
 // Email: send replies through the inbox's own mail server instead of ours
 const ownSmtp = ref(false)
+// Email, advanced: receive through an inbound-parse webhook, not forwarding
+const useWebhook = ref(props.existingAccount?.email?.inbound_mode === 'webhook')
+const offerWebhook = computed(() => !isManage.value || !!props.existingAccount?.email?.hosting_available)
 
 // The credential fields to render: dynamic for SMS, static otherwise
 const activeFields = computed(() => {
@@ -247,6 +253,13 @@ const saveAgent = async () => {
           <span>
             <strong>Send replies from my own mail server</strong>
             <span class="cc-check-hint">Optional. Replies then come from your address exactly.</span>
+          </span>
+        </label>
+        <label v-if="channel === 'email' && offerWebhook" class="cc-check" for="cc-email-webhook">
+          <input id="cc-email-webhook" v-model="useWebhook" type="checkbox" />
+          <span>
+            <strong>Receive through an inbound-parse webhook</strong>
+            <span class="cc-check-hint">Advanced. For SendGrid, Mailgun or Brevo inbound parse, instead of forwarding.</span>
           </span>
         </label>
         <div class="cc-actions">

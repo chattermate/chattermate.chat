@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import update
 
 from app.channels.email import build_inbound
 from app.channels.email_control import (
@@ -33,6 +34,7 @@ from app.channels.email_state import (
     INBOUND_MODE, LAST_INBOUND_AT, MODE_HOSTED, STATE_RECEIVING, STATE_WAITING, VERIFIED_AT, inbound_state,
 )
 from app.core.config import settings
+from app.models.channels import ChannelAccount
 from app.models.organization import Organization
 from app.repositories.channels import ChannelAccountRepository
 
@@ -67,6 +69,26 @@ def run(db, account, inbound, **kwargs):
     with patch("app.channels.email_inbound.is_duplicate_message", return_value=False):
         outcome = deliver(db, account, inbound, schedule, **kwargs)
     return outcome, schedule
+
+
+class CountingRedis:
+    """Just enough Redis for an INCR + EXPIRE pipeline."""
+
+    def __init__(self):
+        self.counts = {}
+
+    def pipeline(self):
+        return self
+
+    def incr(self, key):
+        self.counts[key] = self.counts.get(key, 0) + 1
+        self._last = self.counts[key]
+
+    def expire(self, key, ttl):
+        pass
+
+    def execute(self):
+        return [self._last, True]
 
 
 def token_of(message) -> str:
@@ -109,6 +131,26 @@ class TestForwardingTest:
             start_check(db, account)
         with pytest.raises(CheckRateLimited):
             start_check(db, account)
+
+    def test_organization_cap_across_inboxes(self, db, account, test_organization):
+        second = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="email", external_account_id="b@acme.com",
+            credentials={})
+        with patch("app.channels.email_control.get_redis", return_value=CountingRedis()), \
+             patch("app.channels.email_control.CHECKS_PER_ORG_PER_HOUR", 3):
+            for inbox in (account, account, second):
+                start_check(db, inbox)
+            with pytest.raises(CheckRateLimited):
+                start_check(db, second)
+
+    def test_a_stale_copy_does_not_undo_a_concurrent_update(self, db, account):
+        """Mail arriving while a test is recorded: both updates land."""
+        db.execute(update(ChannelAccount).where(ChannelAccount.id == account.id)
+                   .values(settings={**account.settings, LAST_INBOUND_AT: "2026-12-03T10:00:00+00:00"})
+                   .execution_options(synchronize_session=False))
+        assert LAST_INBOUND_AT not in account.settings
+        ChannelAccountRepository(db).update_settings(account, {HINT: HINT_ADDRESS_TAKEN})
+        assert account.settings[LAST_INBOUND_AT] and account.settings[HINT] == HINT_ADDRESS_TAKEN
 
     def test_address_proven_by_another_org_first(self, db, account, other_org):
         ChannelAccountRepository(db).create_account(
@@ -179,7 +221,29 @@ class TestCustomerMail:
     def test_machine_mail_is_dropped(self, db, account):
         assert run(db, account, mail(), auto_generated=True)[0] == Outcome.DROPPED
 
+    def test_forged_mail_is_never_answered(self, db, account):
+        outcome, schedule = run(db, account, mail(subject="Re: [TKT-1] Cancel my order"),
+                                sender_authenticated=False, forged=True)
+        assert outcome == Outcome.DROPPED
+        schedule.assert_not_called()
+        assert LAST_INBOUND_AT not in account.settings
+
+    def test_forged_sender_still_carries_a_test_back(self, db, account):
+        token, _ = start_check(db, account)
+        outcome, _ = run(db, account, mail(subject=f"Test {token}"), sender_authenticated=False, forged=True)
+        assert outcome == Outcome.CONTROL and account.address_verified is True
+
     def test_verdict_rides_on_the_profile(self, db, account):
         inbound = mail()
         run(db, account, inbound, sender_authenticated=False)
         assert inbound.profile["sender_authenticated"] is False
+
+
+def test_a_display_name_cannot_add_headers():
+    from email.message import EmailMessage
+    from app.channels.email import set_sender
+
+    message = EmailMessage()
+    set_sender(message, {"from_name": "Acme\r\nBcc: victim@example.com", "from_email": FORWARD})
+    assert "\n" not in str(message["From"]) and message["Bcc"] is None
+    assert str(message["From"]).endswith(f"<{FORWARD}>")

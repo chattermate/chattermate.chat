@@ -42,6 +42,7 @@ from app.channels.email_state import (
 )
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.redis import get_redis
 from app.models.channels import ChannelAccount
 from app.repositories.channels import ChannelAccountRepository
 
@@ -49,6 +50,10 @@ logger = get_logger(__name__)
 
 CHECK_TTL = timedelta(minutes=30)
 CHECKS_PER_HOUR = 5
+# Across all of an organization's inboxes: a test emails whatever address was
+# typed, so many inboxes mustn't add up to many emails at someone else
+CHECKS_PER_ORG_PER_HOUR = 20
+_ORG_CHECKS_KEY = "email_check:org:{}:{}"
 _TOKEN_PREFIX = "cm-check-"
 _TOKEN_RE = re.compile(rf"{_TOKEN_PREFIX}[A-Za-z0-9_-]{{22}}")
 CHECK_SUBJECT = "ChatterMate forwarding test"
@@ -73,9 +78,12 @@ def start_check(db: Session, account: ChannelAccount) -> Tuple[str, datetime]:
     """Record a new forwarding test and return its token and expiry. Raises
     CheckRateLimited past CHECKS_PER_HOUR (each test emails an address)."""
     now = datetime.now(timezone.utc)
+    # Locked until the new test is saved: two clicks at once count as two
+    db.refresh(account, with_for_update=True)
     previous = (account.settings or {}).get(CHECK) or {}
     recent = [t for t in previous.get("sends", []) if (parse_iso(t) or now) > now - timedelta(hours=1)]
-    if len(recent) >= CHECKS_PER_HOUR:
+    if len(recent) >= CHECKS_PER_HOUR or _org_over_cap(account.organization_id, now):
+        db.rollback()
         raise CheckRateLimited()
     token = _TOKEN_PREFIX + secrets.token_urlsafe(16)
     expires_at = now + CHECK_TTL
@@ -84,6 +92,23 @@ def start_check(db: Session, account: ChannelAccount) -> Tuple[str, datetime]:
         "expires_at": expires_at.isoformat(), "sends": [*recent, now.isoformat()],
     }})
     return token, expires_at
+
+
+def _org_over_cap(organization_id, now: datetime) -> bool:
+    """Count one more test for the organization this hour; True past the cap.
+    Without Redis only the per-inbox limit applies."""
+    client = get_redis()
+    if client is None:
+        return False
+    key = _ORG_CHECKS_KEY.format(organization_id, int(now.timestamp() // 3600))
+    try:
+        pipe = client.pipeline()
+        pipe.incr(key)
+        pipe.expire(key, 2 * 3600)
+        return int(pipe.execute()[0]) > CHECKS_PER_ORG_PER_HOUR
+    except Exception as e:
+        logger.error(f"Organization test-email cap check failed (allowing): {e}")
+        return False
 
 
 def check_message(to_email: str, token: str) -> EmailMessage:

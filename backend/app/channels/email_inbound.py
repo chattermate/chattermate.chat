@@ -56,14 +56,20 @@ class Outcome(str, enum.Enum):
 
 
 def deliver(db: Session, account: ChannelAccount, inbound: InboundMessage, schedule: Schedule,
-            sender_authenticated: Optional[bool] = None, auto_generated: bool = False) -> Outcome:
+            sender_authenticated: Optional[bool] = None, auto_generated: bool = False,
+            forged: bool = False) -> Outcome:
     """Route one inbound email for `account`. `sender_authenticated` is the
     receiving server's verdict that the From domain sent it (DMARC), None when
-    the route can't tell. The message itself runs later, through `schedule`."""
+    the route can't tell; `forged` means that check failed in a way that must
+    not be answered. The message itself runs later, through `schedule`."""
     if sender_authenticated is not None:
         inbound.profile = {**(inbound.profile or {}), "sender_authenticated": sender_authenticated}
     if handle_control_mail(db, account, inbound, bool(sender_authenticated)):
         return Outcome.CONTROL
+    if forged:
+        # Never answered, and never on a ticket: the sender isn't who it says
+        logger.info(f"Dropping email with a forged sender on email inbox {account.id}")
+        return Outcome.DROPPED
     sender = inbound.external_user_id
     if sender == account.external_account_id:
         _note_echo(db, account, inbound)

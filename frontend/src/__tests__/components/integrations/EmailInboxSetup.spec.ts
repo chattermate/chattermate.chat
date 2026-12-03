@@ -187,4 +187,45 @@ describe('ChannelConnectModal — email', () => {
     expect(wrapper.find('#email-forward-address').exists()).toBe(true)
     expect(wrapper.find('#cc-webhook-url').exists()).toBe(false)
   })
+
+  it('connects by webhook when the advanced option is ticked', async () => {
+    service.connectEmail.mockResolvedValue({ id: 'acc-1', channel_type: 'email', external_account_id: 'a@b.co',
+                                             display_name: 'a@b.co', is_active: true })
+    const wrapper = mount(ChannelConnectModal, { props: { channel: 'email' } })
+    await flushPromises()
+    await wrapper.find('#cc-inbound_address').setValue('a@b.co')
+    await wrapper.find('#cc-email-webhook').setValue(true)
+    await wrapper.find('.cc-btn-primary').trigger('click')
+    expect(service.connectEmail).toHaveBeenCalledWith({ inbound_address: 'a@b.co', inbound_mode: 'webhook' })
+  })
+
+  it('moves a webhook inbox to forwarding when the option is unticked', async () => {
+    const existing: ChannelAccount = {
+      id: 'acc-1', channel_type: 'email', external_account_id: 'a@b.co', display_name: 'a@b.co',
+      is_active: true, agent_id: 'ag-1',
+      email: status({ inbound_mode: 'webhook', forward_address: null, webhook_url: 'https://x/webhooks/email/1' }),
+    }
+    service.connectEmail.mockResolvedValue(existing)
+    const wrapper = mount(ChannelConnectModal, { props: { channel: 'email', existingAccount: existing } })
+    await flushPromises()
+    await wrapper.findAll('.cc-btn-secondary').find(b => b.text().includes('Reconfigure'))!.trigger('click')
+    expect((wrapper.find('#cc-email-webhook').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.find('#cc-inbound_address').setValue('a@b.co')
+    await wrapper.find('#cc-email-webhook').setValue(false)
+    await wrapper.find('.cc-btn-primary').trigger('click')
+    expect(service.connectEmail).toHaveBeenCalledWith({ inbound_address: 'a@b.co', inbound_mode: 'hosted' })
+  })
+
+  it('offers no switch where the server has no forwarding addresses', async () => {
+    const existing: ChannelAccount = {
+      id: 'acc-1', channel_type: 'email', external_account_id: 'a@b.co', display_name: 'a@b.co',
+      is_active: true, agent_id: 'ag-1',
+      email: status({ inbound_mode: 'webhook', forward_address: null, hosting_available: false,
+                      webhook_url: 'https://x/webhooks/email/1' }),
+    }
+    const wrapper = mount(ChannelConnectModal, { props: { channel: 'email', existingAccount: existing } })
+    await flushPromises()
+    await wrapper.findAll('.cc-btn-secondary').find(b => b.text().includes('Reconfigure'))!.trigger('click')
+    expect(wrapper.find('#cc-email-webhook').exists()).toBe(false)
+  })
 })

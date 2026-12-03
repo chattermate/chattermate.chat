@@ -131,11 +131,15 @@ class ChannelAccountRepository:
 
     def update_settings(self, account: ChannelAccount, updates: dict,
                         remove: Iterable[str] = ()) -> ChannelAccount:
-        """Merge non-secret settings into the account (and drop `remove`)."""
-        merged = {**(account.settings or {}), **updates}
-        for key in remove:
-            merged.pop(key, None)
+        """Merge non-secret settings into the account (and drop `remove`). The
+        row is locked and read afresh first, so two updates at once (mail
+        arriving while a test is sent) both land."""
         try:
+            current = (self.db.query(ChannelAccount.settings)
+                       .filter(ChannelAccount.id == account.id).with_for_update().scalar())
+            merged = {**(current or {}), **updates}
+            for key in remove:
+                merged.pop(key, None)
             account.settings = merged
             self.db.commit()
             self.db.refresh(account)
