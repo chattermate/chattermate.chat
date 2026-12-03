@@ -220,13 +220,19 @@ class ChatRepository:
             logger.error(f"Error updating message attributes: {str(e)}")
             self.db.rollback()
 
-    def mark_delivery_failed(self, message_id: int, reason: Optional[str]) -> None:
+    def mark_delivery_failed(self, message_id: int, reason: Optional[str],
+                             blocked: bool = False) -> None:
         """Flag a stored message as never delivered to the customer.
 
         Sole writer of delivery_status, which therefore only ever holds a
         failure reason — the inbox treats its presence as "not delivered".
+        `blocked`: the platform refused it because of the sending account
+        (WhatsApp: Meta blocked the number), not this message.
         """
-        self.update_message_attributes(message_id, {'delivery_status': reason or 'failed'})
+        attributes = {'delivery_status': reason or 'failed'}
+        if blocked:
+            attributes['delivery_blocked'] = True
+        self.update_message_attributes(message_id, attributes)
 
     def set_external_message_id(self, message_id: int, external_message_id: str) -> Optional[ChatHistory]:
         """Record the platform's id for a message we sent, so its delivery

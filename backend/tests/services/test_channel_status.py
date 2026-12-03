@@ -174,10 +174,14 @@ async def test_failed_receipt_marks_the_message_undelivered(db, account, test_or
 
 @pytest.mark.asyncio
 async def test_receipts_keep_the_account_send_problem_current(db, account, test_organization,
-                                                              use_test_db, mock_sio, redis):
+                                                              use_test_db, mock_sio, redis,
+                                                              monkeypatch):
     """A failure Meta blames on the account flags it; a later delivery clears it."""
     from app.repositories.channels.accounts import send_problem
-    _message(db, test_organization.id, "wamid.1")
+    # Health unreadable: the receipt's own words stand
+    monkeypatch.setattr("app.services.channel_send_problems.whatsapp_health",
+                        AsyncMock(return_value=None))
+    failed = _message(db, test_organization.id, "wamid.1")
     _message(db, test_organization.id, "wamid.2")
 
     locked = _event(DeliveryState.FAILED, error="Business account has been locked.")
@@ -186,6 +190,11 @@ async def test_receipts_keep_the_account_send_problem_current(db, account, test_
     db.expire_all()
     assert send_problem(ChannelAccountRepository(db).get_by_id(account.id)) == \
         "Business account has been locked."
+    # The inbox can tell the reply was blocked, not lost
+    db.refresh(failed)
+    assert failed.attributes["delivery_blocked"] is True
+    payload = mock_sio.emit.await_args.args[1]
+    assert payload["delivery_blocked"] is True
 
     await process_status_event(account.id, _event(DeliveryState.DELIVERED, message_id="wamid.2"))
     db.expire_all()

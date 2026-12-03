@@ -15,7 +15,7 @@ limitations under the License.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, field_validator
@@ -43,6 +43,8 @@ class ChannelAccountOut(BaseModel):
     # WhatsApp: why Meta will not let this connected number send (it refused
     # to register it, or its account is blocked); replies fail until it's fixed
     send_problem: Optional[str] = None
+    # What to do about send_problem, in plain words (None while it can send)
+    send_problem_advice: Optional["SendProblemAdviceOut"] = None
     webhook_verify_token: Optional[str] = None
     # WhatsApp from the customer's own app: whether Meta took our per-number
     # callback (else the customer sets the URL and token by hand)
@@ -52,6 +54,23 @@ class ChannelAccountOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class SendProblemAdviceOut(BaseModel):
+    """How to fix what stops a number sending, from whatsapp_send_problems."""
+    code: Optional[str] = None     # Meta's error code
+    title: str
+    meta_side: str                 # the fix is in the business's own Meta account
+    meta_message: str              # Meta's own words
+    steps: List[str]
+    notes: List[str]
+    action_label: str
+    action_url: str
+    help_url: str
+    reconnect: bool                # the fix ends with reconnecting in ChatterMate
+
+
+ChannelAccountOut.model_rebuild()
 
 
 class SlackSettingsRequest(BaseModel):

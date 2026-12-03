@@ -60,7 +60,7 @@ const state = computed(() => numberLimitState(props.accounts.length, props.limit
 // Why a number can't reply right now, or null when it can
 const problem = (account: ChannelAccount): string | null => {
   if (account.needs_reconnect) return 'Access expired: reconnect to resume replies'
-  if (account.send_problem) return "Can't send replies: open it to see why"
+  if (account.send_problem) return 'Meta is blocking replies: open it for the fix'
   if (!account.agent_id) return NO_AGENT_TEXT
   return null
 }

@@ -372,6 +372,22 @@ export class InboxPage {
     })
   }
 
+  /** The line above the list while Meta blocks replies from a WhatsApp number */
+  whatsAppBlockedStrip(): Locator {
+    return this.page.getByTestId('whatsapp-blocked-strip')
+  }
+
+  async openWhatsAppBlockedFix(): Promise<void> {
+    await step('Agent opens how to fix the blocked WhatsApp number', async () => {
+      await this.whatsAppBlockedStrip().getByRole('button', { name: 'How to fix' }).click()
+    })
+  }
+
+  /** The strip's dialog: the steps for each blocked number */
+  whatsAppBlockedFix(): Locator {
+    return this.page.getByRole('dialog', { name: 'WhatsApp replies blocked' })
+  }
+
   /** The agent's message bubble that carries `text`. */
   agentMessage(text: string): Locator {
     return this.page.locator('.message.agent').filter({ hasText: text })

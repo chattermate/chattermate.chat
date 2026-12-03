@@ -85,7 +85,7 @@ describe('WhatsAppNumbersModal', () => {
     const wrapper = await mountModal([number('1', { send_problem: 'Payment method missing' })], 2)
     const manage = wrapper.find('button[aria-label="Manage Number 1"]')
 
-    expect(wrapper.text()).toContain("Can't send replies: open it to see why")
+    expect(wrapper.text()).toContain("Meta is blocking replies: open it for the fix")
     expect(manage.classes()).toContain('wan-btn-primary')
   })
 

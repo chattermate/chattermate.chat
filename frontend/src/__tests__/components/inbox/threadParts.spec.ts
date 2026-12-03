@@ -247,6 +247,15 @@ describe('ThreadMessage', () => {
     expect(mountMessage({ message_type: 'system', message: 'Chat ended' }).find('.system-line').text()).toBe('Chat ended')
     expect(mountMessage({ message_type: 'agent', user_id: 'me', attributes: { delivery_status: 'failed' } }).find('.delivery-failed').text()).toBe('Not delivered')
   })
+
+  it('a reply Meta blocked says so and links to the fix', () => {
+    const blocked = mountMessage({
+      message_type: 'bot',
+      attributes: { delivery_status: 'Business account has been locked.', delivery_blocked: true },
+    }).find('.delivery-failed')
+    expect(blocked.text()).toContain('Not delivered: Meta blocked this reply')
+    expect(blocked.find('a').attributes('href')).toBe('https://docs.chattermate.chat/features/channels/whatsapp-replies-not-delivered')
+  })
   describe('editing your reply', () => {
     const mine = { message_type: 'agent', user_id: 'me', id: 5, message: 'Your refund is on its way' }
 

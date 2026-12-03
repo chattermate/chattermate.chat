@@ -32,6 +32,7 @@ import MessageTag from '@/components/conversations/MessageTag.vue'
 import VisitorFeedbackMark from '@/components/conversations/VisitorFeedbackMark.vue'
 import MessageEditor from './MessageEditor.vue'
 import { sentByMe } from './threadContent'
+import { BLOCKED_REPLY_TEXT, WHATSAPP_BLOCKED_HELP_URL } from '@/utils/sendProblem'
 
 type Attachment = NonNullable<Message['attachments']>[number]
 
@@ -144,7 +145,11 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
         <span>{{ message.timeAgo }}</span>
         <MessageStatusTicks :status="message.channel_status" />
         <VisitorFeedbackMark v-if="feedback" :value="feedback" />
-        <span v-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
+        <span v-if="message.attributes?.delivery_blocked" class="delivery-failed delivery-blocked">
+          {{ BLOCKED_REPLY_TEXT }}
+          <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
+        </span>
+        <span v-else-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
         <router-link v-if="side === 'ai' && correctionLink" :to="correctionLink" class="correct">Correct this answer</router-link>
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
@@ -264,6 +269,17 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
 
 .delivery-failed {
   color: var(--c-warn);
+  font-weight: 600;
+}
+
+/* Longer than the other meta bits: may wrap on a phone */
+.delivery-blocked {
+  white-space: normal;
+}
+
+.delivery-fix {
+  margin-left: 4px;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 

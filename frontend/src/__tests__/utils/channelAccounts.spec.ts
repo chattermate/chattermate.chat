@@ -59,14 +59,14 @@ describe('accountWarning', () => {
 describe('accountWarning for numbers that cannot send', () => {
   it('names the number that cannot send', () => {
     expect(accountWarning([account({ send_problem: 'PIN Mismatch' })]))
-      .toBe("Support (+1 555) can't send replies — open it to see why.")
+      .toBe("Meta is blocking replies from Support (+1 555). Open it for the fix.")
   })
 
   it('says both when one account expired and another cannot send', () => {
     expect(accountWarning([
       account({ id: 'a1', display_name: 'Sales', needs_reconnect: true }),
       account({ id: 'a2', display_name: 'Billing', send_problem: 'PIN Mismatch' }),
-    ])).toBe("Access expired for Sales — reconnect to resume replies. Billing can't send replies — open it to see why.")
+    ])).toBe("Access expired for Sales — reconnect to resume replies. Meta is blocking replies from Billing. Open it for the fix.")
   })
 
   it('an expired account is named once, even if its register also failed', () => {
