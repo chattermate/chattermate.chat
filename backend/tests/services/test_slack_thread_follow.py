@@ -252,3 +252,34 @@ async def test_the_thread_is_read_only_when_the_bot_joins_it(db, slack_account, 
 
     reads = [c for c in slack_api.await_args_list if c.args[0] == "conversations.replies"]
     assert len(reads) == 1
+
+
+@pytest.mark.asyncio
+async def test_follow_ups_in_an_open_chat_do_not_read_the_thread(db, slack_account, use_test_db, sio, ai,
+                                                                 slack_api):
+    await process_channel_message(slack_account.id, mention())
+    await process_channel_message(slack_account.id, replace(
+        follow_up("still down", REQUESTER, "Ev2"), catch_up_before="1720000060.000100"))
+    await process_channel_message(slack_account.id, replace(
+        follow_up("same here", COLLEAGUE, "Ev3"), catch_up_before="1720000070.000100"))
+
+    assert not [c for c in slack_api.await_args_list if c.args[0] == "conversations.replies"]
+
+
+@pytest.mark.asyncio
+async def test_a_reopened_thread_starts_with_what_was_said_in_it(db, slack_account, use_test_db, sio, ai,
+                                                                 slack_api):
+    await process_channel_message(slack_account.id, mention())
+    SessionToAgentRepository(db).close_session(db.query(SessionToAgent).one().session_id)
+    slack_api.side_effect = thread_so_far(
+        {"user": REQUESTER, "ts": "1720000000.000100", "text": "my VPN keeps dropping"},
+        {"user": COLLEAGUE, "ts": "1720000030.000100", "text": "the router was swapped at 9"})
+
+    await process_channel_message(slack_account.id, replace(
+        follow_up("it's back again", REQUESTER, "Ev3"), catch_up_before="1720000060.000100"))
+
+    reopened = db.query(SessionToAgent).filter_by(status=SessionStatus.OPEN).one()
+    history = [row for row in stored_rows(db)
+               if row.attributes.get("thread_history") and row.session_id == reopened.session_id]
+    assert [row.message for row in history] == ["my VPN keeps dropping", "the router was swapped at 9"]
+    assert '- Grace Hopper: "the router was swapped at 9"' in ai.await_args.kwargs["extra_context"]

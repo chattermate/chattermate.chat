@@ -52,6 +52,38 @@ test('the bot brought into a Slack thread knows the thread, follows it, and answ
   await expect(adminInbox.customerMessage('It drops on the office wifi only')).not.toContainText('From ')
 })
 
+test('a closed Slack thread reopens only for the person who asked, and the AI still knows the thread @channels', async ({ agent, llm, adminApi, request, adminInbox }) => {
+  await llm.script(agent, (s) => s.otherwise().reply('Thanks, looking into it.'))
+  const workspace = await installSlackWorkspace(adminApi, request)
+  await routeToAgent(adminApi, workspace.account.id, agent.id)
+  const ada = await slackPerson(request, unique('Ada Lovelace'))
+  const grace = await slackPerson(request, unique('Grace Hopper'))
+  const thread = new SlackChannelThread(request, workspace)
+  await thread.saidBefore([
+    { by: grace, text: 'The VPN is down for the London office' },
+    { by: ada, text: 'Same for me since 9am' },
+  ])
+  await thread.mention(ada, 'can you help?')
+  await expect.poll(async () => (await thread.botReplies()).length, AI_REPLY).toBe(1)
+
+  await adminInbox.goto()
+  await adminInbox.openConversationWith(ada.name)
+  await adminInbox.takeOver()
+  await adminInbox.closeChat()
+  await expect.poll(async () => (await thread.botReplies()).at(-1) ?? '').toContain('Thank you for contacting us')
+
+  // A colleague's "thanks" afterwards stays in Slack
+  await thread.reply(grace, 'Thanks all!')
+  await expectUnchanged('the bot\'s replies in the thread', () => thread.botReplies())
+  expect(await chatsWithAgent(adminApi, agent.id)).toHaveLength(1)
+
+  // The person who asked reopens it, and the new chat starts with the thread
+  await thread.reply(ada, 'It is down again')
+  await expect.poll(async () => (await thread.botReplies()).at(-1), AI_REPLY).toBe('Thanks, looking into it.')
+  expect(await chatsWithAgent(adminApi, agent.id)).toHaveLength(2)
+  expect((await llm.requests(agent)).at(-1)?.system).toContain(`- ${grace.name}: "The VPN is down for the London office"`)
+})
+
 test('a Slack thread the bot was never mentioned in is not kept or answered @channels', async ({ agent, llm, adminApi, request }) => {
   await llm.script(agent, (s) => s.otherwise().reply('Thanks, looking into it.'))
   const workspace = await installSlackWorkspace(adminApi, request)

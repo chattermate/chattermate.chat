@@ -420,8 +420,11 @@ class SlackAdapter(ChannelAdapter):
             timestamp=timestamp,
             starts_thread=starts_thread,
             thread_follow_up=kind == _THREAD_REPLY,
-            # A mention posted as a reply: the thread was under way without the bot
-            catch_up_before=ts if is_mention and event.get("thread_ts") not in (None, ts) else None,
+            # A reply in a thread under way: if it opens a new chat (a mention
+            # bringing the bot in, or the requester reopening a closed one),
+            # the chat starts with what was said before it
+            catch_up_before=ts if (is_mention or kind == _THREAD_REPLY)
+            and event.get("thread_ts") not in (None, ts) else None,
         )]
 
     async def expand_inbound(self, account: ChannelAccount, inbound: InboundMessage) -> InboundMessage:
@@ -456,7 +459,8 @@ class SlackAdapter(ChannelAdapter):
             logger.debug(f"Slack thread hint failed (non-critical): {e}")
 
     async def catch_up(self, account: ChannelAccount, inbound: InboundMessage) -> List[InboundMessage]:
-        """The thread up to the mention that brought the bot in: the first
+        """The thread up to the message that opened this chat (the mention
+        that brought the bot in, or the requester reopening it): the first
         CATCH_UP_LIMIT messages from its start (one call, see CATCH_UP_LIMIT),
         without bots' messages or edits and joins. A failure — the workspace
         hasn't granted channels:history yet, a rate limit, the bot not in the

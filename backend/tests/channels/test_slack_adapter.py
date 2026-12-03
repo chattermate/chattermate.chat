@@ -730,8 +730,11 @@ class TestCatchUp:
 
     def test_a_mention_that_starts_a_thread_has_nothing_to_read(self, adapter):
         assert adapter.parse_inbound(MENTION_EVENT, bot_user_id="UBOT")[0].catch_up_before is None
-        reply = make_event({**THREAD_REPLY["event"]})
-        assert adapter.parse_inbound(reply, bot_user_id="UBOT")[0].catch_up_before is None
+
+    def test_a_reply_in_a_thread_marks_where_to_read_up_to(self, adapter):
+        # Read only if it opens a new chat: the requester reopening a closed one
+        [m] = adapter.parse_inbound(THREAD_REPLY, bot_user_id="UBOT")
+        assert m.catch_up_before == "1720000050.000300"
 
     @pytest.mark.asyncio
     async def test_people_s_earlier_messages_are_read_in_one_call(self, adapter, slack):
