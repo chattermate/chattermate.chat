@@ -82,11 +82,17 @@ describe('ChatterMate on a page whose policy refuses the frame', () => {
   })
 
   afterEach(() => {
-    // The document outlives each test: stop this loader listening to it
-    const current = (window as any).ChatterMate
-    if (current && typeof current.destroy === 'function') current.destroy()
-    delete (document as any).currentScript
-    cleanupPage()
+    try {
+      // The document outlives each test: stop this loader listening to it
+      const current = (window as any).ChatterMate
+      if (current && typeof current.destroy === 'function') current.destroy()
+      delete (document as any).currentScript
+      cleanupPage()
+    } finally {
+      // Put document's own listeners back. Vitest 4 hands a second spyOn the same spy,
+      // so a spy left over here would call itself in the next test's beforeEach.
+      vi.restoreAllMocks()
+    }
   })
 
   it('builds the chat in the page as soon as the policy refuses our frame', async () => {
