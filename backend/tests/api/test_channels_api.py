@@ -270,11 +270,11 @@ class TestEmailConnectSmtp:
         assert r.status_code == 400
         assert "authentication failed" in r.json()["detail"].lower()
 
-    def test_smtp_omitted_uses_platform(self, client, db):
+    def test_smtp_omitted_uses_platform(self, client, db, test_organization):
         from app.repositories.channels import ChannelAccountRepository
         r = client.post("/api/v1/channels/email", json={"inbound_address": "help@acme.com"})
         assert r.status_code == 200
-        account = ChannelAccountRepository(db).get_by_external_id("email", "help@acme.com")
+        account = ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "help@acme.com")
         assert ChannelAccountRepository(db).get_credentials(account) == {}  # platform fallback
 
 
@@ -410,12 +410,12 @@ class TestConnectOnAPlanWithoutChannels:
         assert r.status_code == 403
         assert ChannelAccountRepository(db).get_by_external_id("line", "U1") is None
 
-    def test_a_new_email_address_is_refused(self, client, db, monkeypatch):
+    def test_a_new_email_address_is_refused(self, client, db, monkeypatch, test_organization):
         plan_refuses(monkeypatch)
         r = client.post(f"{BASE}/email", json={"inbound_address": "help@acme.test"})
 
         assert r.status_code == 403
-        assert ChannelAccountRepository(db).get_by_external_id("email", "help@acme.test") is None
+        assert ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "help@acme.test") is None
 
     def test_a_new_sms_number_is_refused(self, client, db, monkeypatch):
         plan_refuses(monkeypatch)

@@ -28,6 +28,7 @@ from app.core.auth import (
     require_permissions,
 )
 from app.services.channel_limits import display_caps
+from app.services.email_inbox_status import email_status
 from app.services.meta_own_app import AUTO_WEBHOOK_SETTING, is_own_app, own_app_webhook_url
 from app.channels.slack import dm_threads_enabled, permissions_outdated
 from app.core.config import webhooks_base_url
@@ -97,6 +98,8 @@ def to_account_out(
     if account.channel_type == ChannelType.SLACK.value:
         out.dm_threads = dm_threads_enabled(account)
         out.permissions_outdated = permissions_outdated(account)
+    if account.channel_type == ChannelType.EMAIL.value and include_webhook_url:
+        out.email = email_status(account, out.webhook_url)
     return out
 
 

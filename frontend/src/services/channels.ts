@@ -150,6 +150,42 @@ export interface ChannelAccount {
   /** Slack: installed before the app asked for some of its permissions; a
    *  reconnect grants them (following channel threads needs them) */
   permissions_outdated?: boolean
+  /** Email: how mail reaches the inbox and whether it has (admins only) */
+  email?: EmailStatus | null
+}
+
+/** Email inbox setup state, from GET /channels/email/{id}/status */
+export interface EmailStatus {
+  /** hosted: the user forwards mail to forward_address; webhook: a provider posts to webhook_url */
+  inbound_mode: 'hosted' | 'webhook'
+  forward_address?: string | null
+  webhook_url?: string | null
+  /** receiving: a forwarding test came through; waiting: not yet; null: not tracked */
+  state?: 'receiving' | 'waiting' | null
+  verified_at?: string | null
+  last_inbound_at?: string | null
+  /** The forwarding test proved this org controls the address */
+  address_verified: boolean
+  /** A forwarding test in flight */
+  check?: { sent_at?: string | null; expires_at?: string | null } | null
+  /** A confirmation code the mail provider (Gmail) sent to the forwarding address */
+  forward_code?: { code: string; provider: string; received_at: string } | null
+  send_mode: 'smtp' | 'hosted' | 'platform'
+  /** What customers see replies come from */
+  from_address: string
+  reply_to?: string | null
+  /** Something to fix: sender_rewritten | address_taken */
+  hint?: string | null
+  hosting_available: boolean
+}
+
+/** Own outbound SMTP for an email inbox */
+export interface EmailSmtpFields {
+  smtp_host?: string
+  smtp_port?: number
+  smtp_username?: string
+  smtp_password?: string
+  from_email?: string
 }
 
 const channelsService = {
@@ -325,17 +361,30 @@ const channelsService = {
   },
 
   /** Connect a support inbox. Optional SMTP fields send replies from the
-   *  inbox's own domain; omit them to use the platform mail server. */
-  async connectEmail(payload: {
+   *  inbox's own domain; omit them to use the default sender. */
+  async connectEmail(payload: EmailSmtpFields & {
     inbound_address: string
     display_name?: string
-    smtp_host?: string
-    smtp_port?: number
-    smtp_username?: string
-    smtp_password?: string
-    from_email?: string
+    inbound_mode?: 'hosted' | 'webhook'
   }): Promise<ChannelAccount> {
     const response = await api.post('/channels/email', payload)
+    return response.data
+  },
+
+  async getEmailStatus(accountId: string): Promise<EmailStatus> {
+    const response = await api.get(`/channels/email/${accountId}/status`)
+    return response.data
+  },
+
+  /** Email the support address a test that should come back through forwarding */
+  async sendEmailCheck(accountId: string): Promise<{ sent_to: string; expires_at: string }> {
+    const response = await api.post(`/channels/email/${accountId}/check`)
+    return response.data
+  },
+
+  /** Send replies through the inbox's own SMTP ('smtp') or the default sender ('default') */
+  async setEmailSending(accountId: string, payload: EmailSmtpFields & { mode: 'smtp' | 'default' }): Promise<ChannelAccount> {
+    const response = await api.put(`/channels/email/${accountId}/sending`, payload)
     return response.data
   },
 

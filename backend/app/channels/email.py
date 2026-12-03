@@ -22,36 +22,97 @@ import re
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import parseaddr, make_msgid
+from email.utils import formataddr, parseaddr, make_msgid
 from typing import ClassVar, List, Optional
 
 from app.channels.base import ChannelAdapter, InboundMessage, SendResult
+from app.channels.email_hosting import hosting
+from app.channels.email_state import MODE_HOSTED, forward_address, inbound_mode
 from app.channels.registry import register_adapter
 from app.core.config import settings
+from app.core.outbound_policy import pin_outbound_target
 from app.core.security import decrypt_api_key
 from app.models.channels import ChannelAccount, ChannelConversation, ChannelType
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Ports an inbox's own SMTP server may use: submission over TLS, STARTTLS, and
+# the alternative some relays offer. Port 25 is server-to-server.
+SMTP_PORTS = (465, 587, 2525)
+_SMTP_HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+# Credentials key set on inboxes whose SMTP server must encrypt with a valid
+# certificate (every inbox connected from now on)
+REQUIRE_TLS_KEY = "smtp_require_tls"
+
 
 def smtp_config(account: ChannelAccount) -> dict:
-    """Resolve the outbound SMTP settings for an inbox.
+    """Resolve the outbound SMTP settings for an inbox, in this order:
 
-    Uses the account's own encrypted SMTP credentials when present (so replies
-    go out from the inbox's own domain with correct SPF/DKIM), otherwise falls
-    back to the platform SMTP settings.
+    - the inbox's own SMTP credentials: replies come from its own address,
+      signed by its own provider
+    - its hosted address, when the platform runs one: replies come from that
+      address, which customers can answer directly
+    - the platform account: From the platform's own address, under the
+      inbox's name, with Reply-To the inbox. Never From the inbox's address,
+      which the platform can't sign and DMARC would reject.
     """
-    creds = {}
-    if account.encrypted_credentials:
-        try:
-            creds = json.loads(decrypt_api_key(account.encrypted_credentials))
-        except Exception as e:
-            logger.error(f"Failed to read email SMTP credentials for {account.id}: {e}")
-
+    creds = account_smtp_credentials(account)
     if creds.get("smtp_host"):
-        return inbox_smtp_config(creds, account.external_account_id)
-    return platform_smtp_config(account.external_account_id)
+        # A host the shop typed in: open_smtp checks its address before dialling
+        return {**inbox_smtp_config(creds, account.external_account_id), "pin": True}
+    name = sender_name(account)
+    # Only while the inbox receives there: a switch to webhook sends as before
+    hosted = forward_address(account) if inbound_mode(account) == MODE_HOSTED else None
+    hosted_cfg = hosting().sending_config(account.organization_id, hosted) if hosted and hosting() else None
+    if hosted_cfg:
+        return {**hosted_cfg, "from_name": name}
+    return {**platform_smtp_config(settings.FROM_EMAIL), "from_name": name,
+            "reply_to": account.external_account_id}
+
+
+def account_smtp_credentials(account: ChannelAccount) -> dict:
+    """The inbox's stored SMTP credentials, or {} (none, or unreadable)."""
+    if not account.encrypted_credentials:
+        return {}
+    try:
+        return json.loads(decrypt_api_key(account.encrypted_credentials)) or {}
+    except Exception as e:
+        logger.error(f"Failed to read email SMTP credentials for {account.id}: {e}")
+        return {}
+
+
+def sender_name(account: ChannelAccount) -> Optional[str]:
+    """The name replies go out under: the inbox's label, unless that is just
+    an address (an address beside a different address reads as phishing)."""
+    name = (account.display_name or "").strip()
+    return name if name and "@" not in name else None
+
+
+def set_sender(message: EmailMessage, cfg: dict) -> None:
+    """From (with its name), Reply-To and any provider headers for `cfg`."""
+    name = cfg.get("from_name")
+    message["From"] = formataddr((name, cfg["from_email"])) if name else cfg["from_email"]
+    if cfg.get("reply_to"):
+        message["Reply-To"] = cfg["reply_to"]
+    for header, value in (cfg.get("headers") or {}).items():
+        message[header] = value
+
+
+def clean_smtp_host(host: Optional[str]) -> str:
+    """A bare SMTP host name, lower-cased. Raises ValueError otherwise."""
+    host = (host or "").strip().lower()
+    if not _SMTP_HOST.match(host) or "." not in host:
+        raise ValueError("Enter your provider's SMTP server, like smtp.example.com.")
+    return host
+
+
+def pinned(cfg: dict) -> dict:
+    """The settings with the server's address resolved and checked now, to be
+    dialled as it is. Raises OutboundTargetBlocked, or OSError when the name
+    doesn't resolve."""
+    address = pin_outbound_target(cfg["host"], "SMTP server")
+    return {**cfg, "connect_address": address} if address else cfg
 
 
 def _use_ssl(port: int, use_ssl: Optional[bool]) -> bool:
@@ -70,6 +131,8 @@ def inbox_smtp_config(creds: dict, default_from: str) -> dict:
         "password": creds.get("smtp_password"),
         "from_email": creds.get("from_email") or default_from,
         "use_ssl": _use_ssl(port, creds.get("smtp_use_ssl")),
+        # Inboxes saved before this was recorded keep sending as they did
+        "require_tls": bool(creds.get(REQUIRE_TLS_KEY)),
     }
 
 
@@ -119,7 +182,10 @@ def open_smtp(cfg: dict) -> smtplib.SMTP:
     `require_tls` set, the server must encrypt with a certificate valid for its
     name, or it is refused rather than sent the password. `connect_address`, when
     set, is the address to dial (one checked as safe), so the name can't be
-    re-pointed between the check and the connection."""
+    re-pointed between the check and the connection; `pin` asks for that check
+    here. Raises OutboundTargetBlocked for a host that isn't public."""
+    if cfg.get("pin") and not cfg.get("connect_address"):
+        cfg = pinned(cfg)
     # Inboxes connected before stay as they were; new sending insists on a valid certificate
     context = ssl.create_default_context() if cfg.get("require_tls") else None
     smtp = _connect(cfg, context)
@@ -143,6 +209,9 @@ def validate_smtp(cfg: dict) -> None:
         smtp.noop()
 
 SMTP_TIMEOUT_SECONDS = 20.0
+# Carries a forwarding test's token, so the test is recognised however the
+# mailbox forwards it (the token is in the subject and body too)
+CHECK_HEADER = "X-ChatterMate-Check"
 # Strip quoted history so the agent sees only the new content
 _REPLY_MARKERS = (
     re.compile(r"^On .{5,80} wrote:\s*$", re.M),
@@ -204,20 +273,11 @@ class EmailAdapter(ChannelAdapter):
         message_id = str(payload.get("MessageId") or payload.get("message_id")
                          or self._header(payload, "Message-ID") or "")
         subject = str(payload.get("subject") or payload.get("Subject") or "")
-
-        return [InboundMessage(
-            external_account_id="",  # resolved from the webhook path
-            external_conversation_id=sender_email,
-            external_user_id=sender_email,
-            external_message_id=message_id or
-                f"{sender_email}:{hashlib.sha256(text.encode()).hexdigest()[:32]}",
-            text=text,
-            profile={"name": sender_name or None, "email": sender_email,
-                     "subject": subject, "inbound_message_id": message_id,
-                     # Threading headers, kept raw — ticket reply matching
-                     # reads the Message-IDs we minted back out of them.
-                     "in_reply_to": self._threading_header(payload, "In-Reply-To"),
-                     "references": self._threading_header(payload, "References")},
+        return [build_inbound(
+            sender_email, sender_name, subject, text, message_id,
+            in_reply_to=self._threading_header(payload, "In-Reply-To"),
+            references=self._threading_header(payload, "References"),
+            check_token=self._header(payload, CHECK_HEADER) or "",
         )]
 
     def conversation_state(self, inbound: InboundMessage) -> dict:
@@ -236,7 +296,7 @@ class EmailAdapter(ChannelAdapter):
 
         cfg = smtp_config(account)
         message = EmailMessage()
-        message["From"] = cfg["from_email"]
+        set_sender(message, cfg)
         message["To"] = conversation.external_conversation_id
         message["Subject"] = subject
         message["Message-ID"] = make_msgid()
@@ -260,20 +320,11 @@ class EmailAdapter(ChannelAdapter):
 
     @staticmethod
     def _is_auto_generated(payload: dict) -> bool:
-        """True for autoresponders/bounces (Auto-Submitted, Precedence bulk,
-        X-Auto-Response-Suppress) — answering those creates mail loops."""
         headers = payload.get("headers")
         text = headers if isinstance(headers, str) else ""
         if isinstance(headers, dict):
             text = "\n".join(f"{k}: {v}" for k, v in headers.items())
-        lowered = text.lower()
-        if re.search(r"^auto-submitted:\s*(?!no)", lowered, re.M):
-            return True
-        if re.search(r"^precedence:\s*(bulk|junk|auto_reply|list)", lowered, re.M):
-            return True
-        if "x-auto-response-suppress:" in lowered:
-            return True
-        return False
+        return is_auto_generated(text)
 
     @classmethod
     def _threading_header(cls, payload: dict, name: str) -> str:
@@ -292,6 +343,41 @@ class EmailAdapter(ChannelAdapter):
             match = re.search(rf"^{name}:\s*(.+)$", headers, re.M | re.I)
             return match.group(1).strip() if match else None
         return None
+
+
+def build_inbound(sender_email: str, sender_name: Optional[str], subject: str, text: str,
+                  message_id: str, in_reply_to: str = "", references: str = "",
+                  check_token: str = "") -> InboundMessage:
+    """One inbound email as a channel message, however it arrived. Conversations
+    are keyed by the sender's address."""
+    return InboundMessage(
+        external_account_id="",  # resolved from the route the mail came in on
+        external_conversation_id=sender_email,
+        external_user_id=sender_email,
+        external_message_id=message_id or
+            f"{sender_email}:{hashlib.sha256(text.encode()).hexdigest()[:32]}",
+        text=text,
+        profile={"name": sender_name or None, "email": sender_email,
+                 "subject": subject, "inbound_message_id": message_id,
+                 # Threading headers, kept raw — ticket reply matching
+                 # reads the Message-IDs we minted back out of them.
+                 "in_reply_to": in_reply_to, "references": references,
+                 "check_token": check_token},
+    )
+
+
+def is_auto_generated(headers_text: str) -> bool:
+    """True for autoresponders/bounces (Auto-Submitted, Precedence bulk,
+    X-Auto-Response-Suppress), given the raw header lines — answering those
+    creates mail loops."""
+    lowered = (headers_text or "").lower()
+    if re.search(r"^auto-submitted:\s*(?!no)", lowered, re.M):
+        return True
+    if re.search(r"^precedence:\s*(bulk|junk|auto_reply|list)", lowered, re.M):
+        return True
+    if "x-auto-response-suppress:" in lowered:
+        return True
+    return False
 
 
 def verify_webhook_token(account: ChannelAccount, token: str) -> bool:

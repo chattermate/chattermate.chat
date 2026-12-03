@@ -1,0 +1,230 @@
+"""
+Copyright 2024-2026 ChatterMate
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Connecting an email inbox: forwarding or webhook, the forwarding test, its
+status, how replies are sent, and who an address belongs to.
+"""
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.main  # noqa: F401 — ensures routers are registered on the FastAPI app
+from app.channels import email_hosting
+from app.channels.email import smtp_config
+from app.core.application import app
+from app.core.auth import get_current_organization, get_current_user
+from app.core.config import settings
+from app.core.outbound_policy import OutboundTargetBlocked
+from app.database import get_db
+from app.models.organization import Organization
+from app.repositories.channels import ChannelAccountRepository
+
+BASE = "/api/v1/channels/email"
+HOSTED_SMTP = {"host": "email-smtp.example.com", "port": 587, "username": "u", "password": "p",
+               "use_ssl": False, "require_tls": True}
+
+
+class FakeHosting:
+    def __init__(self):
+        self.allocated, self.released = [], []
+
+    def allocate(self, db, organization_id, account_id, label):
+        address = f"acme-{len(self.allocated):010d}@in.example.chat"
+        self.allocated.append((organization_id, account_id, label))
+        return address
+
+    def release(self, db, account_id):
+        self.released.append(account_id)
+
+    def sending_config(self, organization_id, from_email):
+        return {**HOSTED_SMTP, "from_email": from_email}
+
+
+@pytest.fixture
+def hosted():
+    fake = FakeHosting()
+    email_hosting.register(fake)
+    yield fake
+    email_hosting.register(None)
+
+
+@pytest.fixture
+def client(db, test_user, test_organization):
+    async def override_user():
+        return test_user
+
+    async def override_org():
+        return test_organization
+
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_current_user] = override_user
+    app.dependency_overrides[get_current_organization] = override_org
+    app.dependency_overrides[get_db] = override_db
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def other_org(db):
+    org = Organization(name="Other", domain="other.test", timezone="UTC")
+    db.add(org)
+    db.commit()
+    return org
+
+
+def connect(client, **body):
+    return client.post(BASE, json={"inbound_address": "Support@Acme.com", **body})
+
+
+class TestConnect:
+    def test_hosted_by_default_when_the_server_runs_it(self, client, hosted):
+        r = connect(client)
+        assert r.status_code == 200
+        email = r.json()["email"]
+        assert email["inbound_mode"] == "hosted"
+        assert email["forward_address"].endswith("@in.example.chat")
+        assert email["webhook_url"] is None
+        assert email["state"] == "waiting" and email["address_verified"] is False
+        assert email["send_mode"] == "hosted" and "Support@Acme.com" not in email["from_address"]
+        assert hosted.allocated[0][2] == "support@acme.com"
+
+    def test_webhook_by_default_without_hosting(self, client):
+        email = connect(client).json()["email"]
+        assert email["inbound_mode"] == "webhook" and email["forward_address"] is None
+        assert "/webhooks/email/" in email["webhook_url"]
+        # Platform sending: our address, the shop's name, replies to the shop
+        assert email["send_mode"] == "platform"
+        assert settings.FROM_EMAIL in email["from_address"] and email["reply_to"] == "support@acme.com"
+
+    def test_hosted_refused_without_hosting(self, client):
+        assert connect(client, inbound_mode="hosted").status_code == 400
+
+    def test_reconnect_keeps_the_forwarding_address(self, client, hosted):
+        first = connect(client).json()["email"]["forward_address"]
+        assert connect(client).json()["email"]["forward_address"] == first
+        assert len(hosted.allocated) == 1
+
+    def test_reconnect_keeps_a_webhook_inbox_on_the_webhook(self, client, hosted):
+        assert connect(client, inbound_mode="webhook").json()["email"]["inbound_mode"] == "webhook"
+        email = connect(client).json()["email"]
+        assert email["inbound_mode"] == "webhook" and email["forward_address"] is None
+        assert hosted.allocated == []
+
+    def test_switch_to_webhook_stops_sending_as_the_hosted_address(self, client, hosted):
+        connect(client)
+        email = connect(client, inbound_mode="webhook").json()["email"]
+        assert email["send_mode"] == "platform" and email["reply_to"] == "support@acme.com"
+
+    def test_unproven_claim_does_not_block_the_real_owner(self, client, db, other_org, test_organization):
+        ChannelAccountRepository(db).create_account(
+            organization_id=other_org.id, channel_type="email", external_account_id="support@acme.com",
+            credentials={}, address_verified=False)
+        assert connect(client).status_code == 200
+        assert ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "support@acme.com")
+
+    def test_proven_address_of_another_org_is_refused(self, client, db, other_org):
+        ChannelAccountRepository(db).create_account(
+            organization_id=other_org.id, channel_type="email", external_account_id="support@acme.com",
+            credentials={}, address_verified=True)
+        assert connect(client).status_code == 409
+
+    @pytest.mark.parametrize("fields,detail", [
+        ({"smtp_port": 25}, "465, 587 or 2525"),
+        ({"smtp_host": "smtp.acme.com/../x"}, "SMTP server"),
+        ({"smtp_password": ""}, "required"),
+    ])
+    def test_own_smtp_is_validated(self, client, fields, detail):
+        body = {"smtp_host": "smtp.acme.com", "smtp_port": 587, "smtp_username": "u", "smtp_password": "p", **fields}
+        with patch("app.api.channels.email.validate_smtp") as validate:
+            r = connect(client, **body)
+        assert r.status_code == 400 and detail in r.json()["detail"]
+        validate.assert_not_called()
+
+    def test_private_smtp_host_is_refused(self, client):
+        with patch("app.api.channels.email.validate_smtp", side_effect=OutboundTargetBlocked("x")):
+            r = connect(client, smtp_host="smtp.acme.com", smtp_username="u", smtp_password="p")
+        assert r.status_code == 400 and "public" in r.json()["detail"]
+
+    def test_own_smtp_is_pinned_and_requires_tls(self, client, db, test_organization):
+        with patch("app.api.channels.email.validate_smtp") as validate:
+            r = connect(client, smtp_host="SMTP.Acme.com", smtp_username="u", smtp_password="p")
+        assert r.status_code == 200 and r.json()["email"]["send_mode"] == "smtp"
+        cfg = validate.call_args.args[0]
+        assert cfg["pin"] is True and cfg["require_tls"] is True and cfg["host"] == "smtp.acme.com"
+        account = ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "support@acme.com")
+        assert smtp_config(account)["require_tls"] is True
+
+
+class TestCheckAndStatus:
+    def test_check_sends_a_test_to_the_support_address(self, client):
+        account_id = connect(client).json()["id"]
+        with patch("app.api.channels.email.send_check", AsyncMock()) as send:
+            r = client.post(f"{BASE}/{account_id}/check")
+        assert r.status_code == 200 and r.json()["sent_to"] == "support@acme.com"
+        assert send.call_args.args[0] == "support@acme.com"
+        assert send.call_args.args[1].startswith("cm-check-")
+        status = client.get(f"{BASE}/{account_id}/status").json()
+        assert status["check"]["expires_at"]
+
+    def test_check_rate_limited(self, client):
+        account_id = connect(client).json()["id"]
+        with patch("app.api.channels.email.send_check", AsyncMock()):
+            codes = [client.post(f"{BASE}/{account_id}/check").status_code for _ in range(6)]
+        assert codes[-1] == 429 and set(codes[:-1]) == {200}
+
+    def test_check_send_failure_is_reported(self, client):
+        account_id = connect(client).json()["id"]
+        with patch("app.api.channels.email.send_check", AsyncMock(side_effect=OSError("down"))):
+            assert client.post(f"{BASE}/{account_id}/check").status_code == 502
+
+    def test_status_of_another_orgs_inbox_is_hidden(self, client, db, other_org):
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=other_org.id, channel_type="email", external_account_id="x@other.test", credentials={})
+        assert client.get(f"{BASE}/{account.id}/status").status_code == 404
+        assert client.post(f"{BASE}/{account.id}/check").status_code == 404
+
+
+class TestSendingAndDisconnect:
+    def test_switch_to_own_smtp_and_back(self, client, hosted):
+        account_id = connect(client).json()["id"]
+        with patch("app.api.channels.email.validate_smtp"):
+            r = client.put(f"{BASE}/{account_id}/sending", json={
+                "mode": "smtp", "smtp_host": "smtp.acme.com", "smtp_username": "u", "smtp_password": "p"})
+        assert r.json()["email"]["send_mode"] == "smtp"
+        assert r.json()["email"]["from_address"] == "support@acme.com"
+        r = client.put(f"{BASE}/{account_id}/sending", json={"mode": "default"})
+        assert r.json()["email"]["send_mode"] == "hosted"
+
+    def test_smtp_mode_needs_a_server(self, client):
+        account_id = connect(client).json()["id"]
+        assert client.put(f"{BASE}/{account_id}/sending", json={"mode": "smtp"}).status_code == 400
+
+    def test_disconnect_retires_the_forwarding_address(self, client, hosted):
+        account_id = connect(client).json()["id"]
+        assert client.delete(f"{BASE}/{account_id}").status_code == 200
+        assert [str(a) for a in hosted.released] == [account_id]
+
+
+def test_hosted_sending_uses_the_forwarding_address(db, test_organization, hosted):
+    account = ChannelAccountRepository(db).create_account(
+        organization_id=test_organization.id, channel_type="email", external_account_id="support@acme.com",
+        credentials={}, display_name="Acme", settings={"inbound_mode": "hosted", "forward_address": "acme-1@in.example.chat"})
+    cfg = smtp_config(account)
+    assert cfg["from_email"] == "acme-1@in.example.chat" and cfg["from_name"] == "Acme"
+    assert "reply_to" not in cfg

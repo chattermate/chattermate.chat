@@ -17,11 +17,12 @@ limitations under the License.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { toast } from 'vue-sonner'
-import channelsService, { type ChannelAccount, type SmsProviderInfo } from '@/services/channels'
+import channelsService, { type ChannelAccount, type EmailStatus, type SmsProviderInfo } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import type { Agent } from '@/types/agent'
 import CopyField from './CopyField.vue'
+import EmailInboxSetup from './EmailInboxSetup.vue'
 
 const props = defineProps<{
   channel: 'email' | 'sms' | 'line' | 'slack'
@@ -40,18 +41,18 @@ const emit = defineEmits<{
 const FORMS = {
   email: {
     title: 'Connect Email',
-    intro: 'Enter the support address customers write to, then point your provider’s inbound-parse / forwarding webhook at the URL shown. Optionally add your own outbound SMTP so replies send from your domain with correct SPF/DKIM (leave blank to use the platform mail server).',
+    intro: 'Enter the address customers email. Next, you forward its mail to ChatterMate.',
     fields: [
       { key: 'inbound_address', label: 'Support email address', placeholder: 'support@yourcompany.com', secret: false },
-      { key: 'smtp_host', label: 'SMTP host (optional)', placeholder: 'smtp.yourprovider.com', secret: false, optional: true },
-      { key: 'smtp_port', label: 'SMTP port (optional)', placeholder: '587', secret: false, optional: true },
-      { key: 'smtp_username', label: 'SMTP username (optional)', placeholder: 'apikey / user', secret: false, optional: true },
-      { key: 'smtp_password', label: 'SMTP password (optional)', placeholder: '••••••••', secret: true, optional: true },
-      { key: 'from_email', label: 'From address (optional)', placeholder: 'defaults to the support address', secret: false, optional: true },
+      { key: 'smtp_host', label: 'SMTP host', placeholder: 'smtp.yourprovider.com', secret: false, smtp: true },
+      { key: 'smtp_port', label: 'SMTP port', placeholder: '587', secret: false, optional: true, smtp: true },
+      { key: 'smtp_username', label: 'SMTP username', placeholder: 'apikey / user', secret: false, smtp: true },
+      { key: 'smtp_password', label: 'SMTP password', placeholder: '••••••••', secret: true, smtp: true },
+      { key: 'from_email', label: 'From address (optional)', placeholder: 'defaults to the support address', secret: false, optional: true, smtp: true },
     ],
     connect: (v: Record<string, string>) => {
       const payload: any = { inbound_address: v.inbound_address }
-      if (v.smtp_host?.trim()) {
+      if (ownSmtp.value && v.smtp_host?.trim()) {
         payload.smtp_host = v.smtp_host.trim()
         if (v.smtp_port?.trim()) payload.smtp_port = Number(v.smtp_port)
         payload.smtp_username = v.smtp_username
@@ -110,8 +111,12 @@ const isManage = computed(() => !!props.existingAccount)
 const smsProviders = ref<SmsProviderInfo[]>([])
 const selectedProvider = ref('twilio')
 
+// Email: send replies through the inbox's own mail server instead of ours
+const ownSmtp = ref(false)
+
 // The credential fields to render: dynamic for SMS, static otherwise
 const activeFields = computed(() => {
+  if (props.channel === 'email') return form.value.fields.filter(f => ownSmtp.value || !(f as any).smtp)
   if (props.channel !== 'sms') return form.value.fields
   const info = smsProviders.value.find(p => p.name === selectedProvider.value)
   return [
@@ -183,6 +188,11 @@ const saveDmThreads = async () => {
   }
 }
 
+// Email: the setup panel refreshes the inbox's status while it waits for the test
+const setEmailStatus = (status: EmailStatus) => {
+  if (account.value) account.value = { ...account.value, email: status }
+}
+
 const saveAgent = async () => {
   if (!account.value || !selectedAgentId.value) return
   try {
@@ -232,6 +242,13 @@ const saveAgent = async () => {
             :autocomplete="field.secret ? 'new-password' : 'off'"
           />
         </div>
+        <label v-if="channel === 'email'" class="cc-check" for="cc-own-smtp">
+          <input id="cc-own-smtp" v-model="ownSmtp" type="checkbox" />
+          <span>
+            <strong>Send replies from my own mail server</strong>
+            <span class="cc-check-hint">Optional. Replies then come from your address exactly.</span>
+          </span>
+        </label>
         <div class="cc-actions">
           <button class="cc-btn cc-btn-secondary" @click="emit('close')">Cancel</button>
           <button class="cc-btn cc-btn-primary" :disabled="connecting" @click="connect">
@@ -245,7 +262,10 @@ const saveAgent = async () => {
         <p class="cc-intro">
           <strong>{{ account.display_name }}</strong> is connected.
         </p>
-        <CopyField v-if="account.webhook_url" class="cc-field" field-id="cc-webhook-url"
+        <EmailInboxSetup v-if="channel === 'email' && account.email" :account-id="account.id"
+                         :address="account.external_account_id" :status="account.email"
+                         @status="setEmailStatus" />
+        <CopyField v-else-if="account.webhook_url" class="cc-field" field-id="cc-webhook-url"
                    label="Webhook URL — set this on your provider" name="Webhook URL"
                    :value="account.webhook_url" />
         <NoAgentNotice v-if="!account.agent_id" />

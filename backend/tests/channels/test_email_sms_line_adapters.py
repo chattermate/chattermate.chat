@@ -127,7 +127,10 @@ class TestEmailAdapter:
             encrypted_credentials=encrypt_api_key(json.dumps({})))
         cfg2 = smtp_config(fallback)
         assert cfg2["host"] == settings.SMTP_SERVER
-        assert cfg2["from_email"] == "x@y.com"  # falls back to the inbox address
+        # Never sent as the inbox's own address, which the platform can't
+        # sign: from the platform's, with replies going to the inbox
+        assert cfg2["from_email"] == settings.FROM_EMAIL
+        assert cfg2["reply_to"] == "x@y.com"
 
     def test_conversation_state(self):
         adapter = EmailAdapter()
