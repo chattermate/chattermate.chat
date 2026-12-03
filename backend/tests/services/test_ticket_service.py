@@ -481,3 +481,40 @@ class TestTemplates:
     def test_missing_customer_name_falls_back(self):
         rendered = render_customer_template("Hi [customer]!", None, "TKT-7")
         assert rendered == "Hi there!"
+
+
+class TestThreadTranscript:
+    """A Slack thread chat holds others' messages too: never the customer's."""
+
+    GRACE = {"id": "U77", "name": "Grace Hopper"}
+
+    def _say(self, db, session, *lines):
+        for text, attributes in lines:
+            db.add(ChatHistory(session_id=session.session_id, organization_id=session.organization_id,
+                               agent_id=session.agent_id, customer_id=session.customer_id,
+                               message=text, message_type="user", attributes=attributes))
+            db.commit()
+
+    @pytest.mark.asyncio
+    async def test_the_thread_is_not_called_the_customer(self, service, db, test_session):
+        self._say(db, test_session, ("I'm on the Acme account", {"thread_author": self.GRACE, "thread_history": True}),
+                  ("my VPN keeps dropping", {}),
+                  ("Restarting fixed it for me", {"thread_author": self.GRACE}))
+
+        transcript = await service.build_session_transcript(test_session.session_id)
+
+        assert transcript.splitlines() == ["Earlier in the thread: I'm on the Acme account",
+                                           "Customer: my VPN keeps dropping",
+                                           "Someone else in the thread: Restarting fixed it for me"]
+
+    @pytest.mark.asyncio
+    async def test_a_ticket_draft_is_titled_from_the_customers_own_words(self, db, test_session, test_user):
+        from app.api.tickets import draft_from_session
+        self._say(db, test_session, ("my VPN keeps dropping", {}),
+                  ("+1 same here", {"thread_author": self.GRACE}))
+        test_user.organization_id = test_session.organization_id
+
+        with patch("app.api.tickets.check_ticketing_access"):
+            draft = await draft_from_session(test_session.session_id, current_user=test_user, db=db)
+
+        assert draft["title"] == "my VPN keeps dropping"

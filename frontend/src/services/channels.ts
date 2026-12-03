@@ -147,6 +147,9 @@ export interface ChannelAccount {
   webhook_auto_configured?: boolean
   /** Slack: each top-level DM starts its own conversation, answered in its thread */
   dm_threads?: boolean
+  /** Slack: installed before the app asked for some of its permissions; a
+   *  reconnect grants them (following channel threads needs them) */
+  permissions_outdated?: boolean
 }
 
 const channelsService = {

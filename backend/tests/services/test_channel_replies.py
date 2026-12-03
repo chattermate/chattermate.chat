@@ -17,6 +17,8 @@ limitations under the License.
 from typing import Optional
 from uuid import uuid4
 
+from dataclasses import replace
+
 import pytest
 
 from app.channels.base import (
@@ -166,6 +168,13 @@ def test_a_number_that_is_one_of_the_choices_is_that_choice(db, account, typed):
     """Choices that are numbers themselves (guest counts): never read as positions."""
     _offer(db, account, _session(db, account), ["2", "3", "4"], numbered=True)
     assert reply_text(db, account.id, _typed(typed)) == typed
+
+
+def test_a_number_said_before_the_bot_joined_the_thread_is_just_a_number(db, account):
+    """Read back when the bot is brought into a thread again: it answered nothing of ours."""
+    _offer(db, account, _session(db, account), ["Cancel", LONG_OPTION], numbered=True)
+    earlier = replace(_typed("2"), thread_history=True)
+    assert reply_text(db, account.id, earlier) == "2"
 
 
 def test_plain_text_is_unchanged(db, account):

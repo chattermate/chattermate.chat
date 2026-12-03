@@ -25,7 +25,9 @@ const { setSlackDmThreads, toast } = vi.hoisted(() => ({
   toast: { error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-sonner', () => ({ toast }))
-vi.mock('@/services/channels', () => ({ default: { setSlackDmThreads } }))
+vi.mock('@/services/channels', () => ({
+  default: { setSlackDmThreads, getSlackInstallUrl: () => '/api/v1/channels/slack/install' },
+}))
 vi.mock('@/services/agent', () => ({
   agentService: { getOrganizationAgents: vi.fn().mockResolvedValue([{ id: 'ag-1', name: 'support' }]) },
 }))

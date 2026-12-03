@@ -105,6 +105,13 @@ describe('accountToManage', () => {
     expect(accountToManage([account({ id: 'a1' }), unassigned])).toBe(unassigned)
   })
 
+  it('opens a workspace to reconnect for new permissions after one without an agent, before a healthy one', () => {
+    const outdated = account({ id: 'a2', permissions_outdated: true })
+    expect(accountToManage([account({ id: 'a1' }), outdated])).toBe(outdated)
+    const unassigned = account({ id: 'a3', agent_id: null })
+    expect(accountToManage([outdated, unassigned])).toBe(unassigned)
+  })
+
   it('opens a number that cannot send before one without an agent', () => {
     const blocked = account({ id: 'a3', send_problem: 'x' })
     expect(accountToManage([account({ id: 'a2', agent_id: null }), blocked])).toBe(blocked)

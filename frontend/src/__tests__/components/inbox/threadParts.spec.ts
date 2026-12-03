@@ -243,6 +243,15 @@ describe('ThreadMessage', () => {
     expect(mountMessage({ message_type: 'agent', user_id: 'asha' }).find('.team-who').text()).toBe('Teammate')
   })
 
+  it('someone else in a shared thread: their name and initials, not the customer\'s', () => {
+    const colleague = mountMessage({ attributes: { thread_author: { id: 'U2', name: 'Grace Hopper' } } })
+    expect(colleague.find('.message-tag').text()).toBe('From Grace Hopper')
+    expect(colleague.find('.avatar').text()).toBe('GH')
+    const earlier = mountMessage({ attributes: { thread_author: { id: 'U2', name: 'Grace Hopper' }, thread_history: true } })
+    expect(earlier.find('.message-tag').text()).toBe('Earlier in the thread · Grace Hopper')
+    expect(mountMessage({}).find('.message-tag').exists()).toBe(false)
+  })
+
   it('a system line centred, and a failed delivery said plainly', () => {
     expect(mountMessage({ message_type: 'system', message: 'Chat ended' }).find('.system-line').text()).toBe('Chat ended')
     expect(mountMessage({ message_type: 'agent', user_id: 'me', attributes: { delivery_status: 'failed' } }).find('.delivery-failed').text()).toBe('Not delivered')

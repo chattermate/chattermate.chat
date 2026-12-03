@@ -76,6 +76,14 @@ const teamLabel = computed(() => {
   return props.message.user_name || 'Teammate'
 })
 
+// Someone other than the customer wrote it, in a shared thread (a colleague
+// in a Slack thread), or it was said there before the bot joined
+const threadAuthor = computed<string | null>(() => props.message.attributes?.thread_author?.name || null)
+const threadAuthorTag = computed(() => {
+  if (!threadAuthor.value) return null
+  return props.message.attributes?.thread_history
+    ? `Earlier in the thread · ${threadAuthor.value}` : `From ${threadAuthor.value}`
+})
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
@@ -85,7 +93,7 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
   <p v-if="side === 'system'" class="system-line">{{ message.message }}</p>
 
   <div v-else class="message" :class="[side, legacyClass]">
-    <span v-if="side === 'customer'" class="avatar" aria-hidden="true">{{ getInitials(customerName) }}</span>
+    <span v-if="side === 'customer'" class="avatar" aria-hidden="true">{{ getInitials(threadAuthor || customerName) }}</span>
     <div class="stack">
       <span v-if="side === 'ai'" class="who ai-who">
         <span aria-hidden="true" v-html="navIconSvg('sparkle', 12)"></span>
@@ -114,6 +122,7 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
           </ul>
         </template>
         <template v-else>
+          <MessageTag v-if="threadAuthorTag" icon="fa-solid fa-user-group" :label="threadAuthorTag" />
           <MessageTag v-if="message.attributes?.interactive_reply" icon="fa-solid fa-hand-pointer" label="Button reply" />
           <MessageTag
             v-if="message.attributes?.source === 'app'"

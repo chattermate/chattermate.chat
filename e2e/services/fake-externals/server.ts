@@ -35,7 +35,9 @@
 //                           itself an `owns:` token comes back as the access token
 //   Meta GET /<waba>/phone_numbers  the token's other owned nodes, as the WABA's numbers
 //   LINE GET /info         userId derived from the channel access token
-//   Slack oauth.v2.access  team id and bot token derived from the OAuth code
+//   Slack oauth.v2.access  team id and bot token derived from the OAuth code, and the
+//                          scopes the ChatterMate app asks for (a code containing
+//                          `old-scopes` grants those it asked for before #323)
 //   HubSpot oauth/v1/token  an access token derived from the code; introspecting it
 //                           (oauth/v1/access-tokens/<token>) gives a hub id from it
 //   Pipedrive oauth/token   tokens derived from the code, and this fake as the
@@ -108,6 +110,11 @@ const claimed = new Set<string>()
 // WABA id -> the message templates created on it
 const messageTemplates = new Map<string, Array<Record<string, unknown>>>()
 let counter = 0
+// What Slack grants at install: the scopes the app asks for (OAUTH_SCOPES in
+// backend/app/channels/slack.py). Asking for more there without granting it here
+// makes every e2e workspace look like it must reconnect.
+const SLACK_SCOPES = 'app_mentions:read,chat:write,im:history,users:read,channels:history,groups:history,assistant:write'
+const SLACK_SCOPES_BEFORE_THREADS = 'app_mentions:read,chat:write,im:history,users:read'
 
 class HttpError extends Error {
   status: number
@@ -290,7 +297,8 @@ function answer(call: Call): Answer | Promise<Answer> {
     case 'slack':
       if (action === 'oauth.v2.access') {
         const code = String(body?.code ?? '')
-        return ok({ ok: true, access_token: `xoxb-e2e-${digest(code).slice(0, 12)}`, bot_user_id: 'U0E2EBOT', team: { id: `T${digest(code).slice(0, 10).toUpperCase()}`, name: 'E2E Workspace' } })
+        const scope = code.includes('old-scopes') ? SLACK_SCOPES_BEFORE_THREADS : SLACK_SCOPES
+        return ok({ ok: true, access_token: `xoxb-e2e-${digest(code).slice(0, 12)}`, bot_user_id: 'U0E2EBOT', scope, team: { id: `T${digest(code).slice(0, 10).toUpperCase()}`, name: 'E2E Workspace' } })
       }
       return ok({ ok: true, ts: `${Math.floor(Date.now() / 1000)}.${String(counter).padStart(6, '0')}`, channel: body?.channel ?? 'C0E2E' })
     case 'line':

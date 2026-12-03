@@ -47,7 +47,10 @@ export {
   connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
   signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
-export { installSlackWorkspace, slackSignature, threadedSlackWorkspace, SlackThreadedDm, type SlackRequest } from './channels/slack'
+export {
+  installSlackWorkspace, slackPerson, slackSignature, threadedSlackWorkspace, SlackChannelThread, SlackThreadedDm,
+  type SlackPerson, type SlackRequest, type SlackWorkspace,
+} from './channels/slack'
 export { login, signedInClient } from './api/auth'
 export { agentSocketOverPolling, agentSocketOverWebSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
 export { prepareOrg, type PreparedOrg } from './org-setup'

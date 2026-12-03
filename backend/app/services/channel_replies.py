@@ -27,17 +27,13 @@ from app.channels.base import InboundMessage
 from app.channels.sent_choices import (
     SENT_CHOICES_ATTRIBUTE, decode_sent_choices, sent_choice_text, sent_numbered_choice,
 )
+from app.models.chat_history import THREAD_AUTHOR, THREAD_HISTORY
 from app.repositories.chat import ChatRepository
 
 # chat_history.attributes key for a tap: only its type and id. The visible
 # text is already the (encrypted) message, and a shared location's details
 # live there too — nothing customer-identifying goes in plaintext attributes.
 REPLY_ATTRIBUTE = "interactive_reply"
-# chat_history.attributes key for a message someone other than the
-# conversation's customer wrote (a colleague in a Slack thread): {"id", "name"}.
-# The name is their platform display name, kept beside the row as the
-# customer's own name is kept on the customer, so the inbox can say who wrote it.
-THREAD_AUTHOR = "thread_author"
 # How far back a tap without reply context is matched to the reply that offered it
 RECENT_OFFERS = 10
 
@@ -57,6 +53,8 @@ def inbound_attributes(inbound: InboundMessage, channel_type: str) -> dict:
         attributes["reply_to_message_id"] = inbound.reply_to_message_id
     if inbound.thread_author:
         attributes[THREAD_AUTHOR] = inbound.thread_author
+    if inbound.thread_history:
+        attributes[THREAD_HISTORY] = True
     return attributes
 
 
@@ -102,7 +100,8 @@ def _numbered_choice(db: Session, channel_account_id: UUID, inbound: InboundMess
     when that reply showed its choices numbered (as text, or alongside
     buttons a desktop app hides)."""
     typed = (inbound.text or "").strip().rstrip(".")
-    if inbound.interactive is not None or not typed.isdecimal():
+    # Said in the thread before the bot joined: it answers none of our replies
+    if inbound.interactive is not None or inbound.thread_history or not typed.isdecimal():
         return None
     latest = ChatRepository(db).latest_replies_in_channel_chat(
         channel_account_id, ids, 1)

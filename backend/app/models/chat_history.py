@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from typing import Optional
+
 from sqlalchemy import Column, Integer, String, JSON, ForeignKey, TIMESTAMP, func, UUID, Interval, Float, Index, text
 from sqlalchemy.orm import relationship
 from app.core.encryption import EncryptedText
@@ -72,3 +74,35 @@ class ChatHistory(Base):
     organization = relationship("Organization", back_populates="chat_histories")
     session_assignment = relationship("SessionToAgent")
 
+
+# attributes key on a message from a shared thread that wasn't said to the agent
+# by the conversation's customer (a Slack thread the bot was brought into): a
+# colleague's reply, or what the thread said before the bot joined. {"id",
+# "name"}: the name is the writer's platform display name, kept beside the row
+# as the customer's own name is kept on the customer, so the inbox can say who
+# wrote it.
+THREAD_AUTHOR = "thread_author"
+# attributes flag on such a message said before the bot joined (read back
+# then); its writer may be the customer too
+THREAD_HISTORY = "thread_history"
+# How a transcript names their writer: never "Customer"
+EARLIER_IN_THREAD = "Earlier in the thread"
+OTHER_IN_THREAD = "Someone else in the thread"
+
+
+def from_the_thread(attributes) -> bool:
+    """Whether a message's attributes say it came from the thread rather than
+    the customer talking to the agent."""
+    return isinstance(attributes, dict) and isinstance(attributes.get(THREAD_AUTHOR), dict)
+
+
+def not_from_the_thread():
+    """Filter for the messages that didn't (the customer's own, and every other kind)."""
+    return ChatHistory.attributes[THREAD_AUTHOR].as_string().is_(None)
+
+
+def thread_speaker(attributes) -> Optional[str]:
+    """How a transcript names a thread message's writer; None for the conversation's own."""
+    if not from_the_thread(attributes):
+        return None
+    return EARLIER_IN_THREAD if attributes.get(THREAD_HISTORY) else OTHER_IN_THREAD

@@ -403,6 +403,11 @@ export class InboxPage {
     return this.page.locator('.attachment-link').filter({ hasText: filename })
   }
 
+  /** A message on the customer's side of the open thread that carries `text`, with any tag above it ("From Grace"). */
+  customerMessage(text: string): Locator {
+    return this.page.locator('.message.user').filter({ hasText: text })
+  }
+
   /** The bubble also shows a relative time ("less than a minute ago"), so assert with toContainText. */
   lastCustomerMessage(): Locator {
     return this.page.locator('.message.user .message-bubble').last()

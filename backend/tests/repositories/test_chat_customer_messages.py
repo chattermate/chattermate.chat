@@ -58,3 +58,13 @@ def test_only_what_the_customer_wrote_in_this_conversation(db, test_organization
 
 def test_an_empty_conversation_has_no_messages(db):
     assert ChatRepository(db).get_customer_messages(uuid4()) == []
+
+
+def test_others_in_a_shared_thread_are_not_the_customer(db, test_organization_id, test_agent, customer):
+    session_id = conversation(db, test_organization_id, test_agent.id, customer.id, ("user", "look up that order"))
+    db.add(ChatHistory(session_id=session_id, organization_id=test_organization_id, agent_id=test_agent.id,
+                       customer_id=customer.id, message="order 1001, a@b.co", message_type="user",
+                       attributes={"thread_author": {"id": "U77", "name": "Grace Hopper"}}))
+    db.commit()
+
+    assert ChatRepository(db).get_customer_messages(session_id) == ["look up that order"]
