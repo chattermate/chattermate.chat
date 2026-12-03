@@ -54,6 +54,7 @@ from app.repositories.agent_action import AgentActionRepository
 from app.repositories.agent_action_call import AgentActionCallRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.widget import WidgetRepository
+from app.services.confirm_text import fill_confirm_text
 from app.services.reply_turns import writing_reply
 from app.services.widget_embed_policy import allows_embedder
 from app.services.journey_runtime import step_actions_hint
@@ -136,7 +137,7 @@ def _call_args(call: AgentActionCall) -> Dict[str, Any]:
         return {}
 
 
-def _request_payload(call: AgentActionCall, action: Optional[AgentAction]) -> dict:
+def _request_payload(call: AgentActionCall, action: Optional[AgentAction], session: dict) -> dict:
     return {
         'call_id': str(call.id),
         'name': call.action_name,
@@ -144,8 +145,9 @@ def _request_payload(call: AgentActionCall, action: Optional[AgentAction]) -> di
         'args': _call_args(call),
         # An action deleted since the call was made asks first, to be safe.
         'confirm': action.confirm if action else ActionConfirmPolicy.ALWAYS.value,
-        # From the business's declaration only: the model's call can't set it.
-        'confirm_text': action.confirm_text if action else None,
+        # From the business's declaration and the page's context only: the
+        # model's call can't set it.
+        'confirm_text': fill_confirm_text(action.confirm_text, session.get('host_context')) if action else None,
         'timeout_s': action.timeout_s if action else settings.ACTION_TIMEOUT_DEFAULT_S,
     }
 
@@ -156,7 +158,7 @@ async def _dispatch(sid: str, session: dict, call: AgentActionCall, db: Session)
         await _ask_for_server_action(sid, session, call, server, db)
         return
     action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
-    await sio.emit('action_request', _request_payload(call, action), to=sid, namespace=WIDGET_NAMESPACE)
+    await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
 
 
 async def _send(sid: str, session: dict, call: AgentActionCall, db: Session) -> None:
@@ -169,7 +171,7 @@ async def _send(sid: str, session: dict, call: AgentActionCall, db: Session) -> 
     action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
     problem = argument_problem(action.parameters, _call_args(call)) if action else None
     if problem is None:
-        await sio.emit('action_request', _request_payload(call, action), to=sid, namespace=WIDGET_NAMESPACE)
+        await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
         return
     logger.info(f"Action {call.action_name} call {call.id} not sent: {problem}")
     await _settle(sid, session, call, ActionCallStatus.ERROR, invalid_args_text(problem),
@@ -207,6 +209,23 @@ async def replay_open_call(sid: str, session: dict, db: Session) -> None:
     call = AgentActionCallRepository(db).open_call(_uuid(session['session_id']))
     if call is not None and not _expired(call, db):
         await _dispatch(sid, session, call, db)
+
+
+async def refresh_confirm_text(sid: str, session: dict, previous_context: Optional[dict], db: Session) -> None:
+    """Send the open call again when the page's new context changes its confirm
+    text. A call replayed on connect goes out before the page sends its context,
+    so its card would otherwise keep the text without the page's values."""
+    call = AgentActionCallRepository(db).open_call(_uuid(session['session_id']))
+    if call is None or call.action_id is None:
+        return
+    action = AgentActionRepository(db).get(call.agent_id, call.action_id)
+    if action is None or not action.confirm_text or action.confirm == ActionConfirmPolicy.NEVER.value:
+        return
+    if (fill_confirm_text(action.confirm_text, previous_context)
+            == fill_confirm_text(action.confirm_text, session.get('host_context'))):
+        return
+    if not _expired(call, db):
+        await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
 
 
 # --- Server-run actions --------------------------------------------------------
