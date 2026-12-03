@@ -197,6 +197,18 @@ class TestContinue:
         assert "Customer: my VPN keeps dropping" in context
         assert "Acme" not in context and "Restarting" not in context
 
+    def test_a_chat_only_others_wrote_in_is_not_titled_by_them(self, db, test_widget, test_customer):
+        earlier = _conversation(db, test_widget, test_customer, messages=(), at=0)
+        db.add(ChatHistory(message="I'm on the Acme account", message_type="user", session_id=earlier,
+                           attributes={"thread_author": {"id": "U77", "name": "Grace Hopper"}},
+                           organization_id=test_widget.organization_id, agent_id=test_widget.agent_id,
+                           customer_id=test_customer.id, created_at=START))
+        db.commit()
+
+        title, _ = history.earlier_conversation_context(db, db.get(SessionToAgent, earlier))
+
+        assert "Acme" not in title
+
     def test_cannot_continue_another_visitors_or_the_current_conversation(self, db, test_widget, test_customer):
         current = _conversation(db, test_widget, test_customer, messages=())
         theirs = _conversation(db, test_widget, _other_customer(db, test_widget))

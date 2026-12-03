@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.channels.constants import MessageSource
 from app.core.logger import get_logger
+from app.models.chat_history import thread_speaker
 from app.models.investigation import (
     InvestigationRun,
     InvestigationRunType,
@@ -256,7 +257,7 @@ class TicketService:
         messages = (await ChatRepository(self.db).get_session_history(session_id))[-max_messages:]
         lines = []
         for m in messages:
-            who = "Customer" if m.message_type == "user" else "Agent"
+            who = thread_speaker(m.attributes) or ("Customer" if m.message_type == "user" else "Agent")
             text = (m.message or "").strip()
             if text:
                 lines.append(f"{who}: {text[:line_chars]}")

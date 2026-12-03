@@ -17,7 +17,7 @@ limitations under the License.
 from sqlalchemy.orm import Session
 from typing import Any, Dict, Iterable, List, Optional
 from app.models.channels import ChannelConversation
-from app.models.chat_history import ChatHistory
+from app.models.chat_history import ChatHistory, not_from_the_thread
 from app.utils.uuids import as_uuid
 from app.models.customer import Customer
 from uuid import UUID
@@ -384,10 +384,12 @@ class ChatRepository:
             self.db.rollback()
 
     def get_customer_messages(self, session_id: str | UUID) -> List[str]:
-        """What the customer wrote in this conversation, oldest first."""
+        """What the customer wrote in this conversation, oldest first: not what
+        came from a shared thread (app.models.chat_history.THREAD_AUTHOR)."""
         rows = (
             self.db.query(ChatHistory.message)
-            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user")
+            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user",
+                    not_from_the_thread())
             .order_by(ChatHistory.created_at.asc(), ChatHistory.id.asc())
             .all()
         )

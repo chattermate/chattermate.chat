@@ -31,8 +31,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.models.chat_history import THREAD_AUTHOR, from_the_thread
 from app.repositories.chat import ChatRepository
-from app.services.channel_replies import THREAD_AUTHOR
 from app.utils.sanitize import quoted_line
 
 MAX_MESSAGES = 15
@@ -47,7 +47,7 @@ NAME_MAX = 80
 def thread_context(db: Session, session_id: str | UUID) -> Optional[str]:
     """What others in the thread said, for the agent's instructions; None if nothing."""
     rows = ChatRepository(db).get_recent_customer_rows(session_id, SCAN_LIMIT)
-    others = [row for row in rows if isinstance((row.attributes or {}).get(THREAD_AUTHOR), dict)][:MAX_MESSAGES]
+    others = [row for row in rows if from_the_thread(row.attributes)][:MAX_MESSAGES]
     lines = [
         f'- {quoted_line(row.attributes[THREAD_AUTHOR].get("name") or "Someone", NAME_MAX)}: '
         f'"{quoted_line(row.message, TEXT_MAX)}"'

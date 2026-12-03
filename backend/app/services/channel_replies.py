@@ -27,20 +27,13 @@ from app.channels.base import InboundMessage
 from app.channels.sent_choices import (
     SENT_CHOICES_ATTRIBUTE, decode_sent_choices, sent_choice_text, sent_numbered_choice,
 )
+from app.models.chat_history import THREAD_AUTHOR, THREAD_HISTORY
 from app.repositories.chat import ChatRepository
 
 # chat_history.attributes key for a tap: only its type and id. The visible
 # text is already the (encrypted) message, and a shared location's details
 # live there too — nothing customer-identifying goes in plaintext attributes.
 REPLY_ATTRIBUTE = "interactive_reply"
-# chat_history.attributes key for a message someone other than the
-# conversation's customer wrote (a colleague in a Slack thread): {"id", "name"}.
-# The name is their platform display name, kept beside the row as the
-# customer's own name is kept on the customer, so the inbox can say who wrote it.
-THREAD_AUTHOR = "thread_author"
-# chat_history.attributes flag on such a message said before the bot was
-# brought into the thread (read back when it joined)
-THREAD_HISTORY = "thread_history"
 # How far back a tap without reply context is matched to the reply that offered it
 RECENT_OFFERS = 10
 
