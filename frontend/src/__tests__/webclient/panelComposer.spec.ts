@@ -129,6 +129,31 @@ describe('the panel composer', () => {
         expect(ctrl.sendMessage).not.toHaveBeenCalled()
     })
 
+    it('sends what is typed while a reply is revealing, instead of stopping it (#557)', async () => {
+        composer()
+        ctrl.isRevealing.value = true
+        await nextTick()
+        await field().setValue('sorry, postcode is W7 1DL')
+        expect(sendButton().attributes('aria-label')).toBe('Send message')
+        expect(sendButton().classes()).not.toContain('is-stop')
+        await sendButton().trigger('click')
+        expect(ctrl.sendMessage).toHaveBeenCalledTimes(1)
+        expect(ctrl.skipReveal).not.toHaveBeenCalled()
+
+        // Emptied again, the button stops the reveal once more
+        await field().setValue('')
+        expect(sendButton().attributes('aria-label')).toBe('Stop')
+    })
+
+    it('sends a staged file while a reply is revealing', async () => {
+        composer({ uploadedAttachments: ref([stagedFile('invoice.pdf')]) })
+        ctrl.isRevealing.value = true
+        await nextTick()
+        await sendButton().trigger('click')
+        expect(ctrl.sendMessage).toHaveBeenCalledTimes(1)
+        expect(ctrl.skipReveal).not.toHaveBeenCalled()
+    })
+
     it('shows the attach button only when files may be sent, and opens the picker', async () => {
         composer()
         expect(wrapper!.find('button[aria-label="Attach a file"]').exists()).toBe(false)

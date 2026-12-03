@@ -18,8 +18,8 @@ limitations under the License.
 /**
  * The panel's message box: a textarea that grows to five lines, Enter to send and
  * Shift+Enter for a new line, an attach button when files may be sent, and one
- * button that is "Send" or, while a reply is still being revealed, "Stop" (shows
- * it in full; stopping the agent itself comes with plan 2.5).
+ * button that is "Send" or, while a reply is still being revealed and the box is
+ * empty, "Stop" (shows it in full; stopping the agent itself comes with plan 2.5).
  * Plain v-model: the classic view's native-listener workaround is not used here.
  */
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -52,8 +52,12 @@ const onKeydown = (event: KeyboardEvent) => {
     send()
 }
 
+// Stop only while there is nothing to send: a visitor answering a reply that is
+// still typing out taps the same button, and their message must go (#557).
+const showsStop = computed(() => isRevealing.value && !hasContent.value)
+
 const onSendOrStop = () => {
-    if (isRevealing.value) ctrl.skipReveal()
+    if (showsStop.value) ctrl.skipReveal()
     else send()
 }
 
@@ -135,10 +139,10 @@ defineExpose({ focus })
             <button
                 type="button"
                 class="cm-send cm-press"
-                :class="{ 'is-stop': isRevealing, 'is-ready': canSend || isRevealing }"
-                :aria-label="isRevealing ? PANEL_COPY.stop : PANEL_COPY.send"
-                :title="isRevealing ? PANEL_COPY.stop : PANEL_COPY.send"
-                :disabled="!isRevealing && !canSend"
+                :class="{ 'is-stop': showsStop, 'is-ready': canSend || showsStop }"
+                :aria-label="showsStop ? PANEL_COPY.stop : PANEL_COPY.send"
+                :title="showsStop ? PANEL_COPY.stop : PANEL_COPY.send"
+                :disabled="!showsStop && !canSend"
                 @click="onSendOrStop"
             >
                 <span class="cm-send__stop" aria-hidden="true"></span>
