@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -58,6 +59,7 @@ from app.services.conversation_token import VERIFIED_SCOPE
 from app.services.agent_rooms import USER_MESSAGE, relay_stored_message
 from app.services.ai_access import plan_allows_ai, tell_customer_ai_is_off
 from app.services.business_message import business_message_context
+from app.services.thread_context import thread_context
 from app.services.channel_replies import inbound_attributes, reply_text
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
 from app.services.channel_task_limit import channel_task
@@ -90,6 +92,17 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         if agent_id is None:
             logger.info(f"No agent assigned to {account.channel_type} account {account.id}; "
                         f"queueing the message for the team")
+
+        # A reply in a followed thread that doesn't mention the bot: the
+        # person who mentioned it is answered as in a DM; anyone else's reply
+        # is only kept, in a chat still open
+        if inbound.thread_follow_up:
+            open_chat = ChannelConversationRepository(db).get_active(account.id, inbound.external_conversation_id)
+            if open_chat is not None and open_chat.external_user_id != inbound.external_user_id:
+                await _record_thread_participant(db, adapter, account, open_chat, inbound)
+                return
+            if open_chat is None and not _requester_reopens(db, account, inbound):
+                return
 
         org_id = str(account.organization_id)
         customer_id = _get_or_create_customer(db, account, inbound, org_id)
@@ -132,6 +145,11 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         # real one via the platform API — only then, not on every message.
         if adapter is not None:
             await _enrich_customer_name(db, adapter, account, inbound, customer_id)
+            inbound = await adapter.expand_inbound(account, inbound)
+            # Someone else in a shared thread mentioned the bot: answered, but
+            # their words aren't the customer's
+            if adapter.shared_conversations and conversation.external_user_id != inbound.external_user_id:
+                inbound = replace(inbound, thread_author=await _thread_author(adapter, account, inbound))
 
         # An installed extension (an external app) may answer first. Its reply
         # can land while we wait, so the customer's message keeps the time it
@@ -459,6 +477,48 @@ async def _keep_app_handled(db: Session, adapter, account: ChannelAccount, sessi
     await announce_inbound(account, session_record, customer_id, inbound, HandledBy.APP, received_at)
 
 
+def _requester_reopens(db: Session, account: ChannelAccount, inbound: InboundMessage) -> bool:
+    """A reply in a thread whose chat was closed reopens it only when the
+    person who mentioned the bot wrote it: a colleague's "thanks" afterwards
+    stays in Slack."""
+    latest = ChannelConversationRepository(db).get_latest(account.id, inbound.external_conversation_id)
+    return latest is not None and latest.external_user_id == inbound.external_user_id
+
+
+async def _record_thread_participant(db: Session, adapter, account: ChannelAccount, conversation,
+                                     inbound: InboundMessage) -> None:
+    """Someone else's reply in a thread the bot follows for another person:
+    kept in that conversation (the inbox, and thread_context for the AI's
+    next turn), but not answered. It makes no customer of them, skips the
+    business's own replies (codes, keywords, apps), and pages no one: whoever
+    holds the chat hears of it like any message in it."""
+    session_record = SessionToAgentRepository(db).get_session(conversation.session_id)
+    if session_record is None:
+        return
+    received_at = datetime.now(timezone.utc)
+    release_connection(db)
+    if adapter is not None:
+        inbound = await adapter.expand_inbound(account, inbound)
+    author = await _thread_author(adapter, account, inbound)
+    inbound = replace(inbound, thread_author=author)
+    stored = _store_customer_message(db, inbound, session_record, session_record.agent_id,
+                                     _id_or_none(session_record.customer_id), str(account.organization_id),
+                                     account, created_at=received_at)
+    if stored is None:
+        return
+    await relay_stored_message(session_record, stored, USER_MESSAGE)
+    await notify_customer_message(db, session_record, stored)
+
+
+async def _thread_author(adapter, account: ChannelAccount, inbound: InboundMessage) -> dict:
+    """Who wrote a message in someone else's conversation: id and name."""
+    name = (inbound.profile or {}).get("name")
+    if not name and adapter is not None:
+        name = (await adapter.fetch_profile(account, inbound.external_user_id)).get("name")
+    return {"id": inbound.external_user_id,
+            "name": name or placeholder_name(account.channel_type, inbound.external_user_id)}
+
+
 def _store_customer_message(db: Session, inbound: InboundMessage, session_record,
                             agent_id, customer_id: str, org_id: str,
                             account: ChannelAccount, created_at: Optional[datetime] = None):
@@ -496,7 +556,8 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
     memory = await customer_memory.channel_context(db, customer_memory.Conversation(
         organization_id=str(org_id), agent_id=str(agent_id), customer_id=str(customer_id),
         session_id=str(session_id), channel=channel))
-    extra_context = "\n\n".join(p for p in (memory, business_message_context(conversation)) if p) or None
+    extra_context = "\n\n".join(
+        p for p in (memory, business_message_context(conversation), thread_context(db, session_id)) if p) or None
     model = dict(
         api_key=decrypt_api_key(ai_config.encrypted_api_key),
         model_name=ai_config.model_name,

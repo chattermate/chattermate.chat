@@ -66,6 +66,13 @@ class InboundMessage:
     # The message opened a new platform thread that the replies go into
     # (a Slack top-level DM answered in its own thread)
     starts_thread: bool = False
+    # A reply in a channel thread that doesn't mention the bot (Slack). It is
+    # kept only in a thread the bot was mentioned in, and answered only when
+    # it comes from the person who mentioned it.
+    thread_follow_up: bool = False
+    # Set when someone other than the person whose conversation this is wrote
+    # it (a colleague in a Slack thread): {"id", "name"}
+    thread_author: Optional[dict] = None
 
 
 class InteractiveKind(str, enum.Enum):
@@ -197,6 +204,10 @@ class ChannelAdapter(ABC):
     # Whether a sent message can be changed on the platform (edit_text), so
     # its id is worth recording and the inbox offers Edit
     supports_edit: ClassVar[bool] = False
+    # Whether several platform users can write in one conversation (a Slack
+    # channel thread), so a message records who wrote it when that isn't the
+    # person the conversation belongs to
+    shared_conversations: ClassVar[bool] = False
 
     @property
     def supports_interactive(self) -> bool:
@@ -279,6 +290,11 @@ class ChannelAdapter(ABC):
         """Mark a customer's message read without a typing indicator — for a
         message something other than the AI answers."""
         return None
+
+    async def expand_inbound(self, account: ChannelAccount, inbound: InboundMessage) -> InboundMessage:
+        """Turn platform references in the message text into what a reader
+        understands (Slack's <@U…> mentions become @Name). Default: unchanged."""
+        return inbound
 
     async def fetch_profile(self, account: ChannelAccount, external_user_id: str) -> dict:
         """Look up the customer's real name/email from the platform API when the

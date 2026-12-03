@@ -568,3 +568,135 @@ class TestSlackEdit:
         monkeypatch.setattr(adapter, "_access_token", lambda a: "tok")
         result = await adapter.edit_text(MagicMock(), MagicMock(external_conversation_id="C1"), "1712.5", "x")
         assert (result.ok, result.error) == (False, "cant_update_message")
+
+
+THREAD_REPLY = make_event({
+    "type": "message",
+    "channel_type": "channel",
+    "user": "U77",
+    "text": "same problem here",
+    "channel": "C9",
+    "ts": "1720000050.000300",
+    "thread_ts": "1720000000.000100",
+})
+
+
+class TestThreadFollowUps:
+    """Replies in a channel thread without a mention: kept as follow-ups, for
+    the webhook to drop unless the bot follows that thread."""
+
+    @pytest.fixture(autouse=True)
+    def no_cached_profiles(self):
+        import app.channels.slack as slk
+        slk._profiles.clear()
+        yield
+        slk._profiles.clear()
+
+    def test_a_thread_reply_is_a_follow_up_in_the_threads_conversation(self, adapter):
+        [m] = adapter.parse_inbound(THREAD_REPLY, bot_user_id="UBOT")
+        assert m.thread_follow_up
+        assert m.external_conversation_id == "C9:1720000000.000100"
+        assert m.external_user_id == "U77" and m.text == "same problem here"
+        assert not m.starts_thread
+
+    def test_private_channels_too(self, adapter):
+        ev = make_event({**THREAD_REPLY["event"], "channel_type": "group"})
+        assert adapter.parse_inbound(ev, bot_user_id="UBOT")[0].thread_follow_up
+
+    def test_top_level_channel_messages_are_none_of_its_business(self, adapter):
+        top = {k: v for k, v in THREAD_REPLY["event"].items() if k != "thread_ts"}
+        assert adapter.parse_inbound(make_event(top), bot_user_id="UBOT") == []
+        assert not adapter.carries_message(make_event(top))
+
+    def test_a_reply_that_mentions_the_bot_is_left_to_its_app_mention(self, adapter):
+        ev = make_event({**THREAD_REPLY["event"], "text": "<@UBOT> any update?"})
+        assert adapter.parse_inbound(ev, bot_user_id="UBOT") == []
+
+    def test_without_the_bots_id_no_follow_up_is_kept(self, adapter):
+        assert adapter.parse_inbound(THREAD_REPLY) == []
+        assert adapter.carries_message(THREAD_REPLY)  # still worth the lookup
+
+    def test_also_send_to_channel_is_still_a_reply(self, adapter):
+        ev = make_event({**THREAD_REPLY["event"], "subtype": "thread_broadcast"})
+        assert adapter.parse_inbound(ev, bot_user_id="UBOT")[0].thread_follow_up
+
+    def test_edits_and_bot_messages_are_dropped_without_a_lookup(self, adapter):
+        for extra in ({"subtype": "message_changed"}, {"bot_id": "B1"}):
+            ev = make_event({**THREAD_REPLY["event"], **extra})
+            assert adapter.parse_inbound(ev, bot_user_id="UBOT") == []
+            assert not adapter.carries_message(ev)
+
+    def test_mentions_and_dms_are_not_follow_ups(self, adapter):
+        assert not adapter.parse_inbound(MENTION_EVENT, bot_user_id="UBOT")[0].thread_follow_up
+        assert not adapter.parse_inbound(DM_EVENT, bot_user_id="UBOT")[0].thread_follow_up
+
+    def test_only_the_bots_own_mention_is_removed(self, adapter):
+        ev = make_event({**MENTION_EVENT["event"], "text": "<@UBOT> ask <@U77|grace> about it"})
+        assert adapter.parse_inbound(ev, bot_user_id="UBOT")[0].text == "ask <@U77|grace> about it"
+        # The bot unknown: every mention goes, as before
+        assert adapter.parse_inbound(ev)[0].text == "ask  about it"
+
+    @pytest.mark.asyncio
+    async def test_mentioned_people_are_named(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        api = AsyncMock(side_effect=lambda method, token, payload, form=False: (
+            {"ok": True, "user": {"real_name": "Grace Hopper"}} if payload["user"] == "U77"
+            else {"ok": False, "error": "user_not_found"}))
+        monkeypatch.setattr(slk, "slack_api", api)
+        monkeypatch.setattr(SlackAdapter, "_access_token", staticmethod(lambda a: "tok"))
+        inbound = adapter.parse_inbound(make_event(
+            {**DM_EVENT["event"], "text": "ask <@U77> or <@U88>, then <@U77> again"}), bot_user_id="UBOT")[0]
+
+        expanded = await adapter.expand_inbound(MagicMock(id="acc"), inbound)
+
+        assert expanded.text == "ask @Grace Hopper or <@U88>, then @Grace Hopper again"
+        assert api.await_count == 2  # each person looked up once
+
+    @pytest.mark.asyncio
+    async def test_a_found_profile_is_reused(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        api = AsyncMock(return_value={"ok": True, "user": {"real_name": "Grace Hopper"}})
+        monkeypatch.setattr(slk, "slack_api", api)
+        monkeypatch.setattr(SlackAdapter, "_access_token", staticmethod(lambda a: "tok"))
+        account = MagicMock(id="acc")
+
+        first = await adapter.fetch_profile(account, "U77")
+        second = await adapter.fetch_profile(account, "U77")
+
+        assert first == second == {"name": "Grace Hopper", "email": None}
+        assert api.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_a_profile_not_found_is_asked_again(self, adapter, monkeypatch):
+        import app.channels.slack as slk
+        api = AsyncMock(return_value={"ok": False, "error": "ratelimited"})
+        monkeypatch.setattr(slk, "slack_api", api)
+        monkeypatch.setattr(SlackAdapter, "_access_token", staticmethod(lambda a: "tok"))
+        account = MagicMock(id="acc")
+        await adapter.fetch_profile(account, "U77")
+        await adapter.fetch_profile(account, "U77")
+        assert api.await_count == 2
+
+
+class TestPermissions:
+    def test_a_workspace_with_every_scope_is_current(self):
+        from app.channels.slack import GRANTED_SCOPES_SETTING, OAUTH_SCOPES, permissions_outdated
+        assert not permissions_outdated(MagicMock(settings={GRANTED_SCOPES_SETTING: OAUTH_SCOPES}))
+
+    def test_one_installed_before_the_thread_scopes_is_outdated(self):
+        from app.channels.slack import GRANTED_SCOPES_SETTING, permissions_outdated
+        old = "app_mentions:read,chat:write,im:history,users:read"
+        assert permissions_outdated(MagicMock(settings={GRANTED_SCOPES_SETTING: old}))
+
+    def test_one_that_never_recorded_its_scopes_is_outdated(self):
+        from app.channels.slack import permissions_outdated
+        assert permissions_outdated(MagicMock(settings={}))
+        assert permissions_outdated(MagicMock(settings=None))
+
+    def test_the_bot_user_id_comes_from_the_stored_credentials(self):
+        import json
+        from app.channels.slack import bot_user_id
+        from app.core.security import encrypt_api_key
+        stored = encrypt_api_key(json.dumps({"access_token": "x", "bot_user_id": "UBOT"}))
+        assert bot_user_id(MagicMock(encrypted_credentials=stored)) == "UBOT"
+        assert bot_user_id(MagicMock(encrypted_credentials="not-a-token")) is None
