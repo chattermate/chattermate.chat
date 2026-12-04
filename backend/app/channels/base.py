@@ -273,6 +273,11 @@ class ChannelAdapter(ABC):
         threading). Default: nothing."""
         return {}
 
+    def conversation_title(self, inbound: InboundMessage) -> Optional[str]:
+        """A title for a conversation this message starts, shown in the inbox
+        (an email's subject). Default: none, so one is written when it closes."""
+        return None
+
     # --- Optional interactive capabilities (default: unsupported no-ops so
     # channels without them are simply skipped) ---
 

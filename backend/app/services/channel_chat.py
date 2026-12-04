@@ -445,12 +445,14 @@ def _get_or_create_session(db: Session, account: ChannelAccount, inbound: Inboun
         session_repo.close_session(conversation.session_id)
 
     session_id = str(uuid.uuid4())
+    adapter = get_adapter(account.channel_type)
     session_record = session_repo.create_session(
         session_id=session_id,
         agent_id=_id_or_none(agent_id),
         customer_id=customer_id,
         organization_id=org_id,
         channel=account.channel_type,
+        title=adapter.conversation_title(inbound) if adapter is not None else None,
     )
     conversation = conv_repo.create(
         channel_account_id=account.id,

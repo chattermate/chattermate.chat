@@ -49,6 +49,9 @@ HINT_SENDER_REWRITTEN = "sender_rewritten"
 # Another organization proved this address first
 HINT_ADDRESS_TAKEN = "address_taken"
 
+# Between the customer's address and the thread in an email conversation's key
+THREAD_SEPARATOR = "#"
+
 STATE_RECEIVING = "receiving"
 STATE_WAITING = "waiting"
 
@@ -81,3 +84,10 @@ def inbound_state(account: ChannelAccount) -> Optional[str]:
     if settings.get(VERIFIED_AT) or settings.get(LAST_INBOUND_AT):
         return STATE_RECEIVING
     return STATE_WAITING if settings.get(INBOUND_MODE) else None
+
+
+def address_of(conversation_key: str) -> str:
+    """The customer's address in an email conversation's key. Keys from
+    before threads were kept are the bare address."""
+    address, separator, _ = conversation_key.rpartition(THREAD_SEPARATOR)
+    return address if separator else conversation_key

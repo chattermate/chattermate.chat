@@ -20,12 +20,14 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models.channels import ChannelConversation
+from app.channels.email_state import address_of
+from app.models.channels import ChannelConversation, ChannelType
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.core.logger import get_logger
 from app.utils.phone import to_wa_id, whatsapp_equivalents
 
 WHATSAPP = "whatsapp"
+EMAIL = ChannelType.EMAIL.value
 
 logger = get_logger(__name__)
 
@@ -35,6 +37,10 @@ def external_ids(channel_type: str, external_conversation_id: str) -> List[str]:
     thread started from an order's number (+52...) gets its reply from the
     wa_id (521...), so each form of the number counts; elsewhere the id is
     the id."""
+    if channel_type == EMAIL:
+        # An email thread; an inbox's conversations from before threads were
+        # kept are under the customer's bare address, and still answer
+        return list(dict.fromkeys([external_conversation_id, address_of(external_conversation_id)]))
     if channel_type != WHATSAPP:
         return [external_conversation_id]
     return [to_wa_id(p) for p in whatsapp_equivalents(external_conversation_id)] or [external_conversation_id]

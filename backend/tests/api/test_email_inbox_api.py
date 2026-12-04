@@ -228,3 +228,15 @@ def test_hosted_sending_uses_the_forwarding_address(db, test_organization, hoste
     cfg = smtp_config(account)
     assert cfg["from_email"] == "acme-1@in.example.chat" and cfg["from_name"] == "Acme"
     assert "reply_to" not in cfg
+
+
+def test_replies_carry_the_organizations_name_when_the_inbox_is_labelled_by_its_address(db, test_organization):
+    """Inboxes are labelled with their address by default: replies then go
+    out under the organization's name, never a bare or second address."""
+    account = ChannelAccountRepository(db).create_account(
+        organization_id=test_organization.id, channel_type="email", external_account_id="support@acme.com",
+        credentials={}, display_name="support@acme.com")
+    assert smtp_config(account)["from_name"] == test_organization.name
+    test_organization.name = "ops@acme.com"
+    db.commit()
+    assert smtp_config(account)["from_name"] is None

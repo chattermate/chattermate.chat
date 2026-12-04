@@ -27,7 +27,7 @@ from typing import ClassVar, List, Optional
 
 from app.channels.base import ChannelAdapter, InboundMessage, SendResult
 from app.channels.email_hosting import hosting
-from app.channels.email_state import MODE_HOSTED, forward_address, inbound_mode
+from app.channels.email_state import MODE_HOSTED, THREAD_SEPARATOR, address_of, forward_address, inbound_mode
 from app.channels.registry import register_adapter
 from app.core.config import settings
 from app.core.outbound_policy import pin_outbound_target
@@ -83,10 +83,15 @@ def account_smtp_credentials(account: ChannelAccount) -> dict:
 
 
 def sender_name(account: ChannelAccount) -> Optional[str]:
-    """The name replies go out under: the inbox's label, unless that is just
-    an address (an address beside a different address reads as phishing)."""
-    name = (account.display_name or "").strip()
-    return name if name and "@" not in name else None
+    """The name replies go out under: the inbox's label, else the
+    organization's name. Never an address (an address beside a different
+    address reads as phishing), and inboxes are labelled with theirs by default."""
+    organization = getattr(account, "organization", None)
+    for candidate in (account.display_name, getattr(organization, "name", None)):
+        name = (candidate or "").strip()
+        if name and "@" not in name:
+            return name
+    return None
 
 
 def set_sender(message: EmailMessage, cfg: dict) -> None:
@@ -213,6 +218,15 @@ SMTP_TIMEOUT_SECONDS = 20.0
 # Carries a forwarding test's token, so the test is recognised however the
 # mailbox forwards it (the token is in the subject and body too)
 CHECK_HEADER = "X-ChatterMate-Check"
+# Reply and forward prefixes mail clients put before a subject, in the
+# languages they're most often seen in (Re, Fwd, German AW/WG, Nordic SV/VS,
+# Dutch Antw, French TR), with Outlook's counters like "RE[2]:"
+_SUBJECT_PREFIX = re.compile(r"^\s*(?:(?:re|fwd?|aw|wg|sv|vs|antw|tr)\s*(?:\[\d+\])?\s*:\s*)+", re.I)
+# Longest subject kept as a conversation's title
+TITLE_MAX_CHARS = 120
+# Message-IDs kept in a reply's References header: the thread's root and its
+# latest ones are what mail clients thread by
+REFERENCES_KEPT = 10
 # Strip quoted history so the agent sees only the new content
 _REPLY_MARKERS = (
     re.compile(r"^On .{5,80} wrote:\s*$", re.M),
@@ -238,10 +252,11 @@ class EmailAdapter(ChannelAdapter):
     """Email as a messaging channel.
 
     Inbound: an inbound-parse webhook (SendGrid/Brevo-style JSON or form post
-    forwarded to /webhooks/email/{account_id}?token=...). Conversations are
-    keyed by the customer's address — one continuous conversation per sender
-    per inbox. Outbound: platform SMTP, with In-Reply-To/References threading
-    from the last inbound Message-ID kept on the conversation."""
+    forwarded to /webhooks/email/{account_id}?token=...) or a hosted
+    forwarding address. Each thread (a sender and a subject) is its own
+    conversation, titled with the subject. Outbound: In-Reply-To/References
+    from the last inbound message kept on the conversation, so replies land
+    in the customer's thread."""
 
     channel_type: ClassVar[str] = ChannelType.EMAIL.value
 
@@ -283,11 +298,18 @@ class EmailAdapter(ChannelAdapter):
 
     def conversation_state(self, inbound: InboundMessage) -> dict:
         state = {}
-        if inbound.profile.get("inbound_message_id"):
-            state["last_message_id"] = inbound.profile["inbound_message_id"]
+        message_id = inbound.profile.get("inbound_message_id")
+        if message_id:
+            state["last_message_id"] = message_id
+            state["references"] = reply_references(inbound.profile.get("references") or "", message_id)
         if inbound.profile.get("subject"):
             state["subject"] = inbound.profile["subject"]
         return state
+
+    def conversation_title(self, inbound: InboundMessage) -> Optional[str]:
+        """The email's subject, without reply prefixes: what the team knows
+        the thread by."""
+        return bare_subject(inbound.profile.get("subject") or "")[:TITLE_MAX_CHARS] or None
 
     async def send_text(self, account: ChannelAccount, conversation: ChannelConversation, text: str) -> SendResult:
         extra = conversation.extra or {}
@@ -298,13 +320,13 @@ class EmailAdapter(ChannelAdapter):
         cfg = smtp_config(account)
         message = EmailMessage()
         set_sender(message, cfg)
-        message["To"] = conversation.external_conversation_id
+        message["To"] = customer_address(conversation)
         message["Subject"] = subject
         message["Message-ID"] = make_msgid()
         last_inbound_id = extra.get("last_message_id")
         if last_inbound_id:
             message["In-Reply-To"] = last_inbound_id
-            message["References"] = last_inbound_id
+            message["References"] = extra.get("references") or last_inbound_id
         message.set_content(text)
 
         try:
@@ -349,11 +371,12 @@ class EmailAdapter(ChannelAdapter):
 def build_inbound(sender_email: str, sender_name: Optional[str], subject: str, text: str,
                   message_id: str, in_reply_to: str = "", references: str = "",
                   check_token: str = "") -> InboundMessage:
-    """One inbound email as a channel message, however it arrived. Conversations
-    are keyed by the sender's address."""
+    """One inbound email as a channel message, however it arrived. Each thread
+    (a sender and a subject) is its own conversation, as in the sender's own
+    mail client."""
     return InboundMessage(
         external_account_id="",  # resolved from the route the mail came in on
-        external_conversation_id=sender_email,
+        external_conversation_id=thread_key(sender_email, subject),
         external_user_id=sender_email,
         external_message_id=message_id or
             f"{sender_email}:{hashlib.sha256(text.encode()).hexdigest()[:32]}",
@@ -365,6 +388,39 @@ def build_inbound(sender_email: str, sender_name: Optional[str], subject: str, t
                  "in_reply_to": in_reply_to, "references": references,
                  "check_token": check_token},
     )
+
+
+def bare_subject(subject: str) -> str:
+    """A subject without reply and forward prefixes, on one line."""
+    return " ".join(_SUBJECT_PREFIX.sub("", subject or "").split())
+
+
+def thread_subject(subject: str) -> str:
+    """A subject as mail clients thread by it: prefixes and case don't count."""
+    return bare_subject(subject).lower()
+
+
+def thread_key(sender_email: str, subject: str) -> str:
+    """The conversation key for one email thread: the sender's address, then
+    a digest of the thread's subject. A reply ("Re: ...") stays in the thread;
+    a new subject starts another conversation."""
+    digest = hashlib.sha256(thread_subject(subject).encode()).hexdigest()[:16]
+    return f"{sender_email}{THREAD_SEPARATOR}{digest}"
+
+
+def customer_address(conversation: ChannelConversation) -> str:
+    return conversation.external_user_id or address_of(conversation.external_conversation_id)
+
+
+def reply_references(references: str, message_id: str) -> str:
+    """The References for a reply to a message: its own References, then its
+    Message-ID (RFC 5322 3.6.4). Long chains keep the root and the latest."""
+    ids = [i for i in references.split() if i]
+    if message_id not in ids:
+        ids.append(message_id)
+    if len(ids) > REFERENCES_KEPT:
+        ids = [ids[0], *ids[-(REFERENCES_KEPT - 1):]]
+    return " ".join(ids)
 
 
 def is_auto_generated(headers_text: str) -> bool:
