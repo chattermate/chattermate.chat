@@ -3,6 +3,8 @@ import { test, expect, declareAction, env, setAllowedDomains, AI_REPLY } from '@
 // The customer site's app code registers open_page, send_invoice, set_currency,
 // slow_open and fail_task; each test declares the ones it uses on its own agent.
 const siteHost = new URL(env.customerSiteUrl).host
+// One action for every country: the page sends its own links with setContext.
+const COUNTRY_TERMS = 'I have read and accept the [terms of service]({{ctx.terms_url}}) & [privacy policy]({{ctx.privacy_url}}).'
 
 test.describe('In-app actions', () => {
   test.beforeEach(async ({ adminApi, widget }) => {
@@ -88,6 +90,51 @@ test.describe('In-app actions', () => {
       await expect(link).toHaveAttribute('target', '_blank')
       await expect(link).toHaveAttribute('rel', /noopener/)
     }
+    await widget.approveAction('Send an invoice')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Sent.', AI_REPLY)
+    await expect(widget.appActionRuns).toHaveText('1')
+  })
+
+  test('confirm text takes its links from the page context, and a missing one shows its words only @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice', { confirm_text: COUNTRY_TERMS })
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTool('send_invoice', { to: 'ada@example.com' }).thenReply('Sent.')
+      .otherwise().reply('Happy to help!'))
+
+    // This page sends its country's terms, and no privacy link.
+    await widget.embed({ withActions: true, context: { terms_url: 'https://example.com/ie/terms' } })
+    await widget.open()
+    await widget.send('Send the invoice to Ada')
+
+    const card = widget.actionConfirm('Send an invoice')
+    await expect(card).toContainText('I have read and accept the terms of service & privacy policy.')
+    await expect(card).not.toContainText('{{')
+    await expect(widget.actionConfirmLink('Send an invoice', 'terms of service')).toHaveAttribute('href', 'https://example.com/ie/terms')
+    await expect(widget.actionConfirmLink('Send an invoice', 'privacy policy')).toHaveCount(0)
+    await widget.approveAction('Send an invoice')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Sent.', AI_REPLY)
+    await expect(widget.appActionRuns).toHaveText('1')
+  })
+
+  test('a confirm card shown again after a reload keeps the page context links @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice', { confirm_text: COUNTRY_TERMS })
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTool('send_invoice', { to: 'ada@example.com' }).thenReply('Sent.')
+      .otherwise().reply('Happy to help!'))
+    const context = { terms_url: 'https://example.com/uk/terms', privacy_url: 'https://example.com/uk/privacy' }
+
+    await widget.embed({ withActions: true, context })
+    await widget.open()
+    await widget.send('Send the invoice to Ada')
+    await expect(widget.actionConfirmLink('Send an invoice', 'privacy policy')).toHaveAttribute('href', context.privacy_url)
+
+    // The call is sent again on connect, before the page has sent its context.
+    await widget.page.reload()
+    await widget.open()
+    await expect(widget.actionConfirmLink('Send an invoice', 'terms of service')).toHaveAttribute('href', context.terms_url)
+    await expect(widget.actionConfirmLink('Send an invoice', 'privacy policy')).toHaveAttribute('href', context.privacy_url)
     await widget.approveAction('Send an invoice')
 
     await expect(widget.lastAgentMessage()).toHaveText('Sent.', AI_REPLY)

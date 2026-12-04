@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.config import settings
 # Reuse the ORM enum so the API contract can never drift from the DB.
 from app.models.agent_action import ActionConfirmPolicy
+from app.utils.text_template import LEFTOVER_BRACES, TEMPLATE_VARIABLE
 
 # Same shape the model sees as a tool name, so no translation is needed.
 ACTION_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -37,6 +38,9 @@ LINK_TARGET_PATTERN = re.compile(r"\]\(\s*<?([^\s)>]*)|^(?:[\s>*+-]|\d+[.)])*\[[
 SAFE_LINK_PATTERN = re.compile(r"^https?://", re.IGNORECASE)
 # A tag or comment; "a < b" and the "<https://...>" autolink are not.
 HTML_TAG_PATTERN = re.compile(r"<(?!https?://)[a-zA-Z!/?]", re.IGNORECASE)
+# Stands in for each {{ctx.x}} while a confirm text is saved. The page's real
+# value is checked when the card is sent (app/services/confirm_text.py).
+CONTEXT_VALUE_STAND_IN = "https://context.example"
 
 
 def validate_parameters_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
@@ -56,22 +60,45 @@ def validate_parameters_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
     return schema
 
 
+def _length_problem(text: str) -> Optional[str]:
+    if len(text) > settings.ACTION_CONFIRM_TEXT_MAX_CHARS:
+        return f"Confirm text must be at most {settings.ACTION_CONFIRM_TEXT_MAX_CHARS} characters"
+    return None
+
+
+def _markdown_problem(text: str) -> Optional[str]:
+    """Why the text isn't plain Markdown with http(s) links only, or None."""
+    if HTML_TAG_PATTERN.search(text):
+        return "Confirm text can't contain HTML; use Markdown links like [terms](https://example.com/terms)"
+    for match in LINK_TARGET_PATTERN.finditer(text):
+        target = match.group(1) if match.group(1) is not None else match.group(2)
+        if not SAFE_LINK_PATTERN.match(target or ""):
+            return "Links in the confirm text must start with http:// or https://"
+    return None
+
+
+def confirm_text_problem(text: str) -> Optional[str]:
+    """Why a confirm card's text can't be shown, or None: the usual checks."""
+    return _length_problem(text) or _markdown_problem(text)
+
+
 def validate_confirm_text(text: Optional[str]) -> Optional[str]:
     """The confirm card's text: plain Markdown, short, links to http(s) only.
-    The widget sanitises it again; this keeps a bad value from being saved."""
+    It may use the page's context as {{ctx.name}}, e.g. a per-country terms
+    link. The widget sanitises it again; this keeps a bad value from being saved."""
     if text is None:
         return None
     text = text.strip()
     if not text:
         return None
-    if len(text) > settings.ACTION_CONFIRM_TEXT_MAX_CHARS:
-        raise ValueError(f"Confirm text must be at most {settings.ACTION_CONFIRM_TEXT_MAX_CHARS} characters")
-    if HTML_TAG_PATTERN.search(text):
-        raise ValueError("Confirm text can't contain HTML; use Markdown links like [terms](https://example.com/terms)")
-    for match in LINK_TARGET_PATTERN.finditer(text):
-        target = match.group(1) if match.group(1) is not None else match.group(2)
-        if not SAFE_LINK_PATTERN.match(target or ""):
-            raise ValueError("Links in the confirm text must start with http:// or https://")
+    if any(source != "ctx" for source, _ in TEMPLATE_VARIABLE.findall(text)):
+        raise ValueError("Confirm text can only use values from the page context, like {{ctx.terms_url}}")
+    if LEFTOVER_BRACES.search(TEMPLATE_VARIABLE.sub("", text)):
+        raise ValueError("Write page context values as {{ctx.name}}: lowercase letters, digits and underscores")
+    # The length counts the text as written; the page's values are checked when sent
+    problem = _length_problem(text) or _markdown_problem(TEMPLATE_VARIABLE.sub(CONTEXT_VALUE_STAND_IN, text))
+    if problem:
+        raise ValueError(problem)
     return text
 
 
