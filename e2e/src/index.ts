@@ -15,7 +15,7 @@ export {
   putBackOnSale, routeTicketsToJira, shopifyOrderNow, storefrontAction, uninstallShopify, useShopForAgent,
 } from './api/integrations'
 export type { FakeShopifyOrder } from './api/integrations'
-export { publishWorkflow, type WorkflowGraph } from './api/workflows'
+export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, type Article, type HelpCenterChat,
 } from './api/help-center'
@@ -74,6 +74,7 @@ export { SetupWizard } from './pages/setup-wizard.page'
 export { TicketsPage } from './pages/tickets.page'
 export { WidgetAllowedDomainsPage } from './pages/widget-allowed-domains.page'
 export { WidgetInstallPage } from './pages/widget-install.page'
+export { WorkflowBuilder } from './pages/workflow-builder.page'
 export { unique } from './support/ids'
 export { step } from './support/step'
 export { allowClipboard, clipboardText } from './support/clipboard'
