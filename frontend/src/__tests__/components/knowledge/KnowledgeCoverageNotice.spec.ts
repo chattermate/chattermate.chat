@@ -47,19 +47,54 @@ describe('KnowledgeCoverageNotice', () => {
     expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Link to Sales'])
   })
 
-  it('with several agents, asks which, picking the one with no knowledge', async () => {
+  it('with several agents, gives each source its own choice, starting on the agent with no knowledge', async () => {
     const wrapper = mountNotice({ unlinked: [KB, { id: 392, label: 'FAQ' }], agents: [SALES, SUPPORT], bareAgents: [SUPPORT] })
-    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('a-2')
-    await wrapper.find('button').trigger('click')
-    expect(wrapper.emitted('link')).toEqual([['a-2', [391, 392]]])
+    expect(wrapper.text()).toContain('2 sources aren’t linked to an agent')
+    const rows = wrapper.findAll('.coverage__row')
+    expect(rows.map((r) => r.find('.coverage__source').text())).toEqual(['Teeckbox knowledge base', 'FAQ'])
+    expect(rows.map((r) => (r.find('select').element as HTMLSelectElement).value)).toEqual(['a-2', 'a-2'])
+    await rows[0].find('button').trigger('click')
+    expect(wrapper.emitted('link')).toEqual([['a-2', [391]]])
+  })
+
+  it('links different sources to different agents', async () => {
+    const wrapper = mountNotice({ unlinked: [KB, { id: 392, label: 'FAQ' }], agents: [SALES, SUPPORT] })
+    const rows = wrapper.findAll('.coverage__row')
+    await rows[0].find('select').setValue('a-1')
+    await rows[1].find('select').setValue('a-2')
+    await rows[0].find('button').trigger('click')
+    await rows[1].find('button').trigger('click')
+    expect(wrapper.emitted('link')).toEqual([['a-1', [391]], ['a-2', [392]]])
   })
 
   it('with several agents and no obvious one, waits for a choice', async () => {
     const wrapper = mountNotice({ unlinked: [KB], agents: [SALES, SUPPORT] })
-    expect(wrapper.find('button').attributes('disabled')).toBeDefined()
-    await wrapper.find('select').setValue('a-1')
-    await wrapper.find('button').trigger('click')
+    expect(wrapper.find('.coverage__row button').attributes('disabled')).toBeDefined()
+    await wrapper.find('.coverage__row select').setValue('a-1')
+    await wrapper.find('.coverage__row button').trigger('click')
     expect(wrapper.emitted('link')).toEqual([['a-1', [391]]])
+  })
+
+  it('keeps a row’s choice when another row is linked away', async () => {
+    const faq = { id: 392, label: 'FAQ' }
+    const wrapper = mountNotice({ unlinked: [KB, faq], agents: [SALES, SUPPORT] })
+    await wrapper.findAll('.coverage__row')[1].find('select').setValue('a-1')
+    await wrapper.setProps({ unlinked: [faq] })
+    expect((wrapper.find('.coverage__row select').element as HTMLSelectElement).value).toBe('a-1')
+  })
+
+  it('shows “Linking…” only on the row being linked', async () => {
+    const wrapper = mountNotice({ unlinked: [KB, { id: 392, label: 'FAQ' }], agents: [SALES, SUPPORT], bareAgents: [SUPPORT] })
+    await wrapper.findAll('.coverage__row')[1].find('button').trigger('click')
+    await wrapper.setProps({ linking: true })
+    expect(wrapper.findAll('.coverage__row button').map((b) => b.text())).toEqual(['Link', 'Linking…'])
+  })
+
+  it('shows five rows at a time', () => {
+    const many = [1, 2, 3, 4, 5, 6, 7].map((id) => ({ id, label: `S${id}` }))
+    const wrapper = mountNotice({ unlinked: many, agents: [SALES, SUPPORT] })
+    expect(wrapper.findAll('.coverage__row')).toHaveLength(5)
+    expect(wrapper.find('.coverage__more').text()).toBe('2 more after these.')
   })
 
   it('does not link twice while a link is running', async () => {

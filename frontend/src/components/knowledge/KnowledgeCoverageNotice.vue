@@ -36,9 +36,20 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'link', agentId: string, knowledgeIds: number[]): void }>()
 
 const MAX_NAMED = 3
+// Rows shown at once; the rest come up as these are linked
+const MAX_ROWS = 5
 
+const onlyAgent = computed(() => (props.agents.length === 1 ? props.agents[0] : null))
+
+// With one agent every source goes to it, so one sentence and one button do.
+// With several, each source gets its own row and its own choice of agent.
 const sourceText = computed(() => {
   const n = props.unlinked.length
+  if (!onlyAgent.value) {
+    return n === 1
+      ? 'This source isn’t linked to an agent, so no agent answers from it. Choose who should:'
+      : `${n} sources aren’t linked to an agent, so no agent answers from them. Choose who answers from each:`
+  }
   const names = props.unlinked.slice(0, MAX_NAMED).map((s) => `“${s.label}”`)
   if (n > MAX_NAMED) names.push(`${n - MAX_NAMED} more`)
   return n === 1
@@ -53,23 +64,45 @@ const agentText = computed(() => {
     : `${joinNames(names)} have no knowledge, so they can only give general answers.`
 })
 
-// With one agent, linking needs no choice. With several, an agent with nothing
-// to answer from is the likely one to pick.
-const onlyAgent = computed(() => (props.agents.length === 1 ? props.agents[0] : null))
-const choice = ref('')
+const rows = computed(() => props.unlinked.slice(0, MAX_ROWS))
+const hiddenRows = computed(() => Math.max(0, props.unlinked.length - MAX_ROWS))
+
+// Each row's chosen agent. An agent with nothing to answer from is the likely
+// pick, so when there is exactly one it starts chosen.
+const choices = ref<Record<number, string>>({})
 watch(
-  () => props.bareAgents.map((a) => a.id).join(),
+  () => [props.unlinked.map((s) => s.id).join(), props.bareAgents.map((a) => a.id).join(), props.agents.length],
   () => {
-    if (!props.agents.some((a) => a.id === choice.value)) choice.value = ''
-    if (!choice.value && props.bareAgents.length === 1) choice.value = props.bareAgents[0].id
+    const suggested = props.bareAgents.length === 1 ? props.bareAgents[0].id : ''
+    const next: Record<number, string> = {}
+    for (const source of props.unlinked) {
+      const kept = choices.value[source.id]
+      next[source.id] = kept && props.agents.some((a) => a.id === kept) ? kept : suggested
+    }
+    choices.value = next
   },
   { immediate: true },
 )
 
-function link() {
-  const agentId = onlyAgent.value?.id ?? choice.value
+// The row whose link is running, for its "Linking…" label
+const pendingId = ref<number | null>(null)
+watch(
+  () => props.linking,
+  (busy) => {
+    if (!busy) pendingId.value = null
+  },
+)
+
+function linkAll() {
+  if (!onlyAgent.value || props.linking) return
+  emit('link', onlyAgent.value.id, props.unlinked.map((s) => s.id))
+}
+
+function linkOne(sourceId: number) {
+  const agentId = choices.value[sourceId]
   if (!agentId || props.linking) return
-  emit('link', agentId, props.unlinked.map((s) => s.id))
+  pendingId.value = sourceId
+  emit('link', agentId, [sourceId])
 }
 
 const agentKnowledgeTab = (id: string) => ({ path: '/ai-agents', query: { agent: id, tab: 'knowledge' } })
@@ -82,21 +115,29 @@ const agentKnowledgeTab = (id: string) => ({ path: '/ai-agents', query: { agent:
       <p v-if="unlinked.length" class="coverage__line">{{ sourceText }}</p>
     </div>
 
-    <div v-if="unlinked.length" class="coverage__actions">
-      <button v-if="onlyAgent" class="coverage__btn" type="button" :disabled="linking" @click="link">
+    <div v-if="unlinked.length && onlyAgent" class="coverage__actions">
+      <button class="coverage__btn" type="button" :disabled="linking" @click="linkAll">
         {{ linking ? 'Linking…' : `Link to ${onlyAgent.name}` }}
       </button>
-      <template v-else>
-        <label class="sr-only" for="kb-coverage-agent">Agent to link to</label>
-        <select id="kb-coverage-agent" v-model="choice" class="coverage__select" :disabled="linking">
+    </div>
+    <ul v-else-if="unlinked.length" class="coverage__rows">
+      <li v-for="source in rows" :key="source.id" class="coverage__row">
+        <span class="coverage__source" :title="source.label">{{ source.label }}</span>
+        <label class="sr-only" :for="`kb-coverage-agent-${source.id}`">Agent to answer from {{ source.label }}</label>
+        <select :id="`kb-coverage-agent-${source.id}`" v-model="choices[source.id]" class="coverage__select"
+          :disabled="linking">
           <option value="" disabled>Choose an agent</option>
           <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.name }}</option>
         </select>
-        <button class="coverage__btn" type="button" :disabled="linking || !choice" @click="link">
-          {{ linking ? 'Linking…' : 'Link' }}
+        <button class="coverage__btn" type="button" :disabled="linking || !choices[source.id]"
+          @click="linkOne(source.id)">
+          {{ linking && pendingId === source.id ? 'Linking…' : 'Link' }}
         </button>
-      </template>
-    </div>
+      </li>
+      <li v-if="hiddenRows" class="coverage__more">
+        {{ hiddenRows }} more after these.
+      </li>
+    </ul>
     <div v-else class="coverage__actions">
       <router-link v-for="agent in bareAgents.slice(0, MAX_NAMED)" :key="agent.id" class="coverage__btn"
         :to="agentKnowledgeTab(agent.id)">
@@ -170,6 +211,36 @@ const agentKnowledgeTab = (id: string) => ({ path: '/ai-agents', query: { agent:
 .coverage__btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.coverage__rows {
+  flex-basis: 100%;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coverage__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.coverage__source {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.coverage__more {
+  color: var(--muted);
 }
 
 .sr-only {
