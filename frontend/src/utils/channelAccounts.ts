@@ -70,7 +70,18 @@ export const accountNamesSummary = (accounts: ChannelAccount[], shown = 2): stri
   return `${names.slice(0, shown).join(', ')} and ${names.length - shown} more`
 }
 
-export interface NumberLimitState {
+/** What a capped channel's accounts are called, and the word that names them
+ *  in the plan's limit ("2 WhatsApp numbers", "1 email inbox"). */
+export interface AccountNoun {
+  one: string
+  many: string
+  qualifier: string
+}
+
+export const WHATSAPP_NUMBER: AccountNoun = { one: 'number', many: 'numbers', qualifier: 'WhatsApp' }
+export const EMAIL_INBOX: AccountNoun = { one: 'inbox', many: 'inboxes', qualifier: 'email' }
+
+export interface AccountLimitState {
   /** "1 of 2 numbers on your plan", or "2 numbers connected" with no limit */
   usage: string
   /** Connected as many as the plan allows */
@@ -80,18 +91,20 @@ export interface NumberLimitState {
 }
 
 /** How a channel's connected count reads against the plan's limit (null = none). */
-export const numberLimitState = (connected: number, limit: number | null): NumberLimitState => {
-  const plural = (n: number) => (n === 1 ? 'number' : 'numbers')
+export const accountLimitState = (
+  connected: number, limit: number | null, noun: AccountNoun,
+): AccountLimitState => {
+  const plural = (n: number) => (n === 1 ? noun.one : noun.many)
   if (limit === null) {
     return { usage: `${connected} ${plural(connected)} connected`, atLimit: false, limitText: '' }
   }
-  // Past the limit after a downgrade: every number keeps working, none can be added
+  // Past the limit after a downgrade: every account keeps working, none can be added
   const usage = connected > limit
     ? `${connected} ${plural(connected)} connected · your plan includes ${limit}`
     : `${connected} of ${limit} ${plural(limit)} on your plan`
   return {
     usage,
     atLimit: connected >= limit,
-    limitText: `Your plan includes ${limit} WhatsApp ${plural(limit)}.`,
+    limitText: `Your plan includes ${limit} ${noun.qualifier} ${plural(limit)}.`,
   }
 }

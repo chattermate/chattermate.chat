@@ -104,7 +104,9 @@ const FORMS = {
 } as const
 
 const form = computed(() => FORMS[props.channel])
-const values = ref<Record<string, string>>({})
+// Email: an inbox keeps its address; another address is another inbox (Add inbox)
+const lockedAddress = props.channel === 'email' ? props.existingAccount?.external_account_id ?? null : null
+const values = ref<Record<string, string>>(lockedAddress ? { inbound_address: lockedAddress } : {})
 const connecting = ref(false)
 // In manage mode we start at the second step with the existing account
 const account = ref<ChannelAccount | null>(props.existingAccount ?? null)
@@ -163,6 +165,8 @@ const connect = async () => {
     const trimmed = Object.fromEntries(
       Object.entries(values.value).map(([k, v]) => [k, v.trim()]))
     account.value = await form.value.connect(trimmed)
+    // Connected now, even if the dialog is closed before an agent is picked
+    emit('updated', account.value)
     toast.success(`Connected ${account.value.display_name || form.value.title.replace('Connect ', '')}`)
   } catch (error: any) {
     toast.error(error?.response?.data?.detail || `Failed to connect ${props.channel}`)
@@ -226,7 +230,7 @@ const saveAgent = async () => {
 
       <!-- Step 1: credentials -->
       <div v-if="!account" class="cc-modal-body">
-        <p class="cc-intro">{{ form.intro }}</p>
+        <p class="cc-intro">{{ lockedAddress ? 'Change how this inbox receives mail and sends replies.' : form.intro }}</p>
 
         <!-- SMS provider picker -->
         <div v-if="channel === 'sms'" class="cc-field">
@@ -246,7 +250,11 @@ const saveAgent = async () => {
             :placeholder="(field as any).placeholder"
             :name="`cc-${channel}-${field.key}`"
             :autocomplete="field.secret ? 'new-password' : 'off'"
+            :readonly="field.key === 'inbound_address' && !!lockedAddress"
           />
+          <span v-if="field.key === 'inbound_address' && lockedAddress" class="cc-check-hint" data-testid="email-address-locked">
+            To answer another address, add an inbox.
+          </span>
         </div>
         <label v-if="channel === 'email'" class="cc-check" for="cc-own-smtp">
           <input id="cc-own-smtp" v-model="ownSmtp" type="checkbox" />
@@ -265,7 +273,8 @@ const saveAgent = async () => {
         <div class="cc-actions">
           <button class="cc-btn cc-btn-secondary" @click="emit('close')">Cancel</button>
           <button class="cc-btn cc-btn-primary" :disabled="connecting" @click="connect">
-            {{ connecting ? 'Connecting…' : 'Connect' }}
+            <template v-if="lockedAddress">{{ connecting ? 'Saving…' : 'Save' }}</template>
+            <template v-else>{{ connecting ? 'Connecting…' : 'Connect' }}</template>
           </button>
         </div>
       </div>
@@ -379,6 +388,11 @@ const saveAgent = async () => {
   background: var(--background-soft);
   color: inherit;
   font-size: 14px;
+}
+
+.cc-input[readonly] {
+  color: var(--muted);
+  cursor: default;
 }
 
 .cc-check {

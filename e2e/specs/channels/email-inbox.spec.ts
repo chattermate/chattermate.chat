@@ -10,7 +10,7 @@ import {
 // webhook (the enterprise suite covers forwarding addresses).
 //
 // Other tests share the org and its Email card, so each test connects its own
-// address, and the card already holds an inbox (Manage, then Reconfigure).
+// address, and the card already holds an inbox (Manage, then Add inbox).
 
 const TEST_LIMIT = 'Too many tests this hour. Try again later.'
 

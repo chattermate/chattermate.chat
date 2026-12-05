@@ -120,6 +120,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Channels | Email reply is threaded (Re: subject, In-Reply-To) | `specs/channels/email.spec.ts` | P2 | ✅ |
 | Channels | Each email subject is its own conversation titled with it; a reply (Re:) stays in its thread, In-Reply-To the customer's latest email and References back to the root; a teammate's reply after takeover lands in the same thread; replies carry the business's name when the inbox has none | `specs/channels/email.spec.ts` | P2 | ✅ |
 | Channels | Email inbox setup: a new inbox shows its inbound webhook URL and where replies come from; the test email coming back in turns it to Receiving email, unanswered; an earlier test arriving late proves nothing; a sixth test in an hour is refused | `specs/channels/email-inbox.spec.ts` | P2 | ✅ |
+| Channels | Email inboxes: Manage lists every inbox and Add inbox connects another; managing one keeps its address (read-only); disconnecting one leaves the others | `specs/channels/email-inboxes.spec.ts` | P2 | ✅ |
 | Channels | Forged webhooks refused on every channel; echoes, receipts and bot messages never reach the model | `specs/channels/forged-webhooks.spec.ts` | P2 | ✅ |
 | Channels | A refused send is marked Not delivered; list and long-title buttons stay within WhatsApp's limits | `specs/channels/delivery.spec.ts` | P2 | ✅ |
 | Channels | A provider's retry gets one answer (`@redis`) | `specs/channels/retries.spec.ts` | P2 | ✅ |
