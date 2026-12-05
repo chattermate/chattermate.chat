@@ -38,6 +38,7 @@ from app.agents.history_memory import BoundedHistoryMemory, run_with_overflow_re
 from app.agents.host_actions.turns import fill_results, paused_run_tools, paused_turn
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.repositories.group import GroupRepository
 from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
 from app.services import widget_plan
 from app.services.widget_plan import MY_ORDERS_FEATURE, SHOP_IN_CHAT_FEATURE
@@ -403,6 +404,11 @@ def enrich_shopify_response(response_content: ChatResponse, session_id: str, fal
         # Continue with non-enriched response
 
     return response_content
+
+
+class NoTransferGroup(ValueError):
+    """A handover with no team to route to: the agent has no groups."""
+
 
 class ChatAgent(ChatAgentMCPMixin):
     def __init__(self, api_key: str, model_name: str = DEFAULT_CHATTERMATE_MODEL, model_type: str = "OPENAI", org_id: str = None, agent_id: str = None, customer_id: str = None, session_id: str = None, custom_system_prompt: str = None, transfer_to_human: bool | None = None, mcp_tools: list = None, source: str = None, channel: str = None, extra_context: str = None, base_url: str = None, choice_limits: Optional[InteractiveLimits] = None, host_action_functions: Optional[list] = None, turn_events: Optional[TurnEvents] = None):
@@ -1359,7 +1365,14 @@ Keep your responses concise and focused. Provide clear, actionable information i
             Updated ChatResponse object
         """
         from app.models.schemas.chat import TransferReasonType
-        
+
+        if transfer_group_id and not GroupRepository(db).org_has_group(transfer_group_id, org_id):
+            # The node's team was deleted (or is not this org's): hand over to the
+            # agent's default team, as a node with no team does
+            logger.warning(f"Transfer group {transfer_group_id} not found for org {org_id}; "
+                           "using the agent's default group")
+            transfer_group_id = None
+
         # Determine transfer source and group
         if transfer_group_id:
             logger.debug(f"Transfer group ID: {transfer_group_id}")
@@ -1377,7 +1390,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         else:
             # Agent transfer - use agent's default group
             if not (self.agent_data and hasattr(self.agent_data, 'groups') and self.agent_data.groups):
-                raise ValueError("No groups available for transfer")
+                raise NoTransferGroup("No groups available for transfer")
             group_id = self.agent_data.groups[0].id
             transfer_reason = response_content.transfer_reason.value if response_content.transfer_reason else None
             transfer_description = response_content.transfer_description
@@ -1444,6 +1457,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
             shopify_output=None
         )
 
+        self.store_handover_reply(
+            updated_response, session_id, org_id, agent_id, customer_id, chat_repo,
+            workflow_transfer=is_workflow_transfer, transfer_group_id=transfer_group_id)
+        return updated_response
+
+    def store_handover_reply(self, updated_response: ChatResponse, session_id: str, org_id: str, agent_id: str,
+                             customer_id: str, chat_repo: ChatRepository, workflow_transfer: bool = False,
+                             transfer_group_id: Optional[str] = None) -> None:
+        """Store a handover's reply with its card, and ask the widget for the
+        visitor's contact details. A workflow handover records its group (None
+        when the agent has no team to route to)."""
         # Signal the widget to collect the visitor's contact details (handoff happened,
         # whether or not a live agent was available).
         updated_response.request_contact = True
@@ -1464,7 +1488,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         attributes.update(getattr(self, '_turn_reply_attributes', None) or {})
 
         # Add workflow-specific attributes
-        if is_workflow_transfer:
+        if workflow_transfer:
             attributes["workflow_transfer"] = True
             attributes["transfer_group_id"] = transfer_group_id
         
@@ -1478,8 +1502,6 @@ Keep your responses concise and focused. Provide clear, actionable information i
             "customer_id": customer_id,
             "attributes": attributes
         })
-
-        return updated_response
 
     def _shopify_fallback_cache_key(self):
         """Redis key for products a Shopify tool fetched during THIS turn, else None.

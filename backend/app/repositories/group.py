@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from uuid import UUID
+
 from sqlalchemy.orm import Session, joinedload
 from app.models.user import UserGroup
 
@@ -25,4 +27,14 @@ class GroupRepository:
         return self.db.query(UserGroup)\
             .options(joinedload(UserGroup.users))\
             .filter(UserGroup.id == group_id)\
-            .first() 
+            .first()
+
+    def org_has_group(self, group_id, organization_id) -> bool:
+        """Whether the group exists and belongs to this organization. A
+        malformed id is simply not one of its groups."""
+        try:
+            group_uuid, org_uuid = UUID(str(group_id)), UUID(str(organization_id))
+        except ValueError:
+            return False
+        return self.db.query(UserGroup.id).filter(
+            UserGroup.id == group_uuid, UserGroup.organization_id == org_uuid).first() is not None
