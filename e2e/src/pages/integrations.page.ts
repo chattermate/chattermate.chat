@@ -144,6 +144,59 @@ export class IntegrationsPage {
     return this.page.getByText('Meta stopped accepting this account\'s access. Reconnect to resume replies.')
   }
 
+  /** The Email card's connect/manage dialog. */
+  emailDialog(): Locator {
+    return this.page.getByRole('dialog', { name: /^(Connect|Manage) Email$/ })
+  }
+
+  /**
+   * Connects another support inbox from the Email card, the way a team adds a
+   * second address: Manage, then Reconfigure credentials for a new address.
+   * Other tests share the org, so the card must already hold an inbox (the
+   * spec connects one first); a Connect-or-Manage guess would race the card's
+   * own loading.
+   */
+  async connectEmailInbox(address: string): Promise<void> {
+    await step(`Connect the support inbox ${address}`, async () => {
+      await this.manage('Email')
+      const dialog = this.emailDialog()
+      await dialog.getByRole('button', { name: 'Reconfigure credentials' }).click()
+      await dialog.getByLabel('Support email address').fill(address)
+      await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+      await expect(dialog).toContainText(`${address} is connected.`)
+    })
+  }
+
+  /** "Receiving email", "Waiting for the test email…" or "Not receiving email yet". */
+  emailState(): Locator {
+    return this.emailDialog().getByTestId('email-state')
+  }
+
+  /** Where the inbox's mail goes in, when it receives through a webhook. */
+  emailWebhookUrl(): Locator {
+    return this.emailDialog().getByLabel(/^Webhook URL/)
+  }
+
+  /** The line saying where replies are sent from. */
+  emailSending(): Locator {
+    return this.emailDialog().getByTestId('email-sending')
+  }
+
+  emailTestButton(): Locator {
+    return this.emailDialog().getByRole('button', { name: /^(Send test email|Send another test|Sending…)$/ })
+  }
+
+  async sendEmailTest(): Promise<void> {
+    await step('Send the forwarding test email', async () => {
+      await this.emailTestButton().click()
+    })
+  }
+
+  toast(text: string): Locator {
+    // why CSS: sonner's toasts carry no role or name of their own
+    return this.page.locator('[data-sonner-toast]').filter({ hasText: text })
+  }
+
   /** Starts the integration's OAuth flow; the provider's consent screen sends the browser back here. */
   async connect(name: string): Promise<void> {
     await step(`Connect ${name}`, async () => {

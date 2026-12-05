@@ -218,10 +218,10 @@ const saveAgent = async () => {
   <!-- Intentionally no backdrop-click dismiss: these forms hold credentials
        the user is mid-entry on, so only the × / Cancel buttons close it. -->
   <div class="cc-modal">
-    <div class="cc-modal-content">
+    <div class="cc-modal-content" role="dialog" aria-modal="true" aria-labelledby="cc-modal-title">
       <div class="cc-modal-header">
-        <h3>{{ isManage ? form.title.replace('Connect', 'Manage') : form.title }}</h3>
-        <button class="cc-close-btn" @click="emit('close')">×</button>
+        <h3 id="cc-modal-title">{{ isManage ? form.title.replace('Connect', 'Manage') : form.title }}</h3>
+        <button class="cc-close-btn" aria-label="Close" @click="emit('close')">×</button>
       </div>
 
       <!-- Step 1: credentials -->
