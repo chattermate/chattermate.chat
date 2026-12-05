@@ -57,6 +57,7 @@ class ChannelAccountRepository:
         credentials: dict,
         display_name: Optional[str] = None,
         settings: Optional[dict] = None,
+        address_verified: bool = True,
     ) -> ChannelAccount:
         try:
             account = ChannelAccount(
@@ -67,6 +68,7 @@ class ChannelAccountRepository:
                 encrypted_credentials=encrypt_api_key(json.dumps(credentials)),
                 webhook_secret=secrets.token_urlsafe(32),
                 settings=settings or {},
+                address_verified=address_verified,
             )
             self.db.add(account)
             self.db.commit()
@@ -90,15 +92,26 @@ class ChannelAccountRepository:
             return None
 
     def get_by_external_id(self, channel_type: str, external_account_id: str) -> Optional[ChannelAccount]:
-        """Resolve the account a webhook payload belongs to."""
+        """Resolve the account a webhook payload belongs to: the proven one
+        (only an email inbox can be unproven, and only one row is proven)."""
         try:
             return self.db.query(ChannelAccount).filter(
                 ChannelAccount.channel_type == channel_type,
                 ChannelAccount.external_account_id == external_account_id,
+                ChannelAccount.address_verified.is_(True),
             ).first()
         except Exception as e:
             logger.error(f"Error getting channel account by external id: {str(e)}")
             return None
+
+    def get_org_account(self, organization_id: UUID, channel_type: str,
+                        external_account_id: str) -> Optional[ChannelAccount]:
+        """The organization's own row for an external account, proven or not."""
+        return self.db.query(ChannelAccount).filter(
+            ChannelAccount.organization_id == organization_id,
+            ChannelAccount.channel_type == channel_type,
+            ChannelAccount.external_account_id == external_account_id,
+        ).first()
 
     def list_by_org(self, organization_id: UUID, channel_type: Optional[str] = None) -> List[ChannelAccount]:
         try:
@@ -118,11 +131,15 @@ class ChannelAccountRepository:
 
     def update_settings(self, account: ChannelAccount, updates: dict,
                         remove: Iterable[str] = ()) -> ChannelAccount:
-        """Merge non-secret settings into the account (and drop `remove`)."""
-        merged = {**(account.settings or {}), **updates}
-        for key in remove:
-            merged.pop(key, None)
+        """Merge non-secret settings into the account (and drop `remove`). The
+        row is locked and read afresh first, so two updates at once (mail
+        arriving while a test is sent) both land."""
         try:
+            current = (self.db.query(ChannelAccount.settings)
+                       .filter(ChannelAccount.id == account.id).with_for_update().scalar())
+            merged = {**(current or {}), **updates}
+            for key in remove:
+                merged.pop(key, None)
             account.settings = merged
             self.db.commit()
             self.db.refresh(account)

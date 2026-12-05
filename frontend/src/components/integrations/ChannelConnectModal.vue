@@ -17,11 +17,12 @@ limitations under the License.
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { toast } from 'vue-sonner'
-import channelsService, { type ChannelAccount, type SmsProviderInfo } from '@/services/channels'
+import channelsService, { type ChannelAccount, type EmailStatus, type SmsProviderInfo } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import type { Agent } from '@/types/agent'
 import CopyField from './CopyField.vue'
+import EmailInboxSetup from './EmailInboxSetup.vue'
 
 const props = defineProps<{
   channel: 'email' | 'sms' | 'line' | 'slack'
@@ -40,18 +41,21 @@ const emit = defineEmits<{
 const FORMS = {
   email: {
     title: 'Connect Email',
-    intro: 'Enter the support address customers write to, then point your provider’s inbound-parse / forwarding webhook at the URL shown. Optionally add your own outbound SMTP so replies send from your domain with correct SPF/DKIM (leave blank to use the platform mail server).',
+    intro: 'Enter the address customers email. Next, you forward its mail to ChatterMate.',
     fields: [
       { key: 'inbound_address', label: 'Support email address', placeholder: 'support@yourcompany.com', secret: false },
-      { key: 'smtp_host', label: 'SMTP host (optional)', placeholder: 'smtp.yourprovider.com', secret: false, optional: true },
-      { key: 'smtp_port', label: 'SMTP port (optional)', placeholder: '587', secret: false, optional: true },
-      { key: 'smtp_username', label: 'SMTP username (optional)', placeholder: 'apikey / user', secret: false, optional: true },
-      { key: 'smtp_password', label: 'SMTP password (optional)', placeholder: '••••••••', secret: true, optional: true },
-      { key: 'from_email', label: 'From address (optional)', placeholder: 'defaults to the support address', secret: false, optional: true },
+      { key: 'smtp_host', label: 'SMTP host', placeholder: 'smtp.yourprovider.com', secret: false, smtp: true },
+      { key: 'smtp_port', label: 'SMTP port', placeholder: '587', secret: false, optional: true, smtp: true },
+      { key: 'smtp_username', label: 'SMTP username', placeholder: 'apikey / user', secret: false, smtp: true },
+      { key: 'smtp_password', label: 'SMTP password', placeholder: '••••••••', secret: true, smtp: true },
+      { key: 'from_email', label: 'From address (optional)', placeholder: 'defaults to the support address', secret: false, optional: true, smtp: true },
     ],
     connect: (v: Record<string, string>) => {
       const payload: any = { inbound_address: v.inbound_address }
-      if (v.smtp_host?.trim()) {
+      if (useWebhook.value) payload.inbound_mode = 'webhook'
+      // Unticking it on a webhook inbox moves it to a forwarding address
+      else if (props.existingAccount?.email?.hosting_available) payload.inbound_mode = 'hosted'
+      if (ownSmtp.value && v.smtp_host?.trim()) {
         payload.smtp_host = v.smtp_host.trim()
         if (v.smtp_port?.trim()) payload.smtp_port = Number(v.smtp_port)
         payload.smtp_username = v.smtp_username
@@ -100,7 +104,9 @@ const FORMS = {
 } as const
 
 const form = computed(() => FORMS[props.channel])
-const values = ref<Record<string, string>>({})
+// Email: an inbox keeps its address; another address is another inbox (Add inbox)
+const lockedAddress = props.channel === 'email' ? props.existingAccount?.external_account_id ?? null : null
+const values = ref<Record<string, string>>(lockedAddress ? { inbound_address: lockedAddress } : {})
 const connecting = ref(false)
 // In manage mode we start at the second step with the existing account
 const account = ref<ChannelAccount | null>(props.existingAccount ?? null)
@@ -110,8 +116,15 @@ const isManage = computed(() => !!props.existingAccount)
 const smsProviders = ref<SmsProviderInfo[]>([])
 const selectedProvider = ref('twilio')
 
+// Email: send replies through the inbox's own mail server instead of ours
+const ownSmtp = ref(false)
+// Email, advanced: receive through an inbound-parse webhook, not forwarding
+const useWebhook = ref(props.existingAccount?.email?.inbound_mode === 'webhook')
+const offerWebhook = computed(() => !isManage.value || !!props.existingAccount?.email?.hosting_available)
+
 // The credential fields to render: dynamic for SMS, static otherwise
 const activeFields = computed(() => {
+  if (props.channel === 'email') return form.value.fields.filter(f => ownSmtp.value || !(f as any).smtp)
   if (props.channel !== 'sms') return form.value.fields
   const info = smsProviders.value.find(p => p.name === selectedProvider.value)
   return [
@@ -152,6 +165,8 @@ const connect = async () => {
     const trimmed = Object.fromEntries(
       Object.entries(values.value).map(([k, v]) => [k, v.trim()]))
     account.value = await form.value.connect(trimmed)
+    // Connected now, even if the dialog is closed before an agent is picked
+    emit('updated', account.value)
     toast.success(`Connected ${account.value.display_name || form.value.title.replace('Connect ', '')}`)
   } catch (error: any) {
     toast.error(error?.response?.data?.detail || `Failed to connect ${props.channel}`)
@@ -183,6 +198,11 @@ const saveDmThreads = async () => {
   }
 }
 
+// Email: the setup panel refreshes the inbox's status while it waits for the test
+const setEmailStatus = (status: EmailStatus) => {
+  if (account.value) account.value = { ...account.value, email: status }
+}
+
 const saveAgent = async () => {
   if (!account.value || !selectedAgentId.value) return
   try {
@@ -202,15 +222,15 @@ const saveAgent = async () => {
   <!-- Intentionally no backdrop-click dismiss: these forms hold credentials
        the user is mid-entry on, so only the × / Cancel buttons close it. -->
   <div class="cc-modal">
-    <div class="cc-modal-content">
+    <div class="cc-modal-content" role="dialog" aria-modal="true" aria-labelledby="cc-modal-title">
       <div class="cc-modal-header">
-        <h3>{{ isManage ? form.title.replace('Connect', 'Manage') : form.title }}</h3>
-        <button class="cc-close-btn" @click="emit('close')">×</button>
+        <h3 id="cc-modal-title">{{ isManage ? form.title.replace('Connect', 'Manage') : form.title }}</h3>
+        <button class="cc-close-btn" aria-label="Close" @click="emit('close')">×</button>
       </div>
 
       <!-- Step 1: credentials -->
       <div v-if="!account" class="cc-modal-body">
-        <p class="cc-intro">{{ form.intro }}</p>
+        <p class="cc-intro">{{ lockedAddress ? 'Change how this inbox receives mail and sends replies.' : form.intro }}</p>
 
         <!-- SMS provider picker -->
         <div v-if="channel === 'sms'" class="cc-field">
@@ -230,12 +250,31 @@ const saveAgent = async () => {
             :placeholder="(field as any).placeholder"
             :name="`cc-${channel}-${field.key}`"
             :autocomplete="field.secret ? 'new-password' : 'off'"
+            :readonly="field.key === 'inbound_address' && !!lockedAddress"
           />
+          <span v-if="field.key === 'inbound_address' && lockedAddress" class="cc-check-hint" data-testid="email-address-locked">
+            To answer another address, add an inbox.
+          </span>
         </div>
+        <label v-if="channel === 'email'" class="cc-check" for="cc-own-smtp">
+          <input id="cc-own-smtp" v-model="ownSmtp" type="checkbox" />
+          <span>
+            <strong>Send replies from my own mail server</strong>
+            <span class="cc-check-hint">Optional. Replies then come from your address exactly.</span>
+          </span>
+        </label>
+        <label v-if="channel === 'email' && offerWebhook" class="cc-check" for="cc-email-webhook">
+          <input id="cc-email-webhook" v-model="useWebhook" type="checkbox" />
+          <span>
+            <strong>Receive through an inbound-parse webhook</strong>
+            <span class="cc-check-hint">Advanced. For SendGrid, Mailgun or Brevo inbound parse, instead of forwarding.</span>
+          </span>
+        </label>
         <div class="cc-actions">
           <button class="cc-btn cc-btn-secondary" @click="emit('close')">Cancel</button>
           <button class="cc-btn cc-btn-primary" :disabled="connecting" @click="connect">
-            {{ connecting ? 'Connecting…' : 'Connect' }}
+            <template v-if="lockedAddress">{{ connecting ? 'Saving…' : 'Save' }}</template>
+            <template v-else>{{ connecting ? 'Connecting…' : 'Connect' }}</template>
           </button>
         </div>
       </div>
@@ -245,7 +284,10 @@ const saveAgent = async () => {
         <p class="cc-intro">
           <strong>{{ account.display_name }}</strong> is connected.
         </p>
-        <CopyField v-if="account.webhook_url" class="cc-field" field-id="cc-webhook-url"
+        <EmailInboxSetup v-if="channel === 'email' && account.email" :account-id="account.id"
+                         :address="account.external_account_id" :status="account.email"
+                         @status="setEmailStatus" />
+        <CopyField v-else-if="account.webhook_url" class="cc-field" field-id="cc-webhook-url"
                    label="Webhook URL — set this on your provider" name="Webhook URL"
                    :value="account.webhook_url" />
         <NoAgentNotice v-if="!account.agent_id" />
@@ -346,6 +388,11 @@ const saveAgent = async () => {
   background: var(--background-soft);
   color: inherit;
   font-size: 14px;
+}
+
+.cc-input[readonly] {
+  color: var(--muted);
+  cursor: default;
 }
 
 .cc-check {

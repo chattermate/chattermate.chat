@@ -129,7 +129,8 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         # The plan can switch the AI off too, for this message only: the
         # conversation stays as it is, so the AI is back as soon as it's allowed
         ai_config = AIConfigRepository(db).get_active_config(account.organization_id)
-        plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True)
+        plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True,
+                                                            channel=account.channel_type)
         ai_replies_enabled = agent_uses_ai and plan_allows
         # Buttons are the agent's choice (off unless turned on), where the
         # channel can show them
@@ -445,12 +446,14 @@ def _get_or_create_session(db: Session, account: ChannelAccount, inbound: Inboun
         session_repo.close_session(conversation.session_id)
 
     session_id = str(uuid.uuid4())
+    adapter = get_adapter(account.channel_type)
     session_record = session_repo.create_session(
         session_id=session_id,
         agent_id=_id_or_none(agent_id),
         customer_id=customer_id,
         organization_id=org_id,
         channel=account.channel_type,
+        title=adapter.conversation_title(inbound) if adapter is not None else None,
     )
     conversation = conv_repo.create(
         channel_account_id=account.id,
