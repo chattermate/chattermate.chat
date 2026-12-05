@@ -28,6 +28,21 @@ const { service, toast } = vi.hoisted(() => ({
   },
   toast: { error: vi.fn(), success: vi.fn() },
 }))
+const { plans } = vi.hoisted(() => {
+  // The hosted build's plan store; null = a community install with no plans
+  const plans = { enterprise: false, currentPlan: null as null | { plan: { max_messages: number | null } } }
+  return { plans }
+})
+vi.mock('@/composables/useEnterpriseFeatures', async () => {
+  const { ref } = await import('vue')
+  return {
+    useEnterpriseFeatures: () => ({
+      hasEnterpriseModule: plans.enterprise,
+      subscriptionStore: ref({ currentPlan: plans.currentPlan, fetchCurrentPlan: vi.fn() }),
+      initializeSubscriptionStore: vi.fn(),
+    }),
+  }
+})
 vi.mock('vue-sonner', () => ({ toast }))
 vi.mock('@/services/channels', () => ({ default: service }))
 vi.mock('@/services/agent', () => ({
@@ -50,6 +65,8 @@ describe('EmailInboxSetup', () => {
     Object.values(service).forEach(fn => fn.mockReset())
     toast.error.mockReset()
     toast.success.mockReset()
+    plans.enterprise = false
+    plans.currentPlan = null
   })
   afterEach(() => vi.useRealTimers())
 
@@ -149,6 +166,20 @@ describe('EmailInboxSetup', () => {
     const platform = mountPanel(status({ inbound_mode: 'webhook', send_mode: 'platform',
                                          from_address: 'Acme <noreply@chattermate.chat>', reply_to: 'support@acme.com' }))
     expect(platform.find('[data-testid="email-sending"]').text()).toContain('replies going to support@acme.com')
+  })
+
+  it('says AI email replies count toward a plan with an allowance', () => {
+    plans.enterprise = true
+    plans.currentPlan = { plan: { max_messages: 2500 } }
+    expect(mountPanel(status()).find('[data-testid="email-replies-counted"]').text())
+      .toBe("Each AI email reply uses one of your plan's AI replies, even with your own AI key.")
+  })
+
+  it('says nothing about counting where there is no plan', () => {
+    expect(mountPanel(status()).find('[data-testid="email-replies-counted"]').exists()).toBe(false)
+    plans.enterprise = true
+    plans.currentPlan = { plan: { max_messages: null } }
+    expect(mountPanel(status()).find('[data-testid="email-replies-counted"]').exists()).toBe(false)
   })
 
   it('switches back from own SMTP to the default sender', async () => {

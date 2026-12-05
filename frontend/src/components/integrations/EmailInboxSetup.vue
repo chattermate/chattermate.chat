@@ -18,10 +18,11 @@ limitations under the License.
      URL), provider steps, Gmail's confirmation code, a test email that has
      to come back through forwarding, and where replies are sent from. -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import channelsService, { type EmailStatus } from '@/services/channels'
 import CopyField from './CopyField.vue'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 
 const props = defineProps<{
   accountId: string
@@ -69,6 +70,16 @@ const sendingLine = computed(() => {
   if (s.send_mode === 'smtp') return `Replies are sent from ${s.from_address} through your mail server.`
   if (s.send_mode === 'platform' && s.reply_to) return `Replies are sent from ${s.from_address}, with replies going to ${s.reply_to}.`
   return `Replies are sent from ${s.from_address}.`
+})
+
+// On a plan with an AI-reply allowance, email replies always count toward it:
+// each one is a real email we send, whoever's AI key wrote it
+const { hasEnterpriseModule, subscriptionStore, initializeSubscriptionStore } = useEnterpriseFeatures()
+const repliesCounted = computed(() => !!subscriptionStore.value.currentPlan?.plan?.max_messages)
+onMounted(async () => {
+  if (!hasEnterpriseModule) return
+  await initializeSubscriptionStore()
+  if (!subscriptionStore.value.currentPlan) await subscriptionStore.value.fetchCurrentPlan()
 })
 
 const sending = ref(false)
@@ -194,6 +205,9 @@ onBeforeUnmount(stopPolling)
               :disabled="switchingSender" @click="useDefaultSender">
         Use the default sender
       </button>
+    </p>
+    <p v-if="repliesCounted" class="email-note" data-testid="email-replies-counted">
+      Each AI email reply uses one of your plan's AI replies, even with your own AI key.
     </p>
   </div>
 </template>
