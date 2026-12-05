@@ -26,8 +26,9 @@ import { ssoService, type SsoProvider } from '@/services/sso'
 import { isInternalPath } from '@/utils/validators'
 
 // The return leg's markers: read once, then dropped so a reload neither
-// repeats the sign-in nor shows a stale error.
-const RETURN_PARAMS = ['sso', 'sso_error']
+// repeats the sign-in nor shows a stale error. sso_from=login rides along when
+// a sign-in from the login page went on to signup (where it signs up).
+const RETURN_PARAMS = ['sso', 'sso_error', 'sso_from']
 
 // The page to come back to (?redirect=), kept in this tab for the provider round
 // trip. The backend carries only short parameters (they ride in its state
