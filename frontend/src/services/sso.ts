@@ -44,7 +44,7 @@ export interface SsoConfig {
 
 /** What the login page says for each `sso_error` the backend redirects with. */
 export const SSO_ERROR_MESSAGES: Record<string, string> = {
-  no_account: 'No team account matches that e-mail address. Ask an administrator for an invite.',
+  no_account: "There's no account for that email. Ask your admin to invite you.",
   email_unverified: 'The provider has not verified that account\'s e-mail address, so it cannot be linked to a team member.',
   account_inactive: 'Your team account is no longer active. Ask an administrator.',
   ambiguous_account: 'More than one team account uses that e-mail address. Ask an administrator to fix it.',
@@ -55,6 +55,9 @@ export const SSO_ERROR_MESSAGES: Record<string, string> = {
   invalid_token: 'The sign-in could not be verified. Please try again.',
   provider_error: 'The sign-in was cancelled or the provider refused it. Please try again.',
 }
+
+/** The same, where people can sign up: the login page adds a link to signup. */
+export const SSO_NO_ACCOUNT_SIGNUP_MESSAGE = "There's no account for that email yet."
 
 export const ssoService = {
   /** Providers the operator configured (empty means no SSO buttons) and
