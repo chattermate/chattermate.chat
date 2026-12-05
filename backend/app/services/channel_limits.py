@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 How many accounts of one channel an org may connect: the plan's numeric limit
-on cloud (``max_whatsapp_numbers``), no limit on community installs or when the
+on cloud (``max_whatsapp_numbers``, ``max_email_inboxes``), no limit on community installs or when the
 plan sets none. Like channel_access, only a new account is checked: one that is
 already connected can always be refreshed, and a plan that drops below what an
 org has keeps every account it connected.
@@ -33,11 +33,13 @@ from app.services.feature_gate import feature_limit
 # Channel type -> the plan key that caps it. Channels absent here are uncapped.
 ACCOUNT_LIMIT_FEATURES: Dict[str, str] = {
     ChannelType.WHATSAPP.value: "max_whatsapp_numbers",
+    ChannelType.EMAIL.value: "max_email_inboxes",
 }
 
 # How a limit names the thing it counts, singular and plural
 _NOUNS: Dict[str, tuple] = {
     ChannelType.WHATSAPP.value: ("WhatsApp number", "WhatsApp numbers"),
+    ChannelType.EMAIL.value: ("email inbox", "email inboxes"),
 }
 
 

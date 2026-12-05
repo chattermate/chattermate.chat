@@ -32,6 +32,7 @@ from app.core.outbound_policy import OutboundTargetBlocked
 from app.database import get_db
 from app.models.organization import Organization
 from app.repositories.channels import ChannelAccountRepository
+from app.services import channel_limits
 
 BASE = "/api/v1/channels/email"
 HOSTED_SMTP = {"host": "email-smtp.example.com", "port": 587, "username": "u", "password": "p",
@@ -169,6 +170,44 @@ class TestConnect:
         assert cfg["pin"] is True and cfg["require_tls"] is True and cfg["host"] == "smtp.acme.com"
         account = ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "support@acme.com")
         assert smtp_config(account)["require_tls"] is True
+
+
+class TestInboxLimit:
+    """The plan's max_email_inboxes caps NEW inboxes only: another address
+    is refused at the cap, and an inbox the org already has can be saved again."""
+
+    @pytest.fixture
+    def cap(self, monkeypatch):
+        def set_cap(value):
+            monkeypatch.setattr(channel_limits, "feature_limit", lambda db, org, key: value)
+        return set_cap
+
+    def test_another_inbox_connects_under_the_cap(self, client, db, cap, test_organization):
+        cap(2)
+        assert connect(client).status_code == 200
+        assert client.post(BASE, json={"inbound_address": "sales@acme.com"}).status_code == 200
+        assert len(ChannelAccountRepository(db).list_by_org(test_organization.id, "email")) == 2
+
+    def test_an_inbox_past_the_cap_is_refused_and_nothing_is_stored(self, client, db, cap, test_organization):
+        cap(1)
+        connect(client)
+        r = client.post(BASE, json={"inbound_address": "sales@acme.com"})
+
+        assert r.status_code == 403
+        assert r.json()["detail"] == "Your plan includes 1 email inbox. Upgrade to connect another."
+        assert [a.external_account_id for a in
+                ChannelAccountRepository(db).list_by_org(test_organization.id, "email")] == ["support@acme.com"]
+
+    def test_an_inbox_at_the_cap_can_still_be_saved_again(self, client, cap):
+        cap(1)
+        connect(client)
+        assert connect(client, inbound_mode="webhook").status_code == 200
+
+    def test_a_disconnected_inbox_frees_its_place(self, client, cap):
+        cap(1)
+        first = connect(client).json()["id"]
+        assert client.delete(f"{BASE}/{first}").status_code in (200, 204)
+        assert client.post(BASE, json={"inbound_address": "sales@acme.com"}).status_code == 200
 
 
 class TestCheckAndStatus:

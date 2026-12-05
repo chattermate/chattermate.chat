@@ -44,6 +44,7 @@ from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_access import check_channel_access
 from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_limits import check_account_quota
 from app.services.email_inbox_status import email_status
 from app.core.logger import get_logger
 
@@ -161,6 +162,7 @@ async def connect_email(
         account = repo.set_active(account, True)
     else:
         check_channel_access(db, organization.id)
+        check_account_quota(db, organization.id, ChannelType.EMAIL.value)
         account = repo.create_account(
             organization_id=organization.id,
             channel_type=ChannelType.EMAIL.value,
