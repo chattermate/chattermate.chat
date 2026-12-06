@@ -60,6 +60,7 @@ from app.core.cors import (
 )
 from app.core.application import app, initialize_cors_listener
 from app.core.crawler_policy import install_crawler_policy
+from app.core.request_guards import install_request_guards
 
 # Import models to ensure they're registered with SQLAlchemy
 from app.models import Organization, User, Customer
@@ -96,6 +97,10 @@ logger.debug(f"CORS origins: {cors_origins}")
 
 # Update the FastAPI app to use the lifespan function
 app.router.lifespan_context = lifespan
+
+# A NUL byte in the path or query would fail the database query as a 500.
+# Added before CORS, so CORS wraps its 400 and a browser can read it.
+install_request_guards(app)
 
 # Add CORS middleware to FastAPI app. The regex covers every help-center
 # subdomain (*.chattermate.help) so a newly-created slug is allowed without a

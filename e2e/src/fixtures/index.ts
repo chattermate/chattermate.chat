@@ -7,7 +7,7 @@ import { createGroup, createUser } from '../api/team'
 import { createWidget } from '../api/widgets'
 import { ChatWidget } from '../components/chat-widget'
 import { Sidebar } from '../components/sidebar'
-import { PushNotices } from '../components/push-notices'
+import { PushNotices, putOffFirstAsk } from '../components/push-notices'
 import { PushDevice } from '../support/push-device'
 import { FakeExternals } from '../fakes/externals'
 import { FakeLlm, scenarioMarker, type ScriptedAgent } from '../fakes/llm'
@@ -181,8 +181,11 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     await request.dispose()
   }, { scope: 'worker', box: true }],
 
-  context: async ({ context }, use) => {
+  context: async ({ context, isMobile }, use) => {
     await blockThirdParty(context)
+    // On a phone the card covers the bottom of the dashboard, dialog buttons
+    // included. Phones only run widget specs, which use the dashboard to set up.
+    if (isMobile) await putOffFirstAsk(context)
     await use(context)
   },
 

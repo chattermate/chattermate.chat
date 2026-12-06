@@ -100,7 +100,8 @@ test.describe('opening the chat before it has loaded', () => {
     await expect(widget.messageInput).toHaveValue('Hi there')
   })
 
-  test('a visitor who moved on to the site\'s search box keeps typing there when the chat loads @widget', async ({ widget }) => {
+  test('a visitor who moved on to the site\'s search box keeps typing there when the chat loads @widget', async ({ widget, isMobile }) => {
+    test.skip(isMobile, 'On a phone the opening chat covers the whole page, search box included')
     await widget.embed({ chatHeldBack: true, withSearchBox: true })
     await expect.poll(() => widget.launcherShown(), BEFORE_SAFETY_NET).toBe(true)
     await widget.launcher.click()

@@ -16,7 +16,7 @@ test.describe('notifications in a chat you hold', () => {
 
     await widget.send('It is 1234')
 
-    await inbox.openNotificationsFromPeople()
+    await inbox.openNotificationsFromPeople('New message')
     await expect(inbox.notices.drawer).toContainText('New message')
     await expect(inbox.notices.drawer).toContainText(`${widget.customer.name} sent a new message.`)
   })
@@ -31,7 +31,7 @@ test.describe('notifications in a chat you hold', () => {
 
     await widget.send('Sorry, one more thing')
 
-    await inbox.openNotificationsFromPeople()
+    await inbox.openNotificationsFromPeople('Chat reopened')
     await expect(inbox.notices.drawer).toContainText('Chat reopened')
     await expect(inbox.notices.drawer).toContainText(`${widget.customer.name} reopened a closed conversation.`)
   })
@@ -48,7 +48,7 @@ test.describe('notifications in a chat you hold', () => {
 
     await widget.send('Sorry, one more thing')
 
-    await inbox.openNotificationsFromPeople()
+    await inbox.openNotificationsFromPeople('Chat reopened')
     await expect(inbox.notices.drawer).toContainText('Chat reopened')
   })
 
@@ -59,7 +59,7 @@ test.describe('notifications in a chat you hold', () => {
 
     await widget.send('Is anyone there?')
 
-    await inbox.openNotificationsFromPeople()
+    await inbox.openNotificationsFromPeople('Chat waiting for a human')
     await expect(inbox.notices.drawer).toContainText('Chat waiting for a human')
   })
 })

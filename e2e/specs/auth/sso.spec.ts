@@ -104,7 +104,8 @@ test.describe('single sign-on', () => {
     await expect(page).toHaveURL(/\/login\?redirect=/)
     await (await loginPage.sso.continueWith('Microsoft')).signInAs({ email: member.email, domainVerified: true })
 
-    await expect(page).toHaveURL(/\/conversations$/)
+    // The inbox may open a chat once there (?session=…): the path is what survived
+    await expect(page).toHaveURL(/\/conversations(\?.*)?$/)
   })
 
   test('the link back from Google signs in only the browser that started it, once @auth', async ({ loginPage, makeMember, page, anonymousPage }) => {
