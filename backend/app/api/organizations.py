@@ -15,7 +15,7 @@ limitations under the License.
 """
 
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Response
 from sqlalchemy.orm import Session
 
 from app.utils.domain_check import InvalidWebsite, validate_org_website, website_update
@@ -29,6 +29,7 @@ from app.models.schemas.organization import (
     OrganizationCreateResponse
 )
 from app.core.auth import get_current_user, require_permissions, set_session_cookies
+from app.services import owner_marks
 from app.services.auth_sessions import SIGNUP, issue_tokens
 from app.core.logger import get_logger
 from app.models.role import Role
@@ -62,6 +63,7 @@ router = APIRouter(
 @router.post("", response_model=OrganizationCreateResponse, status_code=status.HTTP_201_CREATED)
 async def create_organization(
     org_data: OrganizationCreate,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
@@ -155,6 +157,7 @@ async def create_organization(
         set_session_cookies(response, admin, admin_role, access_token, refresh_token)
 
         db.commit()
+        owner_marks.note_dashboard(db, request, organization.id)
 
         # Update CORS origins after creating organization
         update_cors_middleware(app)
