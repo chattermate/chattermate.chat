@@ -167,7 +167,8 @@ const connect = async () => {
     account.value = await form.value.connect(trimmed)
     // Connected now, even if the dialog is closed before an agent is picked
     emit('updated', account.value)
-    toast.success(`Connected ${account.value.display_name || form.value.title.replace('Connect ', '')}`)
+    const name = account.value.display_name || form.value.title.replace('Connect ', '')
+    toast.success(lockedAddress ? `Saved ${name}` : `Connected ${name}`)
   } catch (error: any) {
     toast.error(error?.response?.data?.detail || `Failed to connect ${props.channel}`)
   } finally {

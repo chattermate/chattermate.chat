@@ -69,7 +69,12 @@ export const ACCOUNT_LISTS: Record<AccountListChannel, AccountList> = {
     testid: 'email-inboxes',
     rowTestid: 'email-inbox',
     problem: account => {
-      if (account.email?.state === 'waiting') return 'No mail yet: finish forwarding to start answering'
+      if (account.email?.state === 'waiting') {
+        // Webhook inboxes are fed by a provider, not by forwarding
+        return account.email.inbound_mode === 'webhook'
+          ? 'No mail yet: finish the webhook setup to start answering'
+          : 'No mail yet: finish forwarding to start answering'
+      }
       if (!account.agent_id) return NO_AGENT_TEXT
       return null
     },

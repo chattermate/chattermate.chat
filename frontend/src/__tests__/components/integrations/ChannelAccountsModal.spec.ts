@@ -197,6 +197,16 @@ describe('ChannelAccountsModal: email inboxes', () => {
     expect(wrapper.emitted('manage')).toEqual([[waiting]])
   })
 
+  it('points a webhook inbox no mail has reached yet at the webhook, not forwarding', async () => {
+    const waiting = inbox('hooks@acme.test', {
+      email: { inbound_mode: 'webhook', state: 'waiting', address_verified: false, send_mode: 'hosted', from_address: 'hooks@acme.test' },
+    })
+    const wrapper = await mountModal([waiting], 3, 'email')
+
+    expect(wrapper.text()).toContain('No mail yet: finish the webhook setup to start answering')
+    expect(wrapper.find('button[aria-label="Finish setup hooks@acme.test"]').exists()).toBe(true)
+  })
+
   it('counts inboxes against the plan and adds one while there is room', async () => {
     const wrapper = await mountModal([inbox('support@acme.test')], 3, 'email')
 

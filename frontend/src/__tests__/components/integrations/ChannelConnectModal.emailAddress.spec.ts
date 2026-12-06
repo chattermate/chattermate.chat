@@ -16,6 +16,7 @@ limitations under the License.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { toast } from 'vue-sonner'
 import ChannelConnectModal from '../../../components/integrations/ChannelConnectModal.vue'
 import type { ChannelAccount } from '../../../services/channels'
 
@@ -41,7 +42,10 @@ const buttonNamed = (wrapper: Awaited<ReturnType<typeof mountModal>>, text: stri
   wrapper.findAll('button').find(b => b.text() === text)!
 
 describe('ChannelConnectModal — an email inbox keeps its address', () => {
-  beforeEach(() => { connectEmail.mockReset().mockResolvedValue(inbox) })
+  beforeEach(() => {
+    connectEmail.mockReset().mockResolvedValue(inbox)
+    vi.mocked(toast.success).mockClear()
+  })
 
   it('shows the inbox address read-only when its settings are changed', async () => {
     const wrapper = await mountModal(inbox)
@@ -62,6 +66,7 @@ describe('ChannelConnectModal — an email inbox keeps its address', () => {
 
     expect(connectEmail).toHaveBeenCalledTimes(1)
     expect(connectEmail.mock.calls[0][0].inbound_address).toBe('support@acme.test')
+    expect(toast.success).toHaveBeenCalledWith('Saved support@acme.test')
   })
 
   it('tells the page a new inbox is connected before an agent is picked', async () => {
@@ -71,6 +76,7 @@ describe('ChannelConnectModal — an email inbox keeps its address', () => {
     await flushPromises()
 
     expect(wrapper.emitted('updated')).toEqual([[inbox]])
+    expect(toast.success).toHaveBeenCalledWith('Connected support@acme.test')
   })
 
   it('takes any address for a new inbox', async () => {
