@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Iterable, Optional, List
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.channels.base import SendResult
@@ -112,6 +113,17 @@ class ChannelAccountRepository:
             ChannelAccount.channel_type == channel_type,
             ChannelAccount.external_account_id == external_account_id,
         ).first()
+
+    def lock_org_channel(self, organization_id: UUID, channel_type: str) -> None:
+        """Hold the org's accounts of one channel still until the caller
+        commits, so two connects at the same moment count one after the other.
+        A transaction-level lock: it ends with the commit that saves the new
+        account, or with the rollback when the request fails."""
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"channel_accounts:{organization_id}:{channel_type}"},
+            )
 
     def list_by_org(self, organization_id: UUID, channel_type: Optional[str] = None) -> List[ChannelAccount]:
         try:

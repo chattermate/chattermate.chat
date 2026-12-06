@@ -58,11 +58,15 @@ def limit_message(channel_type: str, cap: int) -> str:
 
 def check_account_quota(db: Session, organization_id: UUID, channel_type: str) -> None:
     """403 when connecting one more account of `channel_type` would pass the
-    plan's limit. Call it only for an account the org has not connected yet."""
+    plan's limit. Call it only for an account the org has not connected yet,
+    and create that account in the same transaction: the count is locked until
+    the caller commits, so two connects at once can't both take the last place."""
     cap = account_cap(db, organization_id, channel_type)
     if cap is None:
         return
-    connected = len(ChannelAccountRepository(db).list_by_org(organization_id, channel_type))
+    repo = ChannelAccountRepository(db)
+    repo.lock_org_channel(organization_id, channel_type)
+    connected = len(repo.list_by_org(organization_id, channel_type))
     if connected >= cap:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail=limit_message(channel_type, cap))
