@@ -5,8 +5,17 @@ import { test, expect, customizeAgent } from '@e2e'
 // Never commit a baseline made on a Mac: fonts render differently.
 
 // The widget wears the agent's theme, never the visitor's light/dark setting, so the
-// dark shots come from a dark theme.
-const THEMES = { light: {}, dark: { chat_style: 'CALM_MINT' } } as const
+// dark shots come from a dark theme, saved with its colours as the dashboard's
+// theme picker saves them (frontend/src/utils/chatThemes.ts).
+const CALM_MINT = {
+  chat_style: 'CALM_MINT',
+  chat_background_color: '#0E1A1A',
+  chat_text_color: '#DDF7F3',
+  chat_bubble_color: '#5FE3D6',
+  accent_color: '#5FE3D6',
+  font_family: 'Instrument Sans, sans-serif',
+}
+const THEMES = { light: {}, dark: CALM_MINT }
 
 test.describe('widget appearance', () => {
   for (const [scheme, theme] of Object.entries(THEMES)) {
