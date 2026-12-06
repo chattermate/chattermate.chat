@@ -18,7 +18,7 @@ import asyncio
 from app.database import SessionLocal
 from app.repositories.knowledge_queue import KnowledgeQueueRepository
 from app.repositories.knowledge import KnowledgeRepository
-from app.knowledge.knowledge_base import KnowledgeManager
+from app.knowledge.knowledge_base import KnowledgeManager, knowledge_source_name
 from app.knowledge.failure_advice import SourceUnreadable
 from app.knowledge import source_readers
 from app.services import knowledge_vector_links
@@ -104,7 +104,8 @@ def _sync_vector_agent_links(db, queue_item) -> None:
     try:
         knowledge_repo = KnowledgeRepository(db)
         sources = knowledge_repo.get_by_sources(
-            queue_item.organization_id, [queue_item.source]
+            queue_item.organization_id,
+            [knowledge_source_name(queue_item.source_type, queue_item.source)],
         )
         if not sources:
             return

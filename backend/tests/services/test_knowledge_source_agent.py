@@ -44,8 +44,8 @@ def make_agent(db, org_id, name="Agent"):
     return agent
 
 
-def make_source(db, org_id, source, agent=None):
-    knowledge = Knowledge(organization_id=org_id, source=source, source_type=SourceType.WEBSITE)
+def make_source(db, org_id, source, agent=None, source_type=SourceType.WEBSITE):
+    knowledge = Knowledge(organization_id=org_id, source=source, source_type=source_type)
     db.add(knowledge)
     db.flush()
     if agent:
@@ -100,8 +100,8 @@ def test_a_linked_source_is_not_linked_again(db, test_organization_id, vector_ad
     assert linked_agents(db, mine) == {agent.id}
 
 
-def queue_item(org_id, source, agent_id=None):
-    return SimpleNamespace(organization_id=org_id, source=source, agent_id=agent_id)
+def queue_item(org_id, source, agent_id=None, source_type="website"):
+    return SimpleNamespace(organization_id=org_id, source=source, agent_id=agent_id, source_type=source_type)
 
 
 @pytest.fixture
@@ -123,6 +123,23 @@ def test_a_crawl_finishing_after_the_first_agent_is_linked_to_it(db, test_organi
 
     assert linked_agents(db, source) == {agent.id}
     assert vector_syncs == [(source.source, [str(agent.id)])]
+
+
+@pytest.mark.parametrize("source_type,queued,stored", [
+    ("pdf_file", "/app/temp/3f2a_price-list.pdf", "3f2a_price-list"),
+    ("pdf_url", "https://bucket.example/knowledge/org/3f2a_price%20list.pdf?X-Amz-Signature=abc", "3f2a_price list"),
+])
+def test_a_pdf_finishing_after_the_first_agent_is_linked_to_it(
+        db, test_organization_id, vector_syncs, source_type, queued, stored):
+    # A PDF is queued by its path or URL but stored under its file name
+    source = make_source(db, test_organization_id, stored, source_type=SourceType.FILE)
+    agent = make_agent(db, test_organization_id)
+
+    knowledge_processor._sync_vector_agent_links(
+        db, queue_item(test_organization_id, queued, source_type=source_type))
+
+    assert linked_agents(db, source) == {agent.id}
+    assert vector_syncs == [(stored, [str(agent.id)])]
 
 
 @pytest.mark.parametrize("agents", [0, 2])

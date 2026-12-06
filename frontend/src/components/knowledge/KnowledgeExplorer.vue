@@ -74,7 +74,7 @@ const flagUnlinked = computed(() => props.mode === 'org' && coverage.orgAgents.v
 const coverageKnown = computed(
   () =>
     props.mode === 'org' &&
-    coverage.loaded.value &&
+    coverage.agentsKnown.value &&
     !ex.isLoading.value &&
     !ex.error.value &&
     ex.sources.value.length >= ex.sourceTotal.value,

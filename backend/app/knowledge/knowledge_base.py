@@ -74,6 +74,16 @@ def _pdf_name_from_url(url: str) -> str:
     return (name or parsed.hostname or "document")[:_MAX_PDF_NAME_CHARS]
 
 
+def knowledge_source_name(source_type: str, source: str) -> str:
+    """The name a queued source's Knowledge row is stored under. A PDF's queue
+    source is its file path or URL, but its row is named after the file."""
+    if source_type == "pdf_file":
+        return os.path.splitext(os.path.basename(source))[0]
+    if source_type == "pdf_url":
+        return _pdf_name_from_url(source)
+    return source
+
+
 def _raise_unless(success: bool) -> None:
     """Fail the source before anything marks it completed."""
     if not success:
