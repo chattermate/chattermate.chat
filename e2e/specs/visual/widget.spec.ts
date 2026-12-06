@@ -6,7 +6,7 @@ import { test, expect, customizeAgent } from '@e2e'
 
 // The widget wears the agent's theme, never the visitor's light/dark setting, so the
 // dark shots come from a dark theme.
-const THEMES = { light: {}, dark: { chat_style: 'AURORA' } } as const
+const THEMES = { light: {}, dark: { chat_style: 'CALM_MINT' } } as const
 
 test.describe('widget appearance', () => {
   for (const [scheme, theme] of Object.entries(THEMES)) {

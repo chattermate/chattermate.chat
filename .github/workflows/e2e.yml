@@ -199,9 +199,12 @@ jobs:
       - name: Upgrade — last release to HEAD equals a fresh install
         if: matrix.variant == 'upgrade'
         working-directory: e2e
+        # The postgres service's own pg_dump, so it always matches the server (the
+        # runner image's apt has no client for every major version).
         run: |
-          sudo apt-get install -y --no-install-recommends postgresql-client-16 >/dev/null
-          E2E_PG_DUMP=/usr/lib/postgresql/16/bin/pg_dump ./scripts/upgrade-check.sh
+          printf '#!/bin/sh\nexec docker exec -i %s pg_dump "$@"\n' '${{ job.services.postgres.id }}' > "$RUNNER_TEMP/pg_dump"
+          chmod +x "$RUNNER_TEMP/pg_dump"
+          E2E_PG_DUMP="$RUNNER_TEMP/pg_dump" ./scripts/upgrade-check.sh
 
       - name: API fuzz — every read endpoint against its schema
         if: matrix.variant == 'api-fuzz'
