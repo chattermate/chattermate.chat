@@ -41,10 +41,16 @@ const MAX_ROWS = 5
 
 const onlyAgent = computed(() => (props.agents.length === 1 ? props.agents[0] : null))
 
+// With no agent yet, the first one created answers from all of them.
 // With one agent every source goes to it, so one sentence and one button do.
 // With several, each source gets its own row and its own choice of agent.
 const sourceText = computed(() => {
   const n = props.unlinked.length
+  if (!props.agents.length) {
+    return n === 1
+      ? 'No agent answers from this source yet, because you have no agent. Your first agent will.'
+      : 'No agent answers from these sources yet, because you have no agent. Your first agent will answer from all of them.'
+  }
   if (!onlyAgent.value) {
     return n === 1
       ? 'This source isn’t linked to an agent, so no agent answers from it. Choose who should:'
@@ -119,6 +125,9 @@ const agentKnowledgeTab = (id: string) => ({ path: '/ai-agents', query: { agent:
       <button class="coverage__btn" type="button" :disabled="linking" @click="linkAll">
         {{ linking ? 'Linking…' : `Link to ${onlyAgent.name}` }}
       </button>
+    </div>
+    <div v-else-if="unlinked.length && !agents.length" class="coverage__actions">
+      <router-link class="coverage__btn" to="/ai-agents">Create an agent</router-link>
     </div>
     <ul v-else-if="unlinked.length" class="coverage__rows">
       <li v-for="source in rows" :key="source.id" class="coverage__row">
