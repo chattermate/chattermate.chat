@@ -331,3 +331,70 @@ describe('KnowledgeExplorer: a source read through a Shopify store’s API', () 
     expect(names).toEqual([LABEL])
   })
 })
+
+describe('KnowledgeExplorer: the organization page keeps saying what no agent uses', () => {
+  const SUPPORT = { id: AGENT, name: 'support', display_name: 'Support' }
+  const notice = (wrapper: Wrapper) => wrapper.find('.coverage')
+
+  beforeEach(() => {
+    agents.getOrganizationAgents.mockResolvedValue([SUPPORT])
+    kb.linkToAgent.mockResolvedValue({})
+  })
+
+  it('a pasted source left unlinked shows the warning, and one click links it', async () => {
+    // The Teeckbox case: the crawled site deleted, a hand-written page added unlinked
+    const linked = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+    kb.getKnowledgeByOrganization.mockResolvedValueOnce(page([STAGING])).mockResolvedValue(page([linked]))
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).text()).toContain('Support has no knowledge')
+    expect(notice(wrapper).text()).toContain('isn’t linked to an agent')
+
+    await notice(wrapper).find('button').trigger('click')
+    await flushPromises()
+    expect(kb.linkToAgent).toHaveBeenCalledWith(413, AGENT)
+    expect(toast.success).toHaveBeenCalledWith('Support now answers from this source')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('appears as soon as an add leaves a source unlinked', async () => {
+    const wrapper = await mountExplorer('org')
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    await addSite(wrapper)
+    await clickAdd(wrapper)
+    expect(notice(wrapper).text()).toContain('isn’t linked to an agent')
+  })
+
+  it('keeps showing when a link fails', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    kb.linkToAgent.mockRejectedValue(new Error('nope'))
+    const wrapper = await mountExplorer('org')
+    await notice(wrapper).find('button').trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith('Some sources could not be linked', expect.anything())
+    expect(notice(wrapper).exists()).toBe(true)
+  })
+
+  it('does not flag a source whose crawl is still running', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    kb.getOrgQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: STAGING.name, source_type: 'website', status: 'processing', created_at: '', agent_id: AGENT }],
+    })
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('claims nothing from a partial list', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue({ knowledge: [STAGING], pagination: { total: 150 } })
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('warns before deleting an agent’s only source', async () => {
+    const linked = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([linked]))
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+    await wrapper.find('.src__del').trigger('click')
+    expect(wrapper.find('.confirm__msg').text()).toContain('Support will have no knowledge left and can only give general answers.')
+  })
+})
