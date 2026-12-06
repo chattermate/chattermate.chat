@@ -78,6 +78,9 @@ class InboundMessage:
     catch_up_before: Optional[str] = None
     # Said in the thread before the bot was brought in (read by catch_up)
     thread_history: bool = False
+    # A short-lived token for answering this message free of the account's
+    # message quota (LINE's Reply API); kept by the webhook, used once on send
+    reply_token: Optional[str] = None
 
 
 class InteractiveKind(str, enum.Enum):
