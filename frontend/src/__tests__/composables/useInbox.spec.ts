@@ -411,6 +411,16 @@ describe('useInboxThread', () => {
     expect(keepPending(detail, [])).toBe(detail)
   })
 
+  it('keeps a reply confirmed after the refetch was read, and never doubles one the detail holds', () => {
+    const msg = (message: string, extra: object) => ({ message, message_type: 'agent', created_at: '', session_id: 's1', ...extra })
+    // Asked for before the send, answered after the reply got its id
+    const before = { session_id: 's1', messages: [msg('Hello', { id: 1 })] } as never
+    const previous = [msg('Hello', { id: 1 }), msg('Ships Monday', { client_id: 'a', id: 2 })]
+    expect(keepPending(before, previous as never).messages.map((m) => m.message)).toEqual(['Hello', 'Ships Monday'])
+    const after = { session_id: 's1', messages: [msg('Hello', { id: 1 }), msg('Ships Monday', { id: 2 })] } as never
+    expect(keepPending(after, previous as never).messages).toHaveLength(2)
+  })
+
   it('keeps a closing line still on its way once, and never doubles a stored one', () => {
     const closing = (extra: object) => ({ message: 'Thank you for contacting us.', message_type: 'system', created_at: '', session_id: 's1', ...extra })
     const stored = { session_id: 's1', messages: [closing({ id: 9 })] } as never

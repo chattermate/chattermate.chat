@@ -140,7 +140,8 @@ test.describe('widget launcher', () => {
     await expect(widget.launcherLogo).toHaveCount(0)
   })
 
-  test('the chat window takes the size chosen in the dashboard @widget', async ({ agent, widget, customizationPage }) => {
+  test('the chat window takes the size chosen in the dashboard @widget', async ({ agent, widget, customizationPage, isMobile }) => {
+    test.skip(isMobile, 'Phones always open the chat full screen')
     await customizationPage.goto(agent.id)
     await customizationPage.openSection('Placement')
     await expect(customizationPage.windowSize('Standard')).toBeChecked()

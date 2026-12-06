@@ -20,11 +20,19 @@ export class InboxPage {
     return new PushNotices(this.page)
   }
 
-  /** The inbox has no header on wide screens: open the notifications from another page's bell */
-  async openNotificationsFromPeople(): Promise<void> {
-    await step('Agent opens the notifications from the People page', async () => {
-      await this.page.goto('/people')
-      await this.notices.openDrawer()
+  /**
+   * The inbox has no header on wide screens: open the notifications from another
+   * page's bell. The drawer loads its list once, as it opens, and a notice is
+   * written just after the message that caused it, so open it again until it
+   * lists `showing`.
+   */
+  async openNotificationsFromPeople(showing: string): Promise<void> {
+    await step(`Agent opens the notifications from the People page and finds "${showing}"`, async () => {
+      await expect(async () => {
+        await this.page.goto('/people')
+        await this.notices.openDrawer()
+        await expect(this.notices.drawer).toContainText(showing, { timeout: 2_000 })
+      }).toPass({ timeout: 15_000 })
     })
   }
 
