@@ -24,6 +24,7 @@ from typing import ClassVar, List, Optional
 import httpx
 
 from app.channels.credentials import fits_in_header, stray_character_message
+from app.channels import line_reply_tokens
 from app.channels.base import ChannelAdapter, InboundMessage, SendResult
 from app.channels.registry import register_adapter
 from app.core.security import decrypt_api_key
@@ -82,9 +83,17 @@ async def set_webhook_endpoint(channel_access_token: str, url: str) -> bool:
         return False
 
 
+def _error_message(response: httpx.Response) -> str:
+    try:
+        return str(response.json().get("message", f"HTTP {response.status_code}"))
+    except Exception:
+        return f"HTTP {response.status_code}"
+
+
 class LineAdapter(ChannelAdapter):
-    """LINE Messaging API. Conversations are keyed by the LINE userId; replies
-    go out as push messages (reply tokens expire too quickly for AI latency)."""
+    """LINE Messaging API. Conversations are keyed by the LINE userId. A reply
+    goes out through the Reply API while the customer's message is fresh
+    (free: not counted toward the monthly quota), otherwise as a push."""
 
     channel_type: ClassVar[str] = ChannelType.LINE.value
 
@@ -127,6 +136,7 @@ class LineAdapter(ChannelAdapter):
                 external_message_id=str(message.get("id", "")),
                 text=message.get("text", ""),
                 timestamp=timestamp,
+                reply_token=event.get("replyToken"),
             ))
         return messages
 
@@ -136,21 +146,42 @@ class LineAdapter(ChannelAdapter):
             # Saved before connect refused such tokens: flag for reconnecting
             return SendResult(ok=False, auth_failed=True,
                               error=stray_character_message("channel access token"))
+        headers = {"Authorization": f"Bearer {token}"}
+        messages = [{"type": "text", "text": text}]
+        reply_token = await line_reply_tokens.take(account.id, conversation.external_conversation_id)
+        if reply_token and await self._reply(account, headers, reply_token, messages):
+            return SendResult(ok=True)
+        return await self._push(headers, conversation.external_conversation_id, messages)
+
+    async def _reply(self, account: ChannelAccount, headers: dict,
+                     reply_token: str, messages: List[dict]) -> bool:
+        """Answer through the Reply API. False when LINE didn't take it (an
+        expired or already used token), so the caller pushes instead."""
+        try:
+            response = await _get_http_client().post(
+                f"{LINE_API_BASE}/message/reply",
+                headers=headers,
+                json={"replyToken": reply_token, "messages": messages},
+            )
+        except Exception as e:
+            logger.info(f"LINE reply failed for account {account.id}, pushing instead: "
+                        f"{type(e).__name__}: {e}")
+            return False
+        if response.status_code >= 300:
+            logger.info(f"LINE reply refused for account {account.id}, pushing instead: "
+                        f"{_error_message(response)}")
+            return False
+        return True
+
+    async def _push(self, headers: dict, to: str, messages: List[dict]) -> SendResult:
         try:
             response = await _get_http_client().post(
                 f"{LINE_API_BASE}/message/push",
-                headers={"Authorization": f"Bearer {token}"},
-                json={
-                    "to": conversation.external_conversation_id,
-                    "messages": [{"type": "text", "text": text}],
-                },
+                headers=headers,
+                json={"to": to, "messages": messages},
             )
             if response.status_code >= 300:
-                try:
-                    error = response.json().get("message", f"HTTP {response.status_code}")
-                except Exception:
-                    error = f"HTTP {response.status_code}"
-                return SendResult(ok=False, error=str(error))
+                return SendResult(ok=False, error=_error_message(response))
             return SendResult(ok=True)
         except Exception as e:
             logger.error(f"LINE send failed: {e}")
