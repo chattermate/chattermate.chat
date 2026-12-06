@@ -35,6 +35,8 @@
 //                           itself an `owns:` token comes back as the access token
 //   Meta GET /<waba>/phone_numbers  the token's other owned nodes, as the WABA's numbers
 //   LINE GET /info         userId derived from the channel access token
+//   LINE POST /message/reply  a reply token works once: used again, LINE's 400
+//                          "Invalid reply token"
 //   Slack oauth.v2.access  team id and bot token derived from the OAuth code, and the
 //                          scopes the ChatterMate app asks for (a code containing
 //                          `old-scopes` grants those it asked for before #323)
@@ -109,6 +111,8 @@ const faults = new Map<string, Fault>()
 const claimed = new Set<string>()
 // WABA id -> the message templates created on it
 const messageTemplates = new Map<string, Array<Record<string, unknown>>>()
+// LINE reply tokens already answered with — LINE takes each one once
+const usedReplyTokens = new Set<string>()
 let counter = 0
 // What Slack grants at install: the scopes the app asks for (OAUTH_SCOPES in
 // backend/app/channels/slack.py). Asking for more there without granting it here
@@ -289,7 +293,7 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
 }
 
 function answer(call: Call): Answer | Promise<Answer> {
-  const { provider, action, headers, body } = call
+  const { provider, action, body } = call
   switch (provider) {
     case 'graph':
     case 'graph-instagram':
@@ -302,8 +306,7 @@ function answer(call: Call): Answer | Promise<Answer> {
       }
       return ok({ ok: true, ts: `${Math.floor(Date.now() / 1000)}.${String(counter).padStart(6, '0')}`, channel: body?.channel ?? 'C0E2E' })
     case 'line':
-      // GET /info is the bot's own profile; everything else (push, webhook endpoint) answers an empty 200.
-      return ok(action === 'info' ? { userId: `U${digest(bearer(headers)).slice(0, 32)}`, displayName: 'E2E LINE Bot', basicId: '@e2e' } : {})
+      return line(call)
     case 'twilio':
       return ok({ sid: `SM${String(counter).padStart(32, '0')}`, status: 'queued' })
     case 'plivo':
@@ -323,6 +326,18 @@ function answer(call: Call): Answer | Promise<Answer> {
     default:
       return ok({})
   }
+}
+
+// GET /info is the bot's own profile; a reply token answers once; everything
+// else (push, webhook endpoint) answers an empty 200.
+function line({ action, headers, body }: Call): Answer {
+  if (action === 'info') return ok({ userId: `U${digest(bearer(headers)).slice(0, 32)}`, displayName: 'E2E LINE Bot', basicId: '@e2e' })
+  if (action === 'reply') {
+    const token = String(body?.replyToken ?? '')
+    if (!token || usedReplyTokens.has(token)) return { status: 400, body: { message: 'Invalid reply token' } }
+    usedReplyTokens.add(token)
+  }
+  return ok({})
 }
 
 function hubspot({ method, url, body }: Call): Answer {

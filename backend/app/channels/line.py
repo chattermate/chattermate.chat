@@ -40,6 +40,8 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 MAX_MESSAGE_LENGTH = 5000
 # Loading-animation duration: 5–60, in multiples of 5 (auto-dismissed on reply)
 LOADING_ANIMATION_SECONDS = 20
+# Failures that happen before a request reaches LINE: safe to send again
+NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 _http_client: Optional[httpx.AsyncClient] = None
 
@@ -136,7 +138,10 @@ class LineAdapter(ChannelAdapter):
                 external_message_id=str(message.get("id", "")),
                 text=message.get("text", ""),
                 timestamp=timestamp,
-                reply_token=event.get("replyToken"),
+                # A reply token answers in the chat the message came from, so
+                # only a one-on-one chat's token is kept: a group's would post
+                # the answer for the whole group to see
+                reply_token=event.get("replyToken") if source.get("type") == "user" else None,
             ))
         return messages
 
@@ -149,29 +154,36 @@ class LineAdapter(ChannelAdapter):
         headers = {"Authorization": f"Bearer {token}"}
         messages = [{"type": "text", "text": text}]
         reply_token = await line_reply_tokens.take(account.id, conversation.external_conversation_id)
-        if reply_token and await self._reply(account, headers, reply_token, messages):
-            return SendResult(ok=True)
+        if reply_token:
+            replied = await self._reply(account, headers, reply_token, messages)
+            if replied is not None:
+                return replied
         return await self._push(headers, conversation.external_conversation_id, messages)
 
     async def _reply(self, account: ChannelAccount, headers: dict,
-                     reply_token: str, messages: List[dict]) -> bool:
-        """Answer through the Reply API. False when LINE didn't take it (an
-        expired or already used token), so the caller pushes instead."""
+                     reply_token: str, messages: List[dict]) -> Optional[SendResult]:
+        """Answer through the Reply API. None when the message surely wasn't
+        sent (LINE refused the token, or the request never reached LINE), so
+        the caller pushes instead. A request that may have reached LINE is
+        reported as failed rather than pushed, which could send it twice."""
         try:
             response = await _get_http_client().post(
                 f"{LINE_API_BASE}/message/reply",
                 headers=headers,
                 json={"replyToken": reply_token, "messages": messages},
             )
-        except Exception as e:
-            logger.info(f"LINE reply failed for account {account.id}, pushing instead: "
+        except NOT_SENT_ERRORS as e:
+            logger.info(f"LINE reply not sent for account {account.id}, pushing instead: "
                         f"{type(e).__name__}: {e}")
-            return False
+            return None
+        except Exception as e:
+            logger.error(f"LINE reply failed for account {account.id}: {type(e).__name__}: {e}")
+            return SendResult(ok=False, error=str(e) or type(e).__name__)
         if response.status_code >= 300:
             logger.info(f"LINE reply refused for account {account.id}, pushing instead: "
                         f"{_error_message(response)}")
-            return False
-        return True
+            return None
+        return SendResult(ok=True)
 
     async def _push(self, headers: dict, to: str, messages: List[dict]) -> SendResult:
         try:

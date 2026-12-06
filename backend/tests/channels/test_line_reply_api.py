@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import BackgroundTasks
 
 from app.api.webhooks import line as line_webhook
 from app.channels import line_reply_tokens
@@ -211,6 +212,14 @@ class TestParseInbound:
         [message] = LineAdapter().parse_inbound(self._payload(replyToken="rt-1"))
         assert message.reply_token == "rt-1"
 
+    @pytest.mark.parametrize("chat", [{"type": "group", "groupId": "Cgroup1"},
+                                      {"type": "room", "roomId": "Rroom1"}])
+    def test_a_group_or_room_token_is_not_kept(self, chat):
+        """Replying with it would post the answer for the whole group to see."""
+        payload = self._payload(replyToken="rt-1", source={**chat, "userId": USER_ID})
+        [message] = LineAdapter().parse_inbound(payload)
+        assert message.reply_token is None
+
     def test_an_event_without_a_token_has_none(self):
         [message] = LineAdapter().parse_inbound(self._payload())
         assert message.reply_token is None
@@ -267,14 +276,36 @@ class TestSendText:
         assert await line_reply_tokens.take(ACCOUNT_ID, USER_ID) is None
 
     @pytest.mark.asyncio
-    async def test_a_reply_network_error_still_delivers_by_push(self, redis, line_api):
-        line_api.errors["reply"] = httpx.ConnectError("unreachable")
+    @pytest.mark.parametrize("error", [httpx.ConnectError("unreachable"),
+                                       httpx.ConnectTimeout("unreachable"),
+                                       httpx.PoolTimeout("busy")])
+    async def test_a_reply_that_never_left_still_delivers_by_push(self, redis, line_api, error):
+        line_api.errors["reply"] = error
         await _remember("rt-1")
 
         result = await LineAdapter().send_text(_account(), _conversation(), "hello")
 
         assert result.ok
         assert line_api.endpoints() == ["reply", "push"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error", [httpx.ReadTimeout("slow"), httpx.RemoteProtocolError("cut")])
+    async def test_a_reply_that_may_have_reached_line_is_not_pushed_again(self, redis, line_api, error):
+        """Pushing after an unclear failure could send the answer twice."""
+        line_api.errors["reply"] = error
+        await _remember("rt-1")
+
+        result = await LineAdapter().send_text(_account(), _conversation(), "hello")
+
+        assert (result.ok, result.error) == (False, str(error))
+        assert line_api.endpoints() == ["reply"]
+
+    @pytest.mark.asyncio
+    async def test_an_unclear_failure_without_a_message_names_its_type(self, redis, line_api):
+        line_api.errors["reply"] = httpx.ReadTimeout("")
+        await _remember("rt-1")
+        result = await LineAdapter().send_text(_account(), _conversation(), "hello")
+        assert (result.ok, result.error) == (False, "ReadTimeout")
 
     @pytest.mark.asyncio
     async def test_push_errors_are_reported_after_a_refused_reply(self, redis, line_api):
@@ -319,6 +350,9 @@ class TestSendText:
 
 
 class TestWebhookKeepsTokens:
+    """The token is kept by a background task queued ahead of the answer, so
+    the webhook answers LINE at once even when Redis is slow."""
+
     def _request(self, events):
         payload = {"destination": "Ubot1", "events": events}
         return MagicMock(body=AsyncMock(return_value=b"{}"),
@@ -346,24 +380,33 @@ class TestWebhookKeepsTokens:
             return False
 
         monkeypatch.setattr(line_webhook, "is_duplicate_message", duplicate)
+        account.answered = []
+
+        async def answer(account_id, inbound):
+            # What the answer would find when it sends
+            account.answered.append(await line_reply_tokens.take(account_id, USER_ID))
+
+        monkeypatch.setattr(line_webhook, "process_channel_message", answer)
         return account
 
-    @pytest.mark.asyncio
-    async def test_a_new_message_keeps_its_token(self, webhook):
-        tasks = MagicMock()
-        await line_webhook.line_webhook(webhook.id, self._request([self._event("m1", "rt-1")]),
-                                        tasks, db=MagicMock())
-
-        assert await line_reply_tokens.take(webhook.id, USER_ID) == "rt-1"
-        tasks.add_task.assert_called_once()
+    async def _deliver(self, webhook, *events):
+        tasks = BackgroundTasks()
+        await line_webhook.line_webhook(webhook.id, self._request(list(events)), tasks, db=MagicMock())
+        return tasks
 
     @pytest.mark.asyncio
-    async def test_a_redelivered_message_does_not_replace_the_token(self, webhook):
-        tasks = MagicMock()
-        await line_webhook.line_webhook(webhook.id, self._request([self._event("m1", "rt-1")]),
-                                        tasks, db=MagicMock())
-        await line_webhook.line_webhook(webhook.id, self._request([self._event("m1", "rt-again")]),
-                                        tasks, db=MagicMock())
+    async def test_the_token_is_kept_after_the_response_and_before_the_answer(self, webhook, redis):
+        tasks = await self._deliver(webhook, self._event("m1", "rt-1"))
+        assert redis.values == {}   # nothing done before LINE gets its 200
 
-        assert await line_reply_tokens.take(webhook.id, USER_ID) == "rt-1"
-        assert tasks.add_task.call_count == 1
+        await tasks()
+
+        assert webhook.answered == ["rt-1"]
+
+    @pytest.mark.asyncio
+    async def test_a_redelivered_message_is_neither_kept_nor_answered_again(self, webhook):
+        await (await self._deliver(webhook, self._event("m1", "rt-1")))()
+        await (await self._deliver(webhook, self._event("m1", "rt-again")))()
+
+        assert webhook.answered == ["rt-1"]
+        assert await line_reply_tokens.take(webhook.id, USER_ID) is None

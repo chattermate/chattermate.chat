@@ -53,8 +53,11 @@ async def line_webhook(
         if is_duplicate_message(ChannelType.LINE.value,
                                 f"{account.id}:{inbound.external_message_id}"):
             continue
-        await line_reply_tokens.remember(account.id, inbound.external_conversation_id,
-                                         inbound.reply_token, inbound.timestamp)
+        # Kept after the response (LINE wants a quick 200, and a Redis outage
+        # can be slow), but before the message is answered: tasks run in order
+        background_tasks.add_task(line_reply_tokens.remember, account.id,
+                                  inbound.external_conversation_id,
+                                  inbound.reply_token, inbound.timestamp)
         background_tasks.add_task(process_channel_message, account.id, inbound)
 
     return {"status": "ok"}
