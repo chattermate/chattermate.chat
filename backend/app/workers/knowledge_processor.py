@@ -22,6 +22,7 @@ from app.knowledge.knowledge_base import KnowledgeManager
 from app.knowledge.failure_advice import SourceUnreadable
 from app.knowledge import source_readers
 from app.services import knowledge_vector_links
+from app.services.knowledge_source_agent import link_sources, only_agent_id
 from app.models.knowledge_queue import QueueStatus, ProcessingStage, STOPPED_AT_TIME_LIMIT
 from app.knowledge.page_sink import SourceRemoved
 from app.core.logger import get_logger
@@ -76,6 +77,17 @@ def get_user_friendly_filename(source: str, source_type: str) -> str:
         return source
 
 
+def _link_to_only_agent(db, queue_item, sources) -> None:
+    """A source queued without an agent, while the organization had none or
+    several, goes to its agent if it now has exactly one: an agent created
+    while the source was being read would otherwise never get it."""
+    if queue_item.agent_id or any(knowledge.agent_links for knowledge in sources):
+        return
+    agent_id = only_agent_id(db, queue_item.organization_id)
+    if agent_id:
+        link_sources(db, sources, agent_id)
+
+
 def _sync_vector_agent_links(db, queue_item) -> None:
     """Point the ingested chunks at every agent the source is linked to.
 
@@ -96,6 +108,7 @@ def _sync_vector_agent_links(db, queue_item) -> None:
         )
         if not sources:
             return
+        _link_to_only_agent(db, queue_item, sources)
 
         # An org can hold more than one knowledge row for the same URL, and they
         # share one set of vector chunks (keyed on the source name). Sync the

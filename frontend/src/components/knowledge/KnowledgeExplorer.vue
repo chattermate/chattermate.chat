@@ -79,8 +79,9 @@ const coverageKnown = computed(
     !ex.error.value &&
     ex.sources.value.length >= ex.sourceTotal.value,
 )
+// With no agent at all the notice still says so: the sources wait for the first one
 const orgUnlinked = computed(() =>
-  coverageKnown.value && flagUnlinked.value
+  coverageKnown.value
     ? unlinkedSources(ex.sources.value, ex.queueItems.value).map((s) => ({ id: s.id, label: s.label }))
     : [],
 )

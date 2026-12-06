@@ -42,6 +42,16 @@ describe('KnowledgeCoverageNotice', () => {
     expect(wrapper.emitted('link')).toEqual([['a-1', [391]]])
   })
 
+  it('with no agent yet, sends you to create one instead of offering a link', () => {
+    const wrapper = mountNotice({ unlinked: [KB, { id: 392, label: 'FAQ' }], agents: [] })
+    expect(wrapper.text()).toContain('Your first agent will answer from all of them.')
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.findAll('button')).toHaveLength(0)
+    const create = wrapper.find('.rl')
+    expect(create.text()).toBe('Create an agent')
+    expect(create.attributes('data-to')).toBe('"/ai-agents"')
+  })
+
   it('has no dismiss: it stays until the knowledge is linked', () => {
     const wrapper = mountNotice({ unlinked: [KB] })
     expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Link to Sales'])

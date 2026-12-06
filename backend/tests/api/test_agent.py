@@ -2152,3 +2152,52 @@ class TestAgentPhotoUpload:
         assert response.status_code == 200
         assert os.path.exists(local_upload_path(other))
         assert os.path.exists(os.path.join("uploads", "agents", "escape.png"))
+
+
+def _unlinked_source(db, org_id, source="https://shop.example"):
+    from app.models.knowledge import Knowledge, SourceType
+    knowledge = Knowledge(organization_id=org_id, source=source, source_type=SourceType.WEBSITE)
+    db.add(knowledge)
+    db.commit()
+    return knowledge
+
+
+def _linked_agent_ids(db, knowledge):
+    db.refresh(knowledge)
+    return {link.agent_id for link in knowledge.agent_links}
+
+
+def test_the_first_agent_answers_from_knowledge_added_before_it(client, db, test_user):
+    waiting = _unlinked_source(db, test_user.organization_id)
+
+    response = client.post("/api/agents", json={"name": "First Agent", "agent_type": "customer_support",
+                                                "instructions": ["Help"]})
+
+    assert response.status_code == 201
+    body = response.json()
+    assert [k["id"] for k in body["knowledge"]] == [waiting.id]
+    assert _linked_agent_ids(db, waiting) == {UUID(body["id"])}
+
+
+def test_a_new_agent_next_to_others_does_not_take_unlinked_knowledge(client, db, test_user, test_agent):
+    waiting = _unlinked_source(db, test_user.organization_id)
+
+    response = client.post("/api/agents", json={"name": "Second Agent", "agent_type": "customer_support",
+                                                "instructions": ["Help"]})
+
+    assert response.status_code == 201
+    assert response.json()["knowledge"] == []
+    assert _linked_agent_ids(db, waiting) == set()
+
+
+def test_the_first_agent_is_created_even_when_linking_fails(client, db, test_user):
+    waiting = _unlinked_source(db, test_user.organization_id)
+
+    with patch.object(agent_router, "link_waiting_sources", side_effect=RuntimeError("vector store down")):
+        response = client.post("/api/agents", json={"name": "First Agent", "agent_type": "customer_support",
+                                                    "instructions": ["Help"]})
+
+    assert response.status_code == 201
+    assert response.json()["knowledge"] == []
+    assert db.query(Agent).filter(Agent.name == "First Agent").count() == 1
+    assert _linked_agent_ids(db, waiting) == set()

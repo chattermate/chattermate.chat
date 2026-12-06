@@ -158,10 +158,11 @@ describe('KnowledgeExplorer: the organization page', () => {
     expect(rows[1].find('.unlinked').exists()).toBe(false)
   })
 
-  it('does not flag anything when the organization has no agents yet', async () => {
+  it('with no agents yet, tags no row but says the first agent will answer from it', async () => {
     kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
     const wrapper = await mountExplorer('org')
     expect(wrapper.find('.unlinked').exists()).toBe(false)
+    expect(wrapper.find('.coverage').text()).toContain('because you have no agent. Your first agent will.')
   })
 
   it('asks which agent when there are several, and sends that agent', async () => {

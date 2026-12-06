@@ -76,6 +76,13 @@ class KnowledgeRepository:
             .filter(Knowledge.organization_id == org_id)\
             .all()
 
+    def get_unlinked(self, org_id: UUID) -> List[Knowledge]:
+        """The organization's sources that no agent is linked to."""
+        return self.db.query(Knowledge)\
+            .filter(Knowledge.organization_id == org_id, ~Knowledge.agent_links.any())\
+            .order_by(Knowledge.id)\
+            .all()
+
     def create(self, knowledge: Knowledge) -> Knowledge:
         """Create a new knowledge source or get existing"""
         existing = self.db.query(Knowledge)\
