@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.widget import prefetched_widget_data
+from app.utils.client_ip import forwarded_client_ip
 from app.api.widget_common import (
     FONT_LINKS,
     FRAMED,
@@ -253,7 +254,8 @@ async def bootstrap_widget(
     data = await widget_bootstrap.initial_data(db, session)
     # What the widget asks next (GET /widgets/{id}) for this same token, answered
     # now: one round trip less before the chat is ready.
-    data["widgetData"] = await prefetched_widget_data(db, widget.id, session.token, body.source)
+    data["widgetData"] = await prefetched_widget_data(db, widget.id, session.token, body.source,
+                                                      forwarded_client_ip(request))
     return JSONResponse(data, headers=_NO_STORE)
 
 
