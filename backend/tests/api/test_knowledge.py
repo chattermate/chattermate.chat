@@ -1339,3 +1339,17 @@ def test_a_queue_row_says_how_many_pages_are_searchable_so_far(db, test_organiza
     shown = knowledge_router._serialize_queue_item(item)
 
     assert (shown["pages_learned"], shown["knowledge_id"]) == (12, None)
+
+
+def test_a_queue_row_says_which_agent_it_is_for(db, test_organization, test_agent):
+    """The knowledge page names agents with no knowledge; one whose first crawl
+    is still running must not be among them."""
+    item = KnowledgeQueue(organization_id=test_organization.id, agent_id=test_agent.id,
+                          source="https://shop.example", source_type="website", status="pending")
+    org_only = KnowledgeQueue(organization_id=test_organization.id,
+                              source="https://other.example", source_type="website", status="pending")
+    db.add_all([item, org_only])
+    db.commit()
+
+    assert knowledge_router._serialize_queue_item(item)["agent_id"] == str(test_agent.id)
+    assert knowledge_router._serialize_queue_item(org_only)["agent_id"] is None

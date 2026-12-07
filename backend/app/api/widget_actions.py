@@ -37,7 +37,7 @@ from app.database import close_session, session_off_loop
 from app.repositories.journey import AgentContextKeyRepository
 from app.services.host_events import clean_event_data, event_replies
 from app.services.host_action_runtime import (
-    OFFERED_KEY, handle_page_result, page_may_offer_actions, register_page_actions,
+    OFFERED_KEY, handle_page_result, page_may_offer_actions, refresh_confirm_text, register_page_actions,
 )
 from app.services.socket_rate_limit import socket_rate_limit
 from app.services.widget_journeys import EVENT_NAME, sync_journey
@@ -102,6 +102,12 @@ async def handle_set_context(sid, data):
         AgentContextKeyRepository(db).record(UUID(str(session['agent_id'])), session['host_context'].keys(), 'context')
     except Exception as e:
         logger.error(f"Recording context keys failed for sid {sid}: {e}")
+    try:
+        # A confirm card on screen gets the page's new values (the widget
+        # updates the card it already shows)
+        await refresh_confirm_text(sid, session, previous, db)
+    except Exception as e:
+        logger.error(f"Refreshing the confirm text failed for sid {sid}: {e}")
     try:
         # A step can be done by page state alone (pages learned, chat seen
         # live), so the page's news moves the journey on without a message.

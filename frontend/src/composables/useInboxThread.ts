@@ -84,20 +84,26 @@ function countByKey(messages: Message[]): Map<string, number> {
 }
 
 /**
- * A refetched conversation, plus the replies still on their way to the server:
- * a refresh (a teammate's note, a reassign) must not make one vanish. One the
- * server already stored comes back in the detail and is not added twice.
+ * A refetched conversation, plus the replies sent from here that it doesn't
+ * hold yet: a refresh (a teammate's note, a reassign) must not make one vanish.
+ * One the server already stored comes back in the detail and is not added twice.
  *
- * The server doesn't echo client ids, so copies are counted: a pending "Thanks!"
- * was stored only if the detail holds more of them than were already confirmed
- * (a second "Thanks!" in one chat is ordinary).
+ * Two kinds: replies still on their way, and replies the server confirmed
+ * (agent_message_stored) after this detail was read — a refetch asked for just
+ * before a send comes back without it, though the reply now has its id.
+ *
+ * The server doesn't echo client ids, so copies of a reply still on its way are
+ * counted: a pending "Thanks!" was stored only if the detail holds more of them
+ * than were already confirmed (a second "Thanks!" in one chat is ordinary).
  */
 export function keepPending(detail: ChatDetail, previous: Message[]): ChatDetail {
-  const pending = previous.filter((m) => m.client_id && !m.id)
-  if (!pending.length) return detail
+  const sentHere = previous.filter((m) => m.client_id)
+  if (!sentHere.length) return detail
+  const storedIds = new Set(detail.messages.map((m) => m.id).filter((id) => id != null))
   const stored = countByKey(detail.messages)
   const confirmed = countByKey(previous.filter((m) => m.id))
-  const missing = pending.filter((m) => {
+  const missing = sentHere.filter((m) => {
+    if (m.id) return !storedIds.has(m.id)
     const key = keyOf(m)
     if ((stored.get(key) ?? 0) <= (confirmed.get(key) ?? 0)) return true
     confirmed.set(key, (confirmed.get(key) ?? 0) + 1)

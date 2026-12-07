@@ -880,6 +880,8 @@ def _serialize_queue_item(item: KnowledgeQueue) -> dict:
         "pages_learned": item.pages_learned or 0,
         # The source those pages belong to, once the first one is stored
         "knowledge_id": item.knowledge_id,
+        # Who it is for: an agent with a crawl on its way is not "without knowledge"
+        "agent_id": str(item.agent_id) if item.agent_id else None,
     }
 
 

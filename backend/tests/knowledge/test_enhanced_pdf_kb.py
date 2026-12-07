@@ -236,3 +236,35 @@ class TestEnhancedPDFKnowledgeBase:
 
             # embed should not be called since no embedder
             doc.embed.assert_not_called()
+
+    def test_load_names_chunks_after_the_source(self, mock_vector_db, mock_reader):
+        """agno names a PDF's chunks after the file name cut at its first dot;
+        they must carry the source's whole name, which is how linking,
+        deleting and editing the source find them."""
+        chunks = [Document(name="3f2a_Price list v1", content=f"page {n}", embedding=[0.1]) for n in (1, 2)]
+
+        with patch.object(EnhancedPDFKnowledgeBase, 'document_lists', new_callable=PropertyMock) as mock_doc_lists:
+            mock_doc_lists.return_value = [chunks]
+
+            kb = EnhancedPDFKnowledgeBase(path="/test/path")
+            kb.vector_db = mock_vector_db
+            kb.reader = mock_reader
+
+            kb.load(upsert=True, filters={"name": "3f2a_Price list v1.2", "agent_id": [], "org_id": "o"})
+
+            upserted = mock_vector_db.upsert.call_args.kwargs["documents"]
+            assert [d.name for d in upserted] == ["3f2a_Price list v1.2", "3f2a_Price list v1.2"]
+
+    def test_load_without_a_source_name_keeps_chunk_names(self, mock_vector_db, mock_reader):
+        chunk = Document(name="report", content="page", embedding=[0.1])
+
+        with patch.object(EnhancedPDFKnowledgeBase, 'document_lists', new_callable=PropertyMock) as mock_doc_lists:
+            mock_doc_lists.return_value = [[chunk]]
+
+            kb = EnhancedPDFKnowledgeBase(path="/test/path")
+            kb.vector_db = mock_vector_db
+            kb.reader = mock_reader
+
+            kb.load(upsert=True, filters={"agent_id": []})
+
+            assert chunk.name == "report"

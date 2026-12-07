@@ -132,6 +132,9 @@ export function useKnowledgeExplorer(
     pages: null,
   })
 
+  // Sources the server has in all; more than one page holds means the list is partial
+  const sourceTotal = ref(0)
+
   // `background` refetches (from the crawl poll) skip the loading flag so any
   // bound spinner doesn't flicker every tick.
   const fetchSources = async (background = false) => {
@@ -144,6 +147,7 @@ export function useKnowledgeExplorer(
           : await knowledgeService.getKnowledgeByOrganization(organizationId, 1, 100)
 
       const items: KnowledgeItem[] = response.knowledge || []
+      sourceTotal.value = response.pagination?.total ?? items.length
       // Preserve expand/loaded state across refreshes so a running crawl poll
       // does not collapse the tree or drop already-fetched content.
       const previous = new Map(sources.value.map((s) => [s.id, s]))
@@ -543,6 +547,30 @@ export function useKnowledgeExplorer(
       },
     })
 
+  // ---- Link unlinked sources to an agent (org page) ----
+  const isLinkingToAgent = ref(false)
+
+  const linkSourcesToAgent = async (knowledgeIds: number[], targetAgentId: string, agentName: string) => {
+    if (isLinkingToAgent.value || !knowledgeIds.length) return
+    isLinkingToAgent.value = true
+    try {
+      const results = await Promise.allSettled(
+        knowledgeIds.map((id) => knowledgeService.linkToAgent(id, targetAgentId)),
+      )
+      const failed = results.filter((r) => r.status === 'rejected').length
+      if (failed) {
+        toast.error('Some sources could not be linked', {
+          description: `${failed} of ${knowledgeIds.length} did not link to ${agentName}. Try again.`,
+        })
+      } else {
+        toast.success(`${agentName} now answers from ${knowledgeIds.length === 1 ? 'this source' : 'these sources'}`)
+      }
+    } finally {
+      await fetchSources(true)
+      isLinkingToAgent.value = false
+    }
+  }
+
   const agentLink = mode === 'agent' ? agentId : undefined
 
   // The plan's source cap refused the last add: the modal offers to replace an
@@ -676,6 +704,7 @@ export function useKnowledgeExplorer(
   return {
     // state
     sources,
+    sourceTotal,
     queueItems,
     isLoading,
     error,
@@ -694,6 +723,7 @@ export function useKnowledgeExplorer(
     isLoadingOrgSources,
     orgSourcesError,
     linkingIds,
+    isLinkingToAgent,
     sourceLimit,
     // computed
     selectedSource,
@@ -721,6 +751,7 @@ export function useKnowledgeExplorer(
     openLinkPicker,
     linkSource,
     unlinkSource,
+    linkSourcesToAgent,
     startPolling,
     stopPolling,
   }

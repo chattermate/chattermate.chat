@@ -123,6 +123,47 @@ describe('running', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
   })
 
+  it('updates a card on screen when a replay brings its filled confirm text', () => {
+    const { client, confirm } = setup()
+    client.handleRequest(request({ confirm: 'always', confirm_text: 'I accept the terms.' }))
+    client.handleRequest(request({ confirm: 'always', confirm_text: 'I accept the [terms](https://x.example/ie).' }))
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+      request: expect.objectContaining({ confirm_text: 'I accept the [terms](https://x.example/ie).' }),
+    }))
+  })
+
+  it('gives a card still waiting on its preview the filled confirm text', () => {
+    const { client, confirm } = setup()
+    client.handleRequest(request({ confirm: 'when_overwriting', confirm_text: 'Replace it?' }))
+    client.handleRequest(request({ confirm: 'when_overwriting', confirm_text: 'Replace it, [why](https://x.example)?' }))
+    client.handleHostMessage({ type: 'ACTION_PREVIEW_DONE', callId: 'call-1', preview: { before: 'A', after: 'B' } })
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+      request: expect.objectContaining({ confirm_text: 'Replace it, [why](https://x.example)?' }),
+    }))
+  })
+
+  it('answers a late replay of an answered call again, without asking or running it', () => {
+    const { client, posted, emitted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'always' }))
+    client.approve()
+    client.handleHostMessage({ type: 'ACTION_DONE', callId: 'call-1', status: 'ok', result: { id: 7 } })
+    client.handleRequest(request({ confirm: 'always' }))
+    expect(confirm).toHaveBeenLastCalledWith(null)
+    expect(posted.filter((m) => m.type === 'ACTION_RUN')).toHaveLength(1)
+    expect(emitted).toHaveLength(2)
+    expect(emitted[1]).toEqual(emitted[0])
+  })
+
+  it('answers a late replay of a declined call again', () => {
+    const { client, emitted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'always' }))
+    client.decline()
+    client.handleRequest(request({ confirm: 'always' }))
+    expect(confirm).toHaveBeenLastCalledWith(null)
+    expect(emitted.map(([, d]) => d.status)).toEqual(['declined', 'declined'])
+  })
+
   it('ignores a malformed request', () => {
     const { client, posted } = setup()
     client.handleRequest({} as ActionRequest)

@@ -167,6 +167,12 @@ def test_confirm_text_is_not_shown_to_the_model(client, test_agent):
     "<a href='https://example.com'>terms</a>",
     "I accept <script>alert(1)</script>",
     "<!-- hidden -->",
+    "[terms](javascript:{{ctx.terms_url}})",
+    "Hi {{user.name}}, accept the [terms](https://example.com/terms)",
+    "Accept the [terms]({{ctx.Terms}})",
+    "Accept the [terms]({{ctx.terms_url})",
+    "Accept the [terms]({{terms_url}})",
+    "{{ctx.terms_url}}" * (settings.ACTION_CONFIRM_TEXT_MAX_CHARS // 17 + 1),
 ])
 def test_confirm_text_rejects_unsafe_or_long_text(client, test_agent, text):
     assert _create(client, test_agent, confirm_text=text).status_code == 422
@@ -177,6 +183,11 @@ def test_confirm_text_rejects_unsafe_or_long_text(client, test_agent, text):
     "Prices < 10 and > 2 are fine",
     "See <https://example.com/terms>",
     "[terms][1]\n\n[1]: https://example.com/terms",
+    "I accept the [terms]({{ctx.terms_url}}) & [privacy policy]({{ ctx.privacy_url }}).",
+    "Read the [terms]({{ctx.site}}/terms), {{ctx.name}}.",
+    "[terms][1]\n\n[1]: {{ctx.terms_url}}",
+    # Counted as written, though a filled address may be longer
+    "{{ctx.a}}" * (settings.ACTION_CONFIRM_TEXT_MAX_CHARS // 9),
 ])
 def test_confirm_text_accepts_plain_markdown(client, test_agent, text):
     assert _create(client, test_agent, confirm_text=text).status_code == 201

@@ -22,12 +22,14 @@ import {
 } from '@/composables/useKnowledgeExplorer'
 import { useAgentKnowledgeCoverage } from '@/composables/useAgentKnowledgeCoverage'
 import { sourceLabel } from '@/utils/knowledgeSourceLabel'
+import { agentsLeftWithout, agentsWithoutKnowledge, joinNames, unlinkedSources } from '@/utils/knowledgeCoverage'
 import KnowledgeSourceTree from './KnowledgeSourceTree.vue'
 import KnowledgePageDetail from './KnowledgePageDetail.vue'
 import KnowledgePageEditor from './KnowledgePageEditor.vue'
 import KnowledgePlanMeters from './KnowledgePlanMeters.vue'
 import KnowledgeAddSourceModal from './KnowledgeAddSourceModal.vue'
 import KnowledgeLinkModal from './KnowledgeLinkModal.vue'
+import KnowledgeCoverageNotice from './KnowledgeCoverageNotice.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -67,6 +69,30 @@ const agentHasNoKnowledge = computed(
 )
 // On the org page, a source no agent uses is easy to miss
 const flagUnlinked = computed(() => props.mode === 'org' && coverage.orgAgents.value.length > 0)
+// ...so the page also says so, and offers the link, until it is fixed. Only
+// from a clean, complete load: a partial list would name agents wrongly.
+const coverageKnown = computed(
+  () =>
+    props.mode === 'org' &&
+    coverage.agentsKnown.value &&
+    !ex.isLoading.value &&
+    !ex.error.value &&
+    ex.sources.value.length >= ex.sourceTotal.value,
+)
+// With no agent at all the notice still says so: the sources wait for the first one
+const orgUnlinked = computed(() =>
+  coverageKnown.value
+    ? unlinkedSources(ex.sources.value, ex.queueItems.value).map((s) => ({ id: s.id, label: s.label }))
+    : [],
+)
+const orgBareAgents = computed(() =>
+  coverageKnown.value ? agentsWithoutKnowledge(coverage.orgAgents.value, ex.sources.value, ex.queueItems.value) : [],
+)
+
+function onLinkToAgent(agentId: string, knowledgeIds: number[]) {
+  const name = coverage.orgAgents.value.find((a) => a.id === agentId)?.name ?? 'The agent'
+  void ex.linkSourcesToAgent(knowledgeIds, agentId, name)
+}
 const replaceable = computed(() =>
   ex.orgSources.value.map((s) => ({ id: s.id, name: sourceLabel(s.name), usedBy: (s.agents || []).map((a) => a.name) })),
 )
@@ -156,9 +182,14 @@ function askDeleteSource(source: ExplorerSource) {
       action: () => ex.unlinkSource(source.id),
     }
   } else {
+    // Deleting an agent's only source leaves it answering from nothing
+    const leftBare = agentsLeftWithout(source, ex.sources.value).map((a) => a.name)
+    const bareNote = leftBare.length
+      ? ` ${joinNames(leftBare)} will have no knowledge left and can only give general answers.`
+      : ''
     confirmState.value = {
       title: 'Delete source',
-      message: `Delete “${source.label}” and all of its pages? This cannot be undone.`,
+      message: `Delete “${source.label}” and all of its pages? This cannot be undone.${bareNote}`,
       actionLabel: 'Delete',
       busyLabel: 'Deleting…',
       action: () => ex.deleteSource(source),
@@ -241,6 +272,15 @@ onUnmounted(() => {
       </button>
       <button v-else class="banner__action" type="button" @click="openAdd">Add a source</button>
     </div>
+
+    <KnowledgeCoverageNotice
+      v-if="mode === 'org'"
+      :unlinked="orgUnlinked"
+      :agents="coverage.orgAgents.value"
+      :bare-agents="orgBareAgents"
+      :linking="ex.isLinkingToAgent.value"
+      @link="onLinkToAgent"
+    />
 
     <div v-if="ex.error.value" class="banner" role="alert">
       {{ ex.error.value }}

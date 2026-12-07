@@ -30,7 +30,14 @@ RUN apt-get update && apt-get install -y \
 ENV PIP_DEFAULT_TIMEOUT=120
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir --retries 10 -r requirements.txt
-RUN crawl4ai-setup
+# crawl4ai-setup downloads Playwright's Chromium. Under arm64 emulation in the
+# image publish workflow that download sometimes drops (code=null), so allow a
+# longer connection wait and try up to three times.
+ENV PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT=120000
+RUN for attempt in 1 2 3; do \
+        crawl4ai-setup && exit 0; \
+        echo "crawl4ai-setup failed (attempt $attempt of 3)"; sleep 20; \
+    done; exit 1
 
 # Node.js + npx and uv/uvx for STDIO MCP servers (npx @elastic/mcp-server-…,
 # uvx mcp-server-…). Copied from the official images instead of apt, which
