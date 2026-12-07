@@ -28,14 +28,13 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from email.utils import make_msgid
 from typing import Callable, Optional, Tuple
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.channels.base import InboundMessage
-from app.channels.email import CHECK_HEADER, open_smtp, platform_smtp_config, set_sender
+from app.channels.email import CHECK_HEADER, open_smtp, platform_smtp_config, sender_message_id, set_sender
 from app.channels.email_state import (
     CHECK, FORWARD_CODE, HINT, HINT_ADDRESS_TAKEN, VERIFIED_AT, now_iso, parse_iso,
 )
@@ -112,7 +111,7 @@ def check_message(to_email: str, token: str) -> EmailMessage:
     set_sender(message, cfg)
     message["To"] = to_email
     message["Subject"] = f"{CHECK_SUBJECT} {token}"
-    message["Message-ID"] = make_msgid()
+    message["Message-ID"] = sender_message_id(cfg)
     message[CHECK_HEADER] = token
     message.set_content(
         "This email checks that mail sent to this address reaches ChatterMate.\n"

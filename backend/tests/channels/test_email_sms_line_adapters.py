@@ -181,6 +181,9 @@ class TestEmailAdapter:
         assert sent[0]["To"] == "ada@example.com"
         assert sent[0]["Subject"] == "Re: Order"
         assert sent[0]["In-Reply-To"] == "<a2@x>" and sent[0]["References"] == "<a1@x> <a2@x>"
+        # A Date, and a Message-ID on the sender's domain, not the server's host name
+        assert sent[0]["Date"] and sent[0]["Message-ID"].endswith("@acme.com>")
+        assert len(sent[0].get_all("Message-ID")) == 1 and len(sent[0].get_all("Date")) == 1
 
         legacy = MagicMock(external_conversation_id="old@example.com", external_user_id=None, extra={})
         await EmailAdapter().send_text(MagicMock(), legacy, "hi")

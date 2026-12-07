@@ -22,7 +22,7 @@ import re
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formataddr, parseaddr, make_msgid
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
 from typing import ClassVar, List, Optional
 
 from app.channels.base import ChannelAdapter, InboundMessage, SendResult
@@ -98,14 +98,24 @@ def sender_name(account: ChannelAccount) -> Optional[str]:
 
 
 def set_sender(message: EmailMessage, cfg: dict) -> None:
-    """From (with its name), Reply-To and any provider headers for `cfg`."""
+    """From (with its name), Date, Reply-To and any provider headers for `cfg`."""
     # A display name is the user's text: one line, or the header is refused
     name = " ".join(str(cfg.get("from_name") or "").split())
     message["From"] = formataddr((name, cfg["from_email"])) if name else cfg["from_email"]
+    # Mail with no Date of its own looks machine-made to spam filters
+    message["Date"] = formatdate(usegmt=True)
     if cfg.get("reply_to"):
         message["Reply-To"] = cfg["reply_to"]
     for header, value in (cfg.get("headers") or {}).items():
         message[header] = value
+
+
+def sender_message_id(cfg: dict) -> str:
+    """A new Message-ID on the sender's own domain. Python's default is the
+    machine's host name (a container id on our servers), which spam filters
+    count against the mail."""
+    domain = parseaddr(cfg["from_email"])[1].rpartition("@")[2]
+    return make_msgid(domain=domain or None)
 
 
 def clean_smtp_host(host: Optional[str]) -> str:
@@ -353,7 +363,7 @@ class EmailAdapter(ChannelAdapter):
         set_sender(message, cfg)
         message["To"] = customer_address(conversation)
         message["Subject"] = subject
-        message["Message-ID"] = make_msgid()
+        message["Message-ID"] = sender_message_id(cfg)
         last_inbound_id = extra.get("last_message_id")
         if last_inbound_id:
             message["In-Reply-To"] = last_inbound_id

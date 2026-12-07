@@ -24,13 +24,12 @@ import asyncio
 import re
 import secrets
 from email.message import EmailMessage
-from email.utils import make_msgid
 from typing import List, Optional
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.channels.email import open_smtp, platform_smtp_config, set_sender, smtp_config
+from app.channels.email import open_smtp, platform_smtp_config, sender_message_id, set_sender, smtp_config
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.models.channels import ChannelAccount
@@ -174,7 +173,7 @@ async def send_ticket_email(
             ).items():
                 message[header] = value
         else:
-            message["Message-ID"] = make_msgid()
+            message["Message-ID"] = sender_message_id(cfg)
         message.set_content(body)
         await asyncio.to_thread(send_smtp, cfg, message)
         return True
