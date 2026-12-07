@@ -161,12 +161,16 @@ onBeforeUnmount(stopPolling)
 
 <template>
   <div class="email-setup">
-    <p class="email-state" :class="receiving ? 'is-ok' : 'is-waiting'" data-testid="email-state">
+    <div class="email-state" :class="receiving ? 'is-ok' : 'is-waiting'" role="status" data-testid="email-state">
       <span class="email-dot" aria-hidden="true" />
-      <span v-if="receiving">Receiving email</span>
-      <span v-else-if="waitingForTest">Waiting for the test email…</span>
-      <span v-else>Not receiving email yet</span>
-    </p>
+      <div>
+        <strong v-if="receiving">Connected: receiving email</strong>
+        <strong v-else-if="waitingForTest">Waiting for the test email…</strong>
+        <strong v-else>Not receiving email yet</strong>
+        <span v-if="receiving">Customer emails reach your agent.</span>
+        <span v-else-if="!waitingForTest">Finish forwarding below, then send a test email.</span>
+      </div>
+    </div>
 
     <p v-if="hint" class="email-hint" role="alert">{{ hint }}</p>
 
@@ -174,7 +178,7 @@ onBeforeUnmount(stopPolling)
       <CopyField field-id="email-forward-address" :label="`Forward ${address} to`"
                  name="Forwarding address" :value="status.forward_address" />
 
-      <div v-if="forwardCode" class="email-code" data-testid="email-forward-code">
+      <div v-if="forwardCode && !receiving" class="email-code" data-testid="email-forward-code">
         <span v-if="forwardCode.confirmed_at">We confirmed Gmail's forwarding request. Reload Gmail's settings to turn it on.</span>
         <template v-else-if="forwardCode.confirm_url">
           <span>Gmail sent a confirmation link</span>
@@ -239,16 +243,36 @@ onBeforeUnmount(stopPolling)
 
 .email-state {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-btn, 8px);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+}
+
+.email-state.is-ok {
+  background: var(--success-bg);
+  border-color: color-mix(in srgb, var(--success-color) 35%, transparent);
+}
+
+.email-state strong {
+  display: block;
+  font-size: 15px;
+}
+
+.email-state span:not(.email-dot) {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .email-dot {
-  width: 8px;
-  height: 8px;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
   border-radius: 50%;
   background: var(--warning-color);
 }

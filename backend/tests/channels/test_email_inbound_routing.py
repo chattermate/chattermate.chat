@@ -75,12 +75,20 @@ def run(db, account, inbound, **kwargs):
     return outcome, schedule
 
 
-def gmail_page(db, account, page_text, result_text, alert=None):
-    """Run confirm_gmail_forwarding against a fake Gmail; the methods it used."""
+def gmail_page(db, account, page_text, result_text, alert=None, link=None, redirect_to=None):
+    """Run confirm_gmail_forwarding against a fake Gmail; the methods it used.
+    With redirect_to, the link itself answers with a redirect there (as
+    mail-settings.google.com does) and `seen` also carries each request's URL."""
     seen = []
+    link = link or TestGmailConfirmation.LINK
 
     def handler(request):
-        seen.append(request.method)
+        if redirect_to:
+            seen.append((request.method, str(request.url)))
+            if str(request.url) == link:
+                return httpx.Response(302, headers={"location": redirect_to})
+        else:
+            seen.append(request.method)
         return httpx.Response(200, text=page_text if request.method == "GET" else result_text)
 
     real = httpx.AsyncClient
@@ -89,7 +97,7 @@ def gmail_page(db, account, page_text, result_text, alert=None):
             patch("app.channels.email_gmail_confirm.session_off_loop", AsyncMock(return_value=db)), \
             patch("app.channels.email_gmail_confirm.close_session"), \
             patch("app.channels.email_gmail_confirm.alert_ops", alert or AsyncMock()):
-        asyncio.run(confirm_gmail_forwarding(account.id, TestGmailConfirmation.LINK, FORWARD))
+        asyncio.run(confirm_gmail_forwarding(account.id, link, FORWARD))
     return seen
 
 
@@ -244,6 +252,31 @@ class TestGmailConfirmation:
         assert posted == ["GET", "POST"]
         db.refresh(account)
         assert current_forward_code(account)["confirmed_at"]
+
+    SETTINGS_LINK = "https://mail-settings.google.com/mail/vf-%5BANGjdJ-abc_DEF%5D-APoJow-9Xyz"
+
+    def test_a_link_that_redirects_within_google_is_confirmed(self, db, account):
+        # Gmail's real link is on mail-settings.google.com and redirects to
+        # the confirm page on mail.google.com; the form posts back there.
+        run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
+                              text=self.LINK_EMAIL.replace(self.LINK, self.SETTINGS_LINK)),
+            sender_authenticated=True)
+        assert current_forward_code(account)["confirm_url"] == self.SETTINGS_LINK
+        seen = gmail_page(db, account, f"Please confirm forwarding mail of shop@gmail.com to {FORWARD}.",
+                          f"Confirmation Success! shop@gmail.com may now forward mail to {FORWARD}.",
+                          link=self.SETTINGS_LINK, redirect_to=self.LINK)
+        assert seen == [("GET", self.SETTINGS_LINK), ("GET", self.LINK), ("POST", self.LINK)]
+        db.refresh(account)
+        assert current_forward_code(account)["confirmed_at"]
+
+    @pytest.mark.parametrize("target", ["https://evil.example/mail/vf-x", "http://mail.google.com/mail/vf-x",
+                                        "https://mail.google.com.evil.example/vf-x"])
+    def test_a_redirect_off_google_is_not_followed(self, db, account, target):
+        alert = AsyncMock()
+        seen = gmail_page(db, account, f"Please confirm forwarding mail of shop@gmail.com to {FORWARD}.",
+                          "Confirmation Success!", alert, link=self.SETTINGS_LINK, redirect_to=target)
+        assert seen == [("GET", self.SETTINGS_LINK)]
+        assert alert.await_args.args[0] == ALERT_KIND
 
     @pytest.mark.parametrize("page,result", [
         ("Please confirm forwarding mail of shop@gmail.com to someone-else@example.com.", "Confirmation Success!"),

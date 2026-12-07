@@ -109,6 +109,16 @@ describe('EmailInboxSetup', () => {
     expect(panel.text()).toContain('https://evil.example/x')
   })
 
+  it('says Connected only once mail arrives, and drops Gmail\'s confirmation then', () => {
+    const code = { confirm_url: 'https://mail.google.com/mail/vf-x', provider: 'gmail', received_at: '' }
+    const waiting = mountPanel(status({ forward_code: code }))
+    expect(waiting.find('[data-testid="email-state"]').text()).toContain('Not receiving email yet')
+    expect(waiting.find('[data-testid="email-forward-code"]').exists()).toBe(true)
+    const receiving = mountPanel(status({ state: 'receiving', verified_at: '2026-12-07T05:00:00Z', forward_code: code }))
+    expect(receiving.find('[data-testid="email-state"]').text()).toContain('Connected: receiving email')
+    expect(receiving.find('[data-testid="email-forward-code"]').exists()).toBe(false)
+  })
+
   it('shows the Gmail confirmation code', () => {
     const wrapper = mountPanel(status({ forward_code: { code: '123456789', provider: 'gmail', received_at: '' } }))
     expect(wrapper.find('[data-testid="email-forward-code"]').text()).toContain('123456789')
@@ -242,6 +252,8 @@ describe('ChannelConnectModal — email', () => {
     expect(service.connectEmail).toHaveBeenCalledWith({ inbound_address: 'support@acme.com' })
     expect(wrapper.find('#email-forward-address').exists()).toBe(true)
     expect(wrapper.find('#cc-webhook-url').exists()).toBe(false)
+    // Not "connected" until mail comes through forwarding
+    expect(wrapper.find('.cc-intro').text()).toContain('is added. Finish forwarding')
   })
 
   it('connects by webhook when the advanced option is ticked', async () => {
