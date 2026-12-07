@@ -46,6 +46,14 @@ class TestPlanAllowsAi:
         assert plan_allows_ai(db, "org", "CHATTERMATE", on_channel=True) is False
         rule.assert_called_once_with(db, "org", "CHATTERMATE", on_channel=True)
 
+    def test_it_names_the_channel_when_given(self, monkeypatch):
+        rule = MagicMock(return_value=False)
+        monkeypatch.setattr(ai_access, "ai_replies_allowed", rule)
+        db = MagicMock()
+
+        assert plan_allows_ai(db, "org", "OPENAI", on_channel=True, channel="email") is False
+        rule.assert_called_once_with(db, "org", "OPENAI", on_channel=True, channel="email")
+
     def test_a_failed_lookup_leaves_the_ai_on(self, monkeypatch):
         monkeypatch.setattr(ai_access, "ai_replies_allowed", MagicMock(side_effect=RuntimeError("redis down")))
         assert plan_allows_ai(MagicMock(), "org", "CHATTERMATE") is True
@@ -163,3 +171,14 @@ class TestChannelWithAiOff:
         await process_channel_message(routed_account.id, make_inbound("hello"))
 
         assert delivered.await_args.args[2]["message"] != AI_OFF_NOTICE
+
+
+@pytest.mark.asyncio
+async def test_the_plan_is_asked_about_the_channel_the_reply_goes_out_on(
+        db, routed_account, use_test_db, test_ai_config, mock_sio, open_hours, delivered, monkeypatch):
+    asked = MagicMock(return_value=False)
+    monkeypatch.setattr(channel_chat, "plan_allows_ai", asked)
+
+    await process_channel_message(routed_account.id, make_inbound("hello"))
+
+    assert asked.call_args.kwargs == {"on_channel": True, "channel": routed_account.channel_type}

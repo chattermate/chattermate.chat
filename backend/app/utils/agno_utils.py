@@ -79,6 +79,10 @@ def model_request_overrides(model_type: str, model_name: str) -> Dict[str, Any]:
     return copy.deepcopy(overrides) if overrides else {}
 
 
+# OpenAIChat's role map with the system prompt sent as "system", not "developer"
+SYSTEM_ROLE_MAP = {**OpenAIChat.default_role_map, "system": "system"}
+
+
 def openai_request_kwargs(model_type: str, model_name: str, max_tokens: int, response_format: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """OpenAIChat kwargs for an OpenAI-protocol model.
 
@@ -89,9 +93,15 @@ def openai_request_kwargs(model_type: str, model_name: str, max_tokens: int, res
     those OpenAI reasoning models, which a gateway passes straight through.
     """
     overrides = model_request_overrides(model_type, model_name)
-    use_max_tokens = model_type.upper() == 'OPENAI_COMPATIBLE' and not overrides
+    compatible = model_type.upper() == 'OPENAI_COMPATIBLE'
+    use_max_tokens = compatible and not overrides
     kwargs: Dict[str, Any] = {"max_tokens" if use_max_tokens else "max_completion_tokens": max_tokens,
                               **overrides}
+    if compatible:
+        # agno sends the system prompt as OpenAI's newer "developer" role. Ollama
+        # ignores that role, so a local model never saw our instructions; every
+        # OpenAI-shaped server (and OpenAI itself) takes "system".
+        kwargs["role_map"] = SYSTEM_ROLE_MAP
     if response_format:
         kwargs["response_format"] = response_format
     return kwargs

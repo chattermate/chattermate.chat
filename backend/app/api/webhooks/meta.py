@@ -21,7 +21,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
-from app.api.webhooks.common import is_duplicate_message
+from app.api.webhooks.common import is_duplicate_message, webhook_db
 from app.channels import get_adapter
 from app.channels.meta_base import signed_by_any, verify_meta_signature, verify_challenge
 from app.services.meta_own_app import is_own_app, own_app_secret, same_app_accounts
@@ -62,7 +62,7 @@ async def meta_webhook_verify(
 async def meta_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """Receive a Meta webhook for any of WhatsApp / Messenger / Instagram.
 
@@ -111,7 +111,7 @@ async def own_app_webhook(
     account_id: UUID,
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """A webhook for an account connected from the customer's own Meta app.
 

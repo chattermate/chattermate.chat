@@ -122,15 +122,16 @@ export async function signUpWhatsAppNumber(api: ApiClient, phoneNumberId = digit
   })
 }
 
-/** A delivery receipt WhatsApp posts for a message the number sent; `errors` as Meta words a failure. */
+/** A delivery receipt WhatsApp posts for a message the number sent; `errors` as Meta words a failure.
+ *  `messageId` names the stored message it is about (else one ChatterMate never sent). */
 export async function deliverWhatsAppReceipt(request: APIRequestContext, number: WhatsAppNumber, status: 'sent' | 'delivered' | 'read' | 'failed',
-  errors?: Array<{ code: number; title: string }>): Promise<void> {
+  errors?: Array<{ code: number; title: string }>, messageId = `wamid.${unique('out')}`): Promise<void> {
   await deliverMeta(request, {
     object: 'whatsapp_business_account',
     entry: [{ id: digits(15), changes: [{ field: 'messages', value: {
       messaging_product: 'whatsapp',
       metadata: { phone_number_id: number.phoneNumberId },
-      statuses: [{ id: `wamid.${unique('out')}`, status, timestamp: String(Math.floor(Date.now() / 1000)), recipient_id: phoneNumber().slice(1), ...(errors ? { errors } : {}) }],
+      statuses: [{ id: messageId, status, timestamp: String(Math.floor(Date.now() / 1000)), recipient_id: phoneNumber().slice(1), ...(errors ? { errors } : {}) }],
     } }] }],
   })
 }

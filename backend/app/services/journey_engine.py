@@ -25,8 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set
 from urllib.parse import urlparse
 
 from app.models.schemas.journey import Audience, Condition, JourneyDefinition, Start, Step
-
-TEMPLATE_VARIABLE = re.compile(r"\{\{\s*(user|ctx)\.([a-z][a-z0-9_]{0,39})\s*\}\}")
+from app.utils.text_template import TEMPLATE_VARIABLE
 
 
 @dataclass

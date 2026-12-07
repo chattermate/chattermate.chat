@@ -7,7 +7,7 @@ import { createGroup, createUser } from '../api/team'
 import { createWidget } from '../api/widgets'
 import { ChatWidget } from '../components/chat-widget'
 import { Sidebar } from '../components/sidebar'
-import { PushNotices } from '../components/push-notices'
+import { PushNotices, putOffFirstAsk } from '../components/push-notices'
 import { PushDevice } from '../support/push-device'
 import { FakeExternals } from '../fakes/externals'
 import { FakeLlm, scenarioMarker, type ScriptedAgent } from '../fakes/llm'
@@ -20,6 +20,7 @@ import { AiConfigPage } from '../pages/ai-config.page'
 import { Dashboard } from '../pages/dashboard.page'
 import { HumanAgentsPage } from '../pages/human-agents.page'
 import { InboxPage } from '../pages/inbox.page'
+import { WorkflowBuilder } from '../pages/workflow-builder.page'
 import { FaqPage } from '../pages/faq.page'
 import { KnowledgePage } from '../pages/knowledge.page'
 import { LoginPage } from '../pages/login.page'
@@ -75,6 +76,7 @@ export interface Member {
 /** The human team a handover test's chats go to: one online Agent-role member in their own group. */
 export interface HandoverTeam {
   groupId: string
+  name: string
   member: { id: string; name: string; email: string; password: string }
 }
 
@@ -140,6 +142,7 @@ interface TestFixtures {
   actionsTab: AgentActionsTab
   /** The agent editor's Journeys tab. */
   journeysTab: AgentJourneysTab
+  workflowBuilder: WorkflowBuilder
   knowledgePage: KnowledgePage
   ticketsPage: TicketsPage
   peoplePage: PeoplePage
@@ -181,8 +184,11 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     await request.dispose()
   }, { scope: 'worker', box: true }],
 
-  context: async ({ context }, use) => {
+  context: async ({ context, isMobile }, use) => {
     await blockThirdParty(context)
+    // On a phone the card covers the bottom of the dashboard, dialog buttons
+    // included. Phones only run widget specs, which use the dashboard to set up.
+    if (isMobile) await putOffFirstAsk(context)
     await use(context)
   },
 
@@ -215,8 +221,9 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
       const id = unique('teammate')
       const member = { name: `Teammate ${id}`, email: `${id}@e2e.example.com`, password: 'E2e-Agent-Passw0rd!' }
       const user = await createUser(adminApi, { ...member, role: 'Agent' })
-      const groupId = await createGroup(adminApi, `Team ${id}`, [user])
-      return { groupId, member: { ...member, id: user.id } }
+      const name = `Team ${id}`
+      const groupId = await createGroup(adminApi, name, [user])
+      return { groupId, name, member: { ...member, id: user.id } }
     })()))
   }, { box: true }],
 
@@ -303,6 +310,7 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
   agentsPage: async ({ page }, use) => use(new AgentsPage(page)),
   actionsTab: async ({ page }, use) => use(new AgentActionsTab(page)),
   journeysTab: async ({ page }, use) => use(new AgentJourneysTab(page)),
+  workflowBuilder: async ({ page }, use) => use(new WorkflowBuilder(page)),
   knowledgePage: async ({ page }, use) => use(new KnowledgePage(page)),
   ticketsPage: async ({ page }, use) => use(new TicketsPage(page)),
   peoplePage: async ({ page }, use) => use(new PeoplePage(page)),

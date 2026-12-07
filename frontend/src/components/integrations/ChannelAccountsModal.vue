@@ -14,21 +14,24 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 
-<!-- The workspace's WhatsApp numbers: which agent answers each, manage or
-     disconnect one, and add another while the plan allows it. The connect
-     form itself stays in MetaChannelConnect; this only says which number. -->
+<!-- A channel's connected accounts (WhatsApp numbers, email inboxes): which
+     agent answers each, manage or disconnect one, and add another while the
+     plan allows it. The connect form itself stays in the channel's own dialog;
+     this only says which account. -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import BaseModal from '@/components/common/BaseModal.vue'
-import channelsService, { type ChannelAccount } from '@/services/channels'
+import type { ChannelAccount } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import { apiErrorMessage } from '@/utils/apiError'
-import { NO_AGENT_TEXT, numberLimitState } from '@/utils/channelAccounts'
+import { accountLimitState } from '@/utils/channelAccounts'
+import { ACCOUNT_LISTS, type AccountListChannel } from '@/utils/channelAccountLists'
 
 const SUBSCRIPTION_PATH = '/settings/subscription'
 
 const props = defineProps<{
+  channel: AccountListChannel
   accounts: ChannelAccount[]
   /** The plan's limit; null = no limit (or unknown: the server still checks) */
   limit: number | null
@@ -41,6 +44,7 @@ const emit = defineEmits<{
   (e: 'disconnected', account: ChannelAccount): void
 }>()
 
+const list = computed(() => ACCOUNT_LISTS[props.channel])
 const agentNames = ref<Record<string, string>>({})
 const confirmingId = ref<string | null>(null)
 const disconnectingId = ref<string | null>(null)
@@ -55,24 +59,11 @@ onMounted(async () => {
   }
 })
 
-const state = computed(() => numberLimitState(props.accounts.length, props.limit))
+const state = computed(() => accountLimitState(props.accounts.length, props.limit, list.value.noun))
 
-// Why a number can't reply right now, or null when it can
-const problem = (account: ChannelAccount): string | null => {
-  if (account.needs_reconnect) return 'Access expired: reconnect to resume replies'
-  if (account.send_problem) return "Can't send replies: open it to see why"
-  if (!account.agent_id) return NO_AGENT_TEXT
-  return null
-}
+const nameOf = (account: ChannelAccount) => account.display_name || account.external_account_id
 
-// The row's button names the fix its problem needs
-const actionLabel = (account: ChannelAccount) => {
-  if (account.needs_reconnect) return 'Reconnect'
-  if (!account.send_problem && !account.agent_id) return 'Assign agent'
-  return 'Manage'
-}
-
-// Only reached for a number with an agent: problem() covers one without
+// Only reached for an account with an agent: the list's problem() covers one without
 const agentLabel = (account: ChannelAccount) => {
   const name = agentNames.value[String(account.agent_id)]
   return name ? `Answered by ${name}` : 'Agent assigned'
@@ -81,11 +72,11 @@ const agentLabel = (account: ChannelAccount) => {
 const disconnect = async (account: ChannelAccount) => {
   disconnectingId.value = account.id
   try {
-    await channelsService.disconnectMeta(account.id)
-    toast.success(`${account.display_name || 'Number'} disconnected`)
+    await list.value.disconnect(account.id)
+    toast.success(`${nameOf(account)} disconnected`)
     emit('disconnected', account)
   } catch (error) {
-    toast.error(apiErrorMessage(error, 'Could not disconnect the number'))
+    toast.error(apiErrorMessage(error, `Could not disconnect the ${list.value.noun.one}`))
   } finally {
     disconnectingId.value = null
     confirmingId.value = null
@@ -94,53 +85,51 @@ const disconnect = async (account: ChannelAccount) => {
 </script>
 
 <template>
-  <BaseModal title="WhatsApp numbers" width="560px" @close="emit('close')">
-    <p class="wan-intro">
-      Each number is answered by one AI agent, so different numbers can go to different agents.
-    </p>
+  <BaseModal :title="list.title" width="560px" @close="emit('close')">
+    <p class="ca-intro">{{ list.intro }}</p>
 
-    <ul class="wan-list" data-testid="whatsapp-numbers">
+    <ul class="ca-list" :data-testid="list.testid">
       <li
         v-for="account in accounts"
         :key="account.id"
-        class="wan-row"
-        :data-testid="`whatsapp-number-${account.external_account_id}`"
+        class="ca-row"
+        :data-testid="`${list.rowTestid}-${account.external_account_id}`"
       >
-        <span class="wan-dot" :class="{ warn: problem(account) }" aria-hidden="true"></span>
-        <div class="wan-main">
-          <span class="wan-name">{{ account.display_name || account.external_account_id }}</span>
-          <span class="wan-meta" :class="{ warn: problem(account) }">
-            {{ problem(account) ?? agentLabel(account) }}
+        <span class="ca-dot" :class="{ warn: list.problem(account) }" aria-hidden="true"></span>
+        <div class="ca-main">
+          <span class="ca-name" :title="nameOf(account)">{{ nameOf(account) }}</span>
+          <span class="ca-meta" :class="{ warn: list.problem(account) }">
+            {{ list.problem(account) ?? agentLabel(account) }}
           </span>
         </div>
 
-        <div v-if="confirmingId === account.id" class="wan-actions">
-          <span class="wan-confirm-text">Disconnect?</span>
+        <div v-if="confirmingId === account.id" class="ca-actions">
+          <span class="ca-confirm-text">Disconnect?</span>
           <button
             type="button"
-            class="wan-btn wan-btn-danger"
+            class="ca-btn ca-btn-danger"
             :disabled="disconnectingId === account.id"
             @click="disconnect(account)"
           >
             {{ disconnectingId === account.id ? 'Disconnecting…' : 'Disconnect' }}
           </button>
-          <button type="button" class="wan-btn" @click="confirmingId = null">Cancel</button>
+          <button type="button" class="ca-btn" @click="confirmingId = null">Cancel</button>
         </div>
-        <div v-else class="wan-actions">
-          <!-- A number that can't reply leads straight to its fix -->
+        <div v-else class="ca-actions">
+          <!-- An account that can't answer leads straight to its fix -->
           <button
             type="button"
-            class="wan-btn"
-            :class="{ 'wan-btn-primary': problem(account) }"
-            :aria-label="`${actionLabel(account)} ${account.display_name || account.external_account_id}`"
+            class="ca-btn"
+            :class="{ 'ca-btn-primary': list.problem(account) }"
+            :aria-label="`${list.actionLabel(account)} ${nameOf(account)}`"
             @click="emit('manage', account)"
           >
-            {{ actionLabel(account) }}
+            {{ list.actionLabel(account) }}
           </button>
           <button
             type="button"
-            class="wan-btn wan-btn-quiet"
-            :aria-label="`Disconnect ${account.display_name || account.external_account_id}`"
+            class="ca-btn ca-btn-quiet"
+            :aria-label="`Disconnect ${nameOf(account)}`"
             @click="confirmingId = account.id"
           >
             Disconnect
@@ -150,18 +139,18 @@ const disconnect = async (account: ChannelAccount) => {
     </ul>
 
     <template #actions>
-      <div class="wan-footer">
-        <span class="wan-usage" data-testid="whatsapp-numbers-usage">{{ state.usage }}</span>
-        <div class="wan-footer-actions">
-          <a v-if="state.atLimit" class="wan-upgrade" :href="SUBSCRIPTION_PATH">Upgrade for more</a>
+      <div class="ca-footer">
+        <span class="ca-usage" :data-testid="`${list.testid}-usage`">{{ state.usage }}</span>
+        <div class="ca-footer-actions">
+          <a v-if="state.atLimit" class="ca-upgrade" :href="SUBSCRIPTION_PATH">Upgrade for more</a>
           <button
             type="button"
-            class="wan-btn wan-btn-primary"
+            class="ca-btn ca-btn-primary"
             :disabled="state.atLimit"
             :title="state.atLimit ? state.limitText : undefined"
             @click="emit('add')"
           >
-            Add number
+            {{ list.addLabel }}
           </button>
         </div>
       </div>
@@ -170,7 +159,7 @@ const disconnect = async (account: ChannelAccount) => {
 </template>
 
 <style scoped>
-.wan-intro {
+.ca-intro {
   margin: 0 0 16px;
   color: var(--muted);
   font-size: 14px;
@@ -179,7 +168,7 @@ const disconnect = async (account: ChannelAccount) => {
 
 /* Scrolls on its own: BaseModal shrinks its body to fit the viewport but does
    not scroll it, so a long list would otherwise run under the footer. */
-.wan-list {
+.ca-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -192,7 +181,7 @@ const disconnect = async (account: ChannelAccount) => {
 }
 
 
-.wan-row {
+.ca-row {
   flex: none;
   display: flex;
   align-items: center;
@@ -203,7 +192,7 @@ const disconnect = async (account: ChannelAccount) => {
   background: var(--background-soft);
 }
 
-.wan-dot {
+.ca-dot {
   flex: none;
   width: 8px;
   height: 8px;
@@ -211,11 +200,11 @@ const disconnect = async (account: ChannelAccount) => {
   background: var(--c-positive);
 }
 
-.wan-dot.warn {
+.ca-dot.warn {
   background: var(--c-warn);
 }
 
-.wan-main {
+.ca-main {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -223,7 +212,7 @@ const disconnect = async (account: ChannelAccount) => {
   gap: 2px;
 }
 
-.wan-name {
+.ca-name {
   font-weight: 600;
   font-size: 14px;
   overflow: hidden;
@@ -231,29 +220,29 @@ const disconnect = async (account: ChannelAccount) => {
   white-space: nowrap;
 }
 
-.wan-meta {
+.ca-meta {
   font-size: 12px;
   color: var(--muted);
 }
 
-.wan-meta.warn {
+.ca-meta.warn {
   color: var(--c-warn);
 }
 
-.wan-actions {
+.ca-actions {
   flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.wan-confirm-text {
+.ca-confirm-text {
   font-size: 13px;
   color: var(--muted);
   margin-right: 2px;
 }
 
-.wan-btn {
+.ca-btn {
   padding: 7px 12px;
   border-radius: var(--radius-btn, 8px);
   font-size: 13px;
@@ -265,34 +254,34 @@ const disconnect = async (account: ChannelAccount) => {
   color: inherit;
 }
 
-.wan-btn:disabled {
+.ca-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.wan-btn-quiet {
+.ca-btn-quiet {
   border-color: transparent;
   background: transparent;
   color: var(--muted);
 }
 
-.wan-btn-quiet:hover {
+.ca-btn-quiet:hover {
   color: var(--c-danger);
 }
 
-.wan-btn-danger {
+.ca-btn-danger {
   background: var(--c-danger);
   border-color: transparent;
   color: var(--on-danger);
 }
 
-.wan-btn-primary {
+.ca-btn-primary {
   background: var(--accent-solid);
   color: var(--on-accent-solid);
   border-color: transparent;
 }
 
-.wan-footer {
+.ca-footer {
   width: 100%;
   display: flex;
   align-items: center;
@@ -301,34 +290,34 @@ const disconnect = async (account: ChannelAccount) => {
   flex-wrap: wrap;
 }
 
-.wan-usage {
+.ca-usage {
   font-size: 13px;
   color: var(--muted);
 }
 
-.wan-footer-actions {
+.ca-footer-actions {
   display: flex;
   align-items: center;
   gap: 12px;
 }
 
-.wan-upgrade {
+.ca-upgrade {
   font-size: 13px;
   font-weight: 600;
   color: var(--accent-ink);
   text-decoration: none;
 }
 
-.wan-upgrade:hover {
+.ca-upgrade:hover {
   text-decoration: underline;
 }
 
 @media (max-width: 520px) {
-  .wan-row {
+  .ca-row {
     flex-wrap: wrap;
   }
 
-  .wan-actions {
+  .ca-actions {
     width: 100%;
     justify-content: flex-end;
   }

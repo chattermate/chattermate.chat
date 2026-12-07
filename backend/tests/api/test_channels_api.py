@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -25,8 +26,14 @@ import app.main  # noqa: F401 — ensures routers are registered on the FastAPI 
 from app.core.application import app
 from app.core.auth import get_current_user, get_current_organization
 from app.database import get_db
-from app.repositories.channels import ChannelAccountRepository, AgentChannelConfigRepository
+from app.channels.slack import OAUTH_SCOPES
+from app.repositories.channels import (
+    AgentChannelConfigRepository, ChannelAccountRepository, ChannelConversationRepository,
+)
+from app.repositories.customer import CustomerRepository
+from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import channel_access
+from app.services.meta_own_app import APP_ID_SETTING
 
 BASE = "/api/v1/channels"
 WEBHOOK_BASE = "/api/v1/webhooks"
@@ -265,11 +272,11 @@ class TestEmailConnectSmtp:
         assert r.status_code == 400
         assert "authentication failed" in r.json()["detail"].lower()
 
-    def test_smtp_omitted_uses_platform(self, client, db):
+    def test_smtp_omitted_uses_platform(self, client, db, test_organization):
         from app.repositories.channels import ChannelAccountRepository
         r = client.post("/api/v1/channels/email", json={"inbound_address": "help@acme.com"})
         assert r.status_code == 200
-        account = ChannelAccountRepository(db).get_by_external_id("email", "help@acme.com")
+        account = ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "help@acme.com")
         assert ChannelAccountRepository(db).get_credentials(account) == {}  # platform fallback
 
 
@@ -405,12 +412,12 @@ class TestConnectOnAPlanWithoutChannels:
         assert r.status_code == 403
         assert ChannelAccountRepository(db).get_by_external_id("line", "U1") is None
 
-    def test_a_new_email_address_is_refused(self, client, db, monkeypatch):
+    def test_a_new_email_address_is_refused(self, client, db, monkeypatch, test_organization):
         plan_refuses(monkeypatch)
         r = client.post(f"{BASE}/email", json={"inbound_address": "help@acme.test"})
 
         assert r.status_code == 403
-        assert ChannelAccountRepository(db).get_by_external_id("email", "help@acme.test") is None
+        assert ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "help@acme.test") is None
 
     def test_a_new_sms_number_is_refused(self, client, db, monkeypatch):
         plan_refuses(monkeypatch)
@@ -458,3 +465,213 @@ class TestSlackInstallOnAPlanWithoutChannels:
         r = self.callback(client, "T2", test_organization.id)
 
         assert "status=success" in r.headers["location"]
+
+
+class TestSlackScopes:
+    """The scopes an install granted decide whether the workspace is asked to
+    reconnect for thread following."""
+
+    def callback(self, client, organization_id, scope):
+        response = MagicMock()
+        response.json.return_value = {"ok": True, "access_token": "x", "bot_user_id": "UBOT", "scope": scope,
+                                      "team": {"id": "T5", "name": "Acme"}}
+        http = MagicMock(post=AsyncMock(return_value=response))
+        http.__aenter__ = AsyncMock(return_value=http)
+        http.__aexit__ = AsyncMock(return_value=None)
+        with patch("app.api.channels.slack.pop_state", return_value=str(organization_id)), \
+             patch("app.api.channels.slack.httpx.AsyncClient", return_value=http):
+            r = client.get(f"{BASE}/slack/callback?code=c&state=s", follow_redirects=False)
+        assert "status=success" in r.headers["location"]
+
+    def listed(self, client):
+        return next(a for a in client.get(f"{BASE}/accounts").json() if a["external_account_id"] == "T5")
+
+    def test_the_install_asks_for_the_thread_scopes(self, client, test_organization, monkeypatch):
+        from app.api.channels import slack as slack_api_module
+        monkeypatch.setattr(slack_api_module.settings, "SLACK_CLIENT_ID", "id")
+        monkeypatch.setattr(slack_api_module.settings, "SLACK_CLIENT_SECRET", "secret")
+        with patch("app.api.channels.slack.store_state"):
+            r = client.get(f"{BASE}/slack/install", follow_redirects=False)
+        assert "channels%3Ahistory" in r.headers["location"]
+        assert "groups%3Ahistory" in r.headers["location"]
+
+    def test_a_full_install_is_current(self, client, test_organization):
+        self.callback(client, test_organization.id, OAUTH_SCOPES)
+        assert self.listed(client)["permissions_outdated"] is False
+
+    def test_an_old_install_is_outdated_until_it_reconnects(self, client, test_organization):
+        self.callback(client, test_organization.id, "app_mentions:read,chat:write,im:history,users:read")
+        assert self.listed(client)["permissions_outdated"] is True
+
+        self.callback(client, test_organization.id, OAUTH_SCOPES)
+        assert self.listed(client)["permissions_outdated"] is False
+
+    def test_a_workspace_connected_before_scopes_were_recorded_is_outdated(self, client, db, test_organization):
+        ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="slack", external_account_id="T5",
+            credentials={"access_token": "old"}, display_name="Acme")
+        assert self.listed(client)["permissions_outdated"] is True
+
+    def test_other_channels_leave_it_unset(self, client, telegram_account):
+        listed = {a["id"]: a for a in client.get(f"{BASE}/accounts").json()}
+        assert listed[str(telegram_account.id)]["permissions_outdated"] is None
+
+
+class TestSlackThreadFollowUpGate:
+    """A thread reply without a mention reaches processing only in a thread the
+    bot was mentioned in; the rest of the channel is dropped unstored."""
+    THREAD_TS = "1720000000.000100"
+
+    def reply(self, text="same here", thread_ts=THREAD_TS):
+        return {"type": "event_callback", "team_id": "T9", "event_id": "Ev7",
+                "event": {"type": "message", "channel_type": "channel", "user": "U2", "text": text,
+                          "channel": "C1", "ts": "1720000050.000300", "thread_ts": thread_ts}}
+
+    @pytest.fixture
+    def slack_account(self, db, test_organization):
+        return ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="slack", external_account_id="T9",
+            credentials={"access_token": "x", "bot_user_id": "UBOT"}, display_name="Acme")
+
+    def follow(self, db, account, closed=False):
+        """A conversation the bot opened in the thread when it was mentioned."""
+        session_id = uuid4()
+        customer = CustomerRepository(db).get_or_create_customer(
+            email="U1@slack.channel", organization_id=account.organization_id, full_name="Ada")
+        sessions = SessionToAgentRepository(db)
+        sessions.create_session(session_id=session_id, customer_id=customer.id,
+                                organization_id=account.organization_id, channel="slack")
+        ChannelConversationRepository(db).create(
+            channel_account_id=account.id, channel_type="slack",
+            external_conversation_id=f"C1:{self.THREAD_TS}", external_user_id="U1",
+            session_id=session_id, organization_id=account.organization_id, customer_id=customer.id)
+        if closed:
+            sessions.close_session(session_id)
+
+    def post(self, client, payload):
+        with patch("app.api.webhooks.slack.verify_slack_signature", return_value=True), \
+             patch("app.api.webhooks.slack.is_duplicate_message", return_value=False), \
+             patch("app.api.webhooks.slack.process_channel_message", AsyncMock()) as process:
+            response = client.post(f"{WEBHOOK_BASE}/slack", json=payload)
+        assert response.status_code == 200
+        return process
+
+    def test_a_reply_in_a_thread_it_never_joined_is_dropped(self, client, slack_account):
+        self.post(client, self.reply()).assert_not_awaited()
+
+    def test_a_reply_in_a_followed_thread_is_processed(self, client, db, slack_account):
+        self.follow(db, slack_account)
+        process = self.post(client, self.reply())
+        process.assert_awaited_once()
+        inbound = process.await_args.args[1]
+        assert inbound.thread_follow_up and inbound.external_conversation_id == f"C1:{self.THREAD_TS}"
+
+    def test_a_closed_thread_still_counts(self, client, db, slack_account):
+        self.follow(db, slack_account, closed=True)
+        self.post(client, self.reply()).assert_awaited_once()
+
+    def test_the_mention_copy_is_left_to_app_mention(self, client, db, slack_account):
+        self.follow(db, slack_account)
+        self.post(client, self.reply("<@UBOT> any news?")).assert_not_awaited()
+
+    def test_another_thread_in_the_same_channel_is_dropped(self, client, db, slack_account):
+        self.follow(db, slack_account)
+        self.post(client, self.reply(thread_ts="1720009999.000100")).assert_not_awaited()
+
+
+class TestSlackDmThreads:
+    DM = {"type": "event_callback", "team_id": "T9", "event_id": "Ev1",
+          "event": {"type": "message", "channel_type": "im", "user": "U1",
+                    "text": "my VPN drops", "channel": "D1", "ts": "1720000001.000200"}}
+
+    @pytest.fixture
+    def slack_account(self, db, test_organization):
+        return ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="slack", external_account_id="T9",
+            credentials={"access_token": "x"}, display_name="Acme")
+
+    def post_dm(self, client):
+        with patch("app.api.webhooks.slack.verify_slack_signature", return_value=True), \
+             patch("app.api.webhooks.slack.is_duplicate_message", return_value=False), \
+             patch("app.api.webhooks.slack.process_channel_message", AsyncMock()) as process:
+            response = client.post(f"{WEBHOOK_BASE}/slack", json=self.DM)
+        assert response.status_code == 200
+        process.assert_awaited_once()
+        return process.await_args.args[1]
+
+    def test_listed_off_by_default(self, client, slack_account):
+        listed = {a["id"]: a for a in client.get(f"{BASE}/accounts").json()}
+        assert listed[str(slack_account.id)]["dm_threads"] is False
+
+    def test_turning_it_on_threads_each_dm(self, client, slack_account):
+        assert self.post_dm(client).external_conversation_id == "D1"
+
+        r = client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": True})
+
+        assert r.status_code == 200 and r.json()["dm_threads"] is True
+        assert self.post_dm(client).external_conversation_id == "D1:1720000001.000200"
+
+    def test_turning_it_off_again(self, client, db, slack_account):
+        client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": True})
+        r = client.patch(f"{BASE}/slack/{slack_account.id}/settings", json={"dm_threads": False})
+
+        assert r.json()["dm_threads"] is False
+        assert self.post_dm(client).external_conversation_id == "D1"
+
+    def test_other_channel_accounts_are_404(self, client, telegram_account):
+        r = client.patch(f"{BASE}/slack/{telegram_account.id}/settings", json={"dm_threads": True})
+        assert r.status_code == 404
+
+    def test_unknown_workspace_is_acked_without_processing(self, client):
+        with patch("app.api.webhooks.slack.verify_slack_signature", return_value=True), \
+             patch("app.api.webhooks.slack.process_channel_message", AsyncMock()) as process:
+            response = client.post(f"{WEBHOOK_BASE}/slack", json=self.DM)
+        assert response.status_code == 200
+        process.assert_not_awaited()
+
+
+
+class TestAFailedDisconnect:
+    """A delete that fails says so, keeps the account, and leaves everything
+    outside our database (webhooks, tokens, callbacks) as it was."""
+
+    # channel type -> (route, credentials, settings, what reaches outside on a disconnect)
+    CHANNELS = {
+        "telegram": ("telegram", {"bot_token": "777:token"}, None,
+                     "app.api.channels.telegram.telegram_api.delete_webhook"),
+        "slack": ("slack", {"access_token": "xoxb-1"}, None, "app.api.channels.slack.slack_api"),
+        "whatsapp": ("meta", {"access_token": "EAAG-x"}, {APP_ID_SETTING: "app-1"},
+                     "app.services.meta_own_app.graph_post_json"),
+        "messenger": ("meta", {"access_token": "EAAG-x"}, None, None),
+        "instagram": ("meta", {"access_token": "EAAG-x"}, None, None),
+        "line": ("line", {"channel_secret": "s", "channel_access_token": "t"}, None, None),
+        "sms": ("sms", {"provider": "twilio"}, None, None),
+        "email": ("email", {}, None, None),
+    }
+
+    @pytest.mark.parametrize("channel_type", list(CHANNELS))
+    def test_reports_it_and_keeps_the_account(self, client, db, test_organization, channel_type):
+        route, credentials, settings, outside = self.CHANNELS[channel_type]
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type=channel_type,
+            external_account_id=f"{channel_type}-1", credentials=credentials, settings=settings)
+        outside_call = AsyncMock(return_value=(True, {}))
+        with patch.object(ChannelAccountRepository, "delete", return_value=False), \
+                (patch(outside, outside_call) if outside else nullcontext()):
+            response = client.delete(f"{BASE}/{route}/{account.id}")
+        assert response.status_code == 500
+        assert response.json()["detail"] == "We couldn't disconnect it. Try again."
+        assert ChannelAccountRepository(db).get_by_id(account.id) is not None
+        outside_call.assert_not_awaited()
+
+    @pytest.mark.parametrize("channel_type", ["telegram", "slack", "whatsapp"])
+    def test_a_good_one_still_cleans_up_outside(self, client, db, test_organization, channel_type):
+        route, credentials, settings, outside = self.CHANNELS[channel_type]
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type=channel_type,
+            external_account_id=f"{channel_type}-1", credentials=credentials, settings=settings)
+        outside_call = AsyncMock(return_value=(True, {}))
+        with patch(outside, outside_call):
+            assert client.delete(f"{BASE}/{route}/{account.id}").status_code == 200
+        assert ChannelAccountRepository(db).get_by_id(account.id) is None
+        outside_call.assert_awaited_once()

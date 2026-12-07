@@ -30,6 +30,7 @@ from app.models.chat_history import ChatHistory
 from app.models.schemas.agent_action import AgentActionCreate
 from app.repositories.agent_action import AgentActionRepository
 from app.repositories.agent_action_call import AgentActionCallRepository
+from app.api import widget_actions
 from app.services import host_action_runtime as runtime, widget_journeys, widget_reply
 
 
@@ -141,6 +142,20 @@ async def test_confirm_text_comes_from_the_declaration_not_the_model(db, sio, se
     [request] = _emitted(sio, "action_request")
     assert request["confirm_text"] == "I accept the [terms](https://example.com/terms)."
     assert request["args"] == {"confirm_text": "[click](javascript:alert(1))"}
+
+
+@pytest.mark.asyncio
+async def test_confirm_text_is_filled_from_the_page_context(db, sio, session, actions, test_agent):
+    terms = AgentActionRepository(db).create(test_agent.organization_id, test_agent.id, AgentActionCreate(
+        name="accept_terms", label="Accept the terms", description="Records consent.", confirm="always",
+        confirm_text="I accept the [terms]({{ctx.terms_url}}) & [privacy policy]({{ctx.privacy_url}})."))
+    session["host_context"] = {"terms_url": "https://example.com/ie/terms", "privacy_url": "javascript:alert(1)"}
+    # The model can't supply the values: only what the page sent is used
+    paused = _paused(("c1", "accept_terms", {"terms_url": "https://evil.example"}))
+    await runtime.start_paused_turn("sid", session, paused, [terms], db)
+
+    [request] = _emitted(sio, "action_request")
+    assert request["confirm_text"] == "I accept the [terms](https://example.com/ie/terms) & privacy policy."
 
 
 @pytest.mark.asyncio
@@ -313,6 +328,40 @@ async def test_reconnect_replays_the_open_call(db, sio, session, actions):
     replay = sio.emit.call_args_list[-1]
     assert replay.args[0] == "action_request" and replay.kwargs["to"] == "sid-new"
     assert replay.args[1]["args"] == {"path": "/x"}
+
+
+@pytest.mark.asyncio
+async def test_context_after_a_reconnect_fills_the_replayed_card(db, sio, session, test_agent, monkeypatch):
+    # On connect the call is replayed before the page has sent its context
+    terms = AgentActionRepository(db).create(test_agent.organization_id, test_agent.id, AgentActionCreate(
+        name="accept_terms", label="Accept the terms", description="Records consent.", confirm="always",
+        confirm_text="I accept the [terms]({{ctx.terms_url}})."))
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "accept_terms", {})), [terms], db)
+    assert _emitted(sio, "action_request")[-1]["confirm_text"] == "I accept the terms."
+
+    monkeypatch.setattr(widget_actions, "sio", sio)
+    sio.get_session = AsyncMock(return_value=session)
+    monkeypatch.setattr(widget_actions, "session_off_loop", AsyncMock(return_value=db))
+    monkeypatch.setattr(widget_actions, "close_session", lambda _db: None)
+    monkeypatch.setattr(widget_actions, "sync_journey", AsyncMock())
+    await widget_actions.handle_set_context("sid", {"context": {"terms_url": "https://example.com/ie/terms"}})
+
+    assert _emitted(sio, "action_request")[-1]["confirm_text"] == "I accept the [terms](https://example.com/ie/terms)."
+
+    # A context change that leaves the text as it is sends nothing
+    sent = len(_emitted(sio, "action_request"))
+    await widget_actions.handle_set_context(
+        "sid", {"context": {"terms_url": "https://example.com/ie/terms", "consent": True}})
+    assert len(_emitted(sio, "action_request")) == sent
+
+
+@pytest.mark.asyncio
+async def test_new_context_never_resends_a_call_without_a_card(db, sio, session, actions):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "open_page", {"path": "/x"})),
+                                    list(actions.values()), db)
+    session["host_context"] = {"plan": "pro"}
+    await runtime.refresh_confirm_text("sid", session, {"plan": "free"}, db)
+    assert len(_emitted(sio, "action_request")) == 1
 
 
 @pytest.mark.asyncio

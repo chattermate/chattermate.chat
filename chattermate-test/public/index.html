@@ -415,6 +415,8 @@ const { data } = await response.json();
         // Constants for localStorage keys
         const WIDGET_ID_KEY = 'chattermate_widget_id';
         const WIDGET_INITIALIZED_KEY = 'chattermate_initialized';
+        const TOKEN_AUTH_KEY = 'chattermate_token_auth';
+        const LEGACY_API_KEY_KEY = 'chattermate_api_key';
 
         // Where the widget talks to. WITHOUT this the loader falls back to the URL
         // baked in at build time — which for a :prod build is the cloud API, so a
@@ -456,11 +458,11 @@ const { data } = await response.json();
         function autoInitializeWidget() {
             const savedWidgetId = localStorage.getItem(WIDGET_ID_KEY);
             const wasInitialized = localStorage.getItem(WIDGET_INITIALIZED_KEY) === 'true';
-            const hasApiKey = localStorage.getItem('chattermate_api_key');
+            const usesTokenAuth = localStorage.getItem(TOKEN_AUTH_KEY) === 'true';
 
-            // Don't auto-initialize if we have an API key saved (requires token auth)
-            if (hasApiKey) {
-                console.log('Skipping auto-initialize: API key detected, use Authenticate & Initialize button');
+            // A token-auth widget needs the API key again: it is never saved
+            if (usesTokenAuth) {
+                console.log('Skipping auto-initialize: widget uses token auth, use Authenticate & Initialize button');
                 return;
             }
 
@@ -480,7 +482,8 @@ const { data } = await response.json();
             // Save widget ID to localStorage
             localStorage.setItem(WIDGET_ID_KEY, widgetId);
             localStorage.setItem(WIDGET_INITIALIZED_KEY, 'true');
-            
+            localStorage.removeItem(TOKEN_AUTH_KEY);
+
             performWidgetInitialization(widgetId);
             updateButtonStates(true);
         }
@@ -636,11 +639,9 @@ const { data } = await response.json();
                 }
             });
 
-            // Load saved API key
-            const savedApiKey = localStorage.getItem('chattermate_api_key');
-            if (savedApiKey) {
-                document.getElementById('apiKeyInput').value = savedApiKey;
-            }
+            // The API key is a secret: it stays in the field only. Drop one an
+            // older version of this page saved.
+            localStorage.removeItem(LEGACY_API_KEY_KEY);
         });
 
         // Authenticate with API key and initialize widget
@@ -687,8 +688,8 @@ const { data } = await response.json();
                 const data = await response.json();
 
                 if (data.success && data.data?.token) {
-                    // Save API key for future use
-                    localStorage.setItem('chattermate_api_key', apiKey);
+                    // Remember that this widget needs a token, never the key itself
+                    localStorage.setItem(TOKEN_AUTH_KEY, 'true');
                     localStorage.setItem(WIDGET_ID_KEY, widgetId);
                     localStorage.setItem(WIDGET_INITIALIZED_KEY, 'true');
 

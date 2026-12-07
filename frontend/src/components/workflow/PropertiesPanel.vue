@@ -113,8 +113,7 @@ const nodeForm = ref({
   // Action node
   action_type: '',
   action_url: '',
-  // Human transfer node
-  transfer_department: '',
+  // Human transfer node (its team is transfer_group_id, shared with the LLM node)
   transfer_message: '',
   // Wait node
   wait_duration: 5,
@@ -143,6 +142,7 @@ const validationErrors = ref<Record<string, string>>({})
 // User groups state
 const userGroups = ref<UserGroup[]>([])
 const loadingGroups = ref(false)
+const groupsLoadFailed = ref(false)
 
 // Auto-save functionality
 const autoSaveTimeout = ref<number | null>(null)
@@ -428,12 +428,6 @@ const validateField = (field: string, value: any, nodeType: string): string | nu
       }
       break
     
-    case 'transfer_department':
-      if (nodeType === 'humanTransfer' && (!value || value.trim() === '')) {
-        return 'Department is required'
-      }
-      break
-    
     case 'wait_duration':
       if (nodeType === 'wait' && (!value || value < 1)) {
         return 'Wait duration must be at least 1'
@@ -502,7 +496,7 @@ const validateForm = (): boolean => {
   const fieldsToValidate = [
     'name', 'message_text', 'system_prompt', 'temperature', 'exit_condition',
     'condition_expression', 'condition_groups', 'condition_connections', 'action_type', 'action_url',
-    'transfer_department', 'wait_duration', 'wait_unit', 'form_fields',
+    'wait_duration', 'wait_unit', 'form_fields',
     'landing_page_heading', 'landing_page_content', 'prompt_message', 'confirmation_message'
   ]
   
@@ -539,10 +533,12 @@ const validateFieldOnChange = (field: string) => {
 const loadUserGroups = async () => {
   try {
     loadingGroups.value = true
+    groupsLoadFailed.value = false
     userGroups.value = await listGroups()
   } catch (error) {
     console.error('Failed to load user groups:', error)
     userGroups.value = []
+    groupsLoadFailed.value = true
   } finally {
     loadingGroups.value = false
   }
@@ -683,10 +679,9 @@ watch(() => props.selectedNode, (newNode) => {
                   nodeData.action_url || 
                   '',
       // Human transfer node
-      transfer_department: nodeData.config?.transfer_department || 
-                           nodeData.transfer_department || 
-                           '',
+      // The API keeps the line in transfer_rules.message; saving here moves it to transfer_message
       transfer_message: nodeData.config?.transfer_message || 
+                        nodeData.config?.transfer_rules?.message ||
                         nodeData.transfer_message || 
                         '',
       // Wait node
@@ -838,7 +833,8 @@ const getNodeSpecificConfig = (nodeType: string) => {
       break
     
     case 'humanTransfer':
-      if (nodeForm.value.transfer_department) config.transfer_department = nodeForm.value.transfer_department
+      // Empty means the agent's default team
+      if (nodeForm.value.transfer_group_id) config.transfer_group_id = nodeForm.value.transfer_group_id
       if (nodeForm.value.transfer_message) config.transfer_message = nodeForm.value.transfer_message
       break
     
@@ -1182,11 +1178,14 @@ const handleDelete = () => {
           <template v-if="selectedNode.data.nodeType === 'humanTransfer'">
             <HumanTransferNodeConfig
               :model-value="{
-                transfer_department: nodeForm.transfer_department,
+                transfer_group_id: nodeForm.transfer_group_id,
                 transfer_message: nodeForm.transfer_message
               }"
               @update:model-value="updateHumanTransferFormData"
               :validation-errors="validationErrors"
+              :user-groups="userGroups"
+              :loading-groups="loadingGroups"
+              :groups-load-failed="groupsLoadFailed"
               @validate-field="validateFieldOnChange"
             />
           </template>

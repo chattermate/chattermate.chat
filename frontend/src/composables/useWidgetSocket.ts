@@ -44,6 +44,16 @@ const END_CHAT_TIMEOUT_MS = 5000
 const replyId = (data: { message_id?: unknown }): { id?: number } =>
     typeof data.message_id === 'number' ? { id: data.message_id } : {}
 
+/**
+ * Whether a history message is already on screen. By row id where both have
+ * one: a reply that arrived live (stamped with this browser's clock) and the
+ * same row in history loaded just after (the server's time) are one message,
+ * such as a workflow's greeting sent while the history was being read.
+ */
+export const alreadyShown = (shown: Message[], fromHistory: Message): boolean =>
+    shown.some((m) => (typeof m.id === 'number' && m.id === fromHistory.id) ||
+        (m.message === fromHistory.message && m.created_at === fromHistory.created_at))
+
 /** The browser's preferred languages, at most five, most preferred first. */
 export const browserLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] =>
     (nav.languages?.length ? [...nav.languages] : [nav.language]).filter(Boolean).slice(0, 5)
@@ -590,12 +600,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             })
 
             messages.value = [
-                ...historyMessages.filter(newMsg => 
-                    !messages.value.some(existingMsg => 
-                        existingMsg.message === newMsg.message && 
-                        existingMsg.created_at === newMsg.created_at
-                    )
-                ),
+                ...historyMessages.filter(newMsg => !alreadyShown(messages.value, newMsg)),
                 ...messages.value
             ]
         }

@@ -3,8 +3,8 @@
 // Playwright instance and one place to change shared behaviour.
 export { test, expect, type AgentSettings, type HandoverTeam, type Member, type MemberOptions, type TestAgent } from './fixtures'
 export { ApiClient, NO_COOKIES } from './api/client'
-export { createGroup, createUser, roleId } from './api/team'
-export { orgDomain, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
+export { createGroup, createUser, deleteGroup, roleId } from './api/team'
+export { orgDomain, orgName, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
 export { chatMessages, chatsWithAgent, reassignChat, type ChatMessage, type ChatOverview } from './api/chats'
 export { notificationsFor, type AppNotification } from './api/notifications'
 export { findPerson, type Person } from './api/people'
@@ -19,9 +19,9 @@ export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workf
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, type Article, type HelpCenterChat,
 } from './api/help-center'
-export { connectEmail, listChannelAccounts } from './api/channels'
+export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'
-export { createAgent, enableLeadCapture, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
+export { createAgent, enableLeadCapture, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
 export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
 export { createWidget, loadWidgetFrom, openFramedWidgetFrom, requestFrameAfterHop, requestFrameFrom, setAllowedDomains } from './api/widgets'
 export { textPdf } from './support/pdf'
@@ -41,13 +41,17 @@ export { declareAction, listActions, type AgentAction, type SiteAction } from '.
 export { createJourney, listJourneys, type Journey, type JourneyStep } from './api/journeys'
 export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, type ChannelAccount } from './api/channels'
 export { channels, channelsWithButtons, type ButtonChat, type EmailChat, type ChannelChat, type ChannelConnector, type ConnectedChannel } from './channels'
+export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {
   connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
   signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
-export { installSlackWorkspace, slackSignature } from './channels/slack'
+export {
+  installSlackWorkspace, slackPerson, slackSignature, threadedSlackWorkspace, SlackChannelThread, SlackThreadedDm,
+  type SlackPerson, type SlackRequest, type SlackWorkspace,
+} from './channels/slack'
 export { login, signedInClient } from './api/auth'
 export { agentSocketOverPolling, agentSocketOverWebSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
 export { prepareOrg, type PreparedOrg } from './org-setup'

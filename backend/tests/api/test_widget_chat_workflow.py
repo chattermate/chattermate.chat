@@ -252,6 +252,20 @@ class TestOneMessageWorkflowIsSentOnce:
         assert _stored_bot_messages(db, session_id) == ["Hello from the workflow"]
 
     @pytest.mark.asyncio
+    async def test_on_load_the_greeting_carries_its_row_id(self, db, one_message_session):
+        # The widget may be reading its history as the greeting is stored; the id
+        # is how it knows the live greeting and the history's copy are one message
+        from app.api import widget_chat
+        sio, session_id = one_message_session
+
+        await widget_chat.handle_get_workflow_state("test_sid")
+
+        sent = [c.args[1] for c in sio.emit.call_args_list if c.args[0] == "chat_response"]
+        stored = db.query(ChatHistory).filter(
+            ChatHistory.session_id == UUID(session_id), ChatHistory.message_type == "bot").one()
+        assert [m["message_id"] for m in sent] == [stored.id]
+
+    @pytest.mark.asyncio
     async def test_when_the_widget_asks_twice_at_once(self, db, one_message_session, monkeypatch):
         from app.api import widget_chat
         sio, session_id = one_message_session
@@ -363,7 +377,7 @@ def handover_session(db, test_workflow, test_agent, test_customer, test_ai_confi
     monkeypatch.setattr(chat_agent, "EncryptedPostgresAgentStorage", MagicMock())
     hand_over = ChatAgent.handle_workflow_transfer
     monkeypatch.setattr(ChatAgent, "handle_workflow_transfer", lambda self, **kw: hand_over(
-        self, **{**kw, "transfer_group_id": _UuidText(kw["transfer_group_id"])}))
+        self, **{**kw, "transfer_group_id": kw["transfer_group_id"] and _UuidText(kw["transfer_group_id"])}))
 
     def add_node(config):
         db.add(WorkflowNode(id=uuid4(), workflow_id=test_workflow.id, node_type=NodeType.HUMAN_TRANSFER,
@@ -442,3 +456,82 @@ class TestWorkflowHandoverNode:
         [reply] = _sent_replies(sio)
         assert reply["message"] == "Let me find someone for you."
         assert reply["handover"] == {"state": "connecting"}
+
+    @pytest.mark.asyncio
+    async def test_agent_with_no_team_still_stores_the_reply_with_its_card(self, db, handover_session,
+                                                                           monkeypatch):
+        """A node with no team falls back to the agent's default one. With none at
+        all the reply was neither stored nor carried a card."""
+        from app.api import widget_chat
+        from app.models.session_to_agent import SessionToAgent
+        from app.repositories.session_to_agent import SessionToAgentRepository
+        sio, session_id, add_node = handover_session
+        # The session id arrives as text, which SQLite's uuid column can't bind
+        set_status = SessionToAgentRepository.update_session_status
+        monkeypatch.setattr(SessionToAgentRepository, "update_session_status",
+                            lambda self, sid, status: set_status(self, _UuidText(sid), status))
+        add_node({"transfer_group_id": None, "transfer_message": "Hold on, a person is coming."})
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Hold on, a person is coming."
+        # Nobody can take it yet: the "we'll get back to you" card
+        assert reply["handover"] == {"state": "offline"}
+        stored = db.query(ChatHistory).filter(ChatHistory.session_id == UUID(session_id),
+                                              ChatHistory.message_type == "bot").one()
+        assert stored.message == "Hold on, a person is coming."
+        assert reply["message_id"] == stored.id
+        assert stored.attributes["handover"] == {"state": "offline"}
+        assert stored.attributes["workflow_transfer"] is True
+        session = db.query(SessionToAgent).filter(SessionToAgent.session_id == UUID(session_id)).one()
+        assert session.status.value == "transferred"
+
+    @pytest.mark.asyncio
+    async def test_a_deleted_team_hands_over_to_the_agents_own_team(self, db, handover_session, test_agent,
+                                                                    monkeypatch):
+        """A node still pointing at a deleted team used to get "unable to transfer"."""
+        from app.api import widget_chat
+        from app.models.session_to_agent import SessionToAgent
+        from app.models.user import UserGroup
+        from app.repositories.session_to_agent import SessionToAgentRepository
+        sio, session_id, add_node = handover_session
+        support = db.query(UserGroup).filter(UserGroup.name == "Support").one()
+        test_agent.groups.append(support)
+        db.commit()
+        add_node({"transfer_group_id": str(uuid4()), "transfer_message": "Hold on, a person is coming."})
+        # The agent reads its own groups through a session of its own
+        from contextlib import nullcontext
+        from app.agents import chat_agent
+        monkeypatch.setattr(chat_agent, "SessionLocal", lambda: nullcontext(db))
+        # The session id arrives as text, which SQLite's uuid column can't bind
+        get_session = SessionToAgentRepository.get_session
+        monkeypatch.setattr(SessionToAgentRepository, "get_session",
+                            lambda self, sid: get_session(self, _UuidText(sid)))
+
+        await widget_chat.handle_widget_chat("test_sid", {"message": "I want a person"})
+
+        [reply] = _sent_replies(sio)
+        assert reply["message"] == "Hold on, a person is coming."
+        assert reply["handover"] == {"state": "connecting"}
+        session = db.query(SessionToAgent).filter(SessionToAgent.session_id == UUID(session_id)).one()
+        assert session.group_id == support.id
+
+    @pytest.mark.asyncio
+    async def test_other_errors_are_not_taken_for_a_missing_team(self, monkeypatch):
+        """Only "no team to route to" is answered as an unrouted handover."""
+        from app.agents.chat_agent import ChatAgent
+        from app.services.workflow_chat import WorkflowChatService
+        service = WorkflowChatService(Mock())
+        session = {"agent_id": "agent", "ai_config": Mock(encrypted_api_key="k", model_name="m", model_type="openai", settings={})}
+        result = Mock(transfer_group_id=None, message="Hold on.", transfer_reason=None,
+                      transfer_description=None, handover_message="Hold on.")
+        monkeypatch.setattr("app.services.workflow_chat.decrypt_api_key", lambda key: key)
+        monkeypatch.setattr(ChatAgent, "create_async", AsyncMock(return_value=Mock(
+            handle_workflow_transfer=AsyncMock(side_effect=ValueError("bad reason")),
+            safe_cleanup_mcp_tools=AsyncMock())))
+
+        with pytest.raises(ValueError, match="bad reason"):
+            await service._handle_workflow_transfer(result, "s", "o", session, "c", Mock())
+        assert service.reply_agent is None
+

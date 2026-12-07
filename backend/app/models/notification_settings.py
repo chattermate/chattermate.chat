@@ -24,15 +24,18 @@ from app.database import Base
 # Preference column per chat event, and the value assumed for a user who has
 # no row yet. Transfer/assignment default on so existing users keep the
 # notifications they already get; new-chat is opt-in because it fires on every
-# conversation, including the ones the AI handles alone.
+# conversation, including the ones the AI handles alone. New-message is on: it
+# fires only for chats that are yours or wait for your group.
 NOTIFY_NEW_CHAT = "notify_new_chat"
 NOTIFY_CHAT_TRANSFER = "notify_chat_transfer"
 NOTIFY_CHAT_ASSIGNED = "notify_chat_assigned"
+NOTIFY_NEW_MESSAGE = "notify_new_message"
 
 NOTIFICATION_PREFERENCE_DEFAULTS = {
     NOTIFY_NEW_CHAT: False,
     NOTIFY_CHAT_TRANSFER: True,
     NOTIFY_CHAT_ASSIGNED: True,
+    NOTIFY_NEW_MESSAGE: True,
 }
 
 
@@ -51,6 +54,7 @@ class UserNotificationSettings(Base):
     notify_new_chat = Column(Boolean, nullable=False, default=False, server_default=expression.false())
     notify_chat_transfer = Column(Boolean, nullable=False, default=True, server_default=expression.true())
     notify_chat_assigned = Column(Boolean, nullable=False, default=True, server_default=expression.true())
+    notify_new_message = Column(Boolean, nullable=False, default=True, server_default=expression.true())
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

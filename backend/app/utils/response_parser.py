@@ -25,6 +25,35 @@ logger = get_logger(__name__)
 # What the customer sees when a turn fails, instead of anything half-made.
 GENERIC_ERROR_MESSAGE = "I apologize, but I encountered an error, please try again later."
 
+# A reply wrapped whole in a prose fence (```markdown ... ```). Local models
+# do this with chat text; a code block (```python, or no label) is left alone.
+_PROSE_FENCE_OPEN = re.compile(r"^\s*```(?:markdown|md|text)[ \t]*\n", re.IGNORECASE)
+
+
+def strip_prose_fence(text: str) -> str:
+    """Unwrap chat text the model put inside a markdown/md/text code fence.
+
+    Only a fence that opens the reply counts; anything after its closing
+    fence is kept as a new paragraph. A reply with a code block nested inside
+    the prose fence is returned unchanged rather than cut at the inner fence.
+    """
+    if not text:
+        return text
+    opening = _PROSE_FENCE_OPEN.match(text)
+    if not opening:
+        return text
+    close = text.find("```", opening.end())
+    if close == -1:
+        return text
+    after = text[close + 3:]
+    if after.split("\n", 1)[0].strip():
+        # ```html and the like: the next fence opens a nested block
+        return text
+    inner = text[opening.end():close].strip()
+    rest = after.strip()
+    return f"{inner}\n\n{rest}" if rest else inner
+
+
 # The reply's "message" string, only when it arrived whole (closing quote and all).
 _MESSAGE_FIELD = re.compile(r'"message"\s*:\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
 

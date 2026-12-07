@@ -106,6 +106,24 @@ export interface MessengerSignupPages {
   unavailable_notice?: string | null
 }
 
+/** How to fix what stops a number sending (backend whatsapp_send_problems) */
+export interface SendProblemAdvice {
+  /** Meta's error code, e.g. 141006 */
+  code?: string | null
+  title: string
+  /** "This is a setting in your Meta account, not a ChatterMate issue." */
+  meta_side: string
+  /** Meta's own words */
+  meta_message: string
+  steps: string[]
+  notes: string[]
+  action_label: string
+  action_url: string
+  help_url: string
+  /** The fix ends with reconnecting the number in ChatterMate */
+  reconnect: boolean
+}
+
 export interface ChannelAccount {
   id: string
   channel_type: ChannelType
@@ -119,12 +137,77 @@ export interface ChannelAccount {
   webhook_url?: string
   /** The platform refused this account's credentials; replies fail until it is reconnected */
   needs_reconnect?: boolean
-  /** WhatsApp: Meta connected the number but would not register it for sending (its reason) */
-  send_problem?: string
+  /** WhatsApp: why Meta won't let this number send, in Meta's words */
+  send_problem?: string | null
+  /** What to do about send_problem, from the backend's single mapping */
+  send_problem_advice?: SendProblemAdvice | null
   /** Meta accounts from the customer's own app: the verify token Meta asks for */
   webhook_verify_token?: string
   /** WhatsApp from the customer's own app: whether Meta took our callback */
   webhook_auto_configured?: boolean
+  /** Slack: each top-level DM starts its own conversation, answered in its thread */
+  dm_threads?: boolean
+  /** Slack: installed before the app asked for some of its permissions; a
+   *  reconnect grants them (following channel threads needs them) */
+  permissions_outdated?: boolean
+  /** Email: how mail reaches the inbox and whether it has (admins only) */
+  email?: EmailStatus | null
+}
+
+/** Email inbox setup state, from GET /channels/email/{id}/status */
+export interface EmailStatus {
+  /** hosted: the user forwards mail to forward_address; webhook: a provider posts to webhook_url */
+  inbound_mode: 'hosted' | 'webhook'
+  forward_address?: string | null
+  webhook_url?: string | null
+  /** receiving: a forwarding test came through; waiting: not yet; null: not tracked */
+  state?: 'receiving' | 'waiting' | null
+  verified_at?: string | null
+  last_inbound_at?: string | null
+  /** The forwarding test proved this org controls the address */
+  address_verified: boolean
+  /** A forwarding test in flight */
+  check?: { sent_at?: string | null; expires_at?: string | null } | null
+  /** A confirmation code the mail provider (Gmail) sent to the forwarding address */
+  forward_code?: {
+    code?: string | null
+    confirm_url?: string | null
+    confirmed_at?: string | null
+    message?: string | null
+    provider: string
+    received_at: string
+  } | null
+  send_mode: 'smtp' | 'hosted' | 'platform'
+  /** What customers see replies come from */
+  from_address: string
+  reply_to?: string | null
+  /** Something to fix: sender_rewritten | address_taken */
+  hint?: string | null
+  hosting_available: boolean
+}
+
+/** A forwarding address's name, checked: from GET /channels/email/address-name */
+export interface EmailAddressName {
+  /** Cleaned; '' when there is nothing to name it by (it gets random characters) */
+  name: string
+  address: string
+  available: boolean
+  /** The support address's earlier address, which it gets back */
+  kept: boolean
+  /** Issued with a few random characters after the name */
+  suffixed: boolean
+  reason?: string | null
+  message?: string | null
+  suggestion?: string | null
+}
+
+/** Own outbound SMTP for an email inbox */
+export interface EmailSmtpFields {
+  smtp_host?: string
+  smtp_port?: number
+  smtp_username?: string
+  smtp_password?: string
+  from_email?: string
 }
 
 const channelsService = {
@@ -300,17 +383,38 @@ const channelsService = {
   },
 
   /** Connect a support inbox. Optional SMTP fields send replies from the
-   *  inbox's own domain; omit them to use the platform mail server. */
-  async connectEmail(payload: {
+   *  inbox's own domain; omit them to use the default sender. */
+  async connectEmail(payload: EmailSmtpFields & {
     inbound_address: string
     display_name?: string
-    smtp_host?: string
-    smtp_port?: number
-    smtp_username?: string
-    smtp_password?: string
-    from_email?: string
+    inbound_mode?: 'hosted' | 'webhook'
+    address_name?: string
   }): Promise<ChannelAccount> {
     const response = await api.post('/channels/email', payload)
+    return response.data
+  },
+
+  /** The forwarding address an inbox would get: `name` checked, or the one it
+   *  would be given. 404 when the server has no forwarding addresses. */
+  async checkEmailAddressName(params: { inbound_address?: string; name?: string }): Promise<EmailAddressName> {
+    const response = await api.get('/channels/email/address-name', { params })
+    return response.data
+  },
+
+  async getEmailStatus(accountId: string): Promise<EmailStatus> {
+    const response = await api.get(`/channels/email/${accountId}/status`)
+    return response.data
+  },
+
+  /** Email the support address a test that should come back through forwarding */
+  async sendEmailCheck(accountId: string): Promise<{ sent_to: string; expires_at: string }> {
+    const response = await api.post(`/channels/email/${accountId}/check`)
+    return response.data
+  },
+
+  /** Send replies through the inbox's own SMTP ('smtp') or the default sender ('default') */
+  async setEmailSending(accountId: string, payload: EmailSmtpFields & { mode: 'smtp' | 'default' }): Promise<ChannelAccount> {
+    const response = await api.put(`/channels/email/${accountId}/sending`, payload)
     return response.data
   },
 
@@ -355,6 +459,12 @@ const channelsService = {
 
   async disconnectSlack(accountId: string): Promise<void> {
     await api.delete(`/channels/slack/${accountId}`)
+  },
+
+  /** Slack: answer each top-level DM in its own thread as a separate conversation */
+  async setSlackDmThreads(accountId: string, dmThreads: boolean): Promise<ChannelAccount> {
+    const response = await api.patch(`/channels/slack/${accountId}/settings`, { dm_threads: dmThreads })
+    return response.data
   },
 
   /** Route a connected account to an AI agent */

@@ -91,7 +91,25 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "your-email@gmail.com")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "your-password")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@chattermate.chat")
+    # Second relay for the platform account's mail (blank server = none). It
+    # takes over when the main relay refuses a message (a daily quota, bad
+    # login, unreachable) so nothing is dropped; see app.channels.smtp_failover
+    SMTP_FALLBACK_SERVER: str = os.getenv("SMTP_FALLBACK_SERVER", "").strip()
+    SMTP_FALLBACK_PORT: int = int(os.getenv("SMTP_FALLBACK_PORT", "587"))
+    SMTP_FALLBACK_USERNAME: str = os.getenv("SMTP_FALLBACK_USERNAME", "")
+    SMTP_FALLBACK_PASSWORD: str = os.getenv("SMTP_FALLBACK_PASSWORD", "")
+    # The fallback must encrypt with a certificate valid for its name, as SES
+    # does; false only for a local test relay such as Mailpit
+    SMTP_FALLBACK_REQUIRE_TLS: bool = os.getenv("SMTP_FALLBACK_REQUIRE_TLS", "true").lower() != "false"
+    # Amazon SES configuration set added to mail sent through the fallback
+    # (bounce and complaint events); blank = none
+    SMTP_FALLBACK_CONFIGURATION_SET: str = os.getenv("SMTP_FALLBACK_CONFIGURATION_SET", "").strip()
+    # How long mail skips a main relay that keeps refusing, in seconds
+    SMTP_FALLBACK_COOLDOWN_SECONDS: int = max(0, int(os.getenv("SMTP_FALLBACK_COOLDOWN_SECONDS", "300")))
     FROM_NAME: str = os.getenv("FROM_NAME", "ChatterMate")
+    # Where alerts that need a person go (e.g. a mail provider changed its
+    # forwarding confirmation). Empty: alerts are only logged.
+    OPS_ALERT_EMAIL: str = os.getenv("OPS_ALERT_EMAIL", "").strip()
 
     # Shopify
     SHOPIFY_API_KEY: str = os.getenv("SHOPIFY_API_KEY", "")
@@ -387,6 +405,13 @@ class Settings(BaseSettings):
     # AI ticket triage/investigation runs processed concurrently across ALL
     # orgs (each run does LLM calls; investigations later add MCP subprocesses).
     MAX_CONCURRENT_INVESTIGATIONS: int = int(os.getenv("MAX_CONCURRENT_INVESTIGATIONS", "2"))
+    # Channel webhook tasks (an inbound message, a receipt, a Slack event)
+    # processed at once per worker; the rest of a burst queues. Each running
+    # task can hold about two pool connections from the event loop, so keep
+    # this x 2 within what requests leave of the pool (database.py's
+    # OTHER_SESSIONS_HEADROOM + LOOP_OVERFLOW). One channel account (or org)
+    # gets at most half of these places.
+    MAX_CONCURRENT_CHANNEL_TASKS: int = int(os.getenv("MAX_CONCURRENT_CHANNEL_TASKS", "4"))
     # Subdomain labels reserved for infrastructure — must mirror the DNS/nginx
     # records that exist on the base domain, hence env-configurable.
     HELP_CENTER_RESERVED_SLUGS: frozenset = frozenset(

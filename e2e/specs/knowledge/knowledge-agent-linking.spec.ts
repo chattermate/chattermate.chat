@@ -34,6 +34,11 @@ test.describe('which agent a knowledge source reaches', () => {
     await expect(knowledgePage.noKnowledgeWarning).toBeHidden()
     await expect(knowledgePage.source(source.title)).toBeVisible()
 
+    // Taking away its only source says what that leaves
+    await knowledgePage.startRemoving(source.title)
+    await expect(knowledgePage.removeFromAgentDialog).toContainText('This agent will have no knowledge left')
+    await knowledgePage.cancelRemoving()
+
     expect(await askAboutShipping(llm, agent, widget)).toContain(source.code)
   })
 

@@ -28,11 +28,12 @@ from typing import Optional
 from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.widget import prefetched_widget_data
+from app.utils.client_ip import forwarded_client_ip
 from app.api.widget_common import (
     FONT_LINKS,
     FRAMED,
@@ -53,7 +54,7 @@ from app.database import get_db
 from app.models.schemas.widget import WidgetEmbedSettings, WidgetEmbedSettingsResponse
 from app.models.user import User
 from app.repositories.widget import WidgetRepository
-from app.services import conversation_token, launcher, widget_bootstrap, widget_embed_policy
+from app.services import conversation_token, launcher, launcher_logo_file, widget_bootstrap, widget_embed_policy
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -135,15 +136,22 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _note_refused_embedder(db: Session, widget, ancestors: Optional[str], request: Request,
-                           background_tasks: BackgroundTasks) -> None:
-    """A site the widget's allowed domains refuse framing it: the browser only
-    shows a blank frame, so tell the org where it was tried."""
-    if not widget.allowed_domains or request.headers.get("sec-fetch-dest") != "iframe":
+def _note_embedder(db: Session, widget, ancestors: Optional[str], request: Request,
+                   background_tasks: BackgroundTasks) -> None:
+    """The site framing this page, from its Referer. One the widget's allowed
+    domains refuse only shows a blank frame, so the org is told where it was
+    tried. One they allow is an install, but only for a pasted iframe: the embed
+    loader's frame (`host=1`) reports its host itself at bootstrap."""
+    if request.headers.get("sec-fetch-dest") != "iframe":
         return
     embedder = widget_embed_policy.origin_of(request.headers.get("referer") or "")
-    if embedder and not widget_embed_policy.directive_allows(ancestors, embedder):
+    if not embedder:
+        return
+    if not widget_embed_policy.directive_allows(ancestors, embedder):
         note_install(db, widget, embedder, request, background_tasks, REFUSED)
+    elif request.query_params.get("host") != "1":
+        # Our own dashboard's Test & Preview frame is screened out by install tracking
+        note_install(db, widget, embedder, request, background_tasks, FRAMED)
 
 
 def _launcher_look_script(db: Session, widget, request: Request) -> str:
@@ -174,7 +182,7 @@ def get_widget_frame(widget_id: str, request: Request, background_tasks: Backgro
 
     widget = widget_bootstrap.find_widget(db, widget_id)
     ancestors = frame_ancestors(db, widget)
-    _note_refused_embedder(db, widget, ancestors, request, background_tasks)
+    _note_embedder(db, widget, ancestors, request, background_tasks)
 
     config = _frame_config(request)
     launcher_look_script = _launcher_look_script(db, widget, request)
@@ -253,7 +261,8 @@ async def bootstrap_widget(
     data = await widget_bootstrap.initial_data(db, session)
     # What the widget asks next (GET /widgets/{id}) for this same token, answered
     # now: one round trip less before the chat is ready.
-    data["widgetData"] = await prefetched_widget_data(db, widget.id, session.token, body.source)
+    data["widgetData"] = await prefetched_widget_data(db, widget.id, session.token, body.source,
+                                                      forwarded_client_ip(request))
     return JSONResponse(data, headers=_NO_STORE)
 
 
@@ -292,22 +301,40 @@ async def update_embed_settings(
     return WidgetEmbedSettings(allowed_domains=widget.allowed_domains or [])
 
 
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """Weak comparison, as RFC 9110 asks of If-None-Match: a proxy may have added W/."""
+    if not if_none_match:
+        return False
+    tags = [tag.strip().removeprefix("W/") for tag in if_none_match.split(",")]
+    return "*" in tags or etag in tags
+
+
 @router.get("/{widget_id}/launcher-logo")
-def launcher_logo(widget_id: str, db: Session = Depends(get_db)):
-    """The launcher logo for the embed loader's image: a redirect to the current file.
+def launcher_logo(widget_id: str, db: Session = Depends(get_db),
+                  if_none_match: Optional[str] = Header(default=None)):
+    """The launcher logo for the embed loader's image, as bytes from this host.
 
     The loader builds this address itself, so the page never puts a URL it was sent
-    in a message into an image, and an expired signature is never its problem.
-    Served only while the plan covers the logo, like everything else visitors get.
+    in a message into an image. Serving the file here rather than redirecting to
+    storage keeps storefronts to hosts they can declare (Shopify's network_access
+    refuses shared ones like s3.amazonaws.com). Served only while the plan covers
+    the logo, like everything else visitors get.
     """
     widgets = WidgetRepository(db)
     widget = widgets.get_widget(widget_id)
     agent = widgets.get_widget_agent(widget) if widget else None
-    logo_url = launcher.for_visitors(db, agent)[1] if agent and agent.customization else None
-    if not logo_url:
+    stored = launcher.visitor_logo_file(db, agent) if agent and agent.customization else None
+    if not stored:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No launcher logo")
-    return RedirectResponse(
-        logo_url,
-        status_code=status.HTTP_302_FOUND,
-        headers={"Cache-Control": f"public, max-age={launcher.LOGO_REDIRECT_MAX_AGE}"},
-    )
+    try:
+        logo = launcher_logo_file.logo_file(stored)
+    except launcher_logo_file.LogoUnavailable:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No launcher logo")
+    headers = {
+        "Cache-Control": f"public, max-age={launcher_logo_file.LOGO_MAX_AGE}",
+        "ETag": logo.etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if _etag_matches(if_none_match, logo.etag):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return Response(content=logo.content, media_type=logo.content_type, headers=headers)

@@ -20,7 +20,6 @@ import hmac
 import secrets
 import time
 from typing import List
-from urllib.parse import urlencode
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -30,6 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.oauth_redirect import OAUTH_FAILED, integrations_redirect
 from app.core.oauth_state import pop_state, store_state
 from app.crm.base import CrmAuthError, CrmTransientError, basic_auth_header
 from app.crm.registry import get_adapter
@@ -78,10 +78,7 @@ def _redirect_uri(provider: str) -> str:
 
 
 def _settings_redirect(provider: str, status: str, reason: str = None) -> RedirectResponse:
-    params = {"status": status, "integration": provider}
-    if reason:
-        params["reason"] = reason
-    return RedirectResponse(f"{settings.FRONTEND_URL}/settings/integrations?{urlencode(params)}")
+    return integrations_redirect(status, provider, reason)
 
 
 def _get_org_connection_or_404(db: Session, organization: Organization, provider: str):
@@ -143,8 +140,7 @@ async def crm_oauth_callback(
     and bounce back to the settings page."""
     _require_provider(provider)
     if error:
-        return _settings_redirect(
-            provider, "failure", "cancelled" if error == "access_denied" else error)
+        return _settings_redirect(provider, "failure", error)
     org_id, state_provider = _pop_state(state or "")
     if org_id is None or state_provider != provider or not code:
         return _settings_redirect(provider, "failure", "invalid_state")
@@ -154,7 +150,7 @@ async def crm_oauth_callback(
         tokens = await adapter.exchange_code(code, _redirect_uri(provider))
     except (CrmAuthError, CrmTransientError) as e:
         logger.error(f"{provider} OAuth exchange failed: {e}")
-        return _settings_redirect(provider, "failure", "oauth_failed")
+        return _settings_redirect(provider, "failure", OAUTH_FAILED)
 
     repo = CrmConnectionRepository(db)
     existing = repo.get_by_external_id(provider, tokens.external_account_id)

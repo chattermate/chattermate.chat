@@ -31,6 +31,11 @@ vi.mock('@/services/auth', () => ({
   }
 }))
 
+const SSO_MESSAGES: Record<string, string> = vi.hoisted(() => ({
+  no_account: "There's no account for that email. Ask your admin to invite you.",
+  email_unverified: "The provider has not verified that account's e-mail address, so it cannot be linked to a team member.",
+}))
+
 // SSO: no providers unless a test configures some
 const ssoProviders = vi.hoisted(() => ({ value: [] as { key: string; label: string }[] }))
 const passwordLogin = vi.hoisted(() => ({ value: true }))
@@ -39,8 +44,9 @@ vi.mock('@/services/sso', () => ({
     getConfig: vi.fn(async () => ({ providers: ssoProviders.value, passwordLogin: passwordLogin.value })),
     startUrl: vi.fn((provider: string, query: Record<string, string>) => `http://api.test/api/v1/sso/${provider}/start?${new URLSearchParams(query)}`),
     completeSignIn: vi.fn(),
-    errorMessage: vi.fn((code: string | null) => (code === 'no_account' ? 'No team account matches that e-mail address.' : 'Single sign-on failed.')),
+    errorMessage: vi.fn((code: string | null) => SSO_MESSAGES[code ?? ''] ?? 'Single sign-on failed.'),
   },
+  SSO_NO_ACCOUNT_SIGNUP_MESSAGE: "There's no account for that email yet.",
 }))
 
 // The landing route is resolved from the real permission checks reading the
@@ -55,11 +61,15 @@ vi.mock('@/services/user', () => ({
   },
 }))
 
-// Mock enterprise features
+// The community edition unless a test says otherwise; the hosted one has signup
+// and keeps where a visitor came from for it.
+const enterprise = vi.hoisted(() => ({ value: false }))
+const captureSignupAttribution = vi.hoisted(() => vi.fn())
+const loadModule = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useEnterpriseFeatures', () => ({
   useEnterpriseFeatures: vi.fn(() => ({
-    hasEnterpriseModule: false,
-    loadModule: vi.fn().mockResolvedValue(null)
+    hasEnterpriseModule: enterprise.value,
+    loadModule,
   }))
 }))
 
@@ -117,6 +127,7 @@ describe('LoginView', () => {
         { path: '/settings/ai-config', name: 'ai-config', component: { template: '<div>AI Config</div>' } },
         { path: '/settings/user', name: 'user-settings', component: { template: '<div>User Settings</div>' } },
         { path: '/403', name: 'forbidden', component: { template: '<div>403</div>' } },
+        { path: '/signup', name: 'signup', component: { template: '<div>Signup</div>' } },
         { path: '/shopify/auth-complete', name: 'shopify-auth-complete', component: { template: '<div>Shopify</div>' } },
         { path: '/shopify/agent-selection', name: 'shopify-agent-selection', component: { template: '<div>Agent selection</div>' } }
       ]
@@ -133,6 +144,9 @@ describe('LoginView', () => {
     currentUser.value = userWithPermissions([])
     ssoProviders.value = []
     sessionStorage.clear()
+    enterprise.value = false
+    loadModule.mockImplementation(async (path: string) =>
+      enterprise.value && path.endsWith('/useSignupAttribution.ts') ? { captureSignupAttribution } : null)
     passwordLogin.value = true
     
     wrapper = mount(LoginView, {
@@ -415,7 +429,7 @@ describe('LoginView', () => {
   it('explains an sso_error instead of signing in', async () => {
     await remountAt('/?sso_error=no_account')
     expect(ssoService.completeSignIn).not.toHaveBeenCalled()
-    expect(wrapper.find('.auth-error').text()).toContain('No team account matches')
+    expect(wrapper.find('.auth-error').text()).toContain('Ask your admin to invite you')
   })
 
   it('shows the redirect on the clicked provider button, not on the password button', async () => {
@@ -557,13 +571,13 @@ describe('LoginView', () => {
   it('reports an error even when the address also says sso=ok', async () => {
     await remountAt('/?sso=ok&sso_error=no_account')
     expect(ssoService.completeSignIn).not.toHaveBeenCalled()
-    expect(wrapper.find('.auth-error').text()).toContain('No team account matches')
+    expect(wrapper.find('.auth-error').text()).toContain('Ask your admin to invite you')
   })
 
   it('shows an SSO error inside the Shopify app, where there are no SSO buttons', async () => {
     ssoProviders.value = [{ key: 'google', label: 'Google' }]
     await remountAt('/?embedded=true&sso_error=no_account')
-    expect(wrapper.find('.auth-error').text()).toContain('No team account matches')
+    expect(wrapper.find('.auth-error').text()).toContain('Ask your admin to invite you')
     expect(wrapper.find('.sso-btn').exists()).toBe(false)
     expect(wrapper.find('#email').exists()).toBe(true)
   })
@@ -613,5 +627,138 @@ describe('LoginView', () => {
     await remountAt('/')
     expect(wrapper.find('#email').exists()).toBe(true)
     expect(wrapper.find('.auth-submit').exists()).toBe(true)
+  })
+  describe('signup, for people with no account yet', () => {
+    const NO_ACCOUNT_YET = "There's no account for that email yet."
+
+    it('the community edition, with no signup, says to ask for an invite', async () => {
+      await remountAt('/?sso_error=no_account')
+      expect(wrapper.find('.auth-error').text()).toBe(SSO_MESSAGES.no_account)
+      expect(wrapper.find('.auth-error-link').exists()).toBe(false)
+      expect(wrapper.find('.signup-prompt').exists()).toBe(false)
+    })
+
+    it('with signup, a sign-in that found no account offers it, keeping the page to return to', async () => {
+      enterprise.value = true
+      await remountAt('/?sso_error=no_account&redirect=%2Fconversations')
+      const offer = wrapper.find('.auth-error')
+      expect(offer.text()).toBe(`${NO_ACCOUNT_YET} Sign up`)
+      expect(offer.attributes('role')).toBe('alert')
+
+      await offer.find('.auth-error-link').trigger('click')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/signup')
+      expect(router.currentRoute.value.query).toEqual({ redirect: '/conversations' })
+    })
+
+    it('with signup, an error for an existing account is shown as it is, with no offer', async () => {
+      enterprise.value = true
+      await remountAt('/?sso_error=email_unverified')
+      expect(wrapper.find('.auth-error').text()).toBe(SSO_MESSAGES.email_unverified)
+      expect(wrapper.find('.auth-error-link').exists()).toBe(false)
+    })
+
+    it('the offer gives way to a password sign-in: its error, then its success', async () => {
+      enterprise.value = true
+      currentUser.value = userWithPermissions(['manage_agents'])
+      await remountAt('/?sso_error=no_account')
+      ;(authService.login as any) = vi.fn()
+        .mockRejectedValueOnce(new Error('Invalid email or password'))
+        .mockResolvedValueOnce({ id: 1 })
+      await wrapper.find('#email').setValue('a@example.com')
+      await wrapper.find('#password').setValue('secret')
+
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.findAll('.auth-error')).toHaveLength(1)
+      expect(wrapper.find('.auth-error').text()).toBe('Invalid email or password')
+      expect(wrapper.find('.auth-error-link').exists()).toBe(false)
+
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(router.currentRoute.value.path).toBe('/ai-agents')
+    })
+
+    it('the offer is gone once a submitted password sign-in starts', async () => {
+      enterprise.value = true
+      await remountAt('/?sso_error=no_account')
+      ;(authService.login as any) = vi.fn(() => new Promise(() => {}))
+      await wrapper.find('#email').setValue('a@example.com')
+      await wrapper.find('#password').setValue('secret')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.find('.auth-error').exists()).toBe(false)
+    })
+
+    it('a reload does not bring the offer back', async () => {
+      enterprise.value = true
+      await remountAt('/?sso_error=no_account')
+      expect(wrapper.find('.auth-error-link').exists()).toBe(true)
+      await remountAt(router.currentRoute.value.fullPath)
+      expect(wrapper.find('.auth-error').exists()).toBe(false)
+    })
+
+    it.each(['utm_source=chatgpt.com', 'ref=producthunt', 'utm_campaign=launch&utm_medium=email'])(
+      'with signup, a visitor a tagged link brought (?%s) sees signup first', async (tags) => {
+        enterprise.value = true
+        await remountAt(`/?${tags}`)
+        const callout = wrapper.find('.signup-callout')
+        expect(callout.text()).toBe('New to ChatterMate? Create a free account')
+        expect(wrapper.find('.signup-prompt').exists()).toBe(false)
+
+        await callout.find('.signup-link').trigger('click')
+        await flushPromises()
+        expect(router.currentRoute.value.path).toBe('/signup')
+      })
+
+    it('with signup, an untagged visit keeps signup at the foot of the page, and keeps no source', async () => {
+      enterprise.value = true
+      await remountAt('/?utm_source=')
+      expect(wrapper.find('.signup-callout').exists()).toBe(false)
+      expect(wrapper.find('.signup-prompt').text()).toContain('Sign up')
+      expect(captureSignupAttribution).not.toHaveBeenCalled()
+    })
+
+    it('a framed login page is not offered signup up top', async () => {
+      enterprise.value = true
+      const top = Object.getOwnPropertyDescriptor(window, 'top')
+      Object.defineProperty(window, 'top', { value: {}, configurable: true })
+      try {
+        await remountAt('/?utm_source=chatgpt.com')
+        expect(wrapper.find('.signup-callout').exists()).toBe(false)
+        expect(captureSignupAttribution).not.toHaveBeenCalled()
+      } finally {
+        if (top) Object.defineProperty(window, 'top', top)
+      }
+    })
+
+    it.each(['shopify_flow=1&shop_id=7', 'embedded=true&shop_id=7'])(
+      'a Shopify sign-in (?%s) is not offered signup up top', async (flow) => {
+        enterprise.value = true
+        await remountAt(`/?utm_source=shopify&${flow}`)
+        expect(wrapper.find('.signup-callout').exists()).toBe(false)
+        expect(captureSignupAttribution).not.toHaveBeenCalled()
+      })
+
+    it('the community edition shows no signup to tagged visitors', async () => {
+      await remountAt('/?utm_source=chatgpt.com')
+      expect(wrapper.find('.signup-callout').exists()).toBe(false)
+      expect(wrapper.find('.signup-prompt').exists()).toBe(false)
+      expect(captureSignupAttribution).not.toHaveBeenCalled()
+    })
+
+    it('with signup, keeps where the visitor came from for a signup through Google or Microsoft', async () => {
+      enterprise.value = true
+      await remountAt('/?utm_source=chatgpt.com')
+      expect(loadModule).toHaveBeenCalledWith('/src/modules/enterprise/composables/useSignupAttribution.ts')
+      expect(captureSignupAttribution).toHaveBeenCalledWith({ utm_source: 'chatgpt.com' })
+    })
+
+    it('still works when where the visitor came from cannot be kept', async () => {
+      enterprise.value = true
+      loadModule.mockRejectedValue(new Error('chunk failed to load'))
+      await remountAt('/?utm_source=chatgpt.com')
+      expect(wrapper.find('.signup-callout').exists()).toBe(true)
+    })
   })
 })

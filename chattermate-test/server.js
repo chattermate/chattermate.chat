@@ -2,6 +2,7 @@ import express from "express";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import cors from "cors";
+import { rateLimit } from "express-rate-limit";
 import { readFile } from "fs/promises";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -19,13 +20,19 @@ const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:5173";
 // Enable CORS for the widget script
 app.use(cors());
 
-// Serve static files
-app.use(express.static(__dirname));
+// Every route reads a file or calls the backend; cap requests so a loop or a
+// stray client can't hammer them. Generous enough for the demo's check script.
+app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: "draft-8", legacyHeaders: false }));
+
+// Serve only the test pages. The rest of this folder (server.js, package.json,
+// journeys-demo/.env.local with its widget-app key) must never be reachable.
+const PUBLIC_DIR = join(__dirname, "public");
+app.use(express.static(PUBLIC_DIR, { dotfiles: "deny" }));
 
 // ui-test.html's stub mode: the loader frames {baseUrl}/widgets/{id}/frame, and
 // this answers that with a fake widget that plays the real handshake.
 app.get("/stub/api/v1/widgets/:id/frame", (req, res) => {
-  res.sendFile(join(__dirname, "stub-frame.html"));
+  res.sendFile("stub-frame.html", { root: PUBLIC_DIR });
 });
 
 // --- Ledgerly journeys demo (journeys-demo.html) ----------------------------
@@ -76,12 +83,12 @@ app.post("/demo/token/:user", async (req, res) => {
 
 // The demo is a single-page app: every /app/* path is the same page.
 app.get("/app/{*path}", (req, res) => {
-  res.sendFile(join(__dirname, "journeys-demo.html"));
+  res.sendFile("journeys-demo.html", { root: PUBLIC_DIR });
 });
 
 // Serve index.html
 app.get("/", (req, res) => {
-  res.sendFile(join(__dirname, "index.html"));
+  res.sendFile("index.html", { root: PUBLIC_DIR });
 });
 
 app.listen(port, () => {

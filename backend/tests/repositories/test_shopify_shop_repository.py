@@ -163,38 +163,33 @@ def test_get_shops(repository, mock_db):
         assert isinstance(shop.organization_id, str)
 
 
-def test_get_shops_by_organization(repository, mock_db):
-    """Test getting shops by organization ID"""
-    # Arrange
-    organization_id = str(uuid.uuid4())
-    shops = [MagicMock(spec=ShopifyShop) for _ in range(2)]
-    for shop in shops:
-        shop.id = str(uuid.uuid4())
-        shop.organization_id = organization_id
-    
-    query_mock = MagicMock()
-    filter_mock = MagicMock()
-    offset_mock = MagicMock()
-    limit_mock = MagicMock()
-    all_mock = MagicMock(return_value=shops)
-    
-    mock_db.query.return_value = query_mock
-    query_mock.filter.return_value = filter_mock
-    filter_mock.offset.return_value = offset_mock
-    offset_mock.limit.return_value = limit_mock
-    limit_mock.all.return_value = shops
-    
-    # Act
-    result = repository.get_shops_by_organization(organization_id, skip=0, limit=10)
-    
-    # Assert
-    assert result == shops
-    assert len(result) == 2
-    mock_db.query.assert_called_once_with(ShopifyShop)
-    query_mock.filter.assert_called_once()
-    filter_mock.offset.assert_called_once_with(0)
-    offset_mock.limit.assert_called_once_with(10)
-    limit_mock.all.assert_called_once()
+def test_get_shops_by_organization_lists_installed_shops_first_newest_first(db, test_organization):
+    """A caller that reads only the first shop must never get one that was uninstalled."""
+    from datetime import timedelta
+
+    from app.models.organization import Organization
+
+    now = datetime.now()
+    rows = [
+        ("old-installed", True, now - timedelta(days=3)),
+        ("uninstalled-recently", False, now),
+        ("new-installed", True, now - timedelta(days=1)),
+    ]
+    for name, installed, updated in rows:
+        db.add(ShopifyShop(shop_domain=f"{name}.myshopify.com", is_installed=installed,
+                           organization_id=test_organization.id, updated_at=updated))
+    other = Organization(name="Other", domain="other.example.com")
+    db.add(other)
+    db.flush()
+    db.add(ShopifyShop(shop_domain="other.myshopify.com", is_installed=True, organization_id=other.id))
+    db.commit()
+
+    repository = ShopifyShopRepository(db)
+    shops = repository.get_shops_by_organization(str(test_organization.id))
+    assert [s.shop_domain for s in shops] == [
+        "new-installed.myshopify.com", "old-installed.myshopify.com", "uninstalled-recently.myshopify.com"]
+    assert [s.shop_domain for s in repository.get_shops_by_organization(str(test_organization.id), limit=1)] == [
+        "new-installed.myshopify.com"]
 
 
 def test_create_shop(repository, mock_db, sample_shop_data):

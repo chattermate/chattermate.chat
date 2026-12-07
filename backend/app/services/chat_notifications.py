@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -22,7 +22,11 @@ from sqlalchemy.orm import Session
 from app.core.logger import get_logger
 from app.models.session_to_agent import SessionStatus
 from app.repositories.channels import ChannelConversationRepository
+from app.repositories.chat import ChatRepository
+from app.repositories.group import GroupRepository
+from app.repositories.notification_settings import UserNotificationSettingsRepository
 from app.repositories.user import UserRepository
+from app.utils.uuids import as_uuid
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
 
 logger = get_logger(__name__)
@@ -36,6 +40,9 @@ UNASSIGNED_CHAT_VIEWERS = (
     "view_unassigned_chats",
     "super_admin",
 )
+
+# The team's notice for a chat that waits for a human (transfer or no AI)
+WAITING_CHAT_TITLE = "Chat waiting for a human"
 
 CHANNEL_LABELS = {
     "web": "the web widget",
@@ -107,25 +114,42 @@ async def notify_new_channel_chat_once(db: Session, session, conversation) -> bo
     return True
 
 
-async def notify_team_chat_waits(db: Session, session, announced: bool) -> None:
+async def notify_team_chat_waits(db: Session, session, announced: bool, paged_as_new: bool = False) -> bool:
     """An open chat nobody holds, whose agent doesn't answer with AI (Offline,
     AI replies off, or no agent): it is the team's now. Stamps when it was
     handed to them, which starts its wait and keeps it out of "resolved by
-    AI", and pages them once. The stamp is the "told" mark: a chat switched
-    Offline mid-conversation pages on its next message, not on every one.
-    `announced` is True when the same message already paged them as a new chat.
+    AI", and pages them once, like a transfer (on by default; the opt-in
+    new-chat notice alone left a human-only inbox silent). The stamp is the
+    "told" mark: a chat switched Offline mid-conversation pages on its next
+    message, not on every one. `announced` is True when the team hears about
+    this message another way (a reopened chat). `paged_as_new`: the same
+    message just paged it as a new chat, so whoever got that isn't told twice.
+    Returns whether this message handed the chat to the team just now.
 
     Never raises — the customer's message must still be stored."""
     try:
         if (session is None or session.user_id is not None or session.handed_over_at is not None
                 or session.status != SessionStatus.OPEN):
-            return
+            return False
         session.handed_over_at = datetime.now(timezone.utc)
         db.commit()
         if not announced:
-            await notify_new_chat(db, session)
+            recipients = set(waiting_chat_recipients(db, session, session.group_id))
+            if paged_as_new:
+                recipients -= UserNotificationSettingsRepository(db).filter_enabled(
+                    recipients, ChatNotificationEvent.NEW_CHAT.value)
+            await notify_chat_event(
+                db=db,
+                user_ids=recipients,
+                event=ChatNotificationEvent.CHAT_TRANSFER,
+                title=WAITING_CHAT_TITLE,
+                message="A chat is waiting for someone to take it over.",
+                metadata={"session_id": str(session.session_id)},
+            )
+        return True
     except Exception as e:
         logger.error(f"Error telling the team a chat waits: {e}")
+        return False
 
 
 async def notify_chat_assigned(db: Session, session, user_id, assigned_by: Optional[str] = None) -> None:
@@ -147,3 +171,94 @@ async def notify_chat_assigned(db: Session, session, user_id, assigned_by: Optio
         )
     except Exception as e:
         logger.error(f"Error notifying chat assignment: {e}")
+
+
+def waiting_chat_recipients(db: Session, session, group_id) -> list:
+    """Who to tell about a chat that waits for a human.
+
+    A group queue notifies that group; without one the chat belongs to nobody,
+    so it goes to whoever could actually open it from the inbox.
+    """
+    if group_id:
+        group = GroupRepository(db).get_group_with_users(as_uuid(group_id))
+        users = group.users if group else []
+    else:
+        users = UserRepository(db).get_users_with_any_permission(
+            session.organization_id, UNASSIGNED_CHAT_VIEWERS
+        )
+    return [user.id for user in users]
+
+
+# Customer messages closer together than this are one burst: the team hears
+# about the first, not every line of it.
+MESSAGE_BURST_WINDOW = timedelta(minutes=5)
+
+
+def _utc(moment: datetime) -> datetime:
+    """A stored timestamp as aware UTC (naive ones are UTC already)."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+# What breaks a burst: a person answering. The AI's holding replies to a chat
+# waiting for a human don't, or each line would page the group again.
+CONVERSATION_TURNS = ('user', 'agent')
+
+
+def _continues_burst(db: Session, message) -> bool:
+    """Whether `message` follows the customer's own message from moments ago,
+    with no one from the team answering in between: already announced."""
+    previous = ChatRepository(db).message_before(message.session_id, message.id, CONVERSATION_TURNS)
+    if previous is None or previous.message_type != 'user' or previous.created_at is None:
+        return False
+    sent_at = _utc(message.created_at) if message.created_at else datetime.now(timezone.utc)
+    return sent_at - _utc(previous.created_at) < MESSAGE_BURST_WINDOW
+
+
+def _message_recipients(db: Session, session) -> list:
+    """Who a customer's message is for: the person holding the chat, or, while
+    it waits for a human, the group (or everyone who can see unassigned chats).
+    Nobody while the AI is answering it."""
+    if session.user_id is not None:
+        return [session.user_id]
+    if session.status == SessionStatus.TRANSFERRED or session.handed_over_at is not None:
+        return waiting_chat_recipients(db, session, session.group_id)
+    return []
+
+
+def _customer_name(session) -> str:
+    customer = getattr(session, 'customer', None)
+    return (getattr(customer, 'full_name', None) or '').strip() or 'The customer'
+
+
+async def notify_customer_message(db: Session, session, message, reopened: bool = False) -> None:
+    """Tell the team a customer wrote in a chat that is theirs to answer: one
+    a human holds, or one waiting for a human. A reply that comes hours later
+    otherwise lands silently in the inbox. `reopened`: this message reopened
+    a closed chat, which is always worth saying.
+
+    A burst of lines is announced once (MESSAGE_BURST_WINDOW). Never raises:
+    the customer's message is already stored."""
+    try:
+        if session is None or message is None:
+            return
+        if not reopened and _continues_burst(db, message):
+            return
+        recipients = _message_recipients(db, session)
+        if not recipients:
+            return
+
+        name = _customer_name(session)
+        if reopened:
+            title, text = "Chat reopened", f"{name} reopened a closed conversation."
+        else:
+            title, text = "New message", f"{name} sent a new message."
+        await notify_chat_event(
+            db=db,
+            user_ids=recipients,
+            event=ChatNotificationEvent.NEW_MESSAGE,
+            title=title,
+            message=text,
+            metadata={"session_id": str(session.session_id)},
+        )
+    except Exception as e:
+        logger.error(f"Error notifying a customer message: {e}")

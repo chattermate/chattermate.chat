@@ -343,7 +343,24 @@ def test_jira_oauth_callback_error(client, inprocess_oauth_state):
     response = client.get("/api/v1/jira/callback?error=access_denied&error_description=User%20denied%20access", follow_redirects=False)
     assert response.status_code == 307
     assert "status=failure" in response.headers["location"]
-    assert "reason=access_denied" in response.headers["location"]
+    assert "reason=cancelled" in response.headers["location"]
+
+
+def test_jira_oauth_callback_without_code_reads_as_cancelled(client, inprocess_oauth_state):
+    """Coming back with no code and no error means the user backed out."""
+    response = client.get("/api/v1/jira/callback", follow_redirects=False)
+    assert response.status_code == 307
+    assert "reason=cancelled" in response.headers["location"]
+
+
+def test_jira_oauth_callback_error_cannot_inject_query_keys(client, inprocess_oauth_state):
+    """A crafted error value can't add or override keys in the redirect query."""
+    response = client.get(
+        "/api/v1/jira/callback?error=x%26status%3Dsuccess%26integration%3Devil",
+        follow_redirects=False)
+    assert response.status_code == 307
+    query = parse_qs(urlparse(response.headers["location"]).query)
+    assert query == {"status": ["failure"], "reason": ["oauth_failed"]}
 
 
 def test_jira_oauth_callback_invalid_state(client, inprocess_oauth_state):
@@ -365,7 +382,8 @@ def test_jira_oauth_callback_exception(client, test_organization, inprocess_oaut
         response = client.get(f"/api/v1/jira/callback?code=test_code&state={state}", follow_redirects=False)
         assert response.status_code == 307
         assert "status=failure" in response.headers["location"]
-        assert "reason=Test_exception" in response.headers["location"]
+        assert "reason=oauth_failed" in response.headers["location"]
+        assert "Test" not in response.headers["location"]
 
         assert oauth_state.pop_state("jira", state) is None
 

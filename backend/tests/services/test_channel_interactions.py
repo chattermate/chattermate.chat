@@ -30,18 +30,12 @@ from app.repositories.rating import RatingRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import channel_chat
 from app.services.channel_chat import process_channel_interaction, process_channel_message
+from tests.socket_db import serve_session_off_loop
 
 
 @pytest.fixture
 def use_test_db(db, monkeypatch):
-    class _NonClosing:
-        def __init__(self, inner):
-            self._inner = inner
-        def __getattr__(self, name):
-            return getattr(self._inner, name)
-        def close(self):
-            pass
-    monkeypatch.setattr(channel_chat, "SessionLocal", lambda: _NonClosing(db))
+    serve_session_off_loop(monkeypatch, channel_chat, db)
     return db
 
 
@@ -76,6 +70,8 @@ def fake_adapter(monkeypatch):
     adapter.send_text = AsyncMock()
     adapter.send_typing = AsyncMock()
     adapter.request_phone = AsyncMock()
+    adapter.expand_inbound = AsyncMock(side_effect=lambda account, inbound: inbound)
+    adapter.shared_conversations = False
     monkeypatch.setattr(channel_chat, "get_adapter", lambda ct: adapter)
     return adapter
 

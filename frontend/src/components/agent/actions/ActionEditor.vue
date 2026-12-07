@@ -19,7 +19,9 @@ import { agentActionsService } from '@/services/agentActions'
 import { apiErrorMessage } from '@/utils/apiError'
 import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 import type { AgentAction, AgentActionInput, AgentActionModelView } from '@/types/agentActions'
-import { ACTION_NAME_PATTERN, CONFIRM_POLICIES, CONFIRM_TEXT_MAX_CHARS, blankAction, parseParameters } from './actionPolicies'
+import {
+  ACTION_NAME_PATTERN, CONFIRM_POLICIES, CONFIRM_TEXT_CONTEXT_EXAMPLE, CONFIRM_TEXT_MAX_CHARS, blankAction, parseParameters,
+} from './actionPolicies'
 
 const props = defineProps<{
   agentId: string
@@ -157,7 +159,7 @@ function submit() {
       </div>
 
       <label v-if="form.confirm !== 'never'" class="field full">
-        <span class="field-label">Confirm text <span class="field-note">(shown on the card the user taps; Markdown links allowed)</span></span>
+        <span class="field-label">Confirm text <span class="field-note">(shown on the card the user taps; Markdown links allowed; use {{ CONFIRM_TEXT_CONTEXT_EXAMPLE }} for a value the page sends with setContext)</span></span>
         <textarea id="action-confirm-text" v-model="form.confirm_text" class="input textarea" rows="3" :maxlength="CONFIRM_TEXT_MAX_CHARS"
           placeholder="I have read and accept the [terms](https://example.com/terms) & [privacy policy](https://example.com/privacy)." />
       </label>

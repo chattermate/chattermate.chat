@@ -67,6 +67,11 @@ export async function setAgentOnline(api: ApiClient, agentId: string, online: bo
   await api.put(`/agent/${agentId}`, { data: { is_active: online } })
 }
 
+/** The agent's "Let AI answer" switch. Off, every chat waits for the team. */
+export async function setAiAnswers(api: ApiClient, agentId: string, enabled: boolean): Promise<void> {
+  await api.put(`/agent/${agentId}`, { data: { ai_replies_enabled: enabled } })
+}
+
 /** The agent's own Offline text, saved as the agent settings save it (null = the default). */
 export async function saveOfflineMessage(api: ApiClient, agentId: string, text: string | null): Promise<void> {
   await api.put(`/agent/${agentId}`, { data: { offline_message: text } })

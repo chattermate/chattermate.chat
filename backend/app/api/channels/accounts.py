@@ -28,15 +28,19 @@ from app.core.auth import (
     require_permissions,
 )
 from app.services.channel_limits import display_caps
+from app.services.email_inbox_status import email_status
 from app.services.meta_own_app import AUTO_WEBHOOK_SETTING, is_own_app, own_app_webhook_url
+from app.channels.slack import dm_threads_enabled, permissions_outdated
 from app.core.config import webhooks_base_url
+from app.core.error_handlers import ClientSafeHTTPException
 from app.database import get_db
 from app.models.channels import ChannelType
 from app.models.organization import Organization
-from app.models.schemas.channel import ChannelAccountOut
+from app.channels.whatsapp_send_problems import HELP_URL, META_SIDE, SendProblem, advice_for
+from app.models.schemas.channel import ChannelAccountOut, SendProblemAdviceOut
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, AgentChannelConfigRepository
-from app.repositories.channels.accounts import needs_reconnect, send_problem
+from app.repositories.channels.accounts import needs_reconnect, send_problem_record
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -68,6 +72,17 @@ def get_org_account_or_404(db: Session, account_id: UUID, organization: Organiza
     return account
 
 
+DISCONNECT_FAILED = "We couldn't disconnect it. Try again."
+
+
+def delete_account_or_500(db: Session, account) -> None:
+    """Delete a channel account, or tell the caller it is still connected.
+    Run any cleanup outside our database (webhooks, tokens) after this, so a
+    failed delete leaves the account working as it was."""
+    if not ChannelAccountRepository(db).delete(account):
+        raise ClientSafeHTTPException(status_code=500, detail=DISCONNECT_FAILED)
+
+
 def to_account_out(
     db: Session, account, config=_UNRESOLVED, include_webhook_url: bool = True
 ) -> ChannelAccountOut:
@@ -85,12 +100,27 @@ def to_account_out(
     out.agent_id = config.agent_id if config and config.is_active else None
     out.webhook_url = channel_webhook_url(account) if include_webhook_url else None
     out.needs_reconnect = needs_reconnect(account)
-    out.send_problem = send_problem(account)
+    problem = send_problem_record(account)
+    out.send_problem = problem.error if problem else None
+    out.send_problem_advice = send_problem_advice_out(problem) if problem else None
     # Meta asks for this token when the customer points their app at us
     if include_webhook_url and is_own_app(account):
         out.webhook_verify_token = account.webhook_secret
         out.webhook_auto_configured = (account.settings or {}).get(AUTO_WEBHOOK_SETTING)
+    if account.channel_type == ChannelType.SLACK.value:
+        out.dm_threads = dm_threads_enabled(account)
+        out.permissions_outdated = permissions_outdated(account)
+    if account.channel_type == ChannelType.EMAIL.value and include_webhook_url:
+        out.email = email_status(account, out.webhook_url)
     return out
+
+
+def send_problem_advice_out(problem: SendProblem) -> SendProblemAdviceOut:
+    advice = advice_for(problem)
+    return SendProblemAdviceOut(
+        code=problem.code, title=advice.title, meta_side=META_SIDE, meta_message=problem.error,
+        steps=list(advice.steps), notes=list(advice.notes), action_label=advice.action_label,
+        action_url=advice.action_url, help_url=HELP_URL, reconnect=advice.reconnect)
 
 
 @router.get("/limits", response_model=Dict[str, Optional[int]])

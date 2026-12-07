@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import check_permissions, get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
+from app.models.chat_history import from_the_thread
 from app.models.investigation import InvestigationRunType, InvestigationTrigger
 from app.models.schemas.pagination import Pagination
 from app.models.schemas.ticket import (
@@ -277,7 +278,8 @@ async def draft_from_session(
 
     service = _service(db)
     messages = (await ChatRepository(db).get_session_history(session_id))[-20:]
-    customer_messages = [m for m in messages if m.message_type == "user"]
+    # The customer's own words, not what came from a shared thread
+    customer_messages = [m for m in messages if m.message_type == "user" and not from_the_thread(m.attributes)]
     title = ""
     if customer_messages:
         title = (customer_messages[-1].message or "").strip().split("\n")[0][:200]

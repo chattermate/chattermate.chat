@@ -23,7 +23,10 @@ import pytest
 from unittest.mock import MagicMock
 
 from app.channels import get_adapter
-from app.channels.email import EmailAdapter, strip_quoted_reply, verify_webhook_token
+from app.channels.email import (
+    EmailAdapter, reply_references, strip_quoted_reply, thread_key, verify_webhook_token,
+)
+from app.channels.email_state import address_of
 from app.channels.line import LineAdapter
 
 
@@ -37,7 +40,8 @@ class TestEmailAdapter:
             "headers": "Message-ID: <abc123@mail.example.com>\nDate: Mon, 7 Jul 2026",
         }
         m = get_adapter("email").parse_inbound(payload)[0]
-        assert m.external_conversation_id == "ada@example.com"
+        assert m.external_conversation_id == thread_key("ada@example.com", "Order issue")
+        assert m.external_user_id == "ada@example.com"
         assert m.text == "My order never arrived."
         assert m.profile["subject"] == "Order issue"
         assert m.profile["inbound_message_id"] == "<abc123@mail.example.com>"
@@ -87,7 +91,8 @@ class TestEmailAdapter:
             "MessageId": "<m1@brevo>",
         }
         m = get_adapter("email").parse_inbound(payload)[0]
-        assert m.external_conversation_id == "ada@example.com"
+        assert m.external_user_id == "ada@example.com"
+        assert address_of(m.external_conversation_id) == "ada@example.com"
         assert m.external_message_id == "<m1@brevo>"
 
     def test_parse_no_sender_or_body_yields_nothing(self):
@@ -127,14 +132,62 @@ class TestEmailAdapter:
             encrypted_credentials=encrypt_api_key(json.dumps({})))
         cfg2 = smtp_config(fallback)
         assert cfg2["host"] == settings.SMTP_SERVER
-        assert cfg2["from_email"] == "x@y.com"  # falls back to the inbox address
+        # Never sent as the inbox's own address, which the platform can't
+        # sign: from the platform's, with replies going to the inbox
+        assert cfg2["from_email"] == settings.FROM_EMAIL
+        assert cfg2["reply_to"] == "x@y.com"
 
     def test_conversation_state(self):
         adapter = EmailAdapter()
         m = adapter.parse_inbound({"from": "a@b.co", "text": "hi", "subject": "S",
                                    "headers": "Message-ID: <x@y>"})[0]
         state = adapter.conversation_state(m)
-        assert state == {"last_message_id": "<x@y>", "subject": "S"}
+        assert state == {"last_message_id": "<x@y>", "references": "<x@y>", "subject": "S"}
+
+    def test_threads_are_keyed_by_sender_and_subject(self):
+        same = {thread_key("a@b.co", s) for s in
+                ("Order 42", "Re: Order 42", "RE: Fwd: order  42", "AW: Order 42", "Re[2]: Order 42")}
+        assert len(same) == 1
+        assert thread_key("a@b.co", "Order 43") not in same
+        assert thread_key("c@d.co", "Order 42") not in same
+        assert address_of(thread_key("a#b@c.co", "x")) == "a#b@c.co"
+        assert address_of("legacy@c.co") == "legacy@c.co"
+
+    def test_a_conversation_is_titled_with_the_bare_subject(self):
+        adapter = EmailAdapter()
+        m = adapter.parse_inbound({"from": "a@b.co", "text": "hi", "subject": "Re:  Where is\n my order"})[0]
+        assert adapter.conversation_title(m) == "Where is my order"
+        m = adapter.parse_inbound({"from": "a@b.co", "text": "hi"})[0]
+        assert adapter.conversation_title(m) is None
+
+    def test_references_carry_the_thread(self):
+        assert reply_references("<r@x> <a@x>", "<b@x>") == "<r@x> <a@x> <b@x>"
+        assert reply_references("<b@x>", "<b@x>") == "<b@x>"
+        long = " ".join(f"<{i}@x>" for i in range(20))
+        kept = reply_references(long, "<new@x>").split()
+        assert len(kept) == 10 and kept[0] == "<0@x>" and kept[-1] == "<new@x>"
+
+    @pytest.mark.asyncio
+    async def test_a_reply_goes_to_the_customer_in_their_thread(self, monkeypatch):
+        sent = []
+        monkeypatch.setattr(EmailAdapter, "_smtp_send", staticmethod(lambda cfg, message: sent.append(message)))
+        monkeypatch.setattr("app.channels.email.smtp_config", lambda account: {"from_email": "s@acme.com"})
+        conversation = MagicMock(external_conversation_id=thread_key("ada@example.com", "Order"),
+                                 external_user_id="ada@example.com",
+                                 extra={"subject": "Order", "last_message_id": "<a2@x>",
+                                        "references": "<a1@x> <a2@x>"})
+        result = await EmailAdapter().send_text(MagicMock(), conversation, "On its way")
+        assert result.ok
+        assert sent[0]["To"] == "ada@example.com"
+        assert sent[0]["Subject"] == "Re: Order"
+        assert sent[0]["In-Reply-To"] == "<a2@x>" and sent[0]["References"] == "<a1@x> <a2@x>"
+        # A Date, and a Message-ID on the sender's domain, not the server's host name
+        assert sent[0]["Date"] and sent[0]["Message-ID"].endswith("@acme.com>")
+        assert len(sent[0].get_all("Message-ID")) == 1 and len(sent[0].get_all("Date")) == 1
+
+        legacy = MagicMock(external_conversation_id="old@example.com", external_user_id=None, extra={})
+        await EmailAdapter().send_text(MagicMock(), legacy, "hi")
+        assert sent[1]["To"] == "old@example.com"
 
     def test_webhook_token(self):
         account = MagicMock(webhook_secret="tok")

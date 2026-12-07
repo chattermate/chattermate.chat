@@ -29,6 +29,9 @@ type RegisterOptions = { immediate?: boolean; onNeedRefresh?: () => void }
 
 const reload = vi.fn()
 
+/** Let every pending lazy import of vue-sonner finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
+
 /** Show the update prompt and return the action the Reload button runs. */
 async function clickableUpdateAction(updateSW: () => Promise<void>) {
   let options: RegisterOptions = {}
@@ -104,6 +107,71 @@ describe('PWA update prompt', () => {
 
     vi.advanceTimersByTime(1)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows one prompt however many new workers are announced', async () => {
+    // A tab woken after several deploys hears onNeedRefresh once per worker,
+    // and twice for one another tab installed (installed + waiting); each used
+    // to stack its own toast.
+    const updateSW = vi.fn().mockResolvedValue(undefined)
+    let options: RegisterOptions = {}
+    mocks.registerSW.mockImplementation((opts: RegisterOptions) => {
+      options = opts
+      return updateSW
+    })
+    const { setupPWA } = await import('@/pwa/register')
+    setupPWA()
+
+    options.onNeedRefresh?.()
+    options.onNeedRefresh?.()
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled())
+    options.onNeedRefresh?.()
+    await settle()
+
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+  })
+
+  it('prompts again for a later deploy once the prompt was closed', async () => {
+    const updateSW = vi.fn().mockResolvedValue(undefined)
+    let options: RegisterOptions = {}
+    mocks.registerSW.mockImplementation((opts: RegisterOptions) => {
+      options = opts
+      return updateSW
+    })
+    const { setupPWA } = await import('@/pwa/register')
+    setupPWA()
+
+    options.onNeedRefresh?.()
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1))
+    const { onDismiss } = mocks.toast.mock.calls[0][1] as { onDismiss: () => void }
+    onDismiss()
+
+    options.onNeedRefresh?.()
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(2))
+  })
+
+  it('does not reopen the prompt while the page is reloading', async () => {
+    const updateSW = vi.fn().mockResolvedValue(undefined)
+    let options: RegisterOptions = {}
+    mocks.registerSW.mockImplementation((opts: RegisterOptions) => {
+      options = opts
+      return updateSW
+    })
+    const { setupPWA } = await import('@/pwa/register')
+    setupPWA()
+
+    options.onNeedRefresh?.()
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1))
+    const toastOptions = mocks.toast.mock.calls[0][1] as {
+      onDismiss: () => void
+      action: { onClick: () => void }
+    }
+    toastOptions.action.onClick()
+    toastOptions.onDismiss()
+
+    options.onNeedRefresh?.()
+    await settle()
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
   })
 
   it('dismisses the toast when Reload is clicked', async () => {

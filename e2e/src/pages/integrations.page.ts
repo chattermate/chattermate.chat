@@ -1,6 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 
+/** Said with every fix for a number Meta blocks: the fix is the business's, in Meta */
+export const META_SIDE = 'This is a setting in your Meta account, not a ChatterMate issue.'
+
 /** `text` as a literal inside a RegExp (account names carry +, parentheses). */
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -34,7 +37,7 @@ export class IntegrationsPage {
   /** The card's warning for a number the platform won't let send. */
   cannotSendFor(account: string): RegExp {
     const name = escapeRegExp(account)
-    return new RegExp(`${name}[^—]*can't send replies — open it to see why\\.`)
+    return new RegExp(`Meta is blocking replies from [^.]*${name}[^.]*\\. Open it for the fix\\.`)
   }
 
   /**
@@ -59,6 +62,18 @@ export class IntegrationsPage {
     return this.page.getByRole('alert').filter({ hasText: "No agent: messages wait in your inbox." })
   }
 
+  /** In an open connect/manage dialog: the warning that the chosen agent has nothing to answer from. */
+  agentKnowledgeNotice(): Locator {
+    return this.page.getByRole('dialog').getByRole('status').filter({ hasText: 'This agent has no knowledge yet' })
+  }
+
+  /** In an open connect/manage dialog: pick `agentName` without assigning it yet. */
+  async chooseAgentInDialog(agentName: string): Promise<void> {
+    await step(`Choose ${agentName}`, async () => {
+      await this.page.getByRole('dialog').getByLabel('AI agent').selectOption({ label: agentName })
+    })
+  }
+
   /** In an open connect/manage dialog: route the account to `agentName`. */
   async assignAgentInDialog(agentName: string): Promise<void> {
     await step(`Assign ${agentName}`, async () => {
@@ -70,8 +85,9 @@ export class IntegrationsPage {
   }
 
   /** The Manage dialog's explanation of why WhatsApp won't send from a number, quoting Meta. */
-  cannotSendPrompt(): Locator {
-    return this.page.getByText(/WhatsApp can't send replies from this number\. Meta said:/)
+  /** The Manage dialog's steps for a number Meta won't let send. */
+  sendProblemGuide(): Locator {
+    return this.page.getByRole('status').filter({ hasText: META_SIDE })
   }
 
   /** Opens the card's Manage dialog. */
@@ -138,6 +154,114 @@ export class IntegrationsPage {
   /** The Manage dialog's prompt to reconnect an account Meta stopped accepting. */
   reconnectPrompt(): Locator {
     return this.page.getByText('Meta stopped accepting this account\'s access. Reconnect to resume replies.')
+  }
+
+  /** The Email card's connect/manage dialog. */
+  emailDialog(): Locator {
+    return this.page.getByRole('dialog', { name: /^(Connect|Manage) Email$/ })
+  }
+
+  /** The Email card's Manage dialog: every connected inbox. */
+  emailInboxes(): Locator {
+    return this.page.getByRole('dialog', { name: 'Email inboxes' })
+  }
+
+  /** One inbox's row in the Email inboxes dialog, by its address. */
+  emailInbox(address: string): Locator {
+    return this.emailInboxes().getByRole('listitem').filter({ hasText: address })
+  }
+
+  /** "1 of 3 inboxes on your plan", or "2 inboxes connected" with no limit. */
+  emailInboxesUsage(): Locator {
+    return this.emailInboxes().getByTestId('email-inboxes-usage')
+  }
+
+  addEmailInboxButton(): Locator {
+    return this.emailInboxes().getByRole('button', { name: 'Add inbox' })
+  }
+
+  /** Opens one inbox's settings (Finish setup while no mail has come in,
+   *  Assign agent when no agent answers it). */
+  async manageEmailInbox(address: string, action: 'Manage' | 'Finish setup' | 'Assign agent' = 'Manage'): Promise<void> {
+    await step(`${action} email inbox ${address}`, async () => {
+      await this.emailInbox(address).getByRole('button', { name: `${action} ${address}` }).click()
+    })
+  }
+
+  async disconnectEmailInbox(address: string): Promise<void> {
+    await step(`Disconnect email inbox ${address}`, async () => {
+      const row = this.emailInbox(address)
+      await row.getByRole('button', { name: `Disconnect ${address}` }).click()
+      await row.getByRole('button', { name: 'Disconnect', exact: true }).click()
+      await expect(row).toHaveCount(0)
+    })
+  }
+
+  /** From an inbox's agent step back to its settings (address, sending, receiving). */
+  async reconfigureEmail(): Promise<void> {
+    await step('Change the inbox settings', async () => {
+      await this.emailDialog().getByRole('button', { name: 'Reconfigure credentials' }).click()
+    })
+  }
+
+  async closeEmailDialog(): Promise<void> {
+    await step('Close the Email dialog', async () => {
+      await this.emailDialog().getByRole('button', { name: 'Close' }).click()
+      await expect(this.emailDialog()).toHaveCount(0)
+    })
+  }
+
+  /** The address field of the Email dialog's settings step. */
+  emailAddressField(): Locator {
+    return this.emailDialog().getByLabel('Support email address')
+  }
+
+  /**
+   * Adds another support inbox from the Email card, the way a team adds a
+   * second address: Manage, then Add inbox in the inboxes list. Other tests
+   * share the org, so the card must already hold an inbox (the spec connects
+   * one first); a Connect-or-Manage guess would race the card's own loading.
+   */
+  async connectEmailInbox(address: string): Promise<void> {
+    await step(`Connect the support inbox ${address}`, async () => {
+      await this.manage('Email')
+      await this.addEmailInboxButton().click()
+      const dialog = this.emailDialog()
+      await this.emailAddressField().fill(address)
+      await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
+      // A new inbox is "added" until mail comes through its forwarding
+      await expect(dialog).toContainText(`${address} is added.`)
+    })
+  }
+
+  /** "Connected: receiving email", "Waiting for the test email…" or "Not receiving email yet". */
+  emailState(): Locator {
+    return this.emailDialog().getByTestId('email-state-title')
+  }
+
+  /** Where the inbox's mail goes in, when it receives through a webhook. */
+  emailWebhookUrl(): Locator {
+    return this.emailDialog().getByLabel(/^Webhook URL/)
+  }
+
+  /** The line saying where replies are sent from. */
+  emailSending(): Locator {
+    return this.emailDialog().getByTestId('email-sending')
+  }
+
+  emailTestButton(): Locator {
+    return this.emailDialog().getByRole('button', { name: /^(Send test email|Send another test|Sending…)$/ })
+  }
+
+  async sendEmailTest(): Promise<void> {
+    await step('Send the forwarding test email', async () => {
+      await this.emailTestButton().click()
+    })
+  }
+
+  toast(text: string): Locator {
+    // why CSS: sonner's toasts carry no role or name of their own
+    return this.page.locator('[data-sonner-toast]').filter({ hasText: text })
   }
 
   /** Starts the integration's OAuth flow; the provider's consent screen sends the browser back here. */

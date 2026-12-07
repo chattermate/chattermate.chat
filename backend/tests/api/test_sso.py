@@ -70,6 +70,13 @@ SSO_OK = "https://app.example.test/login?sso=ok"
 PHOTO_URL = "/api/v1/uploads/user/org/u/profile.png"
 
 
+@pytest.fixture(autouse=True)
+def community_edition(monkeypatch):
+    """No enterprise signup handler unless a test installs one (signup_handler),
+    whether or not an enterprise module is checked out next to the tests."""
+    monkeypatch.setattr(sso_signup, "enterprise_hook", lambda module, name: None)
+
+
 @pytest.fixture
 def client(db, monkeypatch) -> TestClient:
     """A client on the test database with the REAL cookie authentication, so
@@ -448,7 +455,7 @@ def test_callback_turns_away_a_deactivated_user(client: TestClient, db, gmail_us
     db.commit()
     query = _begin(client)
     _provider_says(monkeypatch, _google_claims(gmail_user.email))
-    assert _error_of(_callback(client, query)) == "no_account"
+    assert _error_of(_callback(client, query)) == "account_inactive"
 
 
 def test_callback_refuses_an_address_two_users_share_in_different_case(client: TestClient, db, gmail_user: User, google_only, monkeypatch):
@@ -716,11 +723,132 @@ def test_signing_up_with_an_existing_account_signs_in(client: TestClient, gmail_
     assert signup_handler == []
 
 
-def test_a_sign_in_from_the_login_page_is_never_a_signup(client: TestClient, google_only, signup_handler, monkeypatch):
+# --- signing in from the login page with no account yet ---------------------------
+
+def test_a_login_with_no_account_is_handed_to_the_signup_handler(client: TestClient, db, google_only, signup_handler, monkeypatch):
+    """Clicked "Sign in" with no account yet: signed up, as from the signup
+    page, with the login page's parameters and a marker saying where it began."""
+    query = _begin(client, "?redirect=%2Fconversations&shopify_flow=1&shop_id=7")
+    _provider_says(monkeypatch, _google_claims("new.person@gmail.com"))
+    response = _callback(client, query)
+    assert response.headers["location"] == "https://app.example.test/signup?sso_signup=1"
+    assert signup_handler == [("google", "new.person@gmail.com", True, {
+        "redirect": "/conversations", "shopify_flow": "1", "shop_id": "7", "sso_from": "login",
+    })]
+    assert f"sso_{query['state']}" not in client.cookies
+    assert "access_token" not in response.cookies
+    assert db.query(AuthSession).count() == 0
+    assert db.query(UserIdentity).count() == 0
+
+
+@pytest.mark.parametrize("start", ["", "?intent=signup"])
+def test_a_deactivated_user_is_told_so_rather_than_signed_up(client: TestClient, db, gmail_user: User, google_only, signup_handler, monkeypatch, start):
+    """Their address has an account, switched off: signing up again is no answer."""
+    gmail_user.is_active = False
+    db.commit()
+    query = _begin(client, start)
+    _provider_says(monkeypatch, _google_claims(gmail_user.email))
+    assert _error_of(_callback(client, query)) == "account_inactive"
+    assert signup_handler == []
+
+
+def _unvouched_team_address(db, gmail_user: User, monkeypatch) -> dict:
+    return _google_claims(gmail_user.email, email_verified=False)
+
+
+def _unvouched_stranger(db, gmail_user: User, monkeypatch) -> dict:
+    return _google_claims("new.person@company.test")
+
+
+def _second_google_account(db, gmail_user: User, monkeypatch) -> dict:
+    _link(db, gmail_user)
+    return _google_claims(gmail_user.email, sub="g-other")
+
+
+def _address_two_users_share(db, gmail_user: User, monkeypatch) -> dict:
+    db.add(User(organization_id=gmail_user.organization_id, email=gmail_user.email.upper(), full_name="Twin",
+                hashed_password="x", is_active=True, role_id=gmail_user.role_id))
+    db.commit()
+    return _google_claims(gmail_user.email)
+
+
+def _outside_the_hosted_domain(db, gmail_user: User, monkeypatch) -> dict:
+    monkeypatch.setattr(settings, "GOOGLE_SSO_HOSTED_DOMAIN", "acme.test")
+    return _google_claims("new.person@gmail.com")
+
+
+@pytest.mark.parametrize("account, code", [
+    (_unvouched_team_address, "email_unverified"),
+    (_unvouched_stranger, "email_unverified"),
+    (_second_google_account, "already_linked"),
+    (_address_two_users_share, "ambiguous_account"),
+    (_outside_the_hosted_domain, "wrong_domain"),
+])
+def test_a_login_refused_for_any_other_reason_stays_on_the_login_page(
+    client: TestClient, db, gmail_user: User, google_only, signup_handler, monkeypatch, account, code,
+):
+    """Only "no account has this address" signs up from the login page: the rest
+    may be a team member's account and keep their answer."""
+    claims = account(db, gmail_user, monkeypatch)
+    query = _begin(client, "?shop_id=7")
+    _provider_says(monkeypatch, claims)
+    response = _callback(client, query)
+    assert urlparse(response.headers["location"]).path == "/login"
+    assert _query_of(response) == {"sso_error": code, "shop_id": "7"}
+    assert signup_handler == []
+    assert db.query(UserIdentity).filter(UserIdentity.subject != "g-1").count() == 0
+
+
+def test_with_signup_offered_a_login_by_an_existing_account_signs_in_and_links_its_store(
+    client: TestClient, db, gmail_user: User, google_only, signup_handler, monkeypatch,
+):
+    shop = ShopifyShop(shop_domain="new.myshopify.com", is_installed=True)
+    db.add(shop)
+    db.commit()
+    query = _begin(client, f"?shopify_flow=1&shop_id={shop.id}")
+    _provider_says(monkeypatch, _google_claims(gmail_user.email))
+    assert _query_of(_callback(client, query)) == {"sso": "ok", "shopify_flow": "1", "shop_id": str(shop.id)}
+    assert signup_handler == []
+    db.refresh(shop)
+    assert shop.organization_id == gmail_user.organization_id
+
+
+def test_a_refused_login_does_not_stop_the_next_one_signing_up(client: TestClient, db, gmail_user: User, google_only, signup_handler, monkeypatch):
+    query = _begin(client)
+    _provider_says(monkeypatch, _google_claims(gmail_user.email, email_verified=False))
+    assert _error_of(_callback(client, query)) == "email_unverified"
+
+    query = _begin(client)
+    _provider_says(monkeypatch, _google_claims("new.person@gmail.com", sub="g-new"))
+    assert _callback(client, query).headers["location"] == "https://app.example.test/signup?sso_signup=1"
+    assert signup_handler == [("google", "new.person@gmail.com", True, {"sso_from": "login"})]
+
+
+def test_without_a_signup_handler_a_login_with_no_account_is_turned_away(client: TestClient, google_only, monkeypatch):
+    query = _begin(client, "?redirect=%2Fconversations")
+    _provider_says(monkeypatch, _google_claims("new.person@gmail.com"))
+    response = _callback(client, query)
+    assert urlparse(response.headers["location"]).path == "/login"
+    assert _query_of(response) == {"sso_error": "no_account", "redirect": "/conversations"}
+
+
+def test_a_broken_signup_handler_turns_a_login_with_no_account_away(client: TestClient, google_only, monkeypatch):
+    def broken(module, name):
+        raise EnterpriseHookBroken("No module named 'some_sdk'")
+    monkeypatch.setattr(sso_signup, "enterprise_hook", broken)
     query = _begin(client)
     _provider_says(monkeypatch, _google_claims("new.person@gmail.com"))
-    assert urlparse(_callback(client, query).headers["location"]).path == "/login"
-    assert signup_handler == []
+    response = _callback(client, query)
+    assert (urlparse(response.headers["location"]).path, _error_of(response)) == ("/login", "no_account")
+
+
+def test_the_login_marker_is_never_taken_from_the_page(client: TestClient, google_only, signup_handler, monkeypatch):
+    """Only the callback says where a sign-in began: a signup page can't pass for the login page."""
+    query = _begin(client, "?intent=signup&sso_from=login")
+    assert _started(client, query["state"])["carry"] == {"intent": "signup"}
+    _provider_says(monkeypatch, _google_claims("new.person@gmail.com"))
+    _callback(client, query)
+    assert signup_handler == [("google", "new.person@gmail.com", True, {})]
 
 
 def test_signup_errors_land_back_on_the_signup_page(client: TestClient, db, gmail_user: User, google_only, signup_handler, monkeypatch):

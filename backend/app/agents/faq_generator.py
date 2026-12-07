@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.structured_output import (
     build_groq_json_tool,
-    lenient_json_load,
+    first_json_object,
     salvage_groq_json_error,
 )
 from app.agents.guardrail_policy import visitor_data_block
@@ -89,19 +89,6 @@ class _UnparseableOutput(Exception):
     """Native structured output came back in a shape we can't parse — signals
     the plain-JSON fallback (distinct from a legitimately empty FAQ list)."""
 
-
-def _first_json_object(text: str) -> dict:
-    """The first {...} object in a text blob (tolerates code fences, prose and
-    truncation via the shared lenient parser — the providers that need this
-    fallback are exactly the ones likely to emit imperfect JSON). Raises
-    ValueError when nothing parseable exists — a batch failure upstream."""
-    start = text.find("{")
-    if start == -1:
-        raise ValueError("no JSON object in model output")
-    data = lenient_json_load(text[start:])
-    if not isinstance(data, dict):
-        raise ValueError("no JSON object in model output")
-    return data
 
 _GENERATE_INSTRUCTIONS = """You turn product documentation into a public help-center FAQ.
 
@@ -286,7 +273,7 @@ class FAQGeneratorAgent:
         self._count_call()
         response = await agent.arun(message=message, stream=False)
         content = getattr(response, "content", response)
-        return self._validate(_first_json_object(content if isinstance(content, str) else str(content)))
+        return self._validate(first_json_object(content if isinstance(content, str) else str(content)))
 
     def _parse_native(self, response) -> List[GeneratedFAQ]:
         content = getattr(response, "content", response)

@@ -16,15 +16,19 @@ limitations under the License.
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { UserGroup } from '@/types/user'
 
 interface HumanTransferNodeData {
-  transfer_department: string
+  transfer_group_id: string
   transfer_message: string
 }
 
 const props = defineProps<{
   modelValue: HumanTransferNodeData
   validationErrors: Record<string, string>
+  userGroups: UserGroup[]
+  loadingGroups: boolean
+  groupsLoadFailed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -37,13 +41,20 @@ const formData = computed({
   set: (value: HumanTransferNodeData) => emit('update:model-value', value)
 })
 
-// Update form data
-const updateFormData = (field: keyof HumanTransferNodeData, value: any) => {
+// A saved team that isn't in the list still shows, so the select never
+// silently falls back to the default and hides where the node points
+const savedTeamLabel = computed(() => {
+  const saved = formData.value.transfer_group_id
+  if (props.loadingGroups || !saved || props.userGroups.some(group => group.id === saved)) return null
+  return props.groupsLoadFailed ? 'Saved team' : 'Deleted team'
+})
+
+const updateFormData = (field: keyof HumanTransferNodeData, value: string) => {
   formData.value = {
     ...formData.value,
     [field]: value
   }
-  
+
   emit('validate-field', field)
 }
 </script>
@@ -51,26 +62,29 @@ const updateFormData = (field: keyof HumanTransferNodeData, value: any) => {
 <template>
   <div class="human-transfer-node-config">
     <div class="form-group">
-      <label for="transfer-department">Department *</label>
-      <select
-        id="transfer-department"
-        :value="formData.transfer_department"
-        @change="updateFormData('transfer_department', ($event.target as HTMLSelectElement).value)"
-        @blur="$emit('validate-field', 'transfer_department')"
-        class="form-select"
-        :class="{ 'error': validationErrors.transfer_department }"
-        required
-      >
-        <option value="">Select department</option>
-        <option value="general">General Support</option>
-        <option value="sales">Sales</option>
-        <option value="technical">Technical Support</option>
-      </select>
-      <div v-if="validationErrors.transfer_department" class="error-message">
-        {{ validationErrors.transfer_department }}
-      </div>
+      <label for="transfer-group">Team</label>
+      <div v-if="loadingGroups" class="help-text">Loading teams...</div>
+      <template v-else>
+        <select
+          id="transfer-group"
+          :value="formData.transfer_group_id"
+          @change="updateFormData('transfer_group_id', ($event.target as HTMLSelectElement).value)"
+          class="form-select"
+        >
+          <option value="">The agent's default team</option>
+          <option v-if="savedTeamLabel" :value="formData.transfer_group_id">{{ savedTeamLabel }}</option>
+          <option v-for="group in userGroups" :key="group.id" :value="group.id">
+            {{ group.name }}
+          </option>
+        </select>
+        <p v-if="groupsLoadFailed" class="help-text">Couldn't load your teams. Reopen the builder to try again.</p>
+        <p v-else-if="userGroups.length === 0" class="help-text">
+          No teams yet.
+          <router-link to="/human-agents" class="create-group-link">Create a team</router-link>
+        </p>
+      </template>
     </div>
-    
+
     <div class="form-group">
       <label for="transfer-message">Transfer Message</label>
       <textarea
@@ -136,6 +150,22 @@ const updateFormData = (field: keyof HumanTransferNodeData, value: any) => {
 .form-textarea {
   resize: vertical;
   min-height: 70px;
+}
+
+.help-text {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.create-group-link {
+  color: var(--primary-color);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.create-group-link:hover {
+  text-decoration: underline;
 }
 
 .error-message {

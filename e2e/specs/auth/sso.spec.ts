@@ -1,11 +1,11 @@
-import { test, expect, createUser, expectSignedIn, LoginPage, seedOrg, unique, type ProviderAccount, type SsoProvider } from '@e2e'
+import { test, expect, createUser, env, expectSignedIn, LoginPage, seedOrg, unique, type ProviderAccount, type SsoProvider } from '@e2e'
 
 // Signing in with Google or Microsoft (services/fake-sso plays both). An account
 // links to the team member whose address the provider vouches for; after that the
 // provider's account id finds them, whatever address it carries.
 
 const PASSWORD = 'E2e-Member-Passw0rd!'
-const NO_ACCOUNT = 'No team account matches that e-mail address. Ask an administrator for an invite.'
+const NO_ACCOUNT = "There's no account for that email. Ask your admin to invite you."
 const UNVERIFIED = "The provider has not verified that account's e-mail address, so it cannot be linked to a team member."
 const CANCELLED = 'The sign-in was cancelled or the provider refused it. Please try again.'
 const REPLAYED = 'The sign-in took too long or was already used. Please try again.'
@@ -59,6 +59,8 @@ test.describe('single sign-on', () => {
   })
 
   test('an address nobody on the team uses is told to ask for an invite @auth', async ({ loginPage, page }) => {
+    // eslint-disable-next-line playwright/no-skipped-test -- the enterprise edition signs them up (its signup/sso spec)
+    test.skip(env.edition !== 'oss', 'The enterprise edition signs them up instead')
     await loginPage.goto()
     await (await loginPage.sso.continueWith('Google')).signInAs({ email: `${unique('stranger')}@gmail.com` })
 
@@ -102,7 +104,8 @@ test.describe('single sign-on', () => {
     await expect(page).toHaveURL(/\/login\?redirect=/)
     await (await loginPage.sso.continueWith('Microsoft')).signInAs({ email: member.email, domainVerified: true })
 
-    await expect(page).toHaveURL(/\/conversations$/)
+    // The inbox may open a chat once there (?session=…): the path is what survived
+    await expect(page).toHaveURL(/\/conversations(\?.*)?$/)
   })
 
   test('the link back from Google signs in only the browser that started it, once @auth', async ({ loginPage, makeMember, page, anonymousPage }) => {

@@ -1,6 +1,13 @@
 import { test, expect, createJourney, AI_REPLY } from '@e2e'
 
 const FORM_ERRORS = { step: 3, can_continue: false, errors: [{ field: 'postcode', message: 'Please enter a valid postcode' }] }
+// Long enough (about five seconds of typing out) to still be on screen when the visitor answers
+const POSTCODE_REPLY = [
+  "That postcode doesn't look right. UK postcodes have an outward part and an inward part, like SW1A 1AA,",
+  'and the one you entered is missing the second half. Could you check it against a recent letter or bill',
+  'and type it again? If you have just moved, the postcode on your tenancy agreement or council tax bill works too.',
+  'Once it is in, I will check your address again and we can carry on to the next step of signing up together.',
+].join(' ')
 
 test.describe('App events that ask the agent to reply', () => {
   test('the site reports an event with data, and the agent answers it in its own words @actions', async ({ agent, widget, llm }) => {
@@ -59,5 +66,28 @@ test.describe('App events that ask the agent to reply', () => {
     await expect(widget.journeyProgress).toContainText('Add a card')
     await expect(widget.agentMessages.last()).toHaveText('Now add a card.')
     expect(await llm.requests(agent)).toHaveLength(0)
+  })
+
+  test('a visitor who taps send while the event reply is still typing out gets their message sent and answered @actions', async ({ agent, widget, llm }) => {
+    await llm.script(agent, (s) => s
+      .when(/W7 1DL/).reply('Thanks, W7 1DL works.')
+      .when(/form_checked/).reply(POSTCODE_REPLY)
+      .otherwise().reply('Happy to help!'))
+
+    // Real visitors see replies type out; the suite turns that off. The launcher
+    // floats then, so the chat opens from the keyboard.
+    await widget.allowMotion()
+    await widget.embed()
+    await widget.openWithKeyboard()
+    await widget.siteReports('form_checked', { reply: true, data: FORM_ERRORS })
+
+    // The reply has started and is still typing out: the button stops it
+    await expect(widget.agentMessages.filter({ hasText: "That postcode doesn't look right." })).toHaveCount(1, AI_REPLY)
+    await expect(widget.composerButton).toHaveAccessibleName('Stop')
+    // With something typed, the same tap sends it (#557)
+    await widget.tapSend('sorry, postcode is W7 1DL')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Thanks, W7 1DL works.', AI_REPLY)
+    await expect(widget.messageInput).toHaveValue('')
   })
 })

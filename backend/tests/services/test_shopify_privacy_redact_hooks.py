@@ -21,6 +21,8 @@ Data-request hooks (register_data_request_hook) count what an extension holds
 about the customer, so a data request covers it.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 
 from app.models.shopify.shopify_compliance_event import ShopifyComplianceEvent
@@ -144,6 +146,29 @@ def test_customers_redact_passes_the_orders_shopify_names(db, shop, hooks):
     assert hooks[-1].order_ids == ("1001", "1002")
 
 
+def test_shop_redact_of_a_reinstalled_store_runs_no_hooks(db, hooks, test_organization):
+    db.add(ShopifyShop(shop_domain=SHOP, is_installed=True, access_token="shpat_new",
+                       organization_id=test_organization.id))
+    db.commit()
+
+    outcome = shopify_privacy.handle_shop_redact(db, {"shop_domain": SHOP, "shop_id": 1}, "wh-reinstalled")
+
+    assert hooks == []
+    assert outcome.status == shopify_privacy.STATUS_SKIPPED_REINSTALLED
+
+
 def test_shop_redact_names_no_orders(db, shop, hooks):
     shopify_privacy.handle_shop_redact(db, {"shop_domain": SHOP, "shop_id": 1}, "wh-shop-orders")
     assert hooks[-1].order_ids == ()
+
+
+class TestParseTriggeredAt:
+    def test_reads_shopify_utc_timestamps(self):
+        assert shopify_privacy.parse_triggered_at("2026-12-03T10:15:00.123Z") == datetime(
+            2026, 12, 3, 10, 15, 0, 123000, tzinfo=timezone.utc)
+        assert shopify_privacy.parse_triggered_at("2026-12-03T10:15:00+00:00").tzinfo is not None
+
+    def test_missing_or_unreadable_is_none(self):
+        assert shopify_privacy.parse_triggered_at(None) is None
+        assert shopify_privacy.parse_triggered_at("") is None
+        assert shopify_privacy.parse_triggered_at("yesterday") is None

@@ -23,6 +23,7 @@ import { getApiUrl, getWidgetUrl, resolveUploadUrl } from '@/config/api'
 import { ORB_PALETTE_COUNT, getOrbStyleAt, resolveOrbStyle, orbVariantToKeep, orbSvgDataUri, terminalMarkSvgDataUri } from '@/utils/orb'
 
 import KnowledgeExplorer from '@/components/knowledge/KnowledgeExplorer.vue'
+import AgentNoKnowledgeNotice from './AgentNoKnowledgeNotice.vue'
 import AgentCustomizationView from './AgentCustomizationView.vue'
 import type { LauncherBackdrop, LauncherPreview } from '@/composables/useLauncherSettings'
 import AgentChatPreviewPanel from './AgentChatPreviewPanel.vue'
@@ -986,6 +987,12 @@ onMounted(async () => {
 
                     <!-- Tab Content -->
                     <div class="tab-content-container">
+                        <AgentNoKnowledgeNotice
+                            class="agent-no-kb"
+                            :agent-id="agentData.id"
+                            :tab="activeTab"
+                            @open-knowledge="switchTab('knowledge')"
+                        />
                         <!-- Agent Tab -->
                         <div v-if="activeTab === 'agent'" class="tab-content">
                             <AgentInstructionsTab
@@ -2528,6 +2535,11 @@ input:checked + .slider:before {
 
 .tabs-navigation {
     flex-shrink: 0;
+}
+
+/* Lines up with the tabs' own content inset */
+.agent-no-kb {
+    margin: var(--space-sm) var(--space-lg) 0;
 }
 
 .tabs-navigation.horizontal {

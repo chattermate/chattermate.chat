@@ -172,10 +172,6 @@ export function useWorkflowValidation() {
         if (!nodeData.cleanName || nodeData.cleanName.trim() === '') {
           errors.push(`${nodeType} node: Name is required`)
         }
-        const transferDepartment = nodeData.transfer_department || nodeData.config?.transfer_department
-        if (!transferDepartment || transferDepartment.trim() === '') {
-          errors.push(`${nodeType} node "${nodeData.cleanName || 'Unnamed'}": Department is required`)
-        }
         break
       
       case 'wait':

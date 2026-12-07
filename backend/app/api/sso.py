@@ -31,14 +31,14 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.role import Role
-from app.services import sso, sso_state
+from app.services import owner_marks, sso, sso_state
 from app.services.auth_sessions import SSO_LOGIN, issue_tokens
 from app.services.profile_pictures import adopt_provider_photo
 from app.services.shopify_links import link_shop_at_sign_in
 from app.services.sign_in_policy import SignInRefused, check_sign_in, end_refused_sessions, password_form_primary
 from app.services.sso_accounts import user_for_identity
 from app.services.sso_providers import Provider, SsoError, get_provider, providers
-from app.services.sso_signup import SIGNUP_INTENT, signup_handler
+from app.services.sso_signup import SIGNUP_INTENT, handoff_params, signup_handler
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -202,7 +202,7 @@ async def _complete_sign_in(
         if begin_signup is None:
             raise
         db.rollback()
-        return begin_signup(db, provider, identity, _page_params(carried))
+        return begin_signup(db, provider, identity, handoff_params(carried, _page_params(carried)))
     if user.organization is None or not user.organization.is_active:
         raise SsoError("account_inactive", f"organization of user {user.id} is inactive")
     try:
@@ -220,6 +220,7 @@ async def _complete_sign_in(
         db, user.id, user.organization_id, auth_method=SSO_LOGIN, identity_id=link.id
     )
     db.commit()
+    owner_marks.note_dashboard(db, request, user.organization_id)
     role = db.query(Role).filter(Role.id == user.role_id).first()
 
     if carried.get("shop_id"):

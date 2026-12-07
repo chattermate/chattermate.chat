@@ -17,12 +17,12 @@ limitations under the License.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-import WhatsAppNumbersModal from '../../../components/integrations/WhatsAppNumbersModal.vue'
+import ChannelAccountsModal from '../../../components/integrations/ChannelAccountsModal.vue'
 import type { ChannelAccount } from '../../../services/channels'
 
-const { disconnectMeta } = vi.hoisted(() => ({ disconnectMeta: vi.fn() }))
+const { disconnectMeta, disconnectEmail } = vi.hoisted(() => ({ disconnectMeta: vi.fn(), disconnectEmail: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
-vi.mock('@/services/channels', () => ({ default: { disconnectMeta } }))
+vi.mock('@/services/channels', () => ({ default: { disconnectMeta, disconnectEmail } }))
 vi.mock('@/services/agent', () => ({
   agentService: {
     getOrganizationAgents: vi.fn().mockResolvedValue([
@@ -37,19 +37,19 @@ const number = (id: string, overrides: Partial<ChannelAccount> = {}): ChannelAcc
   display_name: `Number ${id}`, is_active: true, agent_id: 'ag-1', ...overrides,
 })
 
-const mountModal = async (accounts: ChannelAccount[], limit: number | null) => {
-  const wrapper = mount(WhatsAppNumbersModal, {
-    props: { accounts, limit },
+const mountModal = async (accounts: ChannelAccount[], limit: number | null, channel: 'whatsapp' | 'email' = 'whatsapp') => {
+  const wrapper = mount(ChannelAccountsModal, {
+    props: { channel, accounts, limit },
     global: { stubs: { teleport: true, 'font-awesome-icon': true } },
   })
   await flushPromises()
   return wrapper
 }
 
-const addButton = (wrapper: Awaited<ReturnType<typeof mountModal>>) =>
-  wrapper.findAll('button').find(b => b.text() === 'Add number')!
+const addButton = (wrapper: Awaited<ReturnType<typeof mountModal>>, label = 'Add number') =>
+  wrapper.findAll('button').find(b => b.text() === label)!
 
-describe('WhatsAppNumbersModal', () => {
+describe('ChannelAccountsModal: WhatsApp numbers', () => {
   beforeEach(() => { disconnectMeta.mockReset() })
 
   it('lists each number with the agent that answers it', async () => {
@@ -69,8 +69,8 @@ describe('WhatsAppNumbersModal', () => {
     const wrapper = await mountModal([number('1'), unassigned], 5)
     const assign = wrapper.find('button[aria-label="Assign agent Number 3"]')
 
-    expect(wrapper.find('[data-testid="whatsapp-number-PN-3"] .wan-meta').classes()).toContain('warn')
-    expect(assign.classes()).toContain('wan-btn-primary')
+    expect(wrapper.find('[data-testid="whatsapp-number-PN-3"] .ca-meta').classes()).toContain('warn')
+    expect(assign.classes()).toContain('ca-btn-primary')
     await assign.trigger('click')
     expect(wrapper.emitted('manage')![0]).toEqual([unassigned])
     expect(wrapper.find('button[aria-label="Manage Number 1"]').exists()).toBe(true)
@@ -85,8 +85,8 @@ describe('WhatsAppNumbersModal', () => {
     const wrapper = await mountModal([number('1', { send_problem: 'Payment method missing' })], 2)
     const manage = wrapper.find('button[aria-label="Manage Number 1"]')
 
-    expect(wrapper.text()).toContain("Can't send replies: open it to see why")
-    expect(manage.classes()).toContain('wan-btn-primary')
+    expect(wrapper.text()).toContain("Meta is blocking replies: open it for the fix")
+    expect(manage.classes()).toContain('ca-btn-primary')
   })
 
   it('adds a number while the plan has room', async () => {
@@ -104,7 +104,7 @@ describe('WhatsAppNumbersModal', () => {
 
     expect(addButton(wrapper).attributes('disabled')).toBeDefined()
     expect(addButton(wrapper).attributes('title')).toBe('Your plan includes 2 WhatsApp numbers.')
-    expect(wrapper.find('a.wan-upgrade').attributes('href')).toBe('/settings/subscription')
+    expect(wrapper.find('a.ca-upgrade').attributes('href')).toBe('/settings/subscription')
   })
 
   it('has no limit to show when the plan sets none', async () => {
@@ -162,5 +162,79 @@ describe('WhatsAppNumbersModal', () => {
     expect(toast.error).toHaveBeenCalledWith('Meta said no')
     expect(wrapper.emitted('disconnected')).toBeUndefined()
     expect(row().text()).toContain('Manage')
+  })
+})
+
+const inbox = (address: string, overrides: Partial<ChannelAccount> = {}): ChannelAccount => ({
+  id: address, channel_type: 'email', external_account_id: address, display_name: address,
+  is_active: true, agent_id: 'ag-1',
+  email: { inbound_mode: 'hosted', state: 'receiving', address_verified: true, send_mode: 'hosted', from_address: address },
+  ...overrides,
+} as ChannelAccount)
+
+describe('ChannelAccountsModal: email inboxes', () => {
+  beforeEach(() => { disconnectEmail.mockReset(); disconnectMeta.mockReset() })
+
+  it('lists each inbox by its address with the agent that answers it', async () => {
+    const wrapper = await mountModal([inbox('support@acme.test'), inbox('sales@acme.test', { agent_id: null })], 3, 'email')
+
+    expect(wrapper.text()).toContain('Email inboxes')
+    expect(wrapper.find('[data-testid="email-inbox-support@acme.test"]').text()).toContain('Answered by Support Bot')
+    expect(wrapper.find('[data-testid="email-inbox-sales@acme.test"]').text()).toContain('No agent: messages wait in your inbox.')
+    expect(wrapper.find('button[aria-label="Assign agent sales@acme.test"]').exists()).toBe(true)
+  })
+
+  it('leads an inbox no mail has reached yet back to its setup', async () => {
+    const waiting = inbox('new@acme.test', {
+      email: { inbound_mode: 'hosted', state: 'waiting', address_verified: false, send_mode: 'hosted', from_address: 'new@acme.test' },
+    })
+    const wrapper = await mountModal([waiting], 3, 'email')
+    const finish = wrapper.find('button[aria-label="Finish setup new@acme.test"]')
+
+    expect(wrapper.text()).toContain('No mail yet: finish forwarding to start answering')
+    expect(finish.classes()).toContain('ca-btn-primary')
+    await finish.trigger('click')
+    expect(wrapper.emitted('manage')).toEqual([[waiting]])
+  })
+
+  it('points a webhook inbox no mail has reached yet at the webhook, not forwarding', async () => {
+    const waiting = inbox('hooks@acme.test', {
+      email: { inbound_mode: 'webhook', state: 'waiting', address_verified: false, send_mode: 'hosted', from_address: 'hooks@acme.test' },
+    })
+    const wrapper = await mountModal([waiting], 3, 'email')
+
+    expect(wrapper.text()).toContain('No mail yet: finish the webhook setup to start answering')
+    expect(wrapper.find('button[aria-label="Finish setup hooks@acme.test"]').exists()).toBe(true)
+  })
+
+  it('counts inboxes against the plan and adds one while there is room', async () => {
+    const wrapper = await mountModal([inbox('support@acme.test')], 3, 'email')
+
+    expect(wrapper.find('[data-testid="email-inboxes-usage"]').text()).toBe('1 of 3 inboxes on your plan')
+    await addButton(wrapper, 'Add inbox').trigger('click')
+    expect(wrapper.emitted('add')).toHaveLength(1)
+  })
+
+  it('offers an upgrade instead once the plan is full', async () => {
+    const wrapper = await mountModal([inbox('support@acme.test')], 1, 'email')
+
+    expect(addButton(wrapper, 'Add inbox').attributes('disabled')).toBeDefined()
+    expect(addButton(wrapper, 'Add inbox').attributes('title')).toBe('Your plan includes 1 email inbox.')
+    expect(wrapper.find('a.ca-upgrade').exists()).toBe(true)
+  })
+
+  it('disconnects only the confirmed inbox, through the email route', async () => {
+    disconnectEmail.mockResolvedValue(undefined)
+    const sales = inbox('sales@acme.test')
+    const wrapper = await mountModal([inbox('support@acme.test'), sales], 3, 'email')
+    const row = () => wrapper.find('[data-testid="email-inbox-sales@acme.test"]')
+
+    await row().find('button[aria-label="Disconnect sales@acme.test"]').trigger('click')
+    await row().findAll('button').find(b => b.text() === 'Disconnect')!.trigger('click')
+    await flushPromises()
+
+    expect(disconnectEmail).toHaveBeenCalledWith('sales@acme.test')
+    expect(disconnectMeta).not.toHaveBeenCalled()
+    expect(wrapper.emitted('disconnected')).toEqual([[sales]])
   })
 })

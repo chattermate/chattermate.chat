@@ -11,7 +11,9 @@ name: E2E
 #   visual     widget screenshots (run by hand with update_snapshots to refresh them)
 #   upgrade    the last release's schema upgraded to HEAD equals a fresh install
 #   api-fuzz   every read endpoint fuzzed against the OpenAPI schema
-#   burst      150 widget page loads at once all get in, and the API never stalls
+#   burst      150 widget page loads at once all get in, 75 widget visitors sending a
+#              message at once all get the AI's reply, and 100 WhatsApp messages with
+#              200 receipts at once all get answered; the API never stalls under any
 # A failed nightly opens (or comments on) one "E2E nightly failed" issue.
 
 on:
@@ -197,9 +199,12 @@ jobs:
       - name: Upgrade — last release to HEAD equals a fresh install
         if: matrix.variant == 'upgrade'
         working-directory: e2e
+        # The postgres service's own pg_dump, so it always matches the server (the
+        # runner image's apt has no client for every major version).
         run: |
-          sudo apt-get install -y --no-install-recommends postgresql-client-16 >/dev/null
-          E2E_PG_DUMP=/usr/lib/postgresql/16/bin/pg_dump ./scripts/upgrade-check.sh
+          printf '#!/bin/sh\nexec docker exec -i %s pg_dump "$@"\n' '${{ job.services.postgres.id }}' > "$RUNNER_TEMP/pg_dump"
+          chmod +x "$RUNNER_TEMP/pg_dump"
+          E2E_PG_DUMP="$RUNNER_TEMP/pg_dump" ./scripts/upgrade-check.sh
 
       - name: API fuzz — every read endpoint against its schema
         if: matrix.variant == 'api-fuzz'
@@ -216,6 +221,22 @@ jobs:
         run: |
           ./scripts/stack.sh up
           node scripts/widget-burst.mjs 150
+
+      - name: Burst — channel messages and receipts all at once against a fresh install
+        if: matrix.variant == 'burst'
+        working-directory: e2e
+        run: |
+          ./scripts/stack.sh reset
+          node scripts/channel-burst.mjs 100
+
+      - name: Burst — widget chat messages all at once against a fresh install
+        if: matrix.variant == 'burst'
+        working-directory: e2e
+        run: |
+          ./scripts/stack.sh reset
+          # 75, not 100: at 100 the slowest dashboard read lands between 2.7 and 5.3s on
+          # CI runners, on both sides of the 5s stall line, from run to run
+          node scripts/widget-chat-burst.mjs 75
 
       - name: Upload results
         if: ${{ !cancelled() }}

@@ -20,9 +20,11 @@ from datetime import datetime, timezone
 from typing import Iterable, Optional, List
 from uuid import UUID
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.channels.base import DeliveryState, SendResult, StatusEvent
+from app.channels.base import SendResult
+from app.channels.whatsapp_send_problems import SendProblem
 from app.models.channels import ChannelAccount, ChannelConversation
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.core.security import decrypt_credentials, encrypt_api_key
@@ -35,7 +37,8 @@ logger = get_logger(__name__)
 AUTH_FAILURE_SETTING = "auth_failure"
 # settings key set while the platform will not let a connected account send
 # (WhatsApp: Meta refused to register the number, or its account is blocked):
-# {"error": <the platform's message>, "at": <ISO time>}
+# SendProblem.to_setting() plus "at" (first seen) and "checked_at" (last
+# diagnosed), both ISO times
 SEND_PROBLEM_SETTING = "send_problem"
 
 
@@ -55,6 +58,7 @@ class ChannelAccountRepository:
         credentials: dict,
         display_name: Optional[str] = None,
         settings: Optional[dict] = None,
+        address_verified: bool = True,
     ) -> ChannelAccount:
         try:
             account = ChannelAccount(
@@ -65,6 +69,7 @@ class ChannelAccountRepository:
                 encrypted_credentials=encrypt_api_key(json.dumps(credentials)),
                 webhook_secret=secrets.token_urlsafe(32),
                 settings=settings or {},
+                address_verified=address_verified,
             )
             self.db.add(account)
             self.db.commit()
@@ -88,15 +93,37 @@ class ChannelAccountRepository:
             return None
 
     def get_by_external_id(self, channel_type: str, external_account_id: str) -> Optional[ChannelAccount]:
-        """Resolve the account a webhook payload belongs to."""
+        """Resolve the account a webhook payload belongs to: the proven one
+        (only an email inbox can be unproven, and only one row is proven)."""
         try:
             return self.db.query(ChannelAccount).filter(
                 ChannelAccount.channel_type == channel_type,
                 ChannelAccount.external_account_id == external_account_id,
+                ChannelAccount.address_verified.is_(True),
             ).first()
         except Exception as e:
             logger.error(f"Error getting channel account by external id: {str(e)}")
             return None
+
+    def get_org_account(self, organization_id: UUID, channel_type: str,
+                        external_account_id: str) -> Optional[ChannelAccount]:
+        """The organization's own row for an external account, proven or not."""
+        return self.db.query(ChannelAccount).filter(
+            ChannelAccount.organization_id == organization_id,
+            ChannelAccount.channel_type == channel_type,
+            ChannelAccount.external_account_id == external_account_id,
+        ).first()
+
+    def lock_org_channel(self, organization_id: UUID, channel_type: str) -> None:
+        """Hold the org's accounts of one channel still until the caller
+        commits, so two connects at the same moment count one after the other.
+        A transaction-level lock: it ends with the commit that saves the new
+        account, or with the rollback when the request fails."""
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": f"channel_accounts:{organization_id}:{channel_type}"},
+            )
 
     def list_by_org(self, organization_id: UUID, channel_type: Optional[str] = None) -> List[ChannelAccount]:
         try:
@@ -116,11 +143,15 @@ class ChannelAccountRepository:
 
     def update_settings(self, account: ChannelAccount, updates: dict,
                         remove: Iterable[str] = ()) -> ChannelAccount:
-        """Merge non-secret settings into the account (and drop `remove`)."""
-        merged = {**(account.settings or {}), **updates}
-        for key in remove:
-            merged.pop(key, None)
+        """Merge non-secret settings into the account (and drop `remove`). The
+        row is locked and read afresh first, so two updates at once (mail
+        arriving while a test is sent) both land."""
         try:
+            current = (self.db.query(ChannelAccount.settings)
+                       .filter(ChannelAccount.id == account.id).with_for_update().scalar())
+            merged = {**(current or {}), **updates}
+            for key in remove:
+                merged.pop(key, None)
             account.settings = merged
             self.db.commit()
             self.db.refresh(account)
@@ -151,26 +182,20 @@ class ChannelAccountRepository:
         elif result.ok:
             self.clear_auth_failure(account)
 
-    def track_receipt(self, account: ChannelAccount, event: StatusEvent) -> None:
-        """Keep the account's send problem in step with delivery receipts.
-
-        Only a receipt proves anything: the send API accepts messages that
-        fail later. A delivered or read message shows the account can send; a
-        failure the platform blames on the account shows it cannot."""
-        if event.account_blocked:
-            if send_problem(account) != event.error:
-                self.set_send_problem(account, event.error or "The platform is blocking this account from sending.")
-        elif event.status in (DeliveryState.DELIVERED, DeliveryState.READ) and send_problem(account):
-            self.set_send_problem(account, None)
-
-    def set_send_problem(self, account: ChannelAccount, error: Optional[str]) -> None:
+    def set_send_problem(self, account: ChannelAccount, problem: Optional[SendProblem]) -> bool:
         """Record why the platform will not let the account send, or clear an
-        earlier problem when `error` is None."""
-        if error:
-            self._update_settings_quietly(account, {SEND_PROBLEM_SETTING: {
-                "error": error, "at": datetime.now(timezone.utc).isoformat()}})
-        elif send_problem(account):
-            self._update_settings_quietly(account, {}, remove=(SEND_PROBLEM_SETTING,))
+        earlier problem when `problem` is None. Returns True when the account
+        had no problem before: the moment worth telling the business about."""
+        stored = (account.settings or {}).get(SEND_PROBLEM_SETTING)
+        if problem is None:
+            if stored:
+                self._update_settings_quietly(account, {}, remove=(SEND_PROBLEM_SETTING,))
+            return False
+        now = datetime.now(timezone.utc).isoformat()
+        first_seen = stored.get("at") if isinstance(stored, dict) else None
+        saved = self._update_settings_quietly(account, {SEND_PROBLEM_SETTING: {
+            **problem.to_setting(), "at": first_seen or now, "checked_at": now}})
+        return saved and not stored
 
     def record_auth_failure(self, account: ChannelAccount, error: Optional[str]) -> None:
         """Mark the account as needing reconnection after the platform refused
@@ -188,13 +213,15 @@ class ChannelAccountRepository:
             self._update_settings_quietly(account, {}, remove=(AUTH_FAILURE_SETTING,))
 
     def _update_settings_quietly(self, account: ChannelAccount, updates: dict,
-                                 remove: Iterable[str] = ()) -> None:
+                                 remove: Iterable[str] = ()) -> bool:
         # Bookkeeping beside a send or a connect: failing to record it must not
-        # fail what it describes
+        # fail what it describes. Returns whether it was recorded.
         try:
             self.update_settings(account, updates, remove=remove)
+            return True
         except Exception as e:
             logger.warning(f"Could not update settings of {account.channel_type} account {account.id}: {e}")
+            return False
 
     def set_active(self, account: ChannelAccount, is_active: bool) -> ChannelAccount:
         try:
@@ -255,8 +282,24 @@ def needs_reconnect(account: ChannelAccount) -> bool:
 
 def send_problem(account: ChannelAccount) -> Optional[str]:
     """The platform's reason the account cannot send, if it cannot."""
-    failure = (account.settings or {}).get(SEND_PROBLEM_SETTING)
-    return failure.get("error") if isinstance(failure, dict) else None
+    problem = send_problem_record(account)
+    return problem.error if problem else None
+
+
+def send_problem_record(account: ChannelAccount) -> Optional[SendProblem]:
+    """The stored problem stopping the account sending, if any."""
+    return SendProblem.from_setting((account.settings or {}).get(SEND_PROBLEM_SETTING))
+
+
+def send_problem_checked_at(account: ChannelAccount) -> Optional[datetime]:
+    """When the stored problem was last diagnosed (older rows: first seen)."""
+    stored = (account.settings or {}).get(SEND_PROBLEM_SETTING)
+    if not isinstance(stored, dict):
+        return None
+    try:
+        return datetime.fromisoformat(stored.get("checked_at") or stored.get("at"))
+    except (TypeError, ValueError):
+        return None
 
 
 def _without_auth_failure(settings: Optional[dict]) -> dict:

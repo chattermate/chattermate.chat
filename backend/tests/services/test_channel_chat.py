@@ -41,6 +41,7 @@ from app.services.business_message import remember_business_message
 from app.services.channel_chat import process_channel_message
 from app.services.customer_erasure import erase_customers, erase_sessions
 from app.services.message_delivery import DeliveryResult
+from tests.socket_db import serve_session_off_loop
 
 
 def make_inbound(text="hello"):
@@ -73,15 +74,8 @@ def routed_account(db, account, test_agent):
 
 @pytest.fixture
 def use_test_db(db, monkeypatch):
-    """process_channel_message opens its own SessionLocal; bind it to the test db."""
-    class _NonClosing:
-        def __init__(self, inner):
-            self._inner = inner
-        def __getattr__(self, name):
-            return getattr(self._inner, name)
-        def close(self):
-            pass  # keep the fixture-owned session usable after processing
-    monkeypatch.setattr(channel_chat, "SessionLocal", lambda: _NonClosing(db))
+    """process_channel_message opens its own session; bind it to the test db."""
+    serve_session_off_loop(monkeypatch, channel_chat, db)
     return db
 
 
@@ -127,16 +121,20 @@ async def test_an_agent_set_offline_mid_chat_pages_the_team_once(db, routed_acco
     fake_agent.safe_cleanup_mcp_tools = AsyncMock()
     with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
          patch.object(channel_chat, "deliver_to_customer", AsyncMock()), \
-         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as paged:
+         patch("app.services.chat_notifications.notify_new_chat", AsyncMock()) as new_chat, \
+         patch("app.services.chat_notifications.notify_chat_event", AsyncMock()) as paged:
         await process_channel_message(routed_account.id, make_inbound("hi"))
-        assert paged.await_count == 1  # the new chat, as before
+        assert new_chat.await_count == 1  # the new chat, as before
+        assert paged.await_count == 0
 
         test_agent.is_active = False
         db.commit()
         await process_channel_message(routed_account.id, make_inbound("still there?"))
         await process_channel_message(routed_account.id, make_inbound("hello?"))
-        # Once for the chat that now waits for them, not for every message
-        assert paged.await_count == 2
+        # Once for the chat that now waits for them (as a waiting chat, on by
+        # default), not for every message
+        assert paged.await_count == 1
+        assert paged.await_args.kwargs["event"].value == "notify_chat_transfer"
 
     session = db.query(SessionToAgent).one()
     assert session.handed_over_at is not None
@@ -325,6 +323,92 @@ async def test_reuses_open_session_for_same_conversation(db, routed_account, use
     assert db.query(ChannelConversation).count() == 1
 
 
+@pytest.mark.asyncio
+async def test_the_adapter_hears_only_when_a_conversation_starts(db, routed_account, use_test_db,
+                                                                 test_ai_config, mock_sio):
+    response = SimpleNamespace(message="ok", transfer_to_human=False,
+                               end_chat=False, request_lead_capture=False)
+    fake_agent = MagicMock()
+    fake_agent.get_response = AsyncMock(return_value=response)
+    fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+    adapter = channel_chat.get_adapter("telegram")
+
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock()), \
+         patch.object(type(adapter), "on_conversation_started", AsyncMock()) as started:
+        await process_channel_message(routed_account.id, make_inbound("first"))
+        await process_channel_message(routed_account.id, make_inbound("second"))
+
+    started.assert_awaited_once()
+    assert started.await_args.args[2].text == "first"
+
+
+class TestEmailThreads:
+    """Each email thread is its own conversation, as in the customer's mail
+    client: a reply stays in it, a new subject starts another."""
+
+    @pytest.fixture
+    def email_account(self, db, test_organization, test_agent):
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="email",
+            external_account_id="support@acme.com", credentials={}, display_name="Acme")
+        AgentChannelConfigRepository(db).set_agent(account.id, test_agent.id)
+        return account
+
+    @staticmethod
+    def _email(subject, text, message_id, sender="Ada@Example.com", references=""):
+        from app.channels import get_adapter
+        return get_adapter("email").parse_inbound({
+            "from": f"Ada <{sender}>", "subject": subject, "text": text,
+            "headers": f"Message-ID: {message_id}\nReferences: {references}"})[0]
+
+    async def _receive(self, account, *messages):
+        response = SimpleNamespace(message="ok", transfer_to_human=False,
+                                   end_chat=False, request_lead_capture=False)
+        fake_agent = MagicMock()
+        fake_agent.get_response = AsyncMock(return_value=response)
+        fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+        with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+             patch.object(channel_chat, "deliver_to_customer", AsyncMock()):
+            for message in messages:
+                await process_channel_message(account.id, message)
+
+    @pytest.mark.asyncio
+    async def test_replies_join_their_thread_and_new_subjects_start_another(
+            self, db, email_account, use_test_db, test_ai_config, mock_sio):
+        await self._receive(
+            email_account,
+            self._email("Where is my order?", "It hasn't come", "<a1@mail>"),
+            self._email("Re: Where is my order?", "Still waiting", "<a2@mail>", references="<a1@mail> <ours@acme>"),
+            self._email("Refund for a broken mug", "It arrived broken", "<b1@mail>"),
+            self._email("RE: re: where is my ORDER?", "Any news?", "<a3@mail>"),
+        )
+        conversations = db.query(ChannelConversation).order_by(ChannelConversation.created_at).all()
+        assert len(conversations) == 2
+        sessions = {c.session_id: db.query(SessionToAgent).filter_by(session_id=c.session_id).one()
+                    for c in conversations}
+        titles = sorted(s.title for s in sessions.values())
+        assert titles == ["Refund for a broken mug", "Where is my order?"]
+        order = next(c for c in conversations if sessions[c.session_id].title == "Where is my order?")
+        # One customer across both threads, answered at their own address
+        assert {c.customer_id for c in conversations} == {conversations[0].customer_id}
+        assert {c.external_user_id for c in conversations} == {"ada@example.com"}
+        # The last reply landed in the order thread, not the refund one
+        assert order.extra["last_message_id"] == "<a3@mail>"
+
+    @pytest.mark.asyncio
+    async def test_a_conversation_from_before_threads_still_answers(
+            self, db, email_account, use_test_db, test_ai_config, mock_sio):
+        """Open conversations keyed by the bare address (before threads were
+        kept) take the customer's next email instead of starting another."""
+        await self._receive(email_account, self._email("Hello", "first", "<l1@mail>"))
+        legacy = db.query(ChannelConversation).one()
+        legacy.external_conversation_id = "ada@example.com"
+        db.commit()
+        await self._receive(email_account, self._email("Something else", "second", "<l2@mail>"))
+        assert db.query(ChannelConversation).count() == 1
+
+
 class TestAgentChangeStartsANewSession:
     """A session belongs to one agent: its history, and the AI runtime's memory
     for that session id, are that agent's. Reusing it after the channel is
@@ -432,6 +516,32 @@ async def test_human_handling_relays_and_skips_bot(db, routed_account, use_test_
     rooms = [call.kwargs.get("room") for call in mock_sio.emit.await_args_list]
     assert f"user_{test_user.id}" in rooms
     assert str(session.session_id) in rooms
+
+
+@pytest.mark.asyncio
+async def test_a_message_in_a_held_chat_notifies_the_human(db, routed_account, use_test_db,
+                                                          test_ai_config, test_user, mock_sio):
+    """The human holding a channel chat hears about the customer's reply (#543)."""
+    response = SimpleNamespace(message="ok", transfer_to_human=False,
+                               end_chat=False, request_lead_capture=False)
+    fake_agent = MagicMock()
+    fake_agent.get_response = AsyncMock(return_value=response)
+    fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock()):
+        await process_channel_message(routed_account.id, make_inbound("first"))
+    conversation = db.query(ChannelConversation).one()
+    session = db.query(SessionToAgent).filter_by(session_id=conversation.session_id).one()
+    session.user_id = test_user.id
+    db.commit()
+
+    with patch.object(channel_chat, "notify_customer_message", AsyncMock()) as notify:
+        await process_channel_message(routed_account.id, make_inbound("for the human"))
+
+    notify.assert_awaited_once()
+    held, stored = notify.await_args.args[1:]
+    assert held.session_id == session.session_id
+    assert stored.message == "for the human"
 
 
 @pytest.mark.asyncio

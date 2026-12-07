@@ -32,12 +32,15 @@ export function useAgentKnowledgeCoverage(mode: ExplorerMode, organizationId: st
   const orgAgents = ref<KnowledgeLinkedAgent[]>([])
   const orgSourceCount = ref(0)
   const loaded = ref(false)
+  // The org's agent list came back: only then does an empty list mean "no agents"
+  const agentsKnown = ref(false)
 
   const load = async () => {
     try {
       if (mode === 'org') {
         const agents = await agentService.getOrganizationAgents()
         orgAgents.value = (agents || []).map((a) => ({ id: a.id, name: a.display_name || a.name }))
+        agentsKnown.value = true
       } else {
         const page = await knowledgeService.getKnowledgeByOrganization(organizationId, 1, 1)
         orgSourceCount.value = page?.pagination?.total ?? page?.knowledge?.length ?? 0
@@ -50,5 +53,5 @@ export function useAgentKnowledgeCoverage(mode: ExplorerMode, organizationId: st
     }
   }
 
-  return { orgAgents, orgSourceCount, loaded, load }
+  return { orgAgents, agentsKnown, orgSourceCount, loaded, load }
 }

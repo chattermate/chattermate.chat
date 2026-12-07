@@ -218,12 +218,30 @@ class TestFramePage:
         client.get(frame_url(restricted), headers={"Sec-Fetch-Dest": "document", "Referer": "https://elsewhere.io/"})
         client.get(frame_url(restricted), headers={"Sec-Fetch-Dest": "iframe"})
 
-        assert seen == [("https://elsewhere.io", "refused")]
+        assert seen == [("https://elsewhere.io", "refused"), ("https://www.acme.com", "framed")]
 
     def test_an_open_widget_reports_no_refusals(self, client, test_widget, monkeypatch):
         seen = []
-        monkeypatch.setattr(frame_router, "note_install", lambda *a: seen.append(a))
+        monkeypatch.setattr(frame_router, "note_install", lambda db, widget, origin, request, bg, load: seen.append(load))
         client.get(frame_url(test_widget), headers={"Sec-Fetch-Dest": "iframe", "Referer": "https://elsewhere.io/"})
+        assert "refused" not in seen
+
+    def test_a_pasted_iframe_on_a_site_is_an_install(self, client, test_widget, monkeypatch):
+        """The dashboard's "Copy iframe code" embed never bootstraps with a host
+        origin, so its Referer is the only sign the widget is on a site."""
+        seen = []
+        monkeypatch.setattr(frame_router, "note_install", lambda db, widget, origin, request, bg, load: seen.append((origin, load)))
+
+        client.get(frame_url(test_widget), headers={"Sec-Fetch-Dest": "iframe", "Referer": "https://shop.example.com/help"})
+        assert seen == [("https://shop.example.com", "framed")]
+
+    def test_the_embed_loaders_frame_leaves_its_install_to_bootstrap(self, client, test_widget, monkeypatch):
+        seen = []
+        monkeypatch.setattr(frame_router, "note_install", lambda *a: seen.append(a))
+        client.get(frame_url(test_widget) + "?host=1",
+                   headers={"Sec-Fetch-Dest": "iframe", "Referer": "https://shop.example.com/"})
+        client.get(frame_url(test_widget), headers={"Sec-Fetch-Dest": "document", "Referer": "https://shop.example.com/"})
+        client.get(frame_url(test_widget), headers={"Sec-Fetch-Dest": "iframe"})
         assert seen == []
 
     def test_json_in_the_shell_cannot_close_its_script(self, client, test_widget, monkeypatch):

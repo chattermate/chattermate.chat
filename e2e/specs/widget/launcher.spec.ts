@@ -80,8 +80,16 @@ test.describe('widget launcher', () => {
     await customizationPage.choose('Animation', 'Swoosh')
     await customizationPage.save()
 
+    // The image comes from the API host itself, never a redirect to file storage:
+    // storefronts (Shopify's network_access) can only reach hosts they declare.
+    const logoResponse = widget.page.waitForResponse((response) => response.url().includes('/launcher-logo'))
     await widget.embed()
     await expect(widget.launcherLogo).toBeVisible()
+    const served = await logoResponse
+    expect(served.status()).toBe(200)
+    expect(served.headers()['content-type']).toBe('image/webp')
+    expect(served.headers()['cache-control']).toMatch(/^public, max-age=\d+$/)
+    await expect.poll(() => widget.launcherLogoLoaded()).toBe(true)
     await expect(widget.launcher).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await widget.open()
     await expect(widget.launcher).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
@@ -132,7 +140,8 @@ test.describe('widget launcher', () => {
     await expect(widget.launcherLogo).toHaveCount(0)
   })
 
-  test('the chat window takes the size chosen in the dashboard @widget', async ({ agent, widget, customizationPage }) => {
+  test('the chat window takes the size chosen in the dashboard @widget', async ({ agent, widget, customizationPage, isMobile }) => {
+    test.skip(isMobile, 'Phones always open the chat full screen')
     await customizationPage.goto(agent.id)
     await customizationPage.openSection('Placement')
     await expect(customizationPage.windowSize('Standard')).toBeChecked()

@@ -20,6 +20,7 @@ import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
+import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import type { Agent } from '@/types/agent'
 
 const props = defineProps<{
@@ -128,6 +129,7 @@ const saveAgent = async () => {
             {{ agent.display_name || agent.name }}
           </option>
         </select>
+        <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <div class="tg-actions">
           <button class="tg-btn tg-btn-secondary" @click="emit('connected', account)">Skip for now</button>
           <button class="tg-btn tg-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">

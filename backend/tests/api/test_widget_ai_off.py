@@ -188,7 +188,7 @@ class TestWidgetWithAiOff:
     async def test_an_agent_set_offline_mid_chat_pages_the_team_once(self, db, chat, sio, monkeypatch):
         plan_says(monkeypatch, True)
         paged = AsyncMock()
-        monkeypatch.setattr("app.services.chat_notifications.notify_new_chat", paged)
+        monkeypatch.setattr("app.services.chat_notifications.notify_chat_event", paged)
         real = SessionToAgentRepository(db).get_session(str(chat.session_id))
         monkeypatch.setattr(widget_chat, "_own_session", lambda repo, s, active_only=True: real)
         # The AI answered the opening message (the model is faked, so store it here)
@@ -201,7 +201,9 @@ class TestWidgetWithAiOff:
         await send("two")
         await send("three")
 
+        # Paged once, as a chat waiting for a human (on by default)
         assert paged.await_count == 1
+        assert paged.await_args.kwargs["event"].value == "notify_chat_transfer"
         db.refresh(real)
         assert real.handed_over_at is not None
 

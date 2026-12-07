@@ -81,6 +81,8 @@ export interface QueueItem {
   pages_learned?: number
   /** The source those pages belong to, once the first one is stored */
   knowledge_id?: number | null
+  /** The agent it is being added for; null when added for no agent */
+  agent_id?: string | null
 }
 
 export interface KnowledgeContentChunk {

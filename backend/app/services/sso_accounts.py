@@ -58,10 +58,19 @@ def _user_by_email(db: Session, email: str) -> User:
         func.lower(User.email) == email, User.is_active == True  # noqa: E712
     ).limit(2).all()
     if not matches:
-        raise SsoError("no_account", "no active user has the address")
+        if _deactivated_user_has(db, email):
+            # Theirs, switched off: not someone with no account yet, who may sign up.
+            raise SsoError("account_inactive", "the user with the address is no longer active")
+        raise SsoError("no_account", "no user has the address")
     if len(matches) > 1:
         raise SsoError("ambiguous_account", "several users share the address in different case")
     return matches[0]
+
+
+def _deactivated_user_has(db: Session, email: str) -> bool:
+    return db.query(User.id).filter(
+        func.lower(User.email) == email, User.is_active == False  # noqa: E712
+    ).first() is not None
 
 
 def _already_linked_elsewhere(db: Session, user: User, provider_key: str) -> bool:

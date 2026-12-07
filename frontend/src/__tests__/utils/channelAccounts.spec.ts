@@ -21,7 +21,9 @@ import {
   accountWarning,
   accountsWithoutAgent,
   noAgentWarning,
-  numberLimitState,
+  accountLimitState,
+  EMAIL_INBOX,
+  WHATSAPP_NUMBER,
 } from '@/utils/channelAccounts'
 import type { ChannelAccount } from '@/services/channels'
 
@@ -59,14 +61,14 @@ describe('accountWarning', () => {
 describe('accountWarning for numbers that cannot send', () => {
   it('names the number that cannot send', () => {
     expect(accountWarning([account({ send_problem: 'PIN Mismatch' })]))
-      .toBe("Support (+1 555) can't send replies — open it to see why.")
+      .toBe("Meta is blocking replies from Support (+1 555). Open it for the fix.")
   })
 
   it('says both when one account expired and another cannot send', () => {
     expect(accountWarning([
       account({ id: 'a1', display_name: 'Sales', needs_reconnect: true }),
       account({ id: 'a2', display_name: 'Billing', send_problem: 'PIN Mismatch' }),
-    ])).toBe("Access expired for Sales — reconnect to resume replies. Billing can't send replies — open it to see why.")
+    ])).toBe("Access expired for Sales — reconnect to resume replies. Meta is blocking replies from Billing. Open it for the fix.")
   })
 
   it('an expired account is named once, even if its register also failed', () => {
@@ -105,6 +107,13 @@ describe('accountToManage', () => {
     expect(accountToManage([account({ id: 'a1' }), unassigned])).toBe(unassigned)
   })
 
+  it('opens a workspace to reconnect for new permissions after one without an agent, before a healthy one', () => {
+    const outdated = account({ id: 'a2', permissions_outdated: true })
+    expect(accountToManage([account({ id: 'a1' }), outdated])).toBe(outdated)
+    const unassigned = account({ id: 'a3', agent_id: null })
+    expect(accountToManage([outdated, unassigned])).toBe(unassigned)
+  })
+
   it('opens a number that cannot send before one without an agent', () => {
     const blocked = account({ id: 'a3', send_problem: 'x' })
     expect(accountToManage([account({ id: 'a2', agent_id: null }), blocked])).toBe(blocked)
@@ -141,7 +150,10 @@ describe('accountToManage', () => {
   })
 })
 
-describe('numberLimitState', () => {
+describe('accountLimitState', () => {
+  const numberLimitState = (connected: number, limit: number | null) =>
+    accountLimitState(connected, limit, WHATSAPP_NUMBER)
+
   it('reads as a count when the plan sets no limit', () => {
     expect(numberLimitState(1, null)).toEqual({ usage: '1 number connected', atLimit: false, limitText: '' })
     expect(numberLimitState(3, null).usage).toBe('3 numbers connected')
@@ -161,6 +173,12 @@ describe('numberLimitState', () => {
     expect(numberLimitState(3, 2).usage).toBe('3 numbers connected · your plan includes 2')
     expect(numberLimitState(1, 1).limitText).toBe('Your plan includes 1 WhatsApp number.')
     expect(numberLimitState(1, 1).usage).toBe('1 of 1 number on your plan')
+  })
+
+  it('names the channel\'s own accounts', () => {
+    expect(accountLimitState(1, 3, EMAIL_INBOX).usage).toBe('1 of 3 inboxes on your plan')
+    expect(accountLimitState(1, 1, EMAIL_INBOX).limitText).toBe('Your plan includes 1 email inbox.')
+    expect(accountLimitState(2, null, EMAIL_INBOX).usage).toBe('2 inboxes connected')
   })
 })
 

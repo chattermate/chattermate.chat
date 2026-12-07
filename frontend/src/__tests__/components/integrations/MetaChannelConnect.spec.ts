@@ -16,6 +16,7 @@ limitations under the License.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createRouter, createMemoryHistory } from 'vue-router'
 
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/services/agent', () => ({
@@ -26,6 +27,8 @@ vi.mock('@/utils/metaSdk', async (original) => ({
   ...(await original<object>()),
   loadMetaSdk: vi.fn().mockResolvedValue(undefined),
 }))
+// An agent with a source unless a test says otherwise
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('@/services/channels', () => ({
   default: {
     getEmbeddedSignupConfig: vi.fn().mockResolvedValue({ enabled: false }),
@@ -34,6 +37,7 @@ vi.mock('@/services/channels', () => ({
 }))
 
 import channelsService from '@/services/channels'
+import { knowledgeService } from '@/services/knowledge'
 import { toast } from 'vue-sonner'
 import MetaChannelConnect from '../../../components/integrations/MetaChannelConnect.vue'
 import type { ChannelAccount } from '@/services/channels'
@@ -70,6 +74,23 @@ describe('MetaChannelConnect reconnect prompt', () => {
     const wrapper = mountModal(ACCOUNT)
     await flushPromises()
     expect(wrapper.find('[data-testid="no-agent-notice"]').exists()).toBe(false)
+  })
+
+  it('warns when the account’s agent has no knowledge, and not otherwise', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: {} }] })
+    const mountWithRouter = () => mount(MetaChannelConnect, {
+      props: { channel: 'whatsapp', existingAccount: ACCOUNT },
+      global: { stubs: { 'font-awesome-icon': true }, plugins: [router] },
+    })
+
+    let wrapper = mountWithRouter()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-knowledge-notice"]').exists()).toBe(false)
+
+    vi.mocked(knowledgeService.getKnowledgeByAgent).mockResolvedValueOnce({ knowledge: [], pagination: { total: 0 } } as never)
+    wrapper = mountWithRouter()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-knowledge-notice"]').text()).toContain('This agent has no knowledge yet')
   })
 
   it('offers a reconnect when Meta stopped accepting the account', async () => {

@@ -59,7 +59,7 @@ from app.services.agent_rooms import (
     USER_MESSAGE, emit_to_org_inbox, is_org_inbox_room, may_join_org_inbox, relay_stored_message,
 )
 from app.services.agent_offline import should_tell_offline, tell_customer_agent_offline
-from app.services.chat_notifications import notify_new_chat, notify_team_chat_waits
+from app.services.chat_notifications import notify_customer_message, notify_new_chat, notify_team_chat_waits
 from app.services.widget_presence import PRESENCE_EVENT, presence_room, widget_presence
 from app.services.contact_capture import retain_unstored_email
 from app.services.human_routing import (
@@ -621,6 +621,7 @@ async def handle_widget_chat(sid, data):
                     own_session = _own_session(session_repo, session, active_only=False)
                 session_id = session['session_id']
         active_session = own_session if own_session and own_session.status in ACTIVE_STATUSES else None
+        reopened = False
 
         if not active_session:
             # Reopen this socket's own closed session - unless the visitor has
@@ -639,6 +640,7 @@ async def handle_widget_chat(sid, data):
                     if success:
                         # Refresh the session data
                         active_session = session_repo.get_session(session_id)
+                        reopened = True
                         logger.info(f"Reopened closed session {session_id} for customer {customer_id}")
                     else:
                         raise ValueError("Failed to reopen closed session")
@@ -673,14 +675,21 @@ async def handle_widget_chat(sid, data):
         # transfer either — the chat was never with the AI, so there is nothing
         # to hand over. Every automated branch below is gated on this, leaving
         # the message to fall through to the plain store-and-relay at the end,
-        # exactly like a chat a human already holds. notify_new_chat above has
-        # already told the team it is waiting.
+        # exactly like a chat a human already holds. notify_team_chat_waits
+        # below tells the team it is waiting.
         # Read per message, not at connect: setting the agent Offline (or AI
         # replies off) must stop the AI in chats that are already open.
         agent = AgentRepository(db).get_agent(active_session.agent_id)
         agent_uses_ai = agent is not None and agent.answers_with_ai
+        # The team already hears about this message as a new or waiting chat.
+        # A reopened chat is told as such below (notify_customer_message), so
+        # handing it to the team doesn't also page it as waiting.
+        team_paged = is_first_customer_message
+        waiting_message = None
         if not agent_uses_ai:
-            await notify_team_chat_waits(db, active_session, announced=is_first_customer_message)
+            handed_now = await notify_team_chat_waits(db, active_session, announced=reopened,
+                                                       paged_as_new=is_first_customer_message)
+            team_paged = team_paged or (handed_now and not reopened)
         # The plan can switch the AI off too, for this message only. Read per
         # message, not at connect: a socket can stay open past the limit.
         # Asked for human-only agents as well: a queued chat's availability
@@ -790,6 +799,8 @@ async def handle_widget_chat(sid, data):
                     )
                     db.add(file_attachment)
                 db.commit()
+            # Told once the visitor has their reply
+            waiting_message = user_msg
             chat_history = []
             chat_history = await chat_repo.get_session_history(session_id)
             jira_repo = JiraRepository(db)
@@ -907,6 +918,8 @@ async def handle_widget_chat(sid, data):
                 'timestamp': timestamp,
                 'attachments': attachments_data if attachments_data else None
             }, room=session_id, namespace='/agent')    
+            if not team_paged:
+                await notify_customer_message(db, active_session, user_msg, reopened=reopened)
 
             return # don't do anything further - human agent handles the conversation
         else:
@@ -984,11 +997,15 @@ async def handle_widget_chat(sid, data):
                                       channels_only=False)
             elif agent_uses_ai and not plan_allows and await tell_customer_ai_is_off(db, active_session):
                 await send_handoff_contact_form(session, db)
+            if not team_paged:
+                await notify_customer_message(db, active_session, user_msg, reopened=reopened)
 
             return # don't do anything if the session is closed or the user has already taken over
         
         if 'response' in locals():
             await deliver_ai_reply(sid, session, response, db, chat_agent=locals().get('chat_agent'))
+        if waiting_message is not None and not team_paged:
+            await notify_customer_message(db, active_session, waiting_message)
 
     except Exception as e:
         logger.error(f"Widget chat error for sid {sid}: {str(e)}")
@@ -1684,7 +1701,7 @@ async def handle_get_workflow_state(sid):
                             logger.debug(f"Emitting intermediate message: {intermediate_message}")
                             
                             # Store intermediate message in chat history
-                            chat_repo.create_message({
+                            stored = chat_repo.create_message({
                                 "message": intermediate_message,
                                 "message_type": "bot",
                                 "session_id": session_id,
@@ -1700,9 +1717,11 @@ async def handle_get_workflow_state(sid):
                                 }
                             })
                             
-                            # Emit intermediate message to client immediately
+                            # Emit intermediate message to client immediately. Its id
+                            # lets the widget tell it from the same row in its history.
                             await sio.emit('chat_response', {
                                 'message': intermediate_message,
+                                'message_id': stored.id,
                                 'type': 'chat_response',
                                 'transfer_to_human': False,
                                 'end_chat': False,
@@ -1731,7 +1750,7 @@ async def handle_get_workflow_state(sid):
                         
                     elif workflow_result.message:
                         # Store initial message and emit
-                        chat_repo.create_message({
+                        stored = chat_repo.create_message({
                             "message": workflow_result.message,
                             "message_type": "bot",
                             "session_id": session_id,
@@ -1746,9 +1765,11 @@ async def handle_get_workflow_state(sid):
                         })
 
                         # The widget does not render a workflow_state message, so
-                        # send the text as a chat_response like the other handlers.
+                        # send the text as a chat_response like the other handlers,
+                        # with its id: history loading meanwhile holds the same row.
                         await sio.emit('chat_response', {
                             'message': workflow_result.message,
+                            'message_id': stored.id,
                             'type': 'chat_response',
                             'transfer_to_human': workflow_result.transfer_to_human,
                             'end_chat': workflow_result.end_chat,

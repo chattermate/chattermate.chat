@@ -25,6 +25,7 @@ from app.models.notification_settings import (
     NOTIFY_CHAT_ASSIGNED,
     NOTIFY_CHAT_TRANSFER,
     NOTIFY_NEW_CHAT,
+    NOTIFY_NEW_MESSAGE,
 )
 from app.repositories.notification_settings import UserNotificationSettingsRepository
 from app.services.user import send_fcm_notification
@@ -39,6 +40,7 @@ class ChatNotificationEvent(str, enum.Enum):
     NEW_CHAT = NOTIFY_NEW_CHAT
     CHAT_TRANSFER = NOTIFY_CHAT_TRANSFER
     CHAT_ASSIGNED = NOTIFY_CHAT_ASSIGNED
+    NEW_MESSAGE = NOTIFY_NEW_MESSAGE
 
 
 async def notify_user(

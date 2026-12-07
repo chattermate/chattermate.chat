@@ -40,6 +40,7 @@ class NotificationSettingsOut(BaseModel):
     notify_new_chat: bool
     notify_chat_transfer: bool
     notify_chat_assigned: bool
+    notify_new_message: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -49,3 +50,4 @@ class NotificationSettingsUpdate(BaseModel):
     notify_new_chat: Optional[bool] = None
     notify_chat_transfer: Optional[bool] = None
     notify_chat_assigned: Optional[bool] = None
+    notify_new_message: Optional[bool] = None

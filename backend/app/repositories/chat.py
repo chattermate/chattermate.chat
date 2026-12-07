@@ -17,7 +17,8 @@ limitations under the License.
 from sqlalchemy.orm import Session
 from typing import Any, Dict, Iterable, List, Optional
 from app.models.channels import ChannelConversation
-from app.models.chat_history import ChatHistory
+from app.models.chat_history import ChatHistory, not_from_the_thread
+from app.utils.uuids import as_uuid
 from app.models.customer import Customer
 from uuid import UUID
 from sqlalchemy import func, or_, select, text, and_
@@ -90,6 +91,16 @@ class ChatRepository:
             ChatHistory.session_id == session_id,
             ChatHistory.message_type == 'user'
         ).first() is not None
+
+    def message_before(self, session_id: UUID | str, message_id: int,
+                       message_types: Iterable[str]) -> Optional[ChatHistory]:
+        """The latest message of one of `message_types` stored before
+        `message_id` in this session."""
+        return self.db.query(ChatHistory).filter(
+            ChatHistory.session_id == as_uuid(session_id),
+            ChatHistory.id < message_id,
+            ChatHistory.message_type.in_(list(message_types)),
+        ).order_by(ChatHistory.id.desc()).first()
 
     def has_message_flag(self, session_id: str, flag: str) -> bool:
         """Whether any message in the session carries this attribute as true."""
@@ -209,13 +220,19 @@ class ChatRepository:
             logger.error(f"Error updating message attributes: {str(e)}")
             self.db.rollback()
 
-    def mark_delivery_failed(self, message_id: int, reason: Optional[str]) -> None:
+    def mark_delivery_failed(self, message_id: int, reason: Optional[str],
+                             blocked: bool = False) -> None:
         """Flag a stored message as never delivered to the customer.
 
         Sole writer of delivery_status, which therefore only ever holds a
         failure reason — the inbox treats its presence as "not delivered".
+        `blocked`: the platform refused it because of the sending account
+        (WhatsApp: Meta blocked the number), not this message.
         """
-        self.update_message_attributes(message_id, {'delivery_status': reason or 'failed'})
+        attributes = {'delivery_status': reason or 'failed'}
+        if blocked:
+            attributes['delivery_blocked'] = True
+        self.update_message_attributes(message_id, attributes)
 
     def set_external_message_id(self, message_id: int, external_message_id: str) -> Optional[ChatHistory]:
         """Record the platform's id for a message we sent, so its delivery
@@ -373,14 +390,26 @@ class ChatRepository:
             self.db.rollback()
 
     def get_customer_messages(self, session_id: str | UUID) -> List[str]:
-        """What the customer wrote in this conversation, oldest first."""
+        """What the customer wrote in this conversation, oldest first: not what
+        came from a shared thread (app.models.chat_history.THREAD_AUTHOR)."""
         rows = (
             self.db.query(ChatHistory.message)
-            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user")
+            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user",
+                    not_from_the_thread())
             .order_by(ChatHistory.created_at.asc(), ChatHistory.id.asc())
             .all()
         )
         return [row.message for row in rows]
+
+    def get_recent_customer_rows(self, session_id: str | UUID, limit: int) -> List[ChatHistory]:
+        """The newest customer-side rows of a conversation, newest first."""
+        return (
+            self.db.query(ChatHistory)
+            .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user")
+            .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+            .limit(limit)
+            .all()
+        )
 
     async def get_session_history(self, session_id: str | UUID) -> List[ChatHistory]:
         """Get chat history for a session with joined relationships"""

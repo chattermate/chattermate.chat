@@ -38,7 +38,12 @@ class FailureCause:
 
     DNS = "dns"
     CONNECTION = "connection"
+    # The HTTPS certificate failed verification (wrong name, expired, self-signed)
+    TLS = "tls"
     TIMEOUT = "timeout"
+    # The host never answered the connection attempt at all. A slow site still
+    # answers; this one usually has a firewall that drops our server.
+    NO_ANSWER = "no_answer"
     BOT_BLOCKED = "bot_blocked"
     HTTP_ERROR = "http_error"
     EMPTY_RESPONSE = "empty_response"
@@ -67,9 +72,19 @@ FAILURE_ADVICE = {
         "{url} refused the connection. Check the site is online and reachable "
         "from the public internet."
     ),
+    FailureCause.TLS: (
+        "{url} has an HTTPS certificate that doesn't match its address or "
+        "isn't valid. Ask your web host to fix the site's SSL certificate, "
+        "then add it again."
+    ),
     FailureCause.TIMEOUT: (
         "{url} did not respond in time. If the site is usually slow, try again "
         "in a few minutes, or add a specific page instead of the whole site."
+    ),
+    FailureCause.NO_ANSWER: (
+        "{url} never answered our crawler. If it opens in your browser, its "
+        "host or firewall is probably blocking our server: ask your web host "
+        "to allow it, or add the content with Paste text or Upload PDF."
     ),
     FailureCause.BOT_BLOCKED: (
         "{url} refused our crawler. Add the content manually with Upload PDF "

@@ -23,14 +23,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404
-from app.channels.slack import SLACK_API_BASE, slack_api
+from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
+from app.channels.slack import (
+    DM_THREADS_SETTING, GRANTED_SCOPES_SETTING, OAUTH_SCOPES, SLACK_API_BASE, slack_api,
+)
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
+from app.core.oauth_redirect import OAUTH_FAILED, integrations_redirect
 from app.core.oauth_state import pop_state, store_state
 from app.database import get_db
 from app.models.channels import ChannelAccount, ChannelType
 from app.models.organization import Organization
+from app.models.schemas.channel import ChannelAccountOut, SlackSettingsRequest
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_access import channels_allowed
@@ -40,24 +44,12 @@ from app.core.logger import get_logger
 router = APIRouter()
 logger = get_logger(__name__)
 
-# Bot scopes for the customer-chat use case. Keep this minimal — the
-# Marketplace review asks us to justify each one, and once listed the app can
-# only use approved scopes:
-#   app_mentions:read  receive app_mention, so the agent answers when @mentioned
-#   chat:write         post the reply and the "typing…" placeholder
-#   im:history         receive message.im, so the agent answers DMs
-#   users:read         users.info, so a customer shows as a name not a raw U0… id
-OAUTH_SCOPES = "app_mentions:read,chat:write,im:history,users:read"
-
 def _redirect_uri() -> str:
     return f"{settings.BACKEND_URL.rstrip('/')}{settings.API_V1_STR}/channels/slack/callback"
 
 
 def _settings_redirect(status: str, reason: str = None) -> RedirectResponse:
-    params = {"status": status, "integration": "slack"}
-    if reason:
-        params["reason"] = reason
-    return RedirectResponse(f"{settings.FRONTEND_URL}/settings/integrations?{urlencode(params)}")
+    return integrations_redirect(status, "slack", reason)
 
 
 @router.get("/install")
@@ -90,7 +82,7 @@ async def slack_oauth_callback(
     """Complete the OAuth install: exchange the code, store the workspace as a
     channel account, and bounce back to the settings page."""
     if error:
-        return _settings_redirect("failure", "cancelled" if error == "access_denied" else error)
+        return _settings_redirect("failure", error)
     org_id = pop_state("slack", state or "")
     if org_id is None or not code:
         return _settings_redirect("failure", "invalid_state")
@@ -105,7 +97,7 @@ async def slack_oauth_callback(
     data = response.json()
     if not data.get("ok"):
         logger.error(f"Slack OAuth exchange failed: {data.get('error')}")
-        return _settings_redirect("failure", str(data.get("error", "oauth_failed")))
+        return _settings_redirect("failure", OAUTH_FAILED)
 
     team = data.get("team") or {}
     team_id = team.get("id", "")
@@ -131,6 +123,13 @@ async def slack_oauth_callback(
             credentials=credentials,
             display_name=team.get("name", team_id),
         )
+    # What this install granted: a workspace connected before a scope was
+    # added is asked to reconnect (permissions_outdated). The workspace is
+    # connected either way; unsaved, it just reads as outdated.
+    try:
+        account = repo.update_settings(account, {GRANTED_SCOPES_SETTING: str(data.get("scope") or "")})
+    except Exception as e:
+        logger.error(f"Could not record Slack scopes for team {team_id}: {e}")
     assign_sole_agent(db, account)
     logger.info(f"Connected Slack workspace {team.get('name')} for org {org_id}")
     return _settings_redirect("success")
@@ -146,19 +145,43 @@ async def _revoke(token: str | None) -> None:
         logger.warning(f"Slack auth.revoke failed, carrying on: {e}")
 
 
-async def _revoke_token(repo: ChannelAccountRepository, account: ChannelAccount) -> None:
-    """Revoke a stored token before the account goes.
+def _stored_token(repo: ChannelAccountRepository, account: ChannelAccount) -> str | None:
+    """The account's token, read before it goes so it can be revoked after.
 
-    Never blocks the disconnect — an already-revoked token, an undecryptable
-    blob, or an unreachable Slack must still leave the workspace disconnected
-    on our side.
+    Never blocks the disconnect — an undecryptable blob must still leave the
+    workspace disconnected on our side.
     """
     try:
-        token = repo.get_credentials(account).get("access_token")
+        return repo.get_credentials(account).get("access_token")
     except Exception as e:
         logger.warning(f"Slack token unreadable, disconnecting anyway: {e}")
-        return
-    await _revoke(token)
+        return None
+
+
+def _get_slack_account_or_404(db: Session, account_id: UUID, organization: Organization) -> ChannelAccount:
+    account = get_org_account_or_404(db, account_id, organization)
+    if account.channel_type != ChannelType.SLACK.value:
+        raise HTTPException(status_code=404, detail="Channel account not found")
+    return account
+
+
+@router.patch("/{account_id}/settings", response_model=ChannelAccountOut)
+async def update_slack_settings(
+    account_id: UUID,
+    request: SlackSettingsRequest,
+    current_user: User = Depends(require_permissions("manage_organization")),
+    organization: Organization = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    """Change how the workspace's DMs are grouped into conversations. Applies
+    to messages from now on; open conversations keep their current keying."""
+    account = _get_slack_account_or_404(db, account_id, organization)
+    try:
+        account = ChannelAccountRepository(db).update_settings(
+            account, {DM_THREADS_SETTING: request.dm_threads})
+    except Exception:
+        raise HTTPException(status_code=500, detail="Could not save Slack settings")
+    return to_account_out(db, account)
 
 
 @router.delete("/{account_id}")
@@ -168,10 +191,8 @@ async def disconnect_slack(
     organization: Organization = Depends(get_current_organization),
     db: Session = Depends(get_db),
 ):
-    account = get_org_account_or_404(db, account_id, organization)
-    if account.channel_type != ChannelType.SLACK.value:
-        raise HTTPException(status_code=404, detail="Channel account not found")
-    repo = ChannelAccountRepository(db)
-    await _revoke_token(repo, account)
-    repo.delete(account)
+    account = _get_slack_account_or_404(db, account_id, organization)
+    token = _stored_token(ChannelAccountRepository(db), account)
+    delete_account_or_500(db, account)
+    await _revoke(token)
     return {"status": "disconnected"}

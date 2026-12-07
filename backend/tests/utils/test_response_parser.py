@@ -243,3 +243,46 @@ class TestBrokenStructuredReply:
     def test_plain_text_is_still_shown_as_is(self):
         result = extract_json_from_text('Your order ships tomorrow.')
         assert result.message == 'Your order ships tomorrow.'
+
+
+class TestStripProseFence:
+    """A reply the model wrapped whole in a prose fence is unwrapped; code stays."""
+
+    def test_markdown_fence_is_unwrapped(self):
+        from app.utils.response_parser import strip_prose_fence
+        assert strip_prose_fence("```markdown\nHello there.\n\nSecond line.\n```") == "Hello there.\n\nSecond line."
+
+    def test_text_and_md_fences_are_unwrapped(self):
+        from app.utils.response_parser import strip_prose_fence
+        assert strip_prose_fence("```TEXT\nHi\n```") == "Hi"
+        assert strip_prose_fence("```md\nHi\n```") == "Hi"
+
+    def test_an_unlabelled_fence_is_left_alone(self):
+        """Could be a snippet the model didn't label."""
+        from app.utils.response_parser import strip_prose_fence
+        assert strip_prose_fence("```\n<script></script>\n```") == "```\n<script></script>\n```"
+
+    def test_a_code_block_nested_in_the_prose_fence_is_left_whole(self):
+        from app.utils.response_parser import strip_prose_fence
+        text = "```markdown\nAdd this:\n```html\n<x>\n```\n```"
+        assert strip_prose_fence(text) == text
+
+    def test_text_after_the_fence_is_kept(self):
+        from app.utils.response_parser import strip_prose_fence
+        assert strip_prose_fence("```markdown\nHi\n```\n\nSomeone will get back to you.") == \
+            "Hi\n\nSomeone will get back to you."
+
+    def test_a_code_block_is_left_alone(self):
+        from app.utils.response_parser import strip_prose_fence
+        code = "```python\nprint('hi')\n```"
+        assert strip_prose_fence(code) == code
+
+    def test_a_fence_inside_the_reply_is_left_alone(self):
+        from app.utils.response_parser import strip_prose_fence
+        text = "Add this:\n```\n<script></script>\n```"
+        assert strip_prose_fence(text) == text
+
+    def test_empty_text_passes_through(self):
+        from app.utils.response_parser import strip_prose_fence
+        assert strip_prose_fence("") == ""
+        assert strip_prose_fence(None) is None

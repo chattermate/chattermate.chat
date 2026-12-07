@@ -62,6 +62,13 @@ const sessionAction = (payload: MessagePayload) => {
   }
 }
 
+// You're reading that conversation right now: its new message is on screen
+const isShowing = (sessionId?: string) => {
+  const route = router?.currentRoute.value
+  return !!sessionId && document.visibilityState === 'visible' &&
+    route?.path === CONVERSATIONS_PATH && route.query.session === sessionId
+}
+
 const handleNewNotification = (payload: MessagePayload) => {
   const notifType = payload.data?.type?.toLowerCase() || 'default'
   // Backend sends data-only messages (title/body inside data) so the SW SDK
@@ -99,6 +106,7 @@ const handleNewNotification = (payload: MessagePayload) => {
       break
 
     case NotificationType.CHAT:
+      if (isShowing(payload.data?.session_id)) break
       toast(title || 'New Chat Message', {
         description: body,
         duration: 5000,

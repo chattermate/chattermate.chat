@@ -22,6 +22,18 @@ from app.core.logger import get_logger
 logger = get_logger(__name__)
 
 
+def name_after_source(documents: List[Document], source_name: str) -> None:
+    """Name every chunk after its knowledge source.
+
+    agno's PDF readers name a chunk after the file name cut at its first dot,
+    so "Price list v1.2.pdf" becomes "Price list v1". Linking, unlinking,
+    deleting and editing a source all find its chunks by name, and would miss
+    every one of them.
+    """
+    for document in documents:
+        document.name = source_name
+
+
 class EnhancedPDFKnowledgeBase(PDFKnowledgeBase):
     """Enhanced PDF knowledge base that supports metadata filters"""
     
@@ -58,8 +70,12 @@ class EnhancedPDFKnowledgeBase(PDFKnowledgeBase):
             logger.warning("No reader provided")
             return
 
+        source_name = (filters or {}).get("name")
+
         # Get documents and embed them
         for document_list in self.document_lists:
+            if source_name:
+                name_after_source(document_list, source_name)
             # Embed documents if embedder is available
             if self.vector_db and hasattr(self.vector_db, 'embedder'):
                 for document in document_list:

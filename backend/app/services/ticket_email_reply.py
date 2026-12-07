@@ -25,9 +25,10 @@ from sqlalchemy.orm import Session
 
 from app.channels.base import InboundMessage
 from app.core.logger import get_logger
-from app.database import SessionLocal
+from app.database import close_session, release_connection, session_off_loop
 from app.models.ticket import Ticket
 from app.repositories.ticket import TicketRepository
+from app.services.channel_task_limit import channel_task
 from app.services.ticket_email import (
     ticket_ids_from_references,
     ticket_number_from_subject,
@@ -64,6 +65,10 @@ def find_ticket_for_reply(
     number = ticket_number_from_subject(profile.get("subject"))
     if number is None:
         return None
+    # The sender check below means nothing when the receiving server found
+    # the From forged; webhook routes can't tell, and leave this unset.
+    if profile.get("sender_authenticated") is False:
+        return None
     ticket = repo.get_by_number(organization_id, number)
     if ticket is None:
         return None
@@ -78,12 +83,13 @@ def find_ticket_for_reply(
     return None
 
 
+@channel_task
 async def record_ticket_email_reply(
     organization_id: UUID, ticket_id: UUID, inbound: InboundMessage
 ) -> None:
     """Append an inbound email to its ticket. Runs from a BackgroundTask with
     its own DB session, mirroring process_channel_message."""
-    db = SessionLocal()
+    db = await session_off_loop()
     try:
         ticket = TicketRepository(db).get_by_id(ticket_id, organization_id)
         if ticket is None:
@@ -101,14 +107,14 @@ async def record_ticket_email_reply(
         )
         db.commit()
         db.refresh(ticket)
+        status, display_number = str(ticket.status), ticket.display_number
+        release_connection(db)  # the emit can be a network call (Redis)
 
         from app.services.ticket_events import emit_ticket_update
-        await emit_ticket_update(
-            organization_id, ticket.id, "comment", {"status": str(ticket.status)}
-        )
-        logger.info(f"Email reply appended to {ticket.display_number}")
+        await emit_ticket_update(organization_id, ticket_id, "comment", {"status": status})
+        logger.info(f"Email reply appended to {display_number}")
     except Exception as e:
         db.rollback()
         logger.error(f"Failed to record email reply on ticket {ticket_id}: {e}")
     finally:
-        db.close()
+        close_session(db)
