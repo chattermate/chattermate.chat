@@ -27,12 +27,16 @@ from typing import ClassVar, List, Optional
 
 from app.channels.base import ChannelAdapter, InboundMessage, SendResult
 from app.channels.registry import register_adapter
+from app.channels.smtp_failover import open_failover_smtp
 from app.core.config import settings
 from app.core.security import decrypt_api_key
 from app.models.channels import ChannelAccount, ChannelConversation, ChannelType
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+# Amazon SES reads the configuration set (bounce and complaint events) from this header
+SES_CONFIGURATION_SET_HEADER = "X-SES-CONFIGURATION-SET"
 
 
 def smtp_config(account: ChannelAccount) -> dict:
@@ -77,13 +81,34 @@ def platform_smtp_config(from_email: str) -> dict:
     """Connection settings for the platform's own account (SMTP_* settings).
     With no SMTP_USERNAME there is no login, which is how local Mailpit runs."""
     port = int(settings.SMTP_PORT)
-    return {
+    cfg = {
         "host": settings.SMTP_SERVER,
         "port": port,
         "username": settings.SMTP_USERNAME,
         "password": settings.SMTP_PASSWORD,
         "from_email": from_email,
         "use_ssl": _use_ssl(port, None),
+    }
+    if settings.SMTP_FALLBACK_SERVER:
+        cfg["fallback"] = fallback_smtp_config(from_email)
+        cfg["fallback_cooldown_seconds"] = settings.SMTP_FALLBACK_COOLDOWN_SECONDS
+    return cfg
+
+
+def fallback_smtp_config(from_email: str) -> dict:
+    """The second relay for the platform account (SMTP_FALLBACK_* settings): it
+    sends the same mail as the same From when the main relay does not take it."""
+    port = int(settings.SMTP_FALLBACK_PORT)
+    configuration_set = settings.SMTP_FALLBACK_CONFIGURATION_SET
+    return {
+        "host": settings.SMTP_FALLBACK_SERVER,
+        "port": port,
+        "username": settings.SMTP_FALLBACK_USERNAME,
+        "password": settings.SMTP_FALLBACK_PASSWORD,
+        "from_email": from_email,
+        "use_ssl": _use_ssl(port, None),
+        "require_tls": settings.SMTP_FALLBACK_REQUIRE_TLS,
+        "headers": {SES_CONFIGURATION_SET_HEADER: configuration_set} if configuration_set else {},
     }
 
 
@@ -119,7 +144,10 @@ def open_smtp(cfg: dict) -> smtplib.SMTP:
     `require_tls` set, the server must encrypt with a certificate valid for its
     name, or it is refused rather than sent the password. `connect_address`, when
     set, is the address to dial (one checked as safe), so the name can't be
-    re-pointed between the check and the connection."""
+    re-pointed between the check and the connection. A config with a "fallback"
+    opens as a session over both relays (app.channels.smtp_failover)."""
+    if cfg.get("fallback"):
+        return open_failover_smtp(cfg, open_smtp)
     # Inboxes connected before stay as they were; new sending insists on a valid certificate
     context = ssl.create_default_context() if cfg.get("require_tls") else None
     smtp = _connect(cfg, context)

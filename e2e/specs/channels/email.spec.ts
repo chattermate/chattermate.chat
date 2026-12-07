@@ -1,4 +1,5 @@
 import { test, expect, channels, expectUnchanged, Mailbox, AI_REPLY } from '@e2e'
+import { env } from '@e2e/env'
 
 test('an email reply stays in the customer\'s thread @channels', async ({ agent, llm, adminApi, request }) => {
   await llm.script(agent, (s) => s.otherwise().reply('Happy to help with that.'))
@@ -35,4 +36,18 @@ test('a customer\'s follow-up email continues the same conversation @channels', 
   const conversations = await adminApi.get<Array<{ message_count: number }>>('/chats/recent', { params: { customer_email: chat.address } })
   expect(conversations).toHaveLength(1)
   expect(conversations[0].message_count).toBe(4)
+})
+
+test('an email reply still arrives, once, when the main mail relay refuses every message @channels', async ({ agent, llm, adminApi, request }) => {
+  // .env.e2e makes the main relay a spent quota: it refuses each message and Mailpit is the fallback.
+  await llm.script(agent, (s) => s.otherwise().reply('Happy to help with that.'))
+
+  const chat = (await channels.Email({ api: adminApi, request, agentId: agent.id })).chatWith('Tess')
+  await chat.send('Can you confirm my order?')
+
+  const mailbox = new Mailbox(request)
+  await expect.poll(async () => (await mailbox.messagesTo(chat.address)).length, AI_REPLY).toBe(1)
+  await expectUnchanged('emails to the customer', async () => (await mailbox.messagesTo(chat.address)).length)
+  const relay = await (await request.get(`${env.fakeSmtpRelayUrl}/attempts`)).json()
+  expect(relay.attempts, 'the main relay was asked first, and refused').toBeGreaterThan(0)
 })
