@@ -10,7 +10,7 @@
 #   stack.sh tick <worker> one pass of a background worker against the stack's DB:
 #                          crm-sync | knowledge | ticket-lifecycle (tests call this
 #                          instead of waiting on always-on workers' poll intervals)
-#   stack.sh backend|frontend|fake-llm|fake-externals|fake-mcp|fake-sso|customer-site|mail   run one service in the foreground
+#   stack.sh backend|frontend|fake-llm|fake-externals|fake-mcp|fake-sso|fake-smtp-relay|customer-site|mail   run one service in the foreground
 #                                        (what playwright.config.ts webServer calls)
 #   stack.sh python ARGS...  run python with the stack's backend settings (one-off jobs a test needs)
 #
@@ -58,6 +58,9 @@ CUSTOMER_SITE_PORT=13000
 # The same site with the last release's loader; the only customer-site origin in CORS_ORIGINS
 CUSTOMER_SITE_LEGACY_PORT=13001
 MAIL_SMTP_PORT=11025
+# The main relay, out of quota: refuses every message so each email goes out through Mailpit
+FAKE_SMTP_RELAY_PORT=14050
+FAKE_SMTP_RELAY_SMTP_PORT=11026
 MAIL_WEB_PORT=18025
 
 if [[ -z "${E2E_PYTHON:-}" ]]; then
@@ -264,6 +267,11 @@ run_fake_mcp() {
   exec node services/fake-mcp/server.ts --port "$FAKE_MCP_PORT"
 }
 
+run_fake_smtp_relay() {
+  cd "$E2E_DIR"
+  exec node services/fake-smtp-relay/server.ts --port "$FAKE_SMTP_RELAY_PORT" --smtp-port "$FAKE_SMTP_RELAY_SMTP_PORT"
+}
+
 run_fake_sso() {
   cd "$E2E_DIR"
   exec node services/fake-sso/server.ts --port "$FAKE_SSO_PORT"
@@ -340,6 +348,8 @@ cmd_up() {
   wait_for fake-externals "http://127.0.0.1:$FAKE_EXTERNALS_PORT/health" 30
   start_bg fake-mcp
   wait_for fake-mcp "http://127.0.0.1:$FAKE_MCP_PORT/health" 30
+  start_bg fake-smtp-relay
+  wait_for fake-smtp-relay "http://127.0.0.1:$FAKE_SMTP_RELAY_PORT/health" 30
   start_bg fake-sso
   wait_for fake-sso "http://127.0.0.1:$FAKE_SSO_PORT/health" 30
   start_bg customer-site
@@ -354,7 +364,7 @@ cmd_up() {
   log "stack ready — dashboard http://127.0.0.1:$FRONTEND_PORT"
 }
 
-cmd_down() { for s in frontend backend customer-site fake-sso fake-mcp fake-externals fake-llm mail; do stop_bg "$s"; done; log "stack stopped"; }
+cmd_down() { for s in frontend backend customer-site fake-sso fake-smtp-relay fake-mcp fake-externals fake-llm mail; do stop_bg "$s"; done; log "stack stopped"; }
 
 wait_port_free() {
   local port="$1" i
@@ -384,6 +394,7 @@ case "${1:-}" in
   fake-llm) run_fake_llm ;;
   fake-externals) run_fake_externals ;;
   fake-mcp) run_fake_mcp ;;
+  fake-smtp-relay) run_fake_smtp_relay ;;
   fake-sso) run_fake_sso ;;
   customer-site) run_customer_site ;;
   mail) run_mail ;;

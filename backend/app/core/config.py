@@ -91,6 +91,21 @@ class Settings(BaseSettings):
     SMTP_USERNAME: str = os.getenv("SMTP_USERNAME", "your-email@gmail.com")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "your-password")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@chattermate.chat")
+    # Second relay for the platform account's mail (blank server = none). It
+    # takes over when the main relay refuses a message (a daily quota, bad
+    # login, unreachable) so nothing is dropped; see app.channels.smtp_failover
+    SMTP_FALLBACK_SERVER: str = os.getenv("SMTP_FALLBACK_SERVER", "").strip()
+    SMTP_FALLBACK_PORT: int = int(os.getenv("SMTP_FALLBACK_PORT", "587"))
+    SMTP_FALLBACK_USERNAME: str = os.getenv("SMTP_FALLBACK_USERNAME", "")
+    SMTP_FALLBACK_PASSWORD: str = os.getenv("SMTP_FALLBACK_PASSWORD", "")
+    # The fallback must encrypt with a certificate valid for its name, as SES
+    # does; false only for a local test relay such as Mailpit
+    SMTP_FALLBACK_REQUIRE_TLS: bool = os.getenv("SMTP_FALLBACK_REQUIRE_TLS", "true").lower() != "false"
+    # Amazon SES configuration set added to mail sent through the fallback
+    # (bounce and complaint events); blank = none
+    SMTP_FALLBACK_CONFIGURATION_SET: str = os.getenv("SMTP_FALLBACK_CONFIGURATION_SET", "").strip()
+    # How long mail skips a main relay that keeps refusing, in seconds
+    SMTP_FALLBACK_COOLDOWN_SECONDS: int = max(0, int(os.getenv("SMTP_FALLBACK_COOLDOWN_SECONDS", "300")))
     FROM_NAME: str = os.getenv("FROM_NAME", "ChatterMate")
     # Where alerts that need a person go (e.g. a mail provider changed its
     # forwarding confirmation). Empty: alerts are only logged.

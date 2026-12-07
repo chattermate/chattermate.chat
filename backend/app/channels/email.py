@@ -29,6 +29,7 @@ from app.channels.base import ChannelAdapter, InboundMessage, SendResult
 from app.channels.email_hosting import hosting
 from app.channels.email_state import MODE_HOSTED, THREAD_SEPARATOR, address_of, forward_address, inbound_mode
 from app.channels.registry import register_adapter
+from app.channels.smtp_failover import open_failover_smtp
 from app.core.config import settings
 from app.core.outbound_policy import pin_outbound_target
 from app.core.security import decrypt_api_key
@@ -37,6 +38,8 @@ from app.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Amazon SES reads the configuration set (bounce and complaint events) from this header
+SES_CONFIGURATION_SET_HEADER = "X-SES-CONFIGURATION-SET"
 # Ports an inbox's own SMTP server may use: submission over TLS, STARTTLS, and
 # the alternative some relays offer. Port 25 is server-to-server.
 SMTP_PORTS = (465, 587, 2525)
@@ -146,13 +149,34 @@ def platform_smtp_config(from_email: str) -> dict:
     """Connection settings for the platform's own account (SMTP_* settings).
     With no SMTP_USERNAME there is no login, which is how local Mailpit runs."""
     port = int(settings.SMTP_PORT)
-    return {
+    cfg = {
         "host": settings.SMTP_SERVER,
         "port": port,
         "username": settings.SMTP_USERNAME,
         "password": settings.SMTP_PASSWORD,
         "from_email": from_email,
         "use_ssl": _use_ssl(port, None),
+    }
+    if settings.SMTP_FALLBACK_SERVER:
+        cfg["fallback"] = fallback_smtp_config(from_email)
+        cfg["fallback_cooldown_seconds"] = settings.SMTP_FALLBACK_COOLDOWN_SECONDS
+    return cfg
+
+
+def fallback_smtp_config(from_email: str) -> dict:
+    """The second relay for the platform account (SMTP_FALLBACK_* settings): it
+    sends the same mail as the same From when the main relay does not take it."""
+    port = int(settings.SMTP_FALLBACK_PORT)
+    configuration_set = settings.SMTP_FALLBACK_CONFIGURATION_SET
+    return {
+        "host": settings.SMTP_FALLBACK_SERVER,
+        "port": port,
+        "username": settings.SMTP_FALLBACK_USERNAME,
+        "password": settings.SMTP_FALLBACK_PASSWORD,
+        "from_email": from_email,
+        "use_ssl": _use_ssl(port, None),
+        "require_tls": settings.SMTP_FALLBACK_REQUIRE_TLS,
+        "headers": {SES_CONFIGURATION_SET_HEADER: configuration_set} if configuration_set else {},
     }
 
 
@@ -189,22 +213,29 @@ def open_smtp(cfg: dict) -> smtplib.SMTP:
     name, or it is refused rather than sent the password. `connect_address`, when
     set, is the address to dial (one checked as safe), so the name can't be
     re-pointed between the check and the connection; `pin` asks for that check
-    here. Raises OutboundTargetBlocked for a host that isn't public."""
+    here. Raises OutboundTargetBlocked for a host that isn't public. A config
+    with a "fallback" opens as a session over both relays (app.channels.smtp_failover),
+    each opened, and pinned when asked, on its own."""
+    if cfg.get("fallback"):
+        return open_failover_smtp(cfg, open_smtp)
     if cfg.get("pin") and not cfg.get("connect_address"):
         cfg = pinned(cfg)
     # Inboxes connected before stay as they were; new sending insists on a valid certificate
     context = ssl.create_default_context() if cfg.get("require_tls") else None
     smtp = _connect(cfg, context)
-    if not cfg["use_ssl"]:
-        try:
-            smtp.starttls(context=context)
-        except smtplib.SMTPNotSupportedError:
-            if cfg.get("require_tls"):
-                smtp.close()
-                raise
-            logger.warning("SMTP server does not support STARTTLS; sending unencrypted")
-    if cfg.get("username"):
-        smtp.login(cfg["username"], cfg["password"])
+    try:
+        if not cfg["use_ssl"]:
+            try:
+                smtp.starttls(context=context)
+            except smtplib.SMTPNotSupportedError:
+                if cfg.get("require_tls"):
+                    raise
+                logger.warning("SMTP server does not support STARTTLS; sending unencrypted")
+        if cfg.get("username"):
+            smtp.login(cfg["username"], cfg["password"])
+    except BaseException:
+        smtp.close()  # a refused login or a bad certificate must not leave the socket open
+        raise
     return smtp
 
 
