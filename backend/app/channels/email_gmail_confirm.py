@@ -44,6 +44,8 @@ logger = get_logger(__name__)
 GMAIL_FORWARDING_SENDER = "forwarding-noreply@google.com"
 _GMAIL_CODE_RES = (re.compile(r"\(#(\d{6,12})\)"), re.compile(r"confirmation code:\s*(\d{6,12})", re.I))
 # Google's confirm link ("vf-"; "uf-" cancels)
+# An address as Gmail writes it in its text; a sentence's closing dot is left off
+_ADDRESS_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _GMAIL_CONFIRM_LINK_RE = re.compile(r"https://mail(?:-settings)?\.google\.com/mail/vf-[A-Za-z0-9%_\-\[\].~]+")
 # Gmail's page for the link says this once forwarding is allowed
 _GMAIL_CONFIRMED_TEXT = "may now forward mail to"
@@ -77,11 +79,22 @@ def keep_confirmation(db: Session, account: ChannelAccount, profile: dict, text:
         return
     address = forward_address(account)
     if link and address:
-        schedule(confirm_gmail_forwarding, account.id, link, address)
+        if requested_by_inbox(account, profile.get("subject") or "", text):
+            schedule(confirm_gmail_forwarding, account.id, link, address)
+        else:
+            logger.info(f"Gmail forwarding asked by another mailbox on {account.id}; left for the user to confirm")
     elif not code:
         schedule(alert_ops, ALERT_KIND, f"Gmail's forwarding confirmation for email inbox {account.id} "
                                         "had no code or confirm link we know. Gmail may have changed it; "
                                         "the setup screen shows the email as it came.")
+
+
+def requested_by_inbox(account: ChannelAccount, subject: str, text: str) -> bool:
+    """Gmail's email names the mailbox asking to forward. Only the inbox's own
+    is confirmed for it: anyone can point their Gmail at a forwarding address,
+    which is the business's name and easy to guess."""
+    inbox = (account.external_account_id or "").strip().lower()
+    return bool(inbox) and inbox in {found.lower() for found in _ADDRESS_RE.findall(f"{subject}\n{text}")}
 
 
 async def confirm_gmail_forwarding(account_id, link: str, address: str) -> None:

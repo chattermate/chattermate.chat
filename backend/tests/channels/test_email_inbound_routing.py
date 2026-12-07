@@ -220,7 +220,7 @@ class TestGmailConfirmation:
 
     # Gmail's current email: no code, a link to confirm and one to cancel
     LINK = "https://mail.google.com/mail/vf-%5BANGjdJ-abc_DEF%5D-APoJow-9Xyz"
-    LINK_EMAIL = ("shop@gmail.com has requested to automatically forward mail to your email\n"
+    LINK_EMAIL = (f"{ADDRESS} has requested to automatically forward mail to your email\n"
                   "address x@in.example.com.\nplease click the link below to confirm the request:\n"
                   f"{LINK}\n\nclick this link to cancel this verification:\n"
                   "https://mail.google.com/mail/uf-%5BANGjdJ-zzz%5D-APoJow-cancel\n"
@@ -254,6 +254,23 @@ class TestGmailConfirmation:
         assert posted == ["GET", "POST"]
         db.refresh(account)
         assert current_forward_code(account)["confirmed_at"]
+
+    def test_another_mailbox_asking_is_left_for_the_user(self, db, account):
+        # Anyone can point their Gmail at a forwarding address: only the inbox's own is confirmed
+        for asker in ("someone@gmail.com", f"x{ADDRESS}", f"{ADDRESS}.evil.example"):
+            text = self.LINK_EMAIL.replace(f"{ADDRESS} has", f"{asker} has")
+            _, schedule = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER,
+                                                subject=f"(Gmail Forwarding Confirmation - Receive Mail from {asker}",
+                                                text=text), sender_authenticated=True)
+            schedule.assert_not_called()
+            assert current_forward_code(account)["confirm_url"] == self.LINK
+
+    def test_the_inbox_named_in_the_subject_is_enough(self, db, account):
+        text = self.LINK_EMAIL.replace(f"{ADDRESS} has", "Your mailbox has")
+        subject = f"(Gmail Forwarding Confirmation - Receive Mail from {ADDRESS.upper()}"
+        _, schedule = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject=subject, text=text),
+                          sender_authenticated=True)
+        schedule.assert_called_once_with(confirm_gmail_forwarding, account.id, self.LINK, FORWARD)
 
     SETTINGS_LINK = "https://mail-settings.google.com/mail/vf-%5BANGjdJ-abc_DEF%5D-APoJow-9Xyz"
 
