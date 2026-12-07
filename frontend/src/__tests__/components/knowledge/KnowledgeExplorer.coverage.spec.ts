@@ -406,3 +406,44 @@ describe('KnowledgeExplorer: the organization page keeps saying what no agent us
     expect(wrapper.find('.confirm__msg').text()).toContain('Support will have no knowledge left and can only give general answers.')
   })
 })
+
+describe('KnowledgeExplorer: removing a source from an agent', () => {
+  const LINKED = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+  const removeFirst = async (wrapper: Wrapper) => {
+    await wrapper.find('.src__del').trigger('click')
+    return wrapper.find('.confirm__msg').text()
+  }
+
+  it('warns when it is the agent’s last source', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).toContain('It stays in your organization’s knowledge.')
+    expect(message).toContain('This agent will have no knowledge left and can only give general answers.')
+  })
+
+  it('does not warn while the agent has another source', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED, { ...LINKED, id: 414, name: 'https://other.example' }]))
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).not.toContain('no knowledge left')
+  })
+
+  it('does not warn while another source is still being learned', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    kb.getAgentQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: 'https://x.com', source_type: 'website', status: 'processing', created_at: '' }],
+    })
+    const wrapper = await mountExplorer('agent')
+    const real = wrapper.findAll('.src__del').at(-1)!
+    await real.trigger('click')
+    expect(wrapper.find('.confirm__msg').text()).not.toContain('no knowledge left')
+  })
+
+  it('still warns while only this same source is being re-learned', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    kb.getAgentQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: LINKED.name, source_type: 'website', status: 'processing', created_at: '', knowledge_id: LINKED.id }],
+    })
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).toContain('This agent will have no knowledge left')
+  })
+})

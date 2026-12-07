@@ -36,6 +36,9 @@ test.describe('a channel account no agent answers', () => {
     await expect(integrations.whatsAppNumber(name)).toContainText('No agent: messages wait in your inbox.')
     await integrations.manageWhatsAppNumber(name, 'Assign agent')
     await expect(integrations.noAgentNotice()).toBeVisible()
+    // The test's agent has no knowledge: the dialog says so before it is assigned
+    await integrations.chooseAgentInDialog(agent.name)
+    await expect(integrations.agentKnowledgeNotice()).toBeVisible()
     await integrations.assignAgentInDialog(agent.name)
 
     await expect(integrations.card('WhatsApp')).not.toContainText(integrations.noAgentFor(name))

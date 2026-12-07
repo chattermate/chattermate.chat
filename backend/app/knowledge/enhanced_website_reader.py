@@ -173,8 +173,10 @@ class EnhancedWebsiteReader(WebsiteReader):
         itself was refused, which can be a TLS quirk rather than a dead host.
         """
         if isinstance(error, httpx.ConnectTimeout):
-            # No SYN-ACK. Waiting longer only waits longer.
-            return FailureCause.TIMEOUT, False, False
+            # No SYN-ACK. Waiting longer only waits longer, and the site isn't
+            # slow: something between us drops the connection (lugasoft.net's
+            # host drops our server while it loads fine elsewhere).
+            return FailureCause.NO_ANSWER, False, False
 
         if isinstance(error, httpx.ConnectError):
             if _is_name_resolution_error(error):
