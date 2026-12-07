@@ -151,16 +151,19 @@ def open_smtp(cfg: dict) -> smtplib.SMTP:
     # Inboxes connected before stay as they were; new sending insists on a valid certificate
     context = ssl.create_default_context() if cfg.get("require_tls") else None
     smtp = _connect(cfg, context)
-    if not cfg["use_ssl"]:
-        try:
-            smtp.starttls(context=context)
-        except smtplib.SMTPNotSupportedError:
-            if cfg.get("require_tls"):
-                smtp.close()
-                raise
-            logger.warning("SMTP server does not support STARTTLS; sending unencrypted")
-    if cfg.get("username"):
-        smtp.login(cfg["username"], cfg["password"])
+    try:
+        if not cfg["use_ssl"]:
+            try:
+                smtp.starttls(context=context)
+            except smtplib.SMTPNotSupportedError:
+                if cfg.get("require_tls"):
+                    raise
+                logger.warning("SMTP server does not support STARTTLS; sending unencrypted")
+        if cfg.get("username"):
+            smtp.login(cfg["username"], cfg["password"])
+    except BaseException:
+        smtp.close()  # a refused login or a bad certificate must not leave the socket open
+        raise
     return smtp
 
 

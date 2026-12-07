@@ -157,6 +157,46 @@ def test_a_connection_lost_while_the_body_is_going_out_is_not_retried(servers):
     assert fallback.connections == 0 and fallback.messages == []
 
 
+def test_a_connection_lost_at_the_data_command_goes_out_through_the_fallback(servers):
+    # The relay never answered DATA, so it never had the message
+    main, fallback = servers(drop_at="data"), servers()
+    send(pair(main, fallback))
+    assert main.messages == [] and len(fallback.messages) == 1
+
+
+def test_a_permanent_refusal_does_not_hide_the_other_relays_try_later(servers):
+    # Main's login is refused for good, the fallback is only busy: the caller should retry, not give up
+    main = servers(replies={"auth": "535 bad login"})
+    fallback = servers(replies={"mail": "452 throttled"})
+    with pytest.raises(smtplib.SMTPSenderRefused) as raised:
+        send({**main.config(username="u", password="p"), "fallback": fallback.config(),
+              "fallback_cooldown_seconds": 300})
+    assert raised.value.smtp_code == 452
+
+
+def test_a_permanent_refusal_from_both_relays_raises_the_first(servers):
+    main = servers(replies={"mail": "554 not allowed"})
+    fallback = servers(replies={"mail": "550 blocked"})
+    with pytest.raises(smtplib.SMTPSenderRefused) as raised:
+        send(pair(main, fallback))
+    assert raised.value.smtp_code == 554
+
+
+def test_a_message_the_relay_cannot_carry_is_neither_retried_nor_held_against_it():
+    error = smtplib.SMTPNotSupportedError("SMTPUTF8 not supported")
+    assert smtp_failover.not_taken(error, body_started=False) is False
+
+
+def test_a_relay_whose_login_is_refused_has_its_connection_closed(servers, monkeypatch):
+    closed = []
+    original = smtplib.SMTP.close
+    monkeypatch.setattr(smtplib.SMTP, "close", lambda self: (closed.append(True), original(self))[1])
+    refusing = servers(replies={"auth": "535 bad login"})
+    with pytest.raises(smtplib.SMTPAuthenticationError):
+        open_smtp(refusing.config(username="u", password="p"))
+    assert closed
+
+
 def test_when_both_relays_refuse_the_main_relays_refusal_is_raised(servers):
     # A 4xx from the main relay is the "try later" its callers act on
     main = servers(replies={"mail": "452 daily limit"})

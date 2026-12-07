@@ -42,12 +42,13 @@ test('an email reply still arrives, once, when the main mail relay refuses every
   // .env.e2e makes the main relay a spent quota: it refuses each message and Mailpit is the fallback.
   await llm.script(agent, (s) => s.otherwise().reply('Happy to help with that.'))
 
+  const relayAttempts = async () => (await (await request.get(`${env.fakeSmtpRelayUrl}/attempts`)).json()).attempts as number
+  const attemptsBefore = await relayAttempts()
   const chat = (await channels.Email({ api: adminApi, request, agentId: agent.id })).chatWith('Tess')
   await chat.send('Can you confirm my order?')
 
   const mailbox = new Mailbox(request)
   await expect.poll(async () => (await mailbox.messagesTo(chat.address)).length, AI_REPLY).toBe(1)
   await expectUnchanged('emails to the customer', async () => (await mailbox.messagesTo(chat.address)).length)
-  const relay = await (await request.get(`${env.fakeSmtpRelayUrl}/attempts`)).json()
-  expect(relay.attempts, 'the main relay was asked first, and refused').toBeGreaterThan(0)
+  expect(await relayAttempts(), 'this email asked the main relay first, and was refused').toBeGreaterThan(attemptsBefore)
 })

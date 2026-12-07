@@ -23,9 +23,14 @@ fallback only when the main one did NOT take the message:
 - it answered with a refusal (any 4xx/5xx reply to the sender, the data or
   the message), except when every recipient was refused outright (a bad or
   blocked mailbox: the next relay would only bounce it too), or
-- the connection failed before the message body started.
+- the connection failed before the message body started (before the relay
+  answered the DATA command with its go-ahead).
 A connection lost once the body is on its way is NOT retried: the relay may
 already have taken the message, and sending it again could duplicate it.
+A relay that rejects every recipient with a permanent 5xx is taken to be
+rejecting the mailboxes, so that does not fail over either, even when the cause
+is the account (suspended, blocked): only a 4xx or a failure at the sender or
+the data step does.
 An inbox's own SMTP never has a fallback: a shop's mail is never sent as us
 instead.
 
@@ -87,11 +92,20 @@ def not_taken(error: Exception, body_started: bool) -> bool:
     relay can send it without risking a duplicate."""
     if isinstance(error, smtplib.SMTPRecipientsRefused):
         return any(code < 500 for code, _ in error.recipients.values())
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return False  # this message needs something no relay was asked for (SMTPUTF8): not the relay's fault
     if isinstance(error, smtplib.SMTPResponseException):
         return True  # the relay answered with a refusal
     if isinstance(error, (smtplib.SMTPException, OSError)):
         return not body_started  # no answer at all: only safe before the body
     return False
+
+
+def _is_try_later(error: Exception) -> bool:
+    """A temporary refusal (4xx): the sender's retry later can still succeed."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return all(code < 500 for code, _ in error.recipients.values())
+    return isinstance(error, smtplib.SMTPResponseException) and 400 <= error.smtp_code < 500
 
 
 def _with_headers(message, headers: Optional[Mapping[str, str]]):
@@ -138,9 +152,13 @@ class FailoverSMTP:
         raise self._final_error()
 
     def _final_error(self) -> Exception:
-        """What to raise when no relay took the message: the first relay's own
-        reply when it gave one (a 4xx quota stays the "try later" its callers
-        know), else the last relay's."""
+        """What to raise when no relay took the message. A temporary (4xx) refusal
+        from either relay wins, so the "try later" its callers act on is never
+        hidden behind the other relay's permanent one; otherwise the first relay's
+        own reply when it gave one, else the last relay's."""
+        for error in self._refusals:
+            if _is_try_later(error):
+                return error
         first = self._refusals[0]
         return first if isinstance(first, smtplib.SMTPResponseException) else self._refusals[-1]
 
@@ -192,12 +210,24 @@ class FailoverSMTP:
 
     @staticmethod
     def _noting_body(connection: smtplib.SMTP, body_started: List[bool]):
-        """The session's data() step, noting that the message body is going out."""
+        """The session's data() step, noting that the message body is going out:
+        once the relay has answered DATA with its 354 go-ahead. Until then a lost
+        connection proves the relay never had the message."""
         data = connection.data
 
         def noting(*args, **kwargs):
-            body_started.append(True)
-            return data(*args, **kwargs)
+            getreply = connection.getreply
+
+            def noting_reply():
+                code, text = getreply()
+                if code == 354:
+                    body_started.append(True)
+                return code, text
+            connection.getreply = noting_reply
+            try:
+                return data(*args, **kwargs)
+            finally:
+                connection.__dict__.pop("getreply", None)
         return noting
 
 
