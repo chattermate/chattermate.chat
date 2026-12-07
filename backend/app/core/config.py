@@ -92,6 +92,9 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "your-password")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@chattermate.chat")
     FROM_NAME: str = os.getenv("FROM_NAME", "ChatterMate")
+    # Where alerts that need a person go (e.g. a mail provider changed its
+    # forwarding confirmation). Empty: alerts are only logged.
+    OPS_ALERT_EMAIL: str = os.getenv("OPS_ALERT_EMAIL", "").strip()
 
     # Shopify
     SHOPIFY_API_KEY: str = os.getenv("SHOPIFY_API_KEY", "")

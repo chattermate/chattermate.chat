@@ -64,7 +64,7 @@ def deliver(db: Session, account: ChannelAccount, inbound: InboundMessage, sched
     not be answered. The message itself runs later, through `schedule`."""
     if sender_authenticated is not None:
         inbound.profile = {**(inbound.profile or {}), "sender_authenticated": sender_authenticated}
-    if handle_control_mail(db, account, inbound, bool(sender_authenticated)):
+    if handle_control_mail(db, account, inbound, bool(sender_authenticated), schedule):
         return Outcome.CONTROL
     if forged:
         # Never answered, and never on a ticket: the sender isn't who it says

@@ -7512,11 +7512,19 @@ export interface components {
         };
         /**
          * EmailForwardCodeOut
-         * @description A confirmation code the mail provider sent to the forwarding address.
+         * @description What the mail provider sent to the forwarding address to confirm it: a
+         *     code to type in (older Gmail), a link to open (Gmail now), or the email
+         *     itself when it was neither.
          */
         EmailForwardCodeOut: {
             /** Code */
-            code: string;
+            code?: string | null;
+            /** Confirm Url */
+            confirm_url?: string | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Message */
+            message?: string | null;
             /** Provider */
             provider: string;
             /**
