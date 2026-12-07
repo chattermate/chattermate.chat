@@ -17,16 +17,18 @@ Where an inbound email goes: the forwarding test, Gmail's confirmation code,
 echoes and loops, and customer mail.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from sqlalchemy import update
 
 from app.channels.email import build_inbound
 from app.channels.email_control import (
     CHECKS_PER_HOUR, CheckRateLimited, GMAIL_FORWARDING_SENDER, check_message,
-    current_forward_code, gmail_forwarding_code, start_check,
+    confirm_gmail_forwarding, current_forward_code, gmail_confirm_link, gmail_forwarding_code, start_check,
 )
 from app.channels.email_inbound import Outcome, deliver
 from app.channels.email_state import (
@@ -69,6 +71,23 @@ def run(db, account, inbound, **kwargs):
     with patch("app.channels.email_inbound.is_duplicate_message", return_value=False):
         outcome = deliver(db, account, inbound, schedule, **kwargs)
     return outcome, schedule
+
+
+def gmail_page(db, account, page_text, result_text):
+    """Run confirm_gmail_forwarding against a fake Gmail; the methods it used."""
+    seen = []
+
+    def handler(request):
+        seen.append(request.method)
+        return httpx.Response(200, text=page_text if request.method == "GET" else result_text)
+
+    real = httpx.AsyncClient
+    with patch("app.channels.email_control.httpx.AsyncClient",
+               lambda **kw: real(transport=httpx.MockTransport(handler), **kw)), \
+            patch("app.channels.email_control.session_off_loop", AsyncMock(return_value=db)), \
+            patch("app.channels.email_control.close_session"):
+        asyncio.run(confirm_gmail_forwarding(account.id, TestGmailConfirmation.LINK, FORWARD))
+    return seen
 
 
 class CountingRedis:
@@ -185,6 +204,61 @@ class TestGmailConfirmation:
 
     def test_code_from_body(self):
         assert gmail_forwarding_code("Gmail Forwarding Confirmation", "Confirmation code: 987654321") == "987654321"
+
+    # Gmail's current email: no code, a link to confirm and one to cancel
+    LINK = "https://mail.google.com/mail/vf-%5BANGjdJ-abc_DEF%5D-APoJow-9Xyz"
+    LINK_EMAIL = ("shop@gmail.com has requested to automatically forward mail to your email\n"
+                  "address x@in.example.com.\nplease click the link below to confirm the request:\n"
+                  f"{LINK}\n\nclick this link to cancel this verification:\n"
+                  "https://mail.google.com/mail/uf-%5BANGjdJ-zzz%5D-APoJow-cancel\n"
+                  "visit: https://support.google.com/mail/answer/184973")
+
+    def test_confirm_link_kept_when_there_is_no_code(self, db, account):
+        outcome, _ = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER,
+                                           subject="(Gmail Forwarding Confirmation - Receive Mail from shop@gmail.com",
+                                           text=self.LINK_EMAIL), sender_authenticated=True)
+        assert outcome == Outcome.CONTROL
+        shown = current_forward_code(account)
+        assert shown["confirm_url"] == self.LINK and shown["code"] is None
+
+    def test_only_googles_confirm_link_is_taken(self):
+        assert gmail_confirm_link(self.LINK_EMAIL) == self.LINK
+        for text in ("https://mail.google.com/mail/uf-%5Bcancel%5D", "https://evil.example/mail/vf-%5Bx%5D",
+                     "https://mail.google.com.evil.example/mail/vf-x", "http://mail.google.com/mail/vf-x"):
+            assert gmail_confirm_link(text) is None
+
+    def test_forged_confirmation_shows_no_link(self, db, account):
+        run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
+                              text=self.LINK_EMAIL), sender_authenticated=False)
+        assert FORWARD_CODE not in (account.settings or {})
+
+    def test_link_is_confirmed_for_the_user(self, db, account):
+        _, schedule = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
+                                            text=self.LINK_EMAIL), sender_authenticated=True)
+        schedule.assert_called_once_with(confirm_gmail_forwarding, account.id, self.LINK, FORWARD)
+        posted = gmail_page(db, account, f"Please confirm forwarding mail of shop@gmail.com to {FORWARD}.",
+                            f"Confirmation Success! shop@gmail.com may now forward mail to {FORWARD}.")
+        assert posted == ["GET", "POST"]
+        db.refresh(account)
+        assert current_forward_code(account)["confirmed_at"]
+
+    @pytest.mark.parametrize("page,result", [
+        ("Please confirm forwarding mail of shop@gmail.com to someone-else@example.com.", "Confirmation Success!"),
+        (f"Please confirm forwarding mail of shop@gmail.com to {FORWARD}.", "Something went wrong"),
+    ])
+    def test_link_left_for_the_user_when_gmail_doesnt_confirm(self, db, account, page, result):
+        run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
+                              text=self.LINK_EMAIL), sender_authenticated=True)
+        gmail_page(db, account, page, result)
+        db.refresh(account)
+        shown = current_forward_code(account)
+        assert shown["confirm_url"] == self.LINK and not shown.get("confirmed_at")
+
+    def test_confirmation_with_nothing_to_show_is_not_answered(self, db, account):
+        outcome, schedule = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
+                                                  text="Something changed"), sender_authenticated=True)
+        assert outcome == Outcome.CONTROL and FORWARD_CODE not in (account.settings or {})
+        schedule.assert_not_called()
 
     def test_code_hidden_once_receiving_or_old(self, db, account):
         run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject=self.SUBJECT), sender_authenticated=True)

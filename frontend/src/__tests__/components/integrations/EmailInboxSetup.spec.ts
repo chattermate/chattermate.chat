@@ -84,6 +84,22 @@ describe('EmailInboxSetup', () => {
     expect(wrapper.text()).toContain('Microsoft 365 admin center')
   })
 
+  it('says when Gmail forwarding was confirmed for the user', () => {
+    const wrapper = mountPanel(status({ forward_code: { confirm_url: 'https://mail.google.com/mail/vf-x',
+                                                        confirmed_at: '2026-12-07T04:30:00Z', provider: 'gmail', received_at: '' } }))
+    const panel = wrapper.find('[data-testid="email-forward-code"]')
+    expect(panel.text()).toContain('We confirmed')
+    expect(panel.find('a').exists()).toBe(false)
+  })
+
+  it('offers Gmail\'s confirm link when it could not be confirmed for the user', () => {
+    const wrapper = mountPanel(status({ forward_code: { confirm_url: 'https://mail.google.com/mail/vf-x',
+                                                        provider: 'gmail', received_at: '' } }))
+    const link = wrapper.find('[data-testid="email-forward-code"] a')
+    expect(link.attributes('href')).toBe('https://mail.google.com/mail/vf-x')
+    expect(link.attributes('target')).toBe('_blank')
+  })
+
   it('shows the Gmail confirmation code', () => {
     const wrapper = mountPanel(status({ forward_code: { code: '123456789', provider: 'gmail', received_at: '' } }))
     expect(wrapper.find('[data-testid="email-forward-code"]').text()).toContain('123456789')

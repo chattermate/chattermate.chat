@@ -169,7 +169,13 @@ export interface EmailStatus {
   /** A forwarding test in flight */
   check?: { sent_at?: string | null; expires_at?: string | null } | null
   /** A confirmation code the mail provider (Gmail) sent to the forwarding address */
-  forward_code?: { code: string; provider: string; received_at: string } | null
+  forward_code?: {
+    code?: string | null
+    confirm_url?: string | null
+    confirmed_at?: string | null
+    provider: string
+    received_at: string
+  } | null
   send_mode: 'smtp' | 'hosted' | 'platform'
   /** What customers see replies come from */
   from_address: string

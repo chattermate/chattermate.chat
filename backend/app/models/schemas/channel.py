@@ -69,8 +69,11 @@ class EmailCheckOut(BaseModel):
 
 
 class EmailForwardCodeOut(BaseModel):
-    """A confirmation code the mail provider sent to the forwarding address."""
-    code: str
+    """What the mail provider sent to the forwarding address to confirm it: a
+    code to type in (older Gmail), or a link to open (Gmail now)."""
+    code: Optional[str] = None
+    confirm_url: Optional[str] = None
+    confirmed_at: Optional[datetime] = None  # ChatterMate pressed Confirm on the link for the user
     provider: str
     received_at: datetime
 

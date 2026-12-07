@@ -30,7 +30,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import make_msgid
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
+
+import httpx
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -38,11 +40,12 @@ from sqlalchemy.orm import Session
 from app.channels.base import InboundMessage
 from app.channels.email import CHECK_HEADER, open_smtp, platform_smtp_config, set_sender
 from app.channels.email_state import (
-    CHECK, FORWARD_CODE, HINT, HINT_ADDRESS_TAKEN, VERIFIED_AT, now_iso, parse_iso,
+    CHECK, FORWARD_CODE, HINT, HINT_ADDRESS_TAKEN, VERIFIED_AT, forward_address, now_iso, parse_iso,
 )
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.core.redis import get_redis
+from app.database import close_session, session_off_loop
 from app.models.channels import ChannelAccount
 from app.repositories.channels import ChannelAccountRepository
 
@@ -62,6 +65,12 @@ CHECK_SENDER_NAME = "ChatterMate"
 # Gmail's forwarding confirmation, sent to the address being added
 GMAIL_FORWARDING_SENDER = "forwarding-noreply@google.com"
 _GMAIL_CODE_RES = (re.compile(r"\(#(\d{6,12})\)"), re.compile(r"confirmation code:\s*(\d{6,12})", re.I))
+# Gmail now sends a link instead of a code. Only Google's confirm link ("vf-";
+# "uf-" cancels): the user opens what we show while signed in to Gmail.
+_GMAIL_CONFIRM_LINK_RE = re.compile(r"https://mail(?:-settings)?\.google\.com/mail/vf-[A-Za-z0-9%_\-\[\].~]+")
+# Gmail's page for the link says this once forwarding is allowed
+_GMAIL_CONFIRMED_TEXT = "may now forward mail to"
+GMAIL_CONFIRM_TIMEOUT = 15
 # A code is shown for this long after it arrived
 FORWARD_CODE_TTL = timedelta(hours=24)
 
@@ -146,16 +155,19 @@ def _send(cfg: dict, message: EmailMessage) -> None:
 
 
 def handle_control_mail(db: Session, account: ChannelAccount, inbound: InboundMessage,
-                        sender_authenticated: bool) -> bool:
+                        sender_authenticated: bool, schedule: Optional[Callable[..., None]] = None) -> bool:
     """True when the mail was about the inbox itself (handled here, never to
-    be answered)."""
+    be answered). `schedule` runs follow-up work later, as deliver's does."""
     profile = inbound.profile or {}
     token = _found_token(profile, inbound.text or "")
     if token is not None:
         _complete_check(db, account, token)
         return True
     if (profile.get("email") or "").lower() == GMAIL_FORWARDING_SENDER:
-        _keep_forward_code(db, account, profile, inbound.text or "", sender_authenticated)
+        link = _keep_forward_code(db, account, profile, inbound.text or "", sender_authenticated)
+        address = forward_address(account)
+        if link and address and schedule is not None:
+            schedule(confirm_gmail_forwarding, account.id, link, address)
         return True
     return False
 
@@ -196,16 +208,52 @@ def _claim_address(db: Session, account: ChannelAccount) -> None:
 
 
 def _keep_forward_code(db: Session, account: ChannelAccount, profile: dict, text: str,
-                       sender_authenticated: bool) -> None:
-    """Keep Gmail's code for the setup screen. Only when the mail is proven to
-    be Google's: a forged one could show the user a code of the forger's."""
+                       sender_authenticated: bool) -> Optional[str]:
+    """Keep Gmail's code or confirm link for the setup screen, and return the
+    link to confirm. Only when the mail is proven to be Google's: a forged one
+    could show the user a code, or have us open a link, of the forger's."""
     if not sender_authenticated:
         logger.info(f"Unauthenticated Gmail forwarding confirmation dropped on {account.id}")
-        return
+        return None
     code = gmail_forwarding_code(profile.get("subject") or "", text)
-    if code:
-        ChannelAccountRepository(db).update_settings(account, {FORWARD_CODE: {
-            "code": code, "provider": "gmail", "received_at": now_iso()}})
+    link = gmail_confirm_link(text)
+    if not code and not link:
+        logger.warning(f"Gmail forwarding confirmation with no code or link on {account.id}")
+        return None
+    ChannelAccountRepository(db).update_settings(account, {FORWARD_CODE: {
+        "code": code, "confirm_url": link, "provider": "gmail", "received_at": now_iso()}})
+    return link
+
+
+async def confirm_gmail_forwarding(account_id, link: str, address: str) -> None:
+    """Press Confirm on Gmail's page for `link`, so the user doesn't have to
+    find the link. Gmail's page is a form with one button that posts back to
+    the link, with no sign-in. Only when the page names this inbox's own
+    forwarding address. On any failure the link stays on the setup screen."""
+    try:
+        async with httpx.AsyncClient(timeout=GMAIL_CONFIRM_TIMEOUT, follow_redirects=False) as client:
+            page = await client.get(link)
+            if page.status_code != 200 or address.lower() not in page.text.lower():
+                logger.warning(f"Gmail confirm page for {account_id} not as expected ({page.status_code})")
+                return
+            done = await client.post(link, data={})
+        confirmed = done.status_code == 200 and _GMAIL_CONFIRMED_TEXT in done.text and address.lower() in done.text.lower()
+    except httpx.HTTPError as e:
+        logger.warning(f"Could not confirm Gmail forwarding for {account_id}: {e}")
+        return
+    if not confirmed:
+        logger.warning(f"Gmail did not confirm forwarding for {account_id} ({done.status_code})")
+        return
+    db = await session_off_loop()
+    try:
+        repo = ChannelAccountRepository(db)
+        account = repo.get_by_id(account_id)
+        code = ((account.settings or {}).get(FORWARD_CODE) or {}) if account else {}
+        if code.get("confirm_url") == link:
+            repo.update_settings(account, {FORWARD_CODE: {**code, "confirmed_at": now_iso()}})
+        logger.info(f"Gmail forwarding confirmed for email inbox {account_id}")
+    finally:
+        close_session(db)
 
 
 def gmail_forwarding_code(subject: str, text: str) -> Optional[str]:
@@ -214,6 +262,11 @@ def gmail_forwarding_code(subject: str, text: str) -> Optional[str]:
         if match:
             return match.group(1)
     return None
+
+
+def gmail_confirm_link(text: str) -> Optional[str]:
+    match = _GMAIL_CONFIRM_LINK_RE.search(text)
+    return match.group(0) if match else None
 
 
 def current_forward_code(account: ChannelAccount) -> Optional[dict]:
