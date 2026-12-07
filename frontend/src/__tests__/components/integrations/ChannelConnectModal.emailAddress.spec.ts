@@ -20,10 +20,12 @@ import { toast } from 'vue-sonner'
 import ChannelConnectModal from '../../../components/integrations/ChannelConnectModal.vue'
 import type { ChannelAccount } from '../../../services/channels'
 
-const { connectEmail } = vi.hoisted(() => ({ connectEmail: vi.fn() }))
+const { connectEmail, checkEmailAddressName } = vi.hoisted(() => ({
+  connectEmail: vi.fn(), checkEmailAddressName: vi.fn(),
+}))
 vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
-vi.mock('@/services/channels', () => ({ default: { connectEmail, getSlackInstallUrl: () => '' } }))
+vi.mock('@/services/channels', () => ({ default: { connectEmail, checkEmailAddressName, getSlackInstallUrl: () => '' } }))
 vi.mock('@/services/agent', () => ({
   agentService: { getOrganizationAgents: vi.fn().mockResolvedValue([{ id: 'ag-1', name: 'support' }]) },
 }))
@@ -45,6 +47,9 @@ const buttonNamed = (wrapper: Awaited<ReturnType<typeof mountModal>>, text: stri
 describe('ChannelConnectModal — an email inbox keeps its address', () => {
   beforeEach(() => {
     connectEmail.mockReset().mockResolvedValue(inbox)
+    checkEmailAddressName.mockReset().mockImplementation(async ({ name }) => ({
+      name: name || 'acme', address: `${name || 'acme'}@in.example.chat`, available: true, kept: false, suffixed: false,
+    }))
     vi.mocked(toast.success).mockClear()
   })
 
@@ -86,5 +91,42 @@ describe('ChannelConnectModal — an email inbox keeps its address', () => {
 
     expect(address.attributes('readonly')).toBeUndefined()
     expect(wrapper.find('[data-testid="email-address-locked"]').exists()).toBe(false)
+  })
+
+  describe('the forwarding address name', () => {
+    it('sends the name the business typed', async () => {
+      const wrapper = await mountModal(null)
+      await wrapper.find('#cc-inbound_address').setValue('help@acme.test')
+      await wrapper.find('#cc-address-name').setValue('acme-help')
+      await buttonNamed(wrapper, 'Connect').trigger('click')
+      await flushPromises()
+
+      expect(connectEmail.mock.calls[0][0]).toMatchObject({ inbound_address: 'help@acme.test', address_name: 'acme-help' })
+    })
+
+    it('lets the server name it when the offered name is left as it is', async () => {
+      const wrapper = await mountModal(null)
+      expect((wrapper.find('#cc-address-name').element as HTMLInputElement).value).toBe('acme')
+      await wrapper.find('#cc-inbound_address').setValue('help@acme.test')
+      await buttonNamed(wrapper, 'Connect').trigger('click')
+      await flushPromises()
+
+      expect(connectEmail.mock.calls[0][0].address_name).toBeUndefined()
+    })
+
+    it('is not asked for with the webhook, or once the inbox has an address', async () => {
+      const wrapper = await mountModal(null)
+      await wrapper.find('#cc-address-name').setValue('acme-help')
+      await wrapper.find('#cc-email-webhook').setValue(true)
+      expect(wrapper.find('#cc-address-name').exists()).toBe(false)
+      await wrapper.find('#cc-inbound_address').setValue('help@acme.test')
+      await buttonNamed(wrapper, 'Connect').trigger('click')
+      await flushPromises()
+      expect(connectEmail.mock.calls[0][0].address_name).toBeUndefined()
+
+      const hosted = await mountModal({ ...inbox, email: { inbound_mode: 'hosted', forward_address: 'acme@in.example.chat', hosting_available: true } as any })
+      await buttonNamed(hosted, 'Reconfigure credentials').trigger('click')
+      expect(hosted.find('[data-testid="email-address-name"]').exists()).toBe(false)
+    })
   })
 })

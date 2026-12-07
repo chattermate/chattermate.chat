@@ -89,8 +89,13 @@ def sender_name(account: ChannelAccount) -> Optional[str]:
     """The name replies go out under: the inbox's label, else the
     organization's name. Never an address (an address beside a different
     address reads as phishing), and inboxes are labelled with theirs by default."""
-    organization = getattr(account, "organization", None)
-    for candidate in (account.display_name, getattr(organization, "name", None)):
+    return inbox_sender_name(account.display_name, getattr(account, "organization", None))
+
+
+def inbox_sender_name(label: Optional[str], organization) -> Optional[str]:
+    """sender_name for an inbox labelled `label` in `organization`, before
+    it is saved."""
+    for candidate in (label, getattr(organization, "name", None)):
         name = (candidate or "").strip()
         if name and "@" not in name:
             return name

@@ -186,6 +186,21 @@ export interface EmailStatus {
   hosting_available: boolean
 }
 
+/** A forwarding address's name, checked: from GET /channels/email/address-name */
+export interface EmailAddressName {
+  /** Cleaned; '' when there is nothing to name it by (it gets random characters) */
+  name: string
+  address: string
+  available: boolean
+  /** The support address's earlier address, which it gets back */
+  kept: boolean
+  /** Issued with a few random characters after the name */
+  suffixed: boolean
+  reason?: string | null
+  message?: string | null
+  suggestion?: string | null
+}
+
 /** Own outbound SMTP for an email inbox */
 export interface EmailSmtpFields {
   smtp_host?: string
@@ -373,8 +388,16 @@ const channelsService = {
     inbound_address: string
     display_name?: string
     inbound_mode?: 'hosted' | 'webhook'
+    address_name?: string
   }): Promise<ChannelAccount> {
     const response = await api.post('/channels/email', payload)
+    return response.data
+  },
+
+  /** The forwarding address an inbox would get: `name` checked, or the one it
+   *  would be given. 404 when the server has no forwarding addresses. */
+  async checkEmailAddressName(params: { inbound_address?: string; name?: string }): Promise<EmailAddressName> {
+    const response = await api.get('/channels/email/address-name', { params })
     return response.data
   },
 

@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 import app.main  # noqa: F401 — ensures routers are registered on the FastAPI app
 from app.channels import email_hosting
+from app.channels.email_hosting import NAME_RESERVED, NAME_TAKEN, AddressName, AddressNameUnavailable
 from app.channels.email import smtp_config
 from app.core.application import app
 from app.core.auth import get_current_organization, get_current_user
@@ -39,14 +40,36 @@ HOSTED_SMTP = {"host": "email-smtp.example.com", "port": 587, "username": "u", "
                "use_ssl": False, "require_tls": True}
 
 
-class FakeHosting:
-    def __init__(self):
-        self.allocated, self.released = [], []
+DOMAIN = "in.example.chat"
 
-    def allocate(self, db, organization_id, account_id, label):
-        address = f"acme-{len(self.allocated):010d}@in.example.chat"
-        self.allocated.append((organization_id, account_id, label))
+
+class FakeHosting:
+    """Names: 'support' is reserved, 'taken' is taken, and support@old.com
+    had 'oldname' before. `raced` is taken between the check and the insert."""
+
+    def __init__(self):
+        self.allocated, self.released, self.checked = [], [], []
+        self.raced = None
+
+    def allocate(self, db, organization_id, account_id, label, name=None):
+        if name and name == self.raced:
+            raise AddressNameUnavailable(self._named(name, NAME_TAKEN))
+        address = f"{name}@{DOMAIN}" if name else f"acme-{len(self.allocated):010d}@{DOMAIN}"
+        self.allocated.append((organization_id, account_id, label, name))
         return address
+
+    def check_name(self, db, organization_id, label, name, inbox_name=None):
+        self.checked.append((label, name, inbox_name))
+        if label == "support@old.com":
+            return AddressName(name="oldname", address=f"oldname@{DOMAIN}", available=True, kept=True)
+        name = name or (inbox_name or "").lower()
+        reason = {"support": NAME_RESERVED, "taken": NAME_TAKEN}.get(name)
+        return self._named(name, reason)
+
+    def _named(self, name, reason=None):
+        return AddressName(name=name, address=f"{name}@{DOMAIN}", available=reason is None, reason=reason,
+                           message=f"{name} is {reason}." if reason else None,
+                           suggestion=f"{name}-2" if reason else None)
 
     def release(self, db, account_id):
         self.released.append(account_id)
@@ -170,6 +193,75 @@ class TestConnect:
         assert cfg["pin"] is True and cfg["require_tls"] is True and cfg["host"] == "smtp.acme.com"
         account = ChannelAccountRepository(db).get_org_account(test_organization.id, "email", "support@acme.com")
         assert smtp_config(account)["require_tls"] is True
+
+
+class TestAddressName:
+    def test_no_hosting_no_check(self, client):
+        assert client.get(f"{BASE}/address-name", params={"name": "acme"}).status_code == 404
+
+    def test_a_name_is_checked(self, client, hosted):
+        r = client.get(f"{BASE}/address-name", params={"inbound_address": "Support@Acme.com", "name": " taken "})
+        assert r.status_code == 200
+        assert r.json() == {"name": "taken", "address": f"taken@{DOMAIN}", "available": False, "kept": False, "suffixed": False,
+                            "reason": "taken", "message": "taken is taken.", "suggestion": "taken-2"}
+        assert hosted.checked[-1][:2] == ("support@acme.com", "taken")
+
+    def test_no_name_asks_for_the_one_it_would_get(self, client, hosted, test_organization):
+        r = client.get(f"{BASE}/address-name", params={"display_name": "Shopname"})
+        assert r.json()["name"] == "shopname" and r.json()["available"] is True
+        # Labelled by its address: the workspace's name, as replies use
+        client.get(f"{BASE}/address-name", params={"display_name": "a@b.com"})
+        assert hosted.checked[-1] == ("", None, test_organization.name)
+
+    def test_a_connected_inbox_keeps_its_address(self, client, hosted):
+        forward = connect(client).json()["email"]["forward_address"]
+        r = client.get(f"{BASE}/address-name", params={"inbound_address": "support@acme.com", "name": "other"})
+        assert r.json()["address"] == forward and r.json()["kept"] is True and r.json()["available"] is True
+
+
+class TestConnectWithAName:
+    def test_the_chosen_name_is_issued(self, client, hosted):
+        r = connect(client, address_name="acmeshop")
+        assert r.status_code == 200 and r.json()["email"]["forward_address"] == f"acmeshop@{DOMAIN}"
+        assert hosted.allocated[0][3] == "acmeshop"
+
+    @pytest.mark.parametrize("name,status,detail", [
+        ("taken", 409, "taken is taken. Try taken-2."),
+        ("support", 400, "support is reserved. Try support-2."),
+    ])
+    def test_an_unavailable_name_is_refused_and_nothing_is_stored(self, client, db, hosted, test_organization,
+                                                                    name, status, detail):
+        r = connect(client, address_name=name)
+        assert r.status_code == status and r.json()["detail"] == detail
+        assert ChannelAccountRepository(db).list_by_org(test_organization.id, "email") == []
+        assert hosted.allocated == []
+
+    def test_a_name_taken_a_moment_ago_refuses_and_leaves_no_inbox(self, client, db, hosted, test_organization):
+        hosted.raced = "acmeshop"
+        r = connect(client, address_name="acmeshop")
+        assert r.status_code == 409 and r.json()["detail"] == "acmeshop is taken. Try acmeshop-2."
+        assert ChannelAccountRepository(db).list_by_org(test_organization.id, "email") == []
+        # Trying again with the suggestion connects
+        assert connect(client, address_name="acmeshop-2").json()["email"]["forward_address"] == f"acmeshop-2@{DOMAIN}"
+
+    def test_a_reconnected_support_address_passes_with_its_earlier_address(self, client, hosted):
+        r = client.post(BASE, json={"inbound_address": "support@old.com", "address_name": "taken"})
+        assert r.status_code == 200
+        # The hosting gives the earlier address back over the chosen name
+        assert hosted.checked[-1][:2] == ("support@old.com", "taken")
+
+    def test_an_inbox_with_an_address_ignores_a_new_name(self, client, hosted):
+        first = connect(client).json()["email"]["forward_address"]
+        r = connect(client, address_name="taken")
+        assert r.status_code == 200 and r.json()["email"]["forward_address"] == first
+        assert len(hosted.allocated) == 1
+
+    def test_a_webhook_inbox_ignores_the_name(self, client, hosted):
+        r = connect(client, inbound_mode="webhook", address_name="taken")
+        assert r.status_code == 200 and r.json()["email"]["forward_address"] is None
+
+    def test_a_long_name_is_refused(self, client, hosted):
+        assert connect(client, address_name="x" * 65).status_code == 422
 
 
 class TestInboxLimit:

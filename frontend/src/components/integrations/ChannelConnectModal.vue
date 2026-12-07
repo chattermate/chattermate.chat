@@ -24,6 +24,7 @@ import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import type { Agent } from '@/types/agent'
 import CopyField from './CopyField.vue'
 import EmailInboxSetup from './EmailInboxSetup.vue'
+import EmailAddressNameField from './EmailAddressNameField.vue'
 
 const props = defineProps<{
   channel: 'email' | 'sms' | 'line' | 'slack'
@@ -56,6 +57,7 @@ const FORMS = {
       if (useWebhook.value) payload.inbound_mode = 'webhook'
       // Unticking it on a webhook inbox moves it to a forwarding address
       else if (props.existingAccount?.email?.hosting_available) payload.inbound_mode = 'hosted'
+      if (offerAddressName.value && addressName.value) payload.address_name = addressName.value
       if (ownSmtp.value && v.smtp_host?.trim()) {
         payload.smtp_host = v.smtp_host.trim()
         if (v.smtp_port?.trim()) payload.smtp_port = Number(v.smtp_port)
@@ -122,6 +124,9 @@ const ownSmtp = ref(false)
 // Email, advanced: receive through an inbound-parse webhook, not forwarding
 const useWebhook = ref(props.existingAccount?.email?.inbound_mode === 'webhook')
 const offerWebhook = computed(() => !isManage.value || !!props.existingAccount?.email?.hosting_available)
+// Email, forwarding: the name of the address it gets, until it has one
+const addressName = ref('')
+const offerAddressName = computed(() => !useWebhook.value && !props.existingAccount?.email?.forward_address)
 
 // The credential fields to render: dynamic for SMS, static otherwise
 const activeFields = computed(() => {
@@ -258,6 +263,8 @@ const saveAgent = async () => {
             To answer another address, add an inbox.
           </span>
         </div>
+        <EmailAddressNameField v-if="channel === 'email' && offerAddressName" v-model="addressName"
+                               :inbound-address="values.inbound_address ?? ''" />
         <label v-if="channel === 'email'" class="cc-check" for="cc-own-smtp">
           <input id="cc-own-smtp" v-model="ownSmtp" type="checkbox" />
           <span>
