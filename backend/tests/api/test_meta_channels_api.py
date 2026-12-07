@@ -714,17 +714,17 @@ class TestWhatsAppNumberLimit:
         r = client.get("/api/v1/channels/limits")
 
         assert r.status_code == 200
-        assert r.json() == {"whatsapp": 3}
+        assert r.json() == {"whatsapp": 3, "email": 3}
 
     def test_limits_endpoint_reports_no_limit_as_null(self, client, cap):
         cap(None)
-        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": None}
+        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": None, "email": None}
 
     def test_limits_endpoint_shows_zero_without_a_plan(self, client, monkeypatch):
         def no_plan(db, org, key):
             raise HTTPException(status_code=403, detail="No active subscription")
         monkeypatch.setattr(channel_limits, "feature_limit", no_plan)
-        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": 0}
+        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": 0, "email": 0}
 
 
 class TestEmbeddedSignupConnect:
@@ -735,7 +735,7 @@ class TestEmbeddedSignupConnect:
     def enabled(self, monkeypatch):
         monkeypatch.setattr(settings, "META_CONFIG_ID", "CFG1")
         # Meta's health check after register: healthy unless a test says not
-        monkeypatch.setattr("app.api.channels.meta.whatsapp_send_blocker", AsyncMock(return_value=None))
+        monkeypatch.setattr("app.api.channels.meta.whatsapp_health", AsyncMock(return_value=None))
 
     # The WABA's numbers, as Graph lists them for the exchanged token
     WABA_NUMBERS = (True, {"data": [
@@ -802,11 +802,11 @@ class TestEmbeddedSignupConnect:
         # Connected, but the dashboard must say the number cannot send
         assert r.json()["send_problem"] == "already registered"
 
-    def _signup(self, client, register, blocker=None):
+    def _signup(self, client, register, health=None):
         with patch("app.api.channels.meta.exchange_signup_code",
                    AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))), \
              patch("app.api.channels.meta.register_phone_number", register), \
-             patch("app.api.channels.meta.whatsapp_send_blocker", AsyncMock(return_value=blocker)), \
+             patch("app.api.channels.meta.whatsapp_health", AsyncMock(return_value=health)), \
              patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             return client.post(self.ES, json=self.PAYLOAD)
@@ -814,11 +814,24 @@ class TestEmbeddedSignupConnect:
     def test_registered_number_meta_blocks_reports_why(self, client):
         """tkt-8: registered and connected, but the WABA's payment method failed,
         so every reply was refused."""
-        r = self._signup(client, AsyncMock(return_value=(True, {"success": True})),
-                         blocker="There is an error with the payment method.")
+        r = self._signup(client, AsyncMock(return_value=(True, {"success": True})), health={
+            "can_send_message": "BLOCKED",
+            "entities": [
+                {"entity_type": "WABA", "can_send_message": "BLOCKED", "errors": [
+                    {"error_code": 141006, "error_description": "There is an error with the payment method."}]},
+                {"entity_type": "BUSINESS", "can_send_message": "LIMITED", "errors": [
+                    {"error_code": 141010, "error_description": "Not verified."}]},
+            ]})
 
         assert r.status_code == 200
-        assert r.json()["send_problem"] == "There is an error with the payment method."
+        body = r.json()
+        assert body["send_problem"] == "There is an error with the payment method."
+        advice = body["send_problem_advice"]
+        assert advice["code"] == "141006"
+        assert advice["meta_side"] == "This is a setting in your Meta account, not a ChatterMate issue."
+        assert any("Payment methods" in step for step in advice["steps"])
+        assert any("only limits starting new chats" in note for note in advice["notes"])
+        assert advice["reconnect"] is False
 
     def test_registered_number_reports_no_send_problem(self, client):
         r = self._signup(client, AsyncMock(return_value=(True, {"success": True})))
@@ -827,11 +840,14 @@ class TestEmbeddedSignupConnect:
         assert r.json()["send_problem"] is None
 
     def test_send_problem_is_listed_and_cleared_by_a_later_register(self, client):
-        refused = AsyncMock(return_value=(False, {"error": {"message": "PIN mismatch"}}))
+        refused = AsyncMock(return_value=(False, {"error": {"message": "PIN mismatch", "code": 133005}}))
         self._signup(client, refused)
-        listed = client.get("/api/v1/channels/accounts").json()
-        assert [a["send_problem"] for a in listed if a["external_account_id"] == "PN555"] \
-            == ["PIN mismatch"]
+        listed = [a for a in client.get("/api/v1/channels/accounts").json()
+                  if a["external_account_id"] == "PN555"]
+        assert [a["send_problem"] for a in listed] == ["PIN mismatch"]
+        # Meta's code picks the fix: reset the PIN, then reconnect
+        assert listed[0]["send_problem_advice"]["code"] == "133005"
+        assert listed[0]["send_problem_advice"]["reconnect"] is True
 
         r = self._signup(client, AsyncMock(return_value=(True, {"success": True})))
 

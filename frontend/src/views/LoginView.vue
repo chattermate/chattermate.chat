@@ -23,6 +23,8 @@ import { isInternalPath } from '@/utils/validators'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useForgotPassword } from '@/composables/useForgotPassword'
 import { useSsoSignIn } from '@/composables/useSsoSignIn'
+import { useLoginSignupOffer } from '@/composables/useLoginSignupOffer'
+import { SSO_NO_ACCOUNT_SIGNUP_MESSAGE } from '@/services/sso'
 import InstallPrompt from '@/components/pwa/InstallPrompt.vue'
 import SsoButtons from '@/components/auth/SsoButtons.vue'
 import BrandMark from '@/components/common/BrandMark.vue'
@@ -33,7 +35,7 @@ interface ErrorResponse {
 }
 
 const router = useRouter()
-const { loadModule } = useEnterpriseFeatures()
+const { loadModule, hasEnterpriseModule } = useEnterpriseFeatures()
 
 const trackLogin = async (method: string) => {
   const mod = await loadModule('/src/modules/enterprise/utils/analytics.ts') as any
@@ -43,6 +45,11 @@ const email = ref('')
 const password = ref('')
 const error = ref('')
 const isLoading = ref(false)
+// Signup, for people with no account yet (on an edition that has signup)
+const { noAccount, referred, offerAfterSsoError, dismiss: dismissSignupOffer } = useLoginSignupOffer({
+    hasSignup: hasEnterpriseModule,
+    loadModule,
+})
 // Declared before useSsoSignIn: a sign-in coming back with an error sets it on mount.
 const {
     providers: ssoProviders, passwordLogin, configLoaded: ssoConfigLoaded, available: ssoAvailable,
@@ -52,7 +59,7 @@ const {
         trackLogin('sso')
         continueAfterLogin()
     },
-    onError: (message) => { error.value = message },
+    onError: (message, code) => { error.value = offerAfterSsoError(code) ? '' : message },
 })
 const passwordFormOpened = ref(false)
 const showPasswordForm = computed(() => passwordLogin.value || passwordFormOpened.value || !ssoAvailable.value)
@@ -64,9 +71,6 @@ const openPasswordForm = async () => {
 }
 // SSO has its own progress states so the password button never says "Signing in…" for it.
 const busy = computed(() => isLoading.value || ssoRedirecting.value !== '' || ssoCompleting.value)
-
-// Check if enterprise module is available
-const { hasEnterpriseModule } = useEnterpriseFeatures()
 
 // Forgot password composable - only initialize if enterprise module is available
 const showForgotPasswordModal = ref(false)
@@ -212,6 +216,7 @@ const handleLogin = async () => {
     try {
         isLoading.value = true
         error.value = ''
+        dismissSignupOffer()
         await authService.login(email.value, password.value)
         trackLogin('email')
         continueAfterLogin()
@@ -265,7 +270,7 @@ const closeForgotPasswordModal = () => {
 }
 
 const handleRequestPasswordReset = async () => {
-    const success = await requestPasswordReset()
+    await requestPasswordReset()
     // Keep modal open to proceed to step 2
 }
 
@@ -296,12 +301,23 @@ const handleVerifyAndResetPassword = async () => {
                 <header class="auth-head">
                     <h1 class="auth-title">Welcome back</h1>
                     <p class="auth-sub">Sign in to continue to your dashboard</p>
+                    <p v-if="referred" class="signup-callout">
+                        New to ChatterMate?
+                        <a href="#" @click.prevent="navigateToSignup" class="signup-link">Create a free account</a>
+                    </p>
                 </header>
 
                 <div class="auth-body" :class="{ 'is-pending': !ssoConfigLoaded }">
                     <div v-if="error" class="auth-error" role="alert">
                         <font-awesome-icon :icon="['fas', 'circle-exclamation']" class="auth-error-icon" aria-hidden="true" />
                         <span>{{ error }}</span>
+                    </div>
+                    <div v-else-if="noAccount" class="auth-error" role="alert">
+                        <font-awesome-icon :icon="['fas', 'circle-exclamation']" class="auth-error-icon" aria-hidden="true" />
+                        <span>
+                            {{ SSO_NO_ACCOUNT_SIGNUP_MESSAGE }}
+                            <a href="#" @click.prevent="navigateToSignup" class="auth-error-link">Sign up</a>
+                        </span>
                     </div>
 
                     <p v-if="ssoCompleting" class="sso-status" role="status">
@@ -347,7 +363,7 @@ const handleVerifyAndResetPassword = async () => {
                     </template>
                 </div>
 
-                <p v-if="hasEnterpriseModule" class="signup-prompt">
+                <p v-if="hasEnterpriseModule && !referred" class="signup-prompt">
                     Don't have an account?
                     <a href="#" @click.prevent="navigateToSignup" class="signup-link">Sign up</a>
                 </p>
@@ -630,6 +646,30 @@ const handleVerifyAndResetPassword = async () => {
     width: 14px;
     height: 14px;
     margin-top: 2px;
+}
+
+.auth-error-link {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    border-radius: 4px;
+}
+.auth-error-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+/* For a visitor a tagged link brought: signup first, the sign-in form below. */
+.signup-callout {
+    margin: var(--space-lg) 0 0;
+    padding: 12px 14px;
+    border: 1px solid var(--accent-border);
+    background: var(--accent-bg-06);
+    border-radius: var(--radius-chip);
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text);
 }
 
 .sso-status {

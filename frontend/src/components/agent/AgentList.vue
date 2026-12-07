@@ -482,6 +482,10 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
                             {{ agent.is_active ? 'Online' : 'Offline' }}
                         </span>
                         <span class="badge-integration">Web</span>
+                        <!-- It answers only from linked sources: with none, only general answers -->
+                        <span v-if="!agent.knowledge?.length" class="badge-no-kb" title="This agent has no knowledge linked, so it can only give general answers">
+                            No knowledge
+                        </span>
                         <span v-if="agent.use_workflow" class="badge-workflow">
                             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 3H5a2 2 0 00-2 2v4m6-6h10a2 2 0 012 2v4M9 3v18m0 0h10a2 2 0 002-2V9M9 21H5a2 2 0 01-2-2V9m0 0h18"/></svg>
                             Workflow
@@ -937,6 +941,7 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
 
 .badge-status,
 .badge-integration,
+.badge-no-kb,
 .badge-workflow {
     display: inline-flex;
     align-items: center;
@@ -988,6 +993,12 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
     background: rgba(201,242,78,.08);
     border: 1px solid rgba(201,242,78,.2);
     color: var(--accent-ink);
+}
+
+.badge-no-kb {
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
+    color: var(--warning);
 }
 
 /* Description */

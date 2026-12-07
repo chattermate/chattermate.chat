@@ -1701,7 +1701,7 @@ async def handle_get_workflow_state(sid):
                             logger.debug(f"Emitting intermediate message: {intermediate_message}")
                             
                             # Store intermediate message in chat history
-                            chat_repo.create_message({
+                            stored = chat_repo.create_message({
                                 "message": intermediate_message,
                                 "message_type": "bot",
                                 "session_id": session_id,
@@ -1717,9 +1717,11 @@ async def handle_get_workflow_state(sid):
                                 }
                             })
                             
-                            # Emit intermediate message to client immediately
+                            # Emit intermediate message to client immediately. Its id
+                            # lets the widget tell it from the same row in its history.
                             await sio.emit('chat_response', {
                                 'message': intermediate_message,
+                                'message_id': stored.id,
                                 'type': 'chat_response',
                                 'transfer_to_human': False,
                                 'end_chat': False,
@@ -1748,7 +1750,7 @@ async def handle_get_workflow_state(sid):
                         
                     elif workflow_result.message:
                         # Store initial message and emit
-                        chat_repo.create_message({
+                        stored = chat_repo.create_message({
                             "message": workflow_result.message,
                             "message_type": "bot",
                             "session_id": session_id,
@@ -1763,9 +1765,11 @@ async def handle_get_workflow_state(sid):
                         })
 
                         # The widget does not render a workflow_state message, so
-                        # send the text as a chat_response like the other handlers.
+                        # send the text as a chat_response like the other handlers,
+                        # with its id: history loading meanwhile holds the same row.
                         await sio.emit('chat_response', {
                             'message': workflow_result.message,
+                            'message_id': stored.id,
                             'type': 'chat_response',
                             'transfer_to_human': workflow_result.transfer_to_human,
                             'end_chat': workflow_result.end_chat,

@@ -32,6 +32,7 @@ from app.core.loop_safe_pool import LoopSafeQueuePool
 # max_connections, with some left for admin
 POOL_SIZE = 5  # Conservative pool size for t3.micro
 MAX_OVERFLOW = 10  # Allow up to 15 total connections from this pool
+LOOP_OVERFLOW = 5  # Opened past that only for the event loop, which never waits
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
@@ -39,7 +40,7 @@ engine = create_engine(
     poolclass=LoopSafeQueuePool,
     pool_size=POOL_SIZE,
     max_overflow=MAX_OVERFLOW,
-    loop_overflow=5,  # Opened past that only for the event loop, which never waits
+    loop_overflow=LOOP_OVERFLOW,
     pool_timeout=30,  # Timeout waiting for connection
     pool_recycle=1800,  # Recycle connections after 30 minutes
     # Unicode, and UTC: naive timestamp columns default to now(), which is the
@@ -71,7 +72,9 @@ Base = declarative_base()
 
 # Sessions from get_db and session_off_loop hold their connection across
 # awaits. At most this many at once, leaving the rest of the pool to code that
-# opens its own SessionLocal() (agent tools, services) where it runs
+# opens its own SessionLocal() (agent tools, services) where it runs.
+# Background tasks (channel webhooks) share these slots with requests, so they
+# release_connection() before waiting on anything outside
 OTHER_SESSIONS_HEADROOM = 5
 OFF_LOOP_SESSIONS = POOL_SIZE + MAX_OVERFLOW - OTHER_SESSIONS_HEADROOM
 

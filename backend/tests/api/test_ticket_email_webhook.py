@@ -31,6 +31,8 @@ from app.models.ticket_activity import TicketActivityType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.ticket import TicketService
 from app.services.ticket_email import new_ticket_message_id, ticket_root_message_id
+from app.services.ticket_email_reply import find_ticket_for_reply
+from tests.socket_db import serve_session_off_loop
 
 WEBHOOK_BASE = "/api/v1/webhooks/email"
 
@@ -111,9 +113,9 @@ class TestTicketReplyRouting:
     def test_reply_routes_to_the_ticket_not_the_chat_agent(
         self, client, email_account, ticket, test_organization
     ):
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record, \
-             patch("app.api.webhooks.email.process_channel_message",
+             patch("app.channels.email_inbound.process_channel_message",
                    AsyncMock()) as chat:
             response = post(client, email_account,
                             payload(references=ticket_root_message_id(ticket.id)))
@@ -127,9 +129,9 @@ class TestTicketReplyRouting:
         assert inbound.text == "It is still broken."
 
     def test_reply_matched_by_subject_token(self, client, email_account, ticket):
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record, \
-             patch("app.api.webhooks.email.process_channel_message", AsyncMock()):
+             patch("app.channels.email_inbound.process_channel_message", AsyncMock()):
             post(client, email_account,
                  payload(subject=f"Re: [{ticket.display_number}] Card declined"))
         assert record.await_args.args[1] == ticket.id
@@ -137,9 +139,9 @@ class TestTicketReplyRouting:
     def test_subject_token_from_a_stranger_goes_to_the_chat_agent(
         self, client, email_account, ticket
     ):
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record, \
-             patch("app.api.webhooks.email.process_channel_message",
+             patch("app.channels.email_inbound.process_channel_message",
                    AsyncMock()) as chat:
             post(client, email_account,
                  payload(subject=f"Re: [{ticket.display_number}] Card declined",
@@ -147,12 +149,19 @@ class TestTicketReplyRouting:
         record.assert_not_awaited()
         chat.assert_awaited_once()
 
+    def test_subject_token_needs_a_sender_the_server_proved(self, db, ticket, test_organization):
+        """A hosted address knows when From is forged (DMARC); a forged
+        customer address can't put mail on their ticket."""
+        profile = {"subject": f"Re: [{ticket.display_number}] Card declined", "email": "ada@example.com"}
+        assert find_ticket_for_reply(db, test_organization.id, profile).id == ticket.id
+        assert find_ticket_for_reply(db, test_organization.id, {**profile, "sender_authenticated": False}) is None
+
     def test_ordinary_mail_still_reaches_the_chat_agent(
         self, client, email_account, ticket
     ):
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record, \
-             patch("app.api.webhooks.email.process_channel_message",
+             patch("app.channels.email_inbound.process_channel_message",
                    AsyncMock()) as chat:
             post(client, email_account, payload(subject="A brand new question"))
         record.assert_not_awaited()
@@ -161,7 +170,7 @@ class TestTicketReplyRouting:
     def test_bad_token_is_rejected_before_any_matching(
         self, client, email_account, ticket
     ):
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record:
             response = client.post(f"{WEBHOOK_BASE}/{email_account.id}?token=wrong",
                                    json=payload())
@@ -171,9 +180,9 @@ class TestTicketReplyRouting:
     def test_autoresponder_reply_is_dropped(self, client, email_account, ticket):
         body = payload(references=ticket_root_message_id(ticket.id))
         body["headers"] = f"{body['headers']}\nAuto-Submitted: auto-replied"
-        with patch("app.api.webhooks.email.record_ticket_email_reply",
+        with patch("app.channels.email_inbound.record_ticket_email_reply",
                    AsyncMock()) as record, \
-             patch("app.api.webhooks.email.process_channel_message",
+             patch("app.channels.email_inbound.process_channel_message",
                    AsyncMock()) as chat:
             response = post(client, email_account, body)
         assert response.status_code == 200
@@ -188,18 +197,8 @@ class TestReplyEndToEnd:
         service.transition_status(ticket, TicketStatus.RESOLVED_PENDING_CONFIRMATION)
         db.commit()
 
-        class _NonClosing:
-            def __init__(self, inner):
-                self._inner = inner
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def close(self):
-                pass
-
         from app.services import ticket_email_reply
-        monkeypatch.setattr(ticket_email_reply, "SessionLocal", lambda: _NonClosing(db))
+        serve_session_off_loop(monkeypatch, ticket_email_reply, db)
 
         with patch("app.services.ticket_events.emit_ticket_update", AsyncMock()):
             response = post(client, email_account,

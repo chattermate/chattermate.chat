@@ -158,10 +158,18 @@ describe('KnowledgeExplorer: the organization page', () => {
     expect(rows[1].find('.unlinked').exists()).toBe(false)
   })
 
-  it('does not flag anything when the organization has no agents yet', async () => {
+  it('with no agents yet, tags no row but says the first agent will answer from it', async () => {
     kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
     const wrapper = await mountExplorer('org')
     expect(wrapper.find('.unlinked').exists()).toBe(false)
+    expect(wrapper.find('.coverage').text()).toContain('because you have no agent. Your first agent will.')
+  })
+
+  it('says nothing about agents when the agent list failed to load', async () => {
+    agents.getOrganizationAgents.mockRejectedValue(new Error('500'))
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    const wrapper = await mountExplorer('org')
+    expect(wrapper.find('.coverage').exists()).toBe(false)
   })
 
   it('asks which agent when there are several, and sends that agent', async () => {
@@ -329,5 +337,113 @@ describe('KnowledgeExplorer: a source read through a Shopify store’s API', () 
     await flushPromises()
     const names = wrapper.findAll('.src__name').map((n) => n.text())
     expect(names).toEqual([LABEL])
+  })
+})
+
+describe('KnowledgeExplorer: the organization page keeps saying what no agent uses', () => {
+  const SUPPORT = { id: AGENT, name: 'support', display_name: 'Support' }
+  const notice = (wrapper: Wrapper) => wrapper.find('.coverage')
+
+  beforeEach(() => {
+    agents.getOrganizationAgents.mockResolvedValue([SUPPORT])
+    kb.linkToAgent.mockResolvedValue({})
+  })
+
+  it('a pasted source left unlinked shows the warning, and one click links it', async () => {
+    // The Teeckbox case: the crawled site deleted, a hand-written page added unlinked
+    const linked = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+    kb.getKnowledgeByOrganization.mockResolvedValueOnce(page([STAGING])).mockResolvedValue(page([linked]))
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).text()).toContain('Support has no knowledge')
+    expect(notice(wrapper).text()).toContain('isn’t linked to an agent')
+
+    await notice(wrapper).find('button').trigger('click')
+    await flushPromises()
+    expect(kb.linkToAgent).toHaveBeenCalledWith(413, AGENT)
+    expect(toast.success).toHaveBeenCalledWith('Support now answers from this source')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('appears as soon as an add leaves a source unlinked', async () => {
+    const wrapper = await mountExplorer('org')
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    await addSite(wrapper)
+    await clickAdd(wrapper)
+    expect(notice(wrapper).text()).toContain('isn’t linked to an agent')
+  })
+
+  it('keeps showing when a link fails', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    kb.linkToAgent.mockRejectedValue(new Error('nope'))
+    const wrapper = await mountExplorer('org')
+    await notice(wrapper).find('button').trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalledWith('Some sources could not be linked', expect.anything())
+    expect(notice(wrapper).exists()).toBe(true)
+  })
+
+  it('does not flag a source whose crawl is still running', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([STAGING]))
+    kb.getOrgQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: STAGING.name, source_type: 'website', status: 'processing', created_at: '', agent_id: AGENT }],
+    })
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('claims nothing from a partial list', async () => {
+    kb.getKnowledgeByOrganization.mockResolvedValue({ knowledge: [STAGING], pagination: { total: 150 } })
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+  })
+
+  it('warns before deleting an agent’s only source', async () => {
+    const linked = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+    kb.getKnowledgeByOrganization.mockResolvedValue(page([linked]))
+    const wrapper = await mountExplorer('org')
+    expect(notice(wrapper).exists()).toBe(false)
+    await wrapper.find('.src__del').trigger('click')
+    expect(wrapper.find('.confirm__msg').text()).toContain('Support will have no knowledge left and can only give general answers.')
+  })
+})
+
+describe('KnowledgeExplorer: removing a source from an agent', () => {
+  const LINKED = { ...STAGING, agents: [{ id: AGENT, name: 'Support' }] }
+  const removeFirst = async (wrapper: Wrapper) => {
+    await wrapper.find('.src__del').trigger('click')
+    return wrapper.find('.confirm__msg').text()
+  }
+
+  it('warns when it is the agent’s last source', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).toContain('It stays in your organization’s knowledge.')
+    expect(message).toContain('This agent will have no knowledge left and can only give general answers.')
+  })
+
+  it('does not warn while the agent has another source', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED, { ...LINKED, id: 414, name: 'https://other.example' }]))
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).not.toContain('no knowledge left')
+  })
+
+  it('does not warn while another source is still being learned', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    kb.getAgentQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: 'https://x.com', source_type: 'website', status: 'processing', created_at: '' }],
+    })
+    const wrapper = await mountExplorer('agent')
+    const real = wrapper.findAll('.src__del').at(-1)!
+    await real.trigger('click')
+    expect(wrapper.find('.confirm__msg').text()).not.toContain('no knowledge left')
+  })
+
+  it('still warns while only this same source is being re-learned', async () => {
+    kb.getKnowledgeByAgent.mockResolvedValue(page([LINKED]))
+    kb.getAgentQueueItems.mockResolvedValue({
+      queue_items: [{ id: 9, source: LINKED.name, source_type: 'website', status: 'processing', created_at: '', knowledge_id: LINKED.id }],
+    })
+    const message = await removeFirst(await mountExplorer('agent'))
+    expect(message).toContain('This agent will have no knowledge left')
   })
 })

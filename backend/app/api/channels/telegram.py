@@ -19,7 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404, to_account_out
+from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
 from app.channels import telegram as telegram_api
 from app.core.auth import get_current_organization, require_permissions
 from app.core.error_handlers import ClientSafeHTTPException
@@ -99,10 +99,15 @@ async def disconnect_telegram(
     if account.channel_type != ChannelType.TELEGRAM.value:
         raise HTTPException(status_code=404, detail="Channel account not found")
 
-    repo = ChannelAccountRepository(db)
     try:
-        await telegram_api.delete_webhook(repo.get_credentials(account)["bot_token"])
+        bot_token = ChannelAccountRepository(db).get_credentials(account)["bot_token"]
     except Exception as e:
-        logger.warning(f"Failed to remove Telegram webhook during disconnect: {e}")
-    repo.delete(account)
+        logger.warning(f"Telegram token unreadable, disconnecting anyway: {e}")
+        bot_token = None
+    delete_account_or_500(db, account)
+    if bot_token:
+        try:
+            await telegram_api.delete_webhook(bot_token)
+        except Exception as e:
+            logger.warning(f"Failed to remove Telegram webhook during disconnect: {e}")
     return {"status": "disconnected"}

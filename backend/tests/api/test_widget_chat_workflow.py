@@ -252,6 +252,20 @@ class TestOneMessageWorkflowIsSentOnce:
         assert _stored_bot_messages(db, session_id) == ["Hello from the workflow"]
 
     @pytest.mark.asyncio
+    async def test_on_load_the_greeting_carries_its_row_id(self, db, one_message_session):
+        # The widget may be reading its history as the greeting is stored; the id
+        # is how it knows the live greeting and the history's copy are one message
+        from app.api import widget_chat
+        sio, session_id = one_message_session
+
+        await widget_chat.handle_get_workflow_state("test_sid")
+
+        sent = [c.args[1] for c in sio.emit.call_args_list if c.args[0] == "chat_response"]
+        stored = db.query(ChatHistory).filter(
+            ChatHistory.session_id == UUID(session_id), ChatHistory.message_type == "bot").one()
+        assert [m["message_id"] for m in sent] == [stored.id]
+
+    @pytest.mark.asyncio
     async def test_when_the_widget_asks_twice_at_once(self, db, one_message_session, monkeypatch):
         from app.api import widget_chat
         sio, session_id = one_message_session

@@ -21,6 +21,7 @@ import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useSubscriptionStorage } from '@/utils/storage'
 import { planDisplayName, planShortName } from '@/utils/planDisplay'
 import { useUpgradePlan } from '@/composables/useUpgradePlan'
+import { aiSetupSubtitle } from './aiSetupSubtitle'
 
 const { upgradeText: lockUpgradeText } = useUpgradePlan('custom_models')
 
@@ -361,6 +362,9 @@ const chatterMateButtonText = computed(() => {
 
 /** The saved setup already runs on ChatterMate AI: nothing to switch to. */
 const usingChatterMate = computed(() => savedProvider.value === 'chattermate')
+
+const subtitle = computed(() =>
+  aiSetupSubtitle(hasEnterpriseModule, hasExistingConfig.value && !usingChatterMate.value))
 </script>
 
 <template>
@@ -376,7 +380,7 @@ const usingChatterMate = computed(() => savedProvider.value === 'chattermate')
 
       <header class="page-header">
         <h1 class="page-title">AI Configuration</h1>
-        <p class="page-subtitle">Your agents already run on ChatterMate AI. Switch to your own model any time — this is optional.</p>
+        <p class="page-subtitle">{{ subtitle }}</p>
       </header>
 
       <div class="tabs-container">

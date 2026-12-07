@@ -34,7 +34,7 @@ class SessionToAgentRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def create_session(self, session_id: UUID | str, agent_id: UUID | str = None, customer_id: UUID | str = None, user_id: UUID | str = None, organization_id: UUID | str = None, channel: str = 'web', conversation_key: Optional[str] = None) -> SessionToAgent:
+    def create_session(self, session_id: UUID | str, agent_id: UUID | str = None, customer_id: UUID | str = None, user_id: UUID | str = None, organization_id: UUID | str = None, channel: str = 'web', conversation_key: Optional[str] = None, title: Optional[str] = None) -> SessionToAgent:
         """Create a new session assignment"""
         try:
             # Convert string IDs to UUID objects
@@ -71,7 +71,8 @@ class SessionToAgentRepository:
                 status=SessionStatus.OPEN,
                 workflow_id=workflow_id,
                 channel=channel,
-                conversation_key=conversation_key
+                conversation_key=conversation_key,
+                title=title,
             )
             self.db.add(session)
             self.db.commit()

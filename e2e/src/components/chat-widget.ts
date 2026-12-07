@@ -463,6 +463,18 @@ export class ChatWidget {
     })
   }
 
+  /**
+   * Types `text` and taps the message box's button at once, as a visitor on a phone
+   * does: whatever the button shows at that moment, not after waiting for it to change.
+   */
+  async tapSend(text: string): Promise<void> {
+    await step(`Customer taps send for "${text}"`, async () => {
+      await this.messageInput.fill(text)
+      await this.composerButton.click()
+      await expect(this.customerMessages.last()).toHaveText(text)
+    })
+  }
+
   /** Attaches a file and sends it with `text`, as a visitor picking it from their device. */
   async sendFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
     await step(`Customer sends ${file.name}`, async () => {
@@ -563,6 +575,11 @@ export class ChatWidget {
   /** The launcher's uploaded logo. */
   get launcherLogo(): Locator {
     return this.launcher.locator('.cm-icon img')
+  }
+
+  /** True once the launcher's logo has decoded (a broken image has no natural width). */
+  async launcherLogoLoaded(): Promise<boolean> {
+    return this.launcherLogo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)
   }
 
   /** The default three dots. */
@@ -876,6 +893,11 @@ export class ChatWidget {
 
   get sendButton(): Locator {
     return this.frame.getByRole('button', { name: 'Send message' })
+  }
+
+  /** The message box's one button: "Send message", or "Stop" while a reply types out. */
+  get composerButton(): Locator {
+    return this.frame.getByRole('button', { name: /^(Send message|Stop)$/ })
   }
 
   /** A reply chip under a message the site showed (ChatterMate.prompt). */

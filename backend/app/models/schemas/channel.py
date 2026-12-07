@@ -15,10 +15,10 @@ limitations under the License.
 """
 
 from datetime import datetime
-from typing import Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.channels.constants import DEFAULT_TEMPLATE_LANGUAGE
 from app.channels.credentials import fits_in_header, stray_character_message
@@ -43,13 +43,86 @@ class ChannelAccountOut(BaseModel):
     # WhatsApp: why Meta will not let this connected number send (it refused
     # to register it, or its account is blocked); replies fail until it's fixed
     send_problem: Optional[str] = None
+    # What to do about send_problem, in plain words (None while it can send)
+    send_problem_advice: Optional["SendProblemAdviceOut"] = None
     webhook_verify_token: Optional[str] = None
     # WhatsApp from the customer's own app: whether Meta took our per-number
     # callback (else the customer sets the URL and token by hand)
     webhook_auto_configured: Optional[bool] = None
+    # Slack: each top-level DM starts its own conversation in its own thread
+    dm_threads: Optional[bool] = None
+    # Slack: installed before the app asked for some of its scopes, so a
+    # reconnect is needed for what they bring (following threads); replies
+    # still work, unlike needs_reconnect
+    permissions_outdated: Optional[bool] = None
+    # Email: how mail reaches the inbox and whether it has (admins only)
+    email: Optional["EmailStatusOut"] = None
 
     class Config:
         from_attributes = True
+
+
+class EmailCheckOut(BaseModel):
+    """A forwarding test in flight."""
+    sent_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+
+
+class EmailForwardCodeOut(BaseModel):
+    """What the mail provider sent to the forwarding address to confirm it: a
+    code to type in (older Gmail), a link to open (Gmail now), or the email
+    itself when it was neither."""
+    code: Optional[str] = None
+    confirm_url: Optional[str] = None
+    confirmed_at: Optional[datetime] = None  # ChatterMate pressed Confirm on the link for the user
+    message: Optional[str] = None  # the email as it came, when it had neither: show it to the user
+    provider: str
+    received_at: datetime
+
+
+class EmailStatusOut(BaseModel):
+    """An email inbox's inbound path, for the setup screen and the CLI."""
+    inbound_mode: str                       # 'hosted' | 'webhook'
+    forward_address: Optional[str] = None   # hosted: the address to forward to
+    webhook_url: Optional[str] = None       # webhook: the URL to post mail to
+    state: Optional[str] = None             # 'receiving' | 'waiting' | None (not tracked)
+    verified_at: Optional[datetime] = None
+    last_inbound_at: Optional[datetime] = None
+    address_verified: bool
+    check: Optional[EmailCheckOut] = None
+    forward_code: Optional[EmailForwardCodeOut] = None
+    send_mode: str                          # 'smtp' | 'hosted' | 'platform'
+    from_address: str                       # what customers see replies come from
+    reply_to: Optional[str] = None
+    hint: Optional[str] = None              # a HINT_* code from app.channels.email_state
+    hosting_available: bool                 # the server runs hosted addresses
+
+
+class EmailCheckSentOut(BaseModel):
+    sent_to: str
+    expires_at: datetime
+
+
+class SendProblemAdviceOut(BaseModel):
+    """How to fix what stops a number sending, from whatsapp_send_problems."""
+    code: Optional[str] = None     # Meta's error code
+    title: str
+    meta_side: str                 # the fix is in the business's own Meta account
+    meta_message: str              # Meta's own words
+    steps: List[str]
+    notes: List[str]
+    action_label: str
+    action_url: str
+    help_url: str
+    reconnect: bool                # the fix ends with reconnecting in ChatterMate
+
+
+ChannelAccountOut.model_rebuild()
+
+
+class SlackSettingsRequest(BaseModel):
+    """Slack workspace options the settings UI can change."""
+    dm_threads: bool
 
 
 class TelegramConnectRequest(BaseModel):
@@ -239,12 +312,10 @@ class AgentChannelConfigRequest(BaseModel):
     is_active: bool = True
 
 
-class EmailConnectRequest(BaseModel):
-    inbound_address: str      # e.g. support@acme.com (the address customers write to)
-    display_name: Optional[str] = None
-    # Optional per-inbox outbound SMTP. When omitted, replies use the platform
-    # SMTP settings. Provide these to send from the inbox's own domain with
-    # correct SPF/DKIM alignment.
+class EmailSmtpFields(BaseModel):
+    """Optional per-inbox outbound SMTP. When omitted, replies use the hosted
+    address or the platform SMTP. Provide these to send from the inbox's own
+    domain with correct SPF/DKIM alignment."""
     smtp_host: Optional[str] = None
     smtp_port: Optional[int] = None
     smtp_username: Optional[str] = None
@@ -252,6 +323,38 @@ class EmailConnectRequest(BaseModel):
     from_email: Optional[str] = None   # defaults to inbound_address
     smtp_use_ssl: Optional[bool] = None  # None = auto (port 465 → implicit TLS)
 
+
+# Longer is cut down when cleaned; this only bounds the input
+ADDRESS_NAME_MAX = 64
+
+
+class EmailConnectRequest(EmailSmtpFields):
+    inbound_address: str      # e.g. support@acme.com (the address customers write to)
+    display_name: Optional[str] = None
+    # 'hosted' (forward to an address we run) or 'webhook' (an inbound-parse
+    # provider posts mail). Default: hosted when the server runs it.
+    inbound_mode: Optional[Literal["hosted", "webhook"]] = None
+    # Hosted: the forwarding address's name the business chose (name@domain);
+    # None makes one up
+    address_name: Optional[str] = Field(None, max_length=ADDRESS_NAME_MAX)
+
+
+class EmailAddressNameOut(BaseModel):
+    """A forwarding address's name, checked: see EmailHosting.check_name."""
+    name: str
+    address: str
+    available: bool
+    kept: bool = False
+    suffixed: bool = False
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    suggestion: Optional[str] = None
+
+
+class EmailSendingRequest(EmailSmtpFields):
+    """How replies go out: 'smtp' (the inbox's own server, fields required)
+    or 'default' (the hosted address, else the platform's)."""
+    mode: Literal["smtp", "default"]
 
 class SmsConnectRequest(BaseModel):
     provider: str                      # 'twilio' | 'vonage' | 'messagebird' | ...

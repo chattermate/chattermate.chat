@@ -16,18 +16,16 @@ limitations under the License.
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from app.api.webhooks.common import is_duplicate_message
+from app.api.webhooks.common import webhook_db
 from app.channels import get_adapter
 from app.channels.email import verify_webhook_token
+from app.channels.email_inbound import deliver
 from app.core.logger import get_logger
-from app.database import get_db
 from app.models.channels import ChannelType
 from app.repositories.channels import ChannelAccountRepository
-from app.services.channel_chat import process_channel_message
-from app.services.ticket_email_reply import find_ticket_for_reply, record_ticket_email_reply
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -39,7 +37,7 @@ async def email_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     token: str = Query(""),
-    db: Session = Depends(get_db),
+    db: Session = webhook_db,
 ):
     """Inbound-parse webhook (point SendGrid/Brevo/your forwarder here with
     the account's ?token=). Accepts JSON or multipart/urlencoded form."""
@@ -58,21 +56,6 @@ async def email_webhook(
 
     adapter = get_adapter(ChannelType.EMAIL.value)
     for inbound in adapter.parse_inbound(payload):
-        # A forward-all inbox can echo our own outbound reply back — never
-        # answer mail from the connected address itself.
-        if inbound.external_user_id == account.external_account_id:
-            logger.info(f"Ignoring self-addressed email on {account.external_account_id}")
-            continue
-        if is_duplicate_message(ChannelType.EMAIL.value,
-                                f"{account.id}:{inbound.external_message_id}"):
-            continue
-        # A reply to a ticket notification belongs on the ticket, not in a
-        # chat session — the customer is answering the support team.
-        ticket = find_ticket_for_reply(db, account.organization_id, inbound.profile)
-        if ticket is not None:
-            background_tasks.add_task(
-                record_ticket_email_reply, account.organization_id, ticket.id, inbound)
-            continue
-        background_tasks.add_task(process_channel_message, account.id, inbound)
+        deliver(db, account, inbound, background_tasks.add_task)
 
     return {"status": "ok"}

@@ -21,7 +21,7 @@ limitations under the License.
  * 1024px the views fold into a picker above the list. On phones one pane at a
  * time, driven by the URL (?session=, ?info=1) so the back button walks them.
  */
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ChatDetail, CustomerInfo } from '@/types/chat'
 import { listTeammates, type Teammate } from '@/services/users'
@@ -36,6 +36,7 @@ import { useInboxShortcuts } from '@/composables/useInboxShortcuts'
 import { useNow } from '@/composables/useNow'
 import NewWhatsAppConversation from '@/components/conversations/NewWhatsAppConversation.vue'
 import PushOffNotice from '@/components/notifications/PushOffNotice.vue'
+import WhatsAppBlockedNotice from './WhatsAppBlockedNotice.vue'
 import InboxViews from './InboxViews.vue'
 import InboxList from './InboxList.vue'
 import ThreadPane from './ThreadPane.vue'
@@ -234,9 +235,21 @@ onMounted(async () => {
   listTeammates().then((t) => { teammates.value = t }).catch(() => {})
   // The roster, not the full agent list: filtering needs names, and that needs manage_agents
   agentService.getAgentRoster().then((a) => { agents.value = a }).catch(() => {})
-  // Resolves to [] on failure: a hidden button, not a broken page
-  whatsappAccounts.value = await channelsService.listActiveWhatsAppAccounts()
+  await loadWhatsAppAccounts()
+  document.addEventListener('visibilitychange', onVisible)
 })
+
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisible))
+
+// Resolves to [] on failure: a hidden button, not a broken page
+async function loadWhatsAppAccounts() {
+  whatsappAccounts.value = await channelsService.listActiveWhatsAppAccounts()
+}
+
+// Back to the tab: a number Meta blocked (or unblocked) meanwhile shows up
+function onVisible() {
+  if (document.visibilityState === 'visible') void loadWhatsAppAccounts()
+}
 
 // ---- Keyboard ----
 const showShortcuts = ref(false)
@@ -292,6 +305,7 @@ useInboxShortcuts({
       <PromoInboxCard v-if="isMobile && hasEnterpriseModule" compact class="promo" />
       <!-- The Inbox hides the header, so its landing notice lives here -->
       <PushOffNotice variant="strip" />
+      <WhatsAppBlockedNotice :accounts="whatsappAccounts" />
       <InboxList
         ref="listRef"
         v-model:sort="list.sort.value"

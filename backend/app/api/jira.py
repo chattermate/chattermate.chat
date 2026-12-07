@@ -30,8 +30,8 @@ from app.core.auth import get_current_organization, require_permissions
 from app.models.organization import Organization
 from app.models.user import User
 from app.core.logger import get_logger
-from app.core.config import settings
 from app.core.oauth_state import pop_state, store_state
+from app.core.oauth_redirect import CANCELLED, OAUTH_FAILED, integrations_redirect
 from pydantic import BaseModel
 from typing import Optional, List
 from app.core.exceptions import JiraAuthError
@@ -200,16 +200,13 @@ async def jira_oauth_callback(
     if error or not code or not state:
         logger.warning(f"Jira OAuth flow cancelled or error: {error} - {error_description}")
         pop_state("jira", state or "")
-        # Redirect to failure page
-        redirect_url = f"{settings.FRONTEND_URL}/settings/integrations?status=failure&reason={error or 'cancelled'}"
-        return RedirectResponse(url=redirect_url)
+        return integrations_redirect("failure", reason=error or CANCELLED)
     
     org_id = pop_state("jira", state)
     
     if not org_id:
         logger.error(f"Invalid or expired state parameter: {state}")
-        redirect_url = f"{settings.FRONTEND_URL}/settings/integrations?status=failure&reason=invalid_state"
-        return RedirectResponse(url=redirect_url)
+        return integrations_redirect("failure", reason="invalid_state")
     
     try:
         org_id = uuid.UUID(org_id)
@@ -246,17 +243,12 @@ async def jira_oauth_callback(
         
         db.commit()
         
-        # Redirect to success page using FRONTEND_URL from settings
-        redirect_url = f"{settings.FRONTEND_URL}/settings/integrations?status=success"
-        return RedirectResponse(url=redirect_url)
+        return integrations_redirect("success")
         
     except Exception as e:
         logger.error(f"Error during Jira OAuth callback: {e}")
         traceback.print_exc()
-        # Redirect to failure page with error message
-        error_message = str(e).replace(" ", "_")[:100]  # Limit length and replace spaces
-        redirect_url = f"{settings.FRONTEND_URL}/settings/integrations?status=failure&reason={error_message}"
-        return RedirectResponse(url=redirect_url)
+        return integrations_redirect("failure", reason=OAUTH_FAILED)
 
 @router.get("/refresh")
 async def refresh_jira_token(

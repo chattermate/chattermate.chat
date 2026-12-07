@@ -20,6 +20,8 @@ import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
+import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
+import SendProblemGuide from './SendProblemGuide.vue'
 import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
@@ -96,17 +98,11 @@ const values = ref<Record<string, string>>({})
 const connecting = ref(false)
 const account = ref<ChannelAccount | null>(props.existingAccount ?? null)
 
-// What stops this account replying, if anything. Expired access comes first:
-// until it's reconnected nothing else can be checked.
-const fixWarning = computed(() => {
-  if (account.value?.needs_reconnect) {
-    return "Meta stopped accepting this account's access. Reconnect to resume replies."
-  }
-  if (account.value?.send_problem) {
-    return `WhatsApp can't send replies from this number. Meta said: “${account.value.send_problem}” Fix it in WhatsApp Manager, then reconnect.`
-  }
-  return ''
-})
+// Expired access comes first: until it's reconnected nothing else can be
+// checked. Otherwise a number Meta won't let send shows how to fix that.
+const accessExpired = computed(() => !!account.value?.needs_reconnect)
+const sendAdvice = computed(() =>
+  accessExpired.value ? null : account.value?.send_problem_advice ?? null)
 
 const agents = ref<Agent[]>([])
 const selectedAgentId = ref('')
@@ -280,10 +276,17 @@ const saveAgent = async () => {
 
       <!-- Step 2: route to an agent -->
       <div v-else class="meta-modal-body">
-        <div v-if="fixWarning" class="meta-reconnect">
-          <p class="meta-reconnect-text">{{ fixWarning }}</p>
+        <div v-if="accessExpired" class="meta-reconnect">
+          <p class="meta-reconnect-text">Meta stopped accepting this account's access. Reconnect to resume replies.</p>
           <button class="meta-btn meta-btn-primary" @click="reconnect">Reconnect</button>
         </div>
+        <SendProblemGuide
+          v-else-if="sendAdvice"
+          class="meta-send-problem"
+          :advice="sendAdvice"
+          can-reconnect
+          @reconnect="reconnect"
+        />
         <p class="meta-intro">
           <strong>{{ account.display_name }}</strong> is connected.
         </p>
@@ -296,6 +299,7 @@ const saveAgent = async () => {
             {{ agent.display_name || agent.name }}
           </option>
         </select>
+        <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <div class="meta-actions">
           <button class="meta-btn meta-btn-secondary" @click="emit('connected', account)">Skip for now</button>
           <button class="meta-btn meta-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">
@@ -323,6 +327,9 @@ const saveAgent = async () => {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 12px);
   width: min(460px, calc(100vw - 32px));
+  /* The fix for a blocked number can be long: scroll rather than overflow */
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   padding: 24px;
 }
 
@@ -344,6 +351,10 @@ const saveAgent = async () => {
   font-size: 22px;
   cursor: pointer;
   color: var(--muted);
+}
+
+.meta-send-problem {
+  margin: 0 0 16px;
 }
 
 .meta-reconnect {

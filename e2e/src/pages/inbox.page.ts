@@ -20,11 +20,19 @@ export class InboxPage {
     return new PushNotices(this.page)
   }
 
-  /** The inbox has no header on wide screens: open the notifications from another page's bell */
-  async openNotificationsFromPeople(): Promise<void> {
-    await step('Agent opens the notifications from the People page', async () => {
-      await this.page.goto('/people')
-      await this.notices.openDrawer()
+  /**
+   * The inbox has no header on wide screens: open the notifications from another
+   * page's bell. The drawer loads its list once, as it opens, and a notice is
+   * written just after the message that caused it, so open it again until it
+   * lists `showing`.
+   */
+  async openNotificationsFromPeople(showing: string): Promise<void> {
+    await step(`Agent opens the notifications from the People page and finds "${showing}"`, async () => {
+      await expect(async () => {
+        await this.page.goto('/people')
+        await this.notices.openDrawer()
+        await expect(this.notices.drawer).toContainText(showing, { timeout: 2_000 })
+      }).toPass({ timeout: 15_000 })
     })
   }
 
@@ -69,6 +77,24 @@ export class InboxPage {
   async openConversationWith(customerName: string): Promise<void> {
     await step(`Agent opens the chat with ${customerName}`, async () => {
       const item = this.conversation(customerName)
+      await expect(async () => {
+        await this.page.reload()
+        await this.searchBox.fill(customerName)
+        await item.click({ timeout: 3_000 })
+      }).toPass({ timeout: 30_000 })
+      await expect(this.page.getByRole('heading', { name: customerName })).toBeVisible()
+    })
+  }
+
+  /** One of a customer's conversations, by its title (an email thread's subject) */
+  conversationAbout(customerName: string, title: string): Locator {
+    return this.conversation(customerName).filter({ hasText: title })
+  }
+
+  /** Like openConversationWith, for a customer with several conversations: the one titled `title` */
+  async openConversationAbout(customerName: string, title: string): Promise<void> {
+    await step(`Agent opens ${customerName}'s chat "${title}"`, async () => {
+      const item = this.conversationAbout(customerName, title)
       await expect(async () => {
         await this.page.reload()
         await this.searchBox.fill(customerName)
@@ -372,6 +398,22 @@ export class InboxPage {
     })
   }
 
+  /** The line above the list while Meta blocks replies from a WhatsApp number */
+  whatsAppBlockedStrip(): Locator {
+    return this.page.getByTestId('whatsapp-blocked-strip')
+  }
+
+  async openWhatsAppBlockedFix(): Promise<void> {
+    await step('Agent opens how to fix the blocked WhatsApp number', async () => {
+      await this.whatsAppBlockedStrip().getByRole('button', { name: 'How to fix' }).click()
+    })
+  }
+
+  /** The strip's dialog: the steps for each blocked number */
+  whatsAppBlockedFix(): Locator {
+    return this.page.getByRole('dialog', { name: 'WhatsApp replies blocked' })
+  }
+
   /** The agent's message bubble that carries `text`. */
   agentMessage(text: string): Locator {
     return this.page.locator('.message.agent').filter({ hasText: text })
@@ -385,6 +427,11 @@ export class InboxPage {
   /** The download link for an attachment in the open chat. */
   attachment(filename: string): Locator {
     return this.page.locator('.attachment-link').filter({ hasText: filename })
+  }
+
+  /** A message on the customer's side of the open thread that carries `text`, with any tag above it ("From Grace"). */
+  customerMessage(text: string): Locator {
+    return this.page.locator('.message.user').filter({ hasText: text })
   }
 
   /** The bubble also shows a relative time ("less than a minute ago"), so assert with toContainText. */

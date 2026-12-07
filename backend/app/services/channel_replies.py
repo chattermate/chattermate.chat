@@ -27,6 +27,7 @@ from app.channels.base import InboundMessage
 from app.channels.sent_choices import (
     SENT_CHOICES_ATTRIBUTE, decode_sent_choices, sent_choice_text, sent_numbered_choice,
 )
+from app.models.chat_history import THREAD_AUTHOR, THREAD_HISTORY
 from app.repositories.chat import ChatRepository
 
 # chat_history.attributes key for a tap: only its type and id. The visible
@@ -50,6 +51,10 @@ def inbound_attributes(inbound: InboundMessage, channel_type: str) -> dict:
         }
     if inbound.reply_to_message_id:
         attributes["reply_to_message_id"] = inbound.reply_to_message_id
+    if inbound.thread_author:
+        attributes[THREAD_AUTHOR] = inbound.thread_author
+    if inbound.thread_history:
+        attributes[THREAD_HISTORY] = True
     return attributes
 
 
@@ -95,7 +100,8 @@ def _numbered_choice(db: Session, channel_account_id: UUID, inbound: InboundMess
     when that reply showed its choices numbered (as text, or alongside
     buttons a desktop app hides)."""
     typed = (inbound.text or "").strip().rstrip(".")
-    if inbound.interactive is not None or not typed.isdecimal():
+    # Said in the thread before the bot joined: it answers none of our replies
+    if inbound.interactive is not None or inbound.thread_history or not typed.isdecimal():
         return None
     latest = ChatRepository(db).latest_replies_in_channel_chat(
         channel_account_id, ids, 1)

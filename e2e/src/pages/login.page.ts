@@ -11,8 +11,10 @@ export class LoginPage {
     this.sso = new SingleSignOn(page)
   }
 
-  async goto(): Promise<void> {
-    await this.page.goto('/login')
+  /** /login, optionally from a link carrying utm_* / ref. */
+  async goto(query: Record<string, string> = {}): Promise<void> {
+    const search = new URLSearchParams(query).toString()
+    await this.page.goto(search ? `/login?${search}` : '/login')
     await expect(this.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
   }
 

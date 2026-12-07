@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import socket
+import ssl
 import unittest
 from unittest.mock import patch
 from bs4 import BeautifulSoup
@@ -591,7 +592,74 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(get.call_count, 1)
         browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.NO_ANSWER: 1})
+
+    def test_a_read_timeout_after_connecting_is_still_a_slow_site(self):
+        """Connected, then went quiet: unlike a host that never answers, a slow
+        page may load next time, so it is retried and called slow."""
+        result, get, _, _ = self._crawl_with(httpx.ReadTimeout("timed out"))
+
+        self.assertIsNone(result)
+        self.assertGreater(get.call_count, 1)
         self.assertEqual(self.reader._failure_causes, {FailureCause.TIMEOUT: 1})
+
+    def test_a_bad_certificate_is_reported_as_such_not_as_a_crawler_block(self):
+        """lanterntech.com serves a *.wordpress.com certificate. Chromium hit
+        the same wall and its error page was read as bot protection, so the
+        user was told to upload a PDF instead of fixing their certificate."""
+        error = httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        error.__cause__ = ssl.SSLCertVerificationError(
+            1, "certificate verify failed: Hostname mismatch")
+        result, get, browser, _ = self._crawl_with(error)
+
+        self.assertIsNone(result)
+        self.assertEqual(get.call_count, 1, "the certificate will be the same next time")
+        browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.TLS: 1})
+        self.assertIn("HTTPS certificate", FAILURE_ADVICE[FailureCause.TLS])
+
+    @staticmethod
+    def _forbidden():
+        request = httpx.Request("GET", "https://example.com")
+        return httpx.HTTPStatusError(
+            "403 Forbidden", request=request, response=httpx.Response(403, request=request))
+
+    def test_with_checks_off_a_wrong_hosts_certificate_is_reported_not_a_block(self):
+        """How the queue really crawls: verify_ssl=False, so httpx accepts the
+        *.wordpress.com certificate and gets WordPress's 403 page instead."""
+        self.reader.verify_ssl = False
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host',
+                   return_value=True) as probe:
+            result, get, browser, _ = self._crawl_with(self._forbidden())
+
+        self.assertIsNone(result)
+        self.assertEqual(get.call_count, 1)
+        browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.TLS: 1})
+        probe.assert_called_once_with("https://example.com")
+
+    def test_with_checks_off_a_403_from_the_right_host_is_still_a_block(self):
+        self.reader.verify_ssl = False
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host',
+                   return_value=False):
+            result, _, browser, _ = self._crawl_with(self._forbidden())
+
+        self.assertIsNone(result)
+        browser.return_value.fetch_with_browser.assert_called_once()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.BOT_BLOCKED: 1})
+
+    def test_with_checks_on_the_certificate_is_not_probed_again(self):
+        """httpx already verified it, so a 403 is the site's own answer."""
+        with patch('app.knowledge.enhanced_website_reader.certificate_names_another_host') as probe:
+            self._crawl_with(self._forbidden())
+        probe.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.BOT_BLOCKED: 1})
+
+    def test_a_certificate_error_is_found_from_the_message_alone(self):
+        """httpx does not always chain the ssl error; its text still says so."""
+        error = httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        cause, retry, browser = EnhancedWebsiteReader._classify_transport_error(error)
+        self.assertEqual((cause, retry, browser), (FailureCause.TLS, False, False))
 
     def test_a_refused_connection_still_gets_the_browser(self):
         """Could be a TLS quirk rather than a dead host, so give Chromium a turn."""

@@ -30,11 +30,12 @@ import {
   accountsWithoutAgent,
   noAgentWarning,
 } from '@/utils/channelAccounts'
+import { isAccountListChannel, type AccountListChannel } from '@/utils/channelAccountLists'
 import crmService, { type CrmConnection, type CrmProvider } from '@/services/crm'
 import TelegramConnectModal from '@/components/integrations/TelegramConnectModal.vue'
 import MetaChannelConnect from '@/components/integrations/MetaChannelConnect.vue'
 import WhatsAppTemplateManager from '@/components/integrations/WhatsAppTemplateManager.vue'
-import WhatsAppNumbersModal from '@/components/integrations/WhatsAppNumbersModal.vue'
+import ChannelAccountsModal from '@/components/integrations/ChannelAccountsModal.vue'
 import ChannelConnectModal from '@/components/integrations/ChannelConnectModal.vue'
 
 // Import logos
@@ -75,8 +76,9 @@ const showTelegramModal = ref(false)
 // Which Meta connect modal is open (null = none)
 const metaModalChannel = ref<'whatsapp' | 'messenger' | 'instagram' | null>(null)
 const showTemplateManager = ref(false)
-const showWhatsAppNumbers = ref(false)
-// The plan's limit per capped channel ({ whatsapp: 2 }); absent or null = no limit
+// Which channel's accounts list is open (WhatsApp numbers, email inboxes)
+const accountsListChannel = ref<AccountListChannel | null>(null)
+// The plan's limit per capped channel ({ whatsapp: 2, email: 1 }); absent or null = no limit
 const channelLimits = ref<Partial<Record<string, number | null>>>({})
 // Which credential connect modal is open (null = none)
 const credentialModalChannel = ref<'email' | 'sms' | 'line' | 'slack' | null>(null)
@@ -181,11 +183,11 @@ const openAccountDialog = (channelId: string, account: ChannelAccount | null) =>
 // "Manage" on a connected card: open the right modal for the connected account
 const manageIntegration = (integration: IntegrationCard) => {
   const id = integration.id
-  if (id === 'whatsapp') {
-    // Several numbers: the list says which one to manage, and adds another.
+  if (isAccountListChannel(id)) {
+    // Several accounts: the list says which one to manage, and adds another.
     // The limit is read again: the plan may have changed since the page loaded.
     fetchChannelLimits()
-    showWhatsAppNumbers.value = true
+    accountsListChannel.value = id
   } else if (MESSAGING_CHANNELS.includes(id)) {
     openAccountDialog(id, accountToManage(accountsFor(id)))
   } else if (CRM_PROVIDERS.includes(id as CrmProvider)) {
@@ -230,18 +232,20 @@ const fetchChannelLimits = async () => {
   }
 }
 
-const whatsAppLimit = computed(() => channelLimits.value.whatsapp ?? null)
+const listLimit = computed(() =>
+  (accountsListChannel.value && channelLimits.value[accountsListChannel.value]) ?? null)
 
-// From the numbers list: the connect form for one number, or for a new one
-const openWhatsAppConnect = (account: ChannelAccount | null) => {
-  showWhatsAppNumbers.value = false
-  metaModalAccount.value = account
-  metaModalChannel.value = 'whatsapp'
+// From an accounts list: the connect form for one account, or for a new one
+const openListedAccount = (account: ChannelAccount | null) => {
+  const channel = accountsListChannel.value
+  if (!channel) return
+  accountsListChannel.value = null
+  openAccountDialog(channel, account)
 }
 
-const onWhatsAppNumberDisconnected = (account: ChannelAccount) => {
+const onListedAccountDisconnected = (account: ChannelAccount) => {
   channelAccounts.value = channelAccounts.value.filter(a => a.id !== account.id)
-  if (accountsFor('whatsapp').length === 0) showWhatsAppNumbers.value = false
+  if (accountsFor(account.channel_type).length === 0) accountsListChannel.value = null
 }
 
 const onChannelConnected = async () => {
@@ -272,8 +276,9 @@ const disconnectChannelAccounts = async (channelType: string, label: string) => 
       } else {
         await channelsService.disconnectMeta(account.id)
       }
+      // Off the list as soon as it's gone, so a later failure leaves only the rest
+      channelAccounts.value = channelAccounts.value.filter(a => a.id !== account.id)
     }
-    channelAccounts.value = channelAccounts.value.filter(a => a.channel_type !== channelType)
     toast.success(`${label} disconnected successfully`)
   } catch (error: any) {
     toast.error(error?.response?.data?.detail || `Error disconnecting ${label}`)
@@ -934,6 +939,13 @@ onMounted(async () => {
         >
           <p>This disconnects all {{ accountsFor('whatsapp').length }} WhatsApp numbers. To remove just one, use Manage.</p>
         </div>
+        <div
+          v-if="disconnectingIntegration === 'email' && accountsFor('email').length > 1"
+          class="integration-specific-warning"
+          data-testid="email-disconnect-all"
+        >
+          <p>This disconnects all {{ accountsFor('email').length }} email inboxes. To remove just one, use Manage.</p>
+        </div>
 
         <div v-if="disconnectingIntegration === 'jira'" class="integration-specific-warning">
           <p>Disconnecting Jira will:</p>
@@ -1076,15 +1088,16 @@ onMounted(async () => {
     @connected="onChannelConnected"
   />
 
-  <!-- WhatsApp numbers: manage, disconnect or add one -->
-  <WhatsAppNumbersModal
-    v-if="showWhatsAppNumbers"
-    :accounts="accountsFor('whatsapp')"
-    :limit="whatsAppLimit"
-    @close="showWhatsAppNumbers = false"
-    @add="openWhatsAppConnect(null)"
-    @manage="openWhatsAppConnect"
-    @disconnected="onWhatsAppNumberDisconnected"
+  <!-- WhatsApp numbers / email inboxes: manage, disconnect or add one -->
+  <ChannelAccountsModal
+    v-if="accountsListChannel"
+    :channel="accountsListChannel"
+    :accounts="accountsFor(accountsListChannel)"
+    :limit="listLimit"
+    @close="accountsListChannel = null"
+    @add="openListedAccount(null)"
+    @manage="openListedAccount"
+    @disconnected="onListedAccountDisconnected"
   />
 
   <!-- WhatsApp template management -->
@@ -1101,6 +1114,7 @@ onMounted(async () => {
     :existing-account="credentialModalAccount"
     @close="credentialModalChannel = null; credentialModalAccount = null"
     @connected="onChannelConnected"
+    @updated="fetchChannelAccounts"
   />
 
 </template>

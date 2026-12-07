@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -29,7 +30,7 @@ from app.channels.interactive import from_options
 from app.channels.interactive_limits import InteractiveLimits
 from app.core.security import decrypt_api_key
 from app.core.logger import get_logger
-from app.database import SessionLocal, release_connection
+from app.database import close_session, release_connection, session_off_loop
 from app.models.channels import ChannelAccount
 from app.models.session_to_agent import SessionStatus
 from app.repositories.agent import AgentRepository
@@ -58,12 +59,15 @@ from app.services.conversation_token import VERIFIED_SCOPE
 from app.services.agent_rooms import USER_MESSAGE, relay_stored_message
 from app.services.ai_access import plan_allows_ai, tell_customer_ai_is_off
 from app.services.business_message import business_message_context
+from app.services.thread_context import thread_context
 from app.services.channel_replies import inbound_attributes, reply_text
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
+from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
 
 
+@channel_task
 async def process_channel_message(account_id, inbound: InboundMessage) -> None:
     """Process one inbound customer message from an external channel.
 
@@ -72,7 +76,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
     to the handling human), and delivers the reply through the channel's
     adapter. Runs from a BackgroundTask with its own DB session.
     """
-    db = SessionLocal()
+    db = await session_off_loop()
     try:
         account_repo = ChannelAccountRepository(db)
         account = account_repo.get_by_id(account_id)
@@ -89,16 +93,25 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             logger.info(f"No agent assigned to {account.channel_type} account {account.id}; "
                         f"queueing the message for the team")
 
+        # A reply in a followed thread that doesn't mention the bot: the
+        # person who mentioned it is answered as in a DM; anyone else's reply
+        # is only kept, in a chat still open
+        if inbound.thread_follow_up:
+            open_chat = ChannelConversationRepository(db).get_active(account.id, inbound.external_conversation_id)
+            if open_chat is not None and open_chat.external_user_id != inbound.external_user_id:
+                await _record_thread_participant(db, adapter, account, open_chat, inbound)
+                return
+            if open_chat is None and not _requester_reopens(db, account, inbound):
+                return
+
         org_id = str(account.organization_id)
         customer_id = _get_or_create_customer(db, account, inbound, org_id)
-        # If the customer still has a synthesized placeholder name, resolve the
-        # real one via the platform API — only then, not on every message.
-        if adapter is not None:
-            await _enrich_customer_name(db, adapter, account, inbound, customer_id)
         session_record, conversation, is_new_session = _get_or_create_session(
             db, account, inbound, agent_id, customer_id, org_id
         )
         session_id = str(session_record.session_id)
+        if is_new_session and adapter is not None:
+            await adapter.on_conversation_started(account, conversation, inbound)
 
         # Merge channel-specific per-conversation state (e.g. email threading
         # headers) so outbound replies can use it.
@@ -116,12 +129,30 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         # The plan can switch the AI off too, for this message only: the
         # conversation stays as it is, so the AI is back as soon as it's allowed
         ai_config = AIConfigRepository(db).get_active_config(account.organization_id)
-        plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True)
+        plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True,
+                                                            channel=account.channel_type)
         ai_replies_enabled = agent_uses_ai and plan_allows
         # Buttons are the agent's choice (off unless turned on), where the
         # channel can show them
         choice_limits = (adapter.choice_limits_for(conversation)
                          if adapter is not None and agent is not None and agent.channel_quick_replies else None)
+
+        # Everything from here waits on outside services (the app, the
+        # platform, the model). Give back the request connection slot taken
+        # above: what's left reads and writes briefly as it goes.
+        release_connection(db)
+
+        # If the customer still has a synthesized placeholder name, resolve the
+        # real one via the platform API — only then, not on every message.
+        if adapter is not None:
+            await _enrich_customer_name(db, adapter, account, inbound, customer_id)
+            inbound = await adapter.expand_inbound(account, inbound)
+            # Someone else in a shared thread mentioned the bot: answered, but
+            # their words aren't the customer's
+            if adapter.shared_conversations and conversation.external_user_id != inbound.external_user_id:
+                inbound = replace(inbound, thread_author=await _thread_author(adapter, account, inbound))
+            if is_new_session and inbound.catch_up_before:
+                await _catch_up_thread(db, adapter, account, session_record, inbound)
 
         # An installed extension (an external app) may answer first. Its reply
         # can land while we wait, so the customer's message keeps the time it
@@ -229,7 +260,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
     except Exception as e:
         logger.error(f"Error processing channel message: {e}", exc_info=True)
     finally:
-        db.close()
+        close_session(db)
 
 
 async def _send_channel_prompts(db, adapter, account, conversation, response) -> None:
@@ -247,10 +278,11 @@ async def _send_channel_prompts(db, adapter, account, conversation, response) ->
         logger.error(f"Failed sending channel prompt: {e}")
 
 
+@channel_task
 async def process_channel_interaction(account_id, interaction: ChannelInteraction) -> None:
     """Handle a non-message interaction (a shared phone number) from a channel.
     Runs from a BackgroundTask with its own DB session."""
-    db = SessionLocal()
+    db = await session_off_loop()
     try:
         account = ChannelAccountRepository(db).get_by_id(account_id)
         if account is None or not account.is_active:
@@ -265,7 +297,7 @@ async def process_channel_interaction(account_id, interaction: ChannelInteractio
     except Exception as e:
         logger.error(f"Error processing channel interaction: {e}", exc_info=True)
     finally:
-        db.close()
+        close_session(db)
 
 
 def _handle_contact(db, conversation, interaction: ChannelInteraction) -> None:
@@ -414,12 +446,14 @@ def _get_or_create_session(db: Session, account: ChannelAccount, inbound: Inboun
         session_repo.close_session(conversation.session_id)
 
     session_id = str(uuid.uuid4())
+    adapter = get_adapter(account.channel_type)
     session_record = session_repo.create_session(
         session_id=session_id,
         agent_id=_id_or_none(agent_id),
         customer_id=customer_id,
         organization_id=org_id,
         channel=account.channel_type,
+        title=adapter.conversation_title(inbound) if adapter is not None else None,
     )
     conversation = conv_repo.create(
         channel_account_id=account.id,
@@ -446,6 +480,61 @@ async def _keep_app_handled(db: Session, adapter, account: ChannelAccount, sessi
     if adapter is not None:
         await adapter.mark_read(account, inbound.external_message_id)
     await announce_inbound(account, session_record, customer_id, inbound, HandledBy.APP, received_at)
+
+
+def _requester_reopens(db: Session, account: ChannelAccount, inbound: InboundMessage) -> bool:
+    """A reply in a thread whose chat was closed reopens it only when the
+    person who mentioned the bot wrote it: a colleague's "thanks" afterwards
+    stays in Slack."""
+    latest = ChannelConversationRepository(db).get_latest(account.id, inbound.external_conversation_id)
+    return latest is not None and latest.external_user_id == inbound.external_user_id
+
+
+async def _record_thread_participant(db: Session, adapter, account: ChannelAccount, conversation,
+                                     inbound: InboundMessage) -> None:
+    """Someone else's reply in a thread the bot follows for another person:
+    kept in that conversation (the inbox, and thread_context for the AI's
+    next turn), but not answered. It makes no customer of them, skips the
+    business's own replies (codes, keywords, apps), and pages no one: whoever
+    holds the chat hears of it like any message in it."""
+    session_record = SessionToAgentRepository(db).get_session(conversation.session_id)
+    if session_record is None:
+        return
+    received_at = datetime.now(timezone.utc)
+    release_connection(db)
+    if adapter is not None:
+        inbound = await adapter.expand_inbound(account, inbound)
+    author = await _thread_author(adapter, account, inbound)
+    inbound = replace(inbound, thread_author=author)
+    stored = _store_customer_message(db, inbound, session_record, session_record.agent_id,
+                                     _id_or_none(session_record.customer_id), str(account.organization_id),
+                                     account, created_at=received_at)
+    if stored is None:
+        return
+    await relay_stored_message(session_record, stored, USER_MESSAGE)
+    await notify_customer_message(db, session_record, stored)
+
+
+async def _catch_up_thread(db: Session, adapter, account: ChannelAccount, session_record,
+                           inbound: InboundMessage) -> None:
+    """The bot was just brought into a thread already under way: keep what
+    was said before it (the inbox shows it in place; thread_context gives it
+    to the AI), each message under its author and at the time it was said."""
+    for earlier in await adapter.catch_up(account, inbound):
+        earlier = await adapter.expand_inbound(account, earlier)
+        earlier = replace(earlier, thread_author=await _thread_author(adapter, account, earlier))
+        _store_customer_message(db, earlier, session_record, session_record.agent_id,
+                                _id_or_none(session_record.customer_id), str(account.organization_id),
+                                account, created_at=earlier.timestamp)
+
+
+async def _thread_author(adapter, account: ChannelAccount, inbound: InboundMessage) -> dict:
+    """Who wrote a message in someone else's conversation: id and name."""
+    name = (inbound.profile or {}).get("name")
+    if not name and adapter is not None:
+        name = (await adapter.fetch_profile(account, inbound.external_user_id)).get("name")
+    return {"id": inbound.external_user_id,
+            "name": name or placeholder_name(account.channel_type, inbound.external_user_id)}
 
 
 def _store_customer_message(db: Session, inbound: InboundMessage, session_record,
@@ -485,7 +574,8 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
     memory = await customer_memory.channel_context(db, customer_memory.Conversation(
         organization_id=str(org_id), agent_id=str(agent_id), customer_id=str(customer_id),
         session_id=str(session_id), channel=channel))
-    extra_context = "\n\n".join(p for p in (memory, business_message_context(conversation)) if p) or None
+    extra_context = "\n\n".join(
+        p for p in (memory, business_message_context(conversation), thread_context(db, session_id)) if p) or None
     model = dict(
         api_key=decrypt_api_key(ai_config.encrypted_api_key),
         model_name=ai_config.model_name,

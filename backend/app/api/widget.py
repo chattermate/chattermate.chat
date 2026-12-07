@@ -41,7 +41,8 @@ from app.services.contact_capture import CONTACT_EMAIL_META_KEY
 from app.services.widget_identity import may_stand_for
 from app.models.session_to_agent import SessionStatus
 from app.core.config import settings
-from app.services import widget_bootstrap, widget_embed_policy
+from app.services import owner_marks, widget_bootstrap, widget_embed_policy
+from app.utils.client_ip import forwarded_client_ip
 from app.api.widget_common import (
     FONT_LINKS,
     PAGE_LOAD,
@@ -297,6 +298,7 @@ def get_widget_status(widget_id: str, response: Response, db: Session = Depends(
 async def get_widget_data(
     widget_id: str,
     response: Response,
+    request: Request,
     email: Optional[str] = None,
     source: Optional[str] = Query(None),
     authorization: Optional[str] = Header(None),
@@ -307,25 +309,27 @@ async def get_widget_data(
     # Binds this visitor to a customer: a stored copy would skip that and leave
     # the widget holding the page's anonymous token.
     response.headers["Cache-Control"] = "no-store"
-    return await authorize_visitor(db, widget_id, email, source, authorization)
+    return await authorize_visitor(db, widget_id, email, source, authorization, forwarded_client_ip(request))
 
 
-async def prefetched_widget_data(db: Session, widget_id: str, token: Optional[str], source: Optional[str]) -> dict:
+async def prefetched_widget_data(db: Session, widget_id: str, token: Optional[str], source: Optional[str],
+                                 client_ip: Optional[str] = None) -> dict:
     """GET /widgets/{id}'s answer for `token`, as /bootstrap hands it to a starting
     widget so it needn't ask again: {"status": 200, "data": ...} or the refusal as
     {"status": ..., "detail": ...}. Exactly that route's logic, same token, no email."""
     authorization = f"Bearer {token}" if token else None
     try:
-        data = await authorize_visitor(db, widget_id, None, source, authorization)
+        data = await authorize_visitor(db, widget_id, None, source, authorization, client_ip)
     except HTTPException as refused:
         return {"status": refused.status_code, "detail": refused.detail}
     return {"status": 200, "data": jsonable_encoder(WidgetResponse.model_validate(data))}
 
 
 async def authorize_visitor(db: Session, widget_id: str, email: Optional[str], source: Optional[str],
-                            authorization: Optional[str]) -> dict:
+                            authorization: Optional[str], client_ip: Optional[str] = None) -> dict:
     """Binds the visitor in `authorization` to a customer (minting one when needed)
-    and returns GET /widgets/{id}'s answer. Raises HTTPException when refused."""
+    and returns GET /widgets/{id}'s answer. Raises HTTPException when refused.
+    `client_ip` lets a new customer be told apart as the org's own people."""
     widget = db.query(Widget).filter(Widget.id == widget_id).first()
     if not widget:
         raise HTTPException(status_code=404, detail="Widget not found")
@@ -392,6 +396,7 @@ async def authorize_visitor(db: Session, widget_id: str, email: Optional[str], s
         if not may_stand_for(customer, scope):
             logger.info(f"Widget {widget_id}: unverified token names a signed-in customer; starting an anonymous one")
             anonymous = _anonymous_customer(customer_repo, widget, conversation_key, claimed_email=customer.email)
+            owner_marks.note_visitor(db, widget.organization_id, anonymous.id, client_ip)
             new_token = widget_bootstrap.mint_widget_token(widget_id, conversation_key, customer_id=str(anonymous.id),
                                            source=source, token_payload=token_payload)
             return _widget_data_response(db, widget, agent, str(anonymous.id), {}, agent_has_workflow, new_token)
@@ -426,6 +431,8 @@ async def authorize_visitor(db: Session, widget_id: str, email: Optional[str], s
         customer = customer_repo.create_customer(email, widget.organization_id, conversation_key=conversation_key)
     else:
         customer = _anonymous_customer(customer_repo, widget, conversation_key)
+    if customer is not existing:
+        owner_marks.note_visitor(db, widget.organization_id, customer.id, client_ip)
 
     human_agent_info = await get_human_agent_session_info(db, str(customer.id), conversation_key)
     new_token = widget_bootstrap.mint_widget_token(widget_id, conversation_key, customer_id=str(customer.id),

@@ -27,6 +27,7 @@ import { useMyAvatar } from '@/composables/useMyAvatar'
 import { useNotificationSettings } from '@/composables/useNotificationSettings'
 import { useNotifications } from '@/composables/useNotifications'
 import type { NotificationSettings } from '@/services/notification'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 
 const { user } = useAuth()
 
@@ -37,6 +38,10 @@ const {
   save: saveNotificationSetting
 } = useNotificationSettings()
 const { hasPermission: hasPushPermission, enableNotifications } = useNotifications()
+
+// Which emails the user gets (enterprise only; renders nothing in open source)
+const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+const UserEmailSettings = enterpriseComponent(moduleImports.userEmailSettings)
 
 // One row per toggle so the markup stays a single loop.
 const NOTIFICATION_TOGGLES: { key: keyof NotificationSettings; title: string; desc: string }[] = [
@@ -462,6 +467,8 @@ const handleProfilePicClick = () => {
         <div class="notification-hint">Saved automatically.</div>
       </template>
     </div>
+
+    <UserEmailSettings />
   </div>
 </template>
 

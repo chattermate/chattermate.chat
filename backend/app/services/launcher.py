@@ -47,12 +47,9 @@ FREE_ANIMATION_FALLBACK = LauncherAnimation.CLASSIC.value
 # Only the logo upload may set these; a form save keeps the stored value.
 SERVER_OWNED_KEYS = ('logo_transparent',)
 
-# A fresh signature is a new URL, so browsers would refetch the logo on every page
-# view. Reused well inside the signature's life, it stays cacheable.
+# A fresh signature is a new URL, so the dashboard preview would refetch the logo
+# on every render. Reused well inside the signature's life, it stays cacheable.
 SIGNED_URL_CACHE_SECONDS = min(600, settings.S3_PRESIGN_EXPIRY_SECONDS // 2)
-# How long a browser may reuse the logo redirect: well inside the cached signature's
-# remaining life, so a reused redirect never lands on an expired address.
-LOGO_REDIRECT_MAX_AGE = SIGNED_URL_CACHE_SECONDS // 2
 CACHE_MAX_ENTRIES = 2048
 
 _signed_url_cache: Dict[str, Tuple[float, str]] = {}
@@ -125,8 +122,20 @@ def _without_paid_options(launcher: dict) -> dict:
 
 
 def for_visitors(db: Session, agent: Agent) -> Tuple[dict, Optional[str]]:
-    """customization_metadata and logo URL as visitors get them. Works on a copy:
-    the stored dict belongs to the ORM and must keep the org's real choices."""
+    """customization_metadata and logo URL as visitors get them."""
+    metadata, stored_logo = _served(db, agent)
+    return metadata, _visitor_logo_url(stored_logo) if stored_logo else None
+
+
+def visitor_logo_file(db: Session, agent: Agent) -> Optional[str]:
+    """The stored logo address, while visitors are served the logo at all."""
+    return _served(db, agent)[1]
+
+
+def _served(db: Session, agent: Agent) -> Tuple[dict, Optional[str]]:
+    """customization_metadata and the stored logo address as visitors get them.
+    Works on a copy: the stored dict belongs to the ORM and must keep the org's
+    real choices."""
     customization = agent.customization
     metadata = dict(customization.customization_metadata or {})
     launcher = metadata.get(LAUNCHER_KEY)
@@ -144,7 +153,7 @@ def for_visitors(db: Session, agent: Agent) -> Tuple[dict, Optional[str]]:
     if not customization.icon_url:
         metadata[LAUNCHER_KEY] = {**launcher, 'icon': FREE_ICON_FALLBACK}
         return metadata, None
-    return metadata, _visitor_logo_url(customization.icon_url)
+    return metadata, customization.icon_url
 
 
 def uncustomized_defaults() -> dict:

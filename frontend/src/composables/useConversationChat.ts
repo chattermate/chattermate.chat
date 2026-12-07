@@ -56,6 +56,8 @@ interface MessageStatusEvent {
   external_message_id?: string | null
   channel_status?: Message['channel_status']
   delivery_status?: string | null
+  /** Meta refused it because of the sending number (blocked), not the message */
+  delivery_blocked?: boolean
 }
 
 /** message_feedback: the visitor's thumb on an AI reply (null: taken back). */
@@ -394,7 +396,11 @@ export function useConversationChat(
     message.external_message_id = data.external_message_id ?? message.external_message_id
     message.channel_status = data.channel_status
     if (data.delivery_status) {
-      message.attributes = { ...message.attributes, delivery_status: data.delivery_status }
+      message.attributes = {
+        ...message.attributes,
+        delivery_status: data.delivery_status,
+        ...(data.delivery_blocked ? { delivery_blocked: true } : {}),
+      }
     }
   }
 

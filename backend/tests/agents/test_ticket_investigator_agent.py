@@ -118,3 +118,45 @@ def test_the_same_rejection_is_recorded_once_for_the_banner():
     agent._note_provider_error(error)
 
     assert len(agent.provider_errors) == 1
+
+
+# --- json-tool path when the model answers without the tool (local models) ---
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+
+from app.models.schemas.investigation import TriageResult
+
+
+def _json_tool_agent():
+    agent = TicketInvestigatorAgent(api_key="ollama", model_name="qwen2.5:7b", model_type="OPENAI_COMPATIBLE")
+    agent._use_json_tool_output = True
+    return agent
+
+
+def _triage_with_content(content):
+    agent = _json_tool_agent()
+    run = SimpleNamespace(content=content, metrics=None)
+    with patch("agno.agent.Agent") as agent_cls, \
+         patch("app.agents.ticket_investigator.create_model", return_value=MagicMock()):
+        agent_cls.return_value.arun = AsyncMock(return_value=run)
+        return asyncio.run(agent.triage("Cracked frame", "My new bike's frame is cracked"))
+
+
+def test_a_prose_reply_without_the_tool_is_unparseable_not_its_last_character():
+    """content.find('{') was -1, so the parser was handed the reply's last
+    character; now a prose reply is reported as having no JSON object."""
+    with patch("app.agents.ticket_investigator.logger") as log:
+        assert _triage_with_content("I think this is a hardware fault.") is None
+    assert "no JSON object" in str(log.error.call_args)
+
+
+def test_json_in_the_reply_text_still_parses_without_the_tool():
+    reply = ('Here you go: {"title": "Cracked frame", "priority": "high", "intent": "defect", '
+             '"summary": "New bike frame cracked.", "tags": ["frame"], "confidence": 0.8}')
+
+    result = _triage_with_content(reply)
+
+    assert isinstance(result, TriageResult)
+    assert result.priority == "high"

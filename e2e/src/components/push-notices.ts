@@ -1,5 +1,15 @@
-import type { Locator, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 import { step } from '../support/step'
+
+/**
+ * Put off the dashboard's first-time "Enable notifications" card, as its own
+ * snooze does (it then stays away for 14 days). `at` is when it was put off.
+ */
+export async function putOffFirstAsk(target: Page | BrowserContext, at = Date.now()): Promise<void> {
+  await target.addInitScript((value) => {
+    localStorage.setItem('cm-push-prompt-snoozed-at', String(value))
+  }, at)
+}
 
 // The headings of the four states: off, blocked, iPhone Safari, failed
 const PUSH_OFF_TITLE = /^(Notifications are (off on this device|blocked in this browser)|Add ChatterMate to your Home Screen|Couldn't set up notifications)$/
@@ -77,9 +87,6 @@ export class PushNotices {
    * away for 14). The card's own snooze, as the app stores it.
    */
   async firstAskPutOff(daysAgo: number): Promise<void> {
-    const at = Date.now() - daysAgo * 24 * 60 * 60 * 1000
-    await this.page.addInitScript((value) => {
-      localStorage.setItem('cm-push-prompt-snoozed-at', String(value))
-    }, at)
+    await putOffFirstAsk(this.page, Date.now() - daysAgo * 24 * 60 * 60 * 1000)
   }
 }

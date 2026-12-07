@@ -249,3 +249,17 @@ def test_deactivating_a_user_revokes_their_sessions(client, db, admin, agent):
 
     sessions = db.query(AuthSession).filter(AuthSession.user_id == agent.id).all()
     assert sessions and all(s.revoked_at is not None for s in sessions)
+
+
+def test_sign_in_and_refresh_report_the_dashboards_network(client, admin, monkeypatch):
+    from app.services import owner_marks
+    seen = []
+    monkeypatch.setattr(owner_marks, "enterprise_hook",
+                        lambda module, name: lambda db, *args: seen.append((name, *args)))
+    forwarded = {"X-Forwarded-For": "203.0.113.7"}
+    response = client.post(f"{USERS}/login", data={"username": admin.email, "password": ADMIN_PASSWORD},
+                           headers=forwarded)
+    tokens = response.json()
+    client.cookies.clear()
+    client.post(f"{USERS}/refresh", headers={**refresh_cookie(tokens["refresh_token"]), **forwarded})
+    assert seen == [("note_dashboard", admin.organization_id, "203.0.113.7")] * 2

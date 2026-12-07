@@ -17,7 +17,7 @@ limitations under the License.
 import enum
 import uuid
 
-from sqlalchemy import Column, String, Text, Boolean, DateTime, ForeignKey, JSON, UniqueConstraint
+from sqlalchemy import Column, String, Text, Boolean, DateTime, ForeignKey, Index, JSON, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy.dialects.postgresql import UUID
@@ -54,8 +54,16 @@ class ChannelAccount(Base):
     """
     __tablename__ = "channel_accounts"
 
+    # An external account belongs to one organization once proven: every
+    # channel's rows are proven when connected, except an email inbox's, which
+    # is proven when its forwarding test comes back (until then anyone could
+    # type the address). An organization holds an address once either way.
     __table_args__ = (
-        UniqueConstraint('channel_type', 'external_account_id', name='uq_channel_account_external'),
+        Index('uq_channel_account_external_verified', 'channel_type', 'external_account_id',
+              unique=True, postgresql_where=text('address_verified'),
+              sqlite_where=text('address_verified')),
+        UniqueConstraint('organization_id', 'channel_type', 'external_account_id',
+                         name='uq_channel_account_org_external'),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -78,6 +86,8 @@ class ChannelAccount(Base):
     # Non-secret channel settings (greeting, template defaults, storage mode, ...)
     settings = Column(JSON, default=dict)
     is_active = Column(Boolean, nullable=False, default=True)
+    # See __table_args__: false only for an email inbox not yet proven
+    address_verified = Column(Boolean, nullable=False, default=True, server_default=text('true'))
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

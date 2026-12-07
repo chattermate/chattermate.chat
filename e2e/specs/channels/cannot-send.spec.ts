@@ -1,6 +1,6 @@
 import {
-  test, expect, deliverWhatsAppReceipt, connectWhatsAppNumber, digits, expectUnchanged, listChannelAccounts, signUpWhatsAppNumber,
-  ApiClient, FakeExternals, IntegrationsPage, AI_REPLY,
+  test, expect, channels, deliverWhatsAppReceipt, connectWhatsAppNumber, digits, expectUnchanged, listChannelAccounts, signUpWhatsAppNumber,
+  unique, ApiClient, FakeExternals, IntegrationsPage, AI_REPLY,
 } from '@e2e'
 
 // A WhatsApp number can be connected and still unable to send: Meta refused to
@@ -15,12 +15,29 @@ import {
 const PIN_MISMATCH = { error: { message: 'Two step verification PIN Mismatch', type: 'OAuthException', code: 133005, fbtrace_id: 'e2e' } }
 const PAYMENT_BLOCKED = 'There is an error with the payment method. This will block business initiated conversations.'
 const LOCKED = { code: 131031, title: 'Business account has been locked.' }
+// DustAndFry and Deal By Deal, 2 Dec 2026: no card on the WhatsApp Business
+// account (blocked) and an unverified business (only limited)
+const NO_CARD_HEALTH = { health_status: {
+  can_send_message: 'BLOCKED',
+  entities: [
+    { entity_type: 'WABA', can_send_message: 'BLOCKED', errors: [{ error_code: 141006, error_description: PAYMENT_BLOCKED }] },
+    { entity_type: 'BUSINESS', can_send_message: 'LIMITED', errors: [{ error_code: 141010, error_description: 'Business not verified.' }] },
+  ],
+} }
 // Receipts are applied in the background; one read a second is plenty
 const FLAG_POLL = { ...AI_REPLY, intervals: [1_000] }
 
+async function account(api: ApiClient, accountId: string) {
+  return (await listChannelAccounts(api)).find((a) => a.id === accountId)
+}
+
 async function sendProblem(api: ApiClient, accountId: string): Promise<string | null> {
-  const account = (await listChannelAccounts(api)).find((a) => a.id === accountId)
-  return account?.send_problem ?? null
+  return (await account(api, accountId))?.send_problem ?? null
+}
+
+/** Meta's error code the fix was chosen by */
+async function sendProblemCode(api: ApiClient, accountId: string): Promise<string | null> {
+  return (await account(api, accountId))?.send_problem_advice?.code ?? null
 }
 
 test.describe('a WhatsApp number Meta will not let send', () => {
@@ -38,9 +55,12 @@ test.describe('a WhatsApp number Meta will not let send', () => {
     await expect(integrations.card('WhatsApp')).toContainText(warning)
     // The numbers list flags it, and its Manage opens the reason
     await integrations.manage('WhatsApp')
-    await expect(integrations.whatsAppNumber(number.account.display_name ?? '')).toContainText("Can't send replies")
+    await expect(integrations.whatsAppNumber(number.account.display_name ?? '')).toContainText('Meta is blocking replies')
     await integrations.manageWhatsAppNumber(number.account.display_name ?? '')
-    await expect(integrations.cannotSendPrompt()).toBeVisible()
+    // Meta's code picks the fix: turn off two-step verification, then reconnect
+    await expect(integrations.sendProblemGuide()).toContainText('Two-step verification')
+    await expect(integrations.sendProblemGuide()).toContainText('Two step verification PIN Mismatch')
+    await expect(integrations.sendProblemGuide().getByRole('button', { name: 'Reconnect' })).toBeVisible()
 
     // The customer turns off two-step verification in WhatsApp Manager and signs up again
     await restore()
@@ -56,18 +76,56 @@ test.describe('a WhatsApp number Meta will not let send', () => {
     const externals = new FakeExternals(request)
     const phoneNumberId = digits(15)
     // Registered fine, but the number's health says the WABA can't send (tkt-8)
-    const restore = await externals.respond({ provider: 'graph', action: phoneNumberId, status: 200, body: { health_status: {
-      can_send_message: 'BLOCKED',
-      entities: [{ entity_type: 'WABA', can_send_message: 'BLOCKED', errors: [{ error_code: 141006, error_description: PAYMENT_BLOCKED }] }],
-    } } })
+    const restore = await externals.respond({ provider: 'graph', action: phoneNumberId, status: 200, body: NO_CARD_HEALTH })
 
     const number = await signUpWhatsAppNumber(adminApi, phoneNumberId)
     await restore()
     expect(number.account.send_problem).toBe(PAYMENT_BLOCKED)
+    expect(number.account.send_problem_advice?.code).toBe('141006')
 
     const integrations = new IntegrationsPage(page)
     await integrations.goto()
     await expect(integrations.card('WhatsApp')).toContainText(integrations.cannotSendFor(number.account.display_name ?? ''))
+    // The fix is a card in Meta, not a reconnect here
+    await integrations.manage('WhatsApp')
+    await integrations.manageWhatsAppNumber(number.account.display_name ?? '')
+    const guide = integrations.sendProblemGuide()
+    await expect(guide).toContainText('Under Payment methods, add a card.')
+    await expect(guide).toContainText('only limits starting new chats')
+    await expect(guide.getByRole('link', { name: 'Full guide' })).toHaveAttribute('href', /whatsapp-replies-not-delivered/)
+    await expect(guide.getByRole('button', { name: 'Reconnect' })).toHaveCount(0)
+  })
+
+  test('a reply Meta blocks is marked in the inbox, which shows the fix above the list @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
+    await llm.script(agent, (s) => s.otherwise().reply('Your order ships tomorrow.'))
+    const customer = unique('Priya')
+    const chat = (await channels.WhatsApp({ api: adminApi, request, agentId: agent.id })).chatWith(customer)
+    const externals = new FakeExternals(request)
+    // Meta accepts the reply (its id is how the receipt finds it), then fails it
+    const wamid = `wamid.${unique('blocked')}`
+    const accept = await externals.respond({ provider: 'graph', action: 'messages', contains: chat.waId, status: 200,
+      body: { messaging_product: 'whatsapp', messages: [{ id: wamid }] }, times: 1 })
+    await chat.send('Where is my order?')
+    await expect.poll(() => chat.replies(), AI_REPLY).toEqual(['Your order ships tomorrow.'])
+    await accept()
+
+    // The receipt only says "locked"; the number's health check names the cause
+    const health = await externals.respond({ provider: 'graph', action: chat.number.phoneNumberId, status: 200, body: NO_CARD_HEALTH })
+    await deliverWhatsAppReceipt(request, chat.number, 'failed', [LOCKED], wamid)
+    await expect.poll(() => sendProblemCode(adminApi, chat.number.account.id), FLAG_POLL).toBe('141006')
+    await health()
+
+    await inbox.goto()
+    await expect(inbox.whatsAppBlockedStrip()).toContainText('Meta is blocking WhatsApp replies from')
+    await expect(inbox.whatsAppBlockedStrip()).toContainText('not a ChatterMate issue')
+    await inbox.openConversationWith(customer)
+    await expect(inbox.aiMessage('Your order ships tomorrow.')).toContainText('Not delivered: Meta blocked this reply')
+    await inbox.openWhatsAppBlockedFix()
+    await expect(inbox.whatsAppBlockedFix()).toContainText('Billing and payments')
+
+    // Fixed in Meta: the next reply is delivered and the line goes
+    await deliverWhatsAppReceipt(request, chat.number, 'delivered')
+    await expect.poll(() => sendProblemCode(adminApi, chat.number.account.id), FLAG_POLL).toBeNull()
   })
 
   test('a reply Meta fails because the account is locked flags it, and a delivered one clears it @channels', async ({ adminApi, request, page }) => {

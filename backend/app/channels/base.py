@@ -63,6 +63,24 @@ class InboundMessage:
     # The platform message this one replies to (WhatsApp context.id) — ties a
     # button tap back to the message that offered the button.
     reply_to_message_id: Optional[str] = None
+    # The message opened a new platform thread that the replies go into
+    # (a Slack top-level DM answered in its own thread)
+    starts_thread: bool = False
+    # A reply in a channel thread that doesn't mention the bot (Slack). It is
+    # kept only in a thread the bot was mentioned in, and answered only when
+    # it comes from the person who mentioned it.
+    thread_follow_up: bool = False
+    # Set when someone other than the person whose conversation this is wrote
+    # it (a colleague in a Slack thread): {"id", "name"}
+    thread_author: Optional[dict] = None
+    # A mention that brings the bot into a thread already under way: where
+    # this message sits in it (a Slack ts). catch_up reads what came before.
+    catch_up_before: Optional[str] = None
+    # Said in the thread before the bot was brought in (read by catch_up)
+    thread_history: bool = False
+    # A short-lived token for answering this message free of the account's
+    # message quota (LINE's Reply API); kept by the webhook, used once on send
+    reply_token: Optional[str] = None
 
 
 class InteractiveKind(str, enum.Enum):
@@ -194,6 +212,10 @@ class ChannelAdapter(ABC):
     # Whether a sent message can be changed on the platform (edit_text), so
     # its id is worth recording and the inbox offers Edit
     supports_edit: ClassVar[bool] = False
+    # Whether several platform users can write in one conversation (a Slack
+    # channel thread), so a message records who wrote it when that isn't the
+    # person the conversation belongs to
+    shared_conversations: ClassVar[bool] = False
 
     @property
     def supports_interactive(self) -> bool:
@@ -254,6 +276,11 @@ class ChannelAdapter(ABC):
         threading). Default: nothing."""
         return {}
 
+    def conversation_title(self, inbound: InboundMessage) -> Optional[str]:
+        """A title for a conversation this message starts, shown in the inbox
+        (an email's subject). Default: none, so one is written when it closes."""
+        return None
+
     # --- Optional interactive capabilities (default: unsupported no-ops so
     # channels without them are simply skipped) ---
 
@@ -266,10 +293,27 @@ class ChannelAdapter(ABC):
         """Show a 'typing…' indicator while the agent composes a reply."""
         return None
 
+    async def on_conversation_started(self, account: ChannelAccount, conversation: ChannelConversation,
+                                      inbound: InboundMessage) -> None:
+        """A customer message just opened a new conversation — a chance to
+        post a channel-only notice before the reply. Default: nothing."""
+        return None
+
     async def mark_read(self, account: ChannelAccount, external_message_id: str) -> None:
         """Mark a customer's message read without a typing indicator — for a
         message something other than the AI answers."""
         return None
+
+    async def expand_inbound(self, account: ChannelAccount, inbound: InboundMessage) -> InboundMessage:
+        """Turn platform references in the message text into what a reader
+        understands (Slack's <@U…> mentions become @Name). Default: unchanged."""
+        return inbound
+
+    async def catch_up(self, account: ChannelAccount, inbound: InboundMessage) -> List[InboundMessage]:
+        """What a thread said before the bot was brought into it (see
+        InboundMessage.catch_up_before), oldest first; the caller names the
+        authors and keeps them. Never raises. Default: nothing."""
+        return []
 
     async def fetch_profile(self, account: ChannelAccount, external_user_id: str) -> dict:
         """Look up the customer's real name/email from the platform API when the

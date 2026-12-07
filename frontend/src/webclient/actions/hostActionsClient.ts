@@ -175,6 +175,8 @@ export interface HostActionsDeps {
 
 /** Extra time past an action's own timeout before the widget gives up on the page. */
 export const PAGE_GRACE_MS = 2000
+/** How many answered calls the widget remembers, so a late replay of one gets its answer again. */
+export const SETTLED_REMEMBERED = 50
 
 export function createHostActionsClient(deps: HostActionsDeps) {
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
@@ -192,6 +194,15 @@ export function createHostActionsClient(deps: HostActionsDeps) {
   const previews = new Map<string, ActionRequest>()
   // Server-run calls the visitor approved, waiting on the server's outcome: their label.
   const onServer = new Map<string, string>()
+  // Calls this widget has answered, with the answer: the server may replay one
+  // before it has recorded the answer, and gets the same answer again.
+  const settled = new Map<string, Record<string, unknown>>()
+
+  function answer(result: Record<string, unknown> & { call_id: string }) {
+    settled.set(result.call_id, result)
+    if (settled.size > SETTLED_REMEMBERED) settled.delete(settled.keys().next().value as string)
+    deps.emit('action_result', result)
+  }
 
   /** Tell the server what this page offers. Sent again on every connection. */
   function announce() {
@@ -234,7 +245,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       return
     }
     const confirmed = running?.confirmed ?? undefined
-    deps.emit('action_result', { call_id: callId, status, confirmed, ...extra })
+    answer({ call_id: callId, status, confirmed, ...extra })
   }
 
   function setPending(next: PendingConfirm | null) {
@@ -266,12 +277,31 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     })
   }
 
+  /** A replay of a call still asking: its confirm text may now be filled from
+   *  page context that arrived after the first send (a reconnect). */
+  function refreshConfirmText(request: ActionRequest) {
+    const previewing = previews.get(request.call_id)
+    if (previewing) previews.set(request.call_id, { ...previewing, confirm_text: request.confirm_text })
+    if (pending?.request.call_id === request.call_id && pending.request.confirm_text !== request.confirm_text) {
+      pending = { ...pending, request: { ...pending.request, confirm_text: request.confirm_text } }
+      deps.onConfirmChange(pending)
+    }
+  }
+
   /** The server asks the page to run an action. */
   function handleRequest(request: ActionRequest) {
     if (!request || typeof request.call_id !== 'string') return
+    const answered = settled.get(request.call_id)
+    if (answered) {
+      deps.emit('action_result', answered)
+      return
+    }
     // A replay (after a reconnect) of a call already running, previewing or on screen.
     if (waiting.has(request.call_id) || previews.has(request.call_id) || onServer.has(request.call_id)
-      || pending?.request.call_id === request.call_id) return
+      || pending?.request.call_id === request.call_id) {
+      refreshConfirmText(request)
+      return
+    }
     if (request.runs_on === 'server') {
       // Always asked, and only asked: the page has no part in it.
       setPending({ request, preview: null, details: serverDetailsOf(request.details) })
@@ -381,7 +411,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       done('declined')
       return
     }
-    deps.emit('action_result', { call_id: request.call_id, status: 'declined', confirmed: false })
+    answer({ call_id: request.call_id, status: 'declined', confirmed: false })
   }
 
   /** Run an action the widget itself started (a chip), with the same asking

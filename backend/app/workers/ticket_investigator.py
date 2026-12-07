@@ -24,6 +24,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
+from sqlalchemy.exc import ProgrammingError
+
 from app.channels.app_hooks import load_extensions
 from app.core.config import settings
 from app.core.logger import get_logger
@@ -49,6 +51,9 @@ logger = get_logger(__name__)
 
 RUN_POLL_INTERVAL_SECONDS = 15
 LIFECYCLE_POLL_INTERVAL_SECONDS = 300
+# Startup reap retries while the backend is still migrating (about 5 minutes).
+REAP_STARTUP_ATTEMPTS = 20
+REAP_RETRY_DELAY_SECONDS = 15
 TRIAGE_WALL_SECONDS = 120
 # Fallbacks when a run row / settings row leaves a budget unset (mirrors the
 # model server_defaults so behaviour can't drift between them).
@@ -644,14 +649,40 @@ async def run_ticket_lifecycle() -> None:
                     pass
 
 
-def reap_orphaned_runs() -> None:
+def reap_orphaned_runs() -> bool:
+    """Fail the runs a previous process left RUNNING. Returns False only when
+    the schema isn't ready yet (the backend hasn't run its migrations), the
+    one failure worth retrying."""
     try:
         with SessionLocal() as db:
             reaped = InvestigationRepository(db).reap_orphaned_runs()
         if reaped:
             logger.warning(f"Reaped {reaped} orphaned investigation run(s) on startup")
+    except ProgrammingError as e:
+        # UndefinedTable / UndefinedColumn: migrations still running
+        logger.warning(f"Investigation orphan reap: schema not ready yet ({e.orig!r})")
+        return False
     except Exception as e:
         logger.error(f"Investigation orphan reap failed (non-fatal): {e}")
+    return True
+
+
+async def reap_orphaned_runs_on_startup(
+    attempts: int = REAP_STARTUP_ATTEMPTS,
+    delay: int = REAP_RETRY_DELAY_SECONDS,
+) -> None:
+    """Reap before the run loop starts, retrying while the schema isn't ready.
+
+    The worker can start before the backend has run its migrations, so the
+    first try may fail. It has to finish before the loop claims new runs:
+    a reap after that would fail this process's own live runs."""
+    for attempt in range(1, attempts + 1):
+        if reap_orphaned_runs():
+            return
+        if attempt < attempts:
+            await asyncio.sleep(delay)
+    logger.error(f"Investigation orphan reap gave up after {attempts} attempts; "
+                 "orphaned runs stay RUNNING until the next restart")
 
 
 async def run_ticket_investigator_loop(poll_interval: int = RUN_POLL_INTERVAL_SECONDS):
@@ -680,7 +711,7 @@ async def main():
     configure_socketio()
     # Ticket replies reach customers' channels from this process too
     load_extensions()
-    reap_orphaned_runs()
+    await reap_orphaned_runs_on_startup()
     await asyncio.gather(
         run_ticket_investigator_loop(),
         run_ticket_lifecycle_loop(),

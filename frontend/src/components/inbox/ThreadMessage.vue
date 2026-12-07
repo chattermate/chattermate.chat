@@ -32,6 +32,7 @@ import MessageTag from '@/components/conversations/MessageTag.vue'
 import VisitorFeedbackMark from '@/components/conversations/VisitorFeedbackMark.vue'
 import MessageEditor from './MessageEditor.vue'
 import { sentByMe } from './threadContent'
+import { BLOCKED_REPLY_TEXT, WHATSAPP_BLOCKED_HELP_URL } from '@/utils/sendProblem'
 
 type Attachment = NonNullable<Message['attachments']>[number]
 
@@ -75,6 +76,14 @@ const teamLabel = computed(() => {
   return props.message.user_name || 'Teammate'
 })
 
+// Someone other than the customer wrote it, in a shared thread (a colleague
+// in a Slack thread), or it was said there before the bot joined
+const threadAuthor = computed<string | null>(() => props.message.attributes?.thread_author?.name || null)
+const threadAuthorTag = computed(() => {
+  if (!threadAuthor.value) return null
+  return props.message.attributes?.thread_history
+    ? `Earlier in the thread · ${threadAuthor.value}` : `From ${threadAuthor.value}`
+})
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
@@ -84,7 +93,7 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
   <p v-if="side === 'system'" class="system-line">{{ message.message }}</p>
 
   <div v-else class="message" :class="[side, legacyClass]">
-    <span v-if="side === 'customer'" class="avatar" aria-hidden="true">{{ getInitials(customerName) }}</span>
+    <span v-if="side === 'customer'" class="avatar" aria-hidden="true">{{ getInitials(threadAuthor || customerName) }}</span>
     <div class="stack">
       <span v-if="side === 'ai'" class="who ai-who">
         <span aria-hidden="true" v-html="navIconSvg('sparkle', 12)"></span>
@@ -113,6 +122,7 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
           </ul>
         </template>
         <template v-else>
+          <MessageTag v-if="threadAuthorTag" icon="fa-solid fa-user-group" :label="threadAuthorTag" />
           <MessageTag v-if="message.attributes?.interactive_reply" icon="fa-solid fa-hand-pointer" label="Button reply" />
           <MessageTag
             v-if="message.attributes?.source === 'app'"
@@ -144,7 +154,11 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
         <span>{{ message.timeAgo }}</span>
         <MessageStatusTicks :status="message.channel_status" />
         <VisitorFeedbackMark v-if="feedback" :value="feedback" />
-        <span v-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
+        <span v-if="message.attributes?.delivery_blocked" class="delivery-failed delivery-blocked">
+          {{ BLOCKED_REPLY_TEXT }}
+          <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
+        </span>
+        <span v-else-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
         <router-link v-if="side === 'ai' && correctionLink" :to="correctionLink" class="correct">Correct this answer</router-link>
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
@@ -264,6 +278,17 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
 
 .delivery-failed {
   color: var(--c-warn);
+  font-weight: 600;
+}
+
+/* Longer than the other meta bits: may wrap on a phone */
+.delivery-blocked {
+  white-space: normal;
+}
+
+.delivery-fix {
+  margin-left: 4px;
+  color: var(--accent-ink);
   font-weight: 600;
 }
 

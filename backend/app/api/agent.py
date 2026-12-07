@@ -46,6 +46,7 @@ from app.services.agent_quota import check_agent_quota
 from app.services.agent_removal import LastAgentError, delete_agent, removal_impact
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
 from app.services.file_storage import agent_photo_folder
+from app.services.knowledge_source_agent import link_waiting_sources
 from app.services.widget_presence import widget_presence
 from pydantic import BaseModel
 from agno.agent import Agent as AgnoAgent
@@ -158,11 +159,11 @@ async def create_agent(
         customization = AgentCustomization(
             agent_id=agent.id, customization_metadata=launcher.first_save_metadata(None))
         db.add(customization)
+        waiting = _link_waiting_knowledge(db, current_user.organization_id, agent.id)
         db.commit()
         db.refresh(agent)
         db.refresh(customization)
 
-        # Prepare response with empty knowledge list
         response = AgentWithCustomizationResponse(
             id=agent.id,
             name=agent.name,
@@ -197,7 +198,7 @@ async def create_agent(
             offline_ask_email=agent.offline_ask_email is not False,
             handover_notice_enabled=agent.handover_notice_enabled is not False,
             handover_message=agent.handover_message,
-            knowledge=[],
+            knowledge=[{"id": k.id, "name": k.source, "type": k.source_type} for k in waiting],
             groups=[]
         )
         
@@ -210,6 +211,18 @@ async def create_agent(
         logger.error(f"Error creating agent: {str(e)}")
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _link_waiting_knowledge(db: Session, organization_id: UUID, agent_id: UUID) -> list:
+    """An organization's first agent answers from what it added before having
+    one. Never fatal: the agent is created either way, and the Knowledge page
+    still offers to link what is left."""
+    try:
+        with db.begin_nested():
+            return link_waiting_sources(db, organization_id, agent_id)
+    except Exception as e:
+        logger.error(f"Could not link waiting knowledge to new agent {agent_id}: {e}")
+        return []
 
 
 def _org_agent_or_404(db: Session, agent_id: UUID, organization_id: UUID) -> Agent:

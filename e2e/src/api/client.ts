@@ -27,6 +27,9 @@ interface CallOptions {
  */
 export const NO_COOKIES = { storageState: { cookies: [], origins: [] } }
 
+/** Methods a reset connection may be retried for: sending them twice changes nothing more. */
+const RESENDABLE = new Set(['GET', 'PUT'])
+
 export class ApiClient {
   readonly request: APIRequestContext
   private token?: string
@@ -65,8 +68,8 @@ export class ApiClient {
       return await this.fetch(method, path, options)
     } catch (error) {
       // The server may close an idle keep-alive connection just as it is reused.
-      // Only a read is safe to send twice.
-      if (method !== 'GET' || !String(error).includes('ECONNRESET')) throw error
+      // Only a read or a PUT (it sets the same state again) is safe to send twice.
+      if (!RESENDABLE.has(method) || !String(error).includes('ECONNRESET')) throw error
       return this.fetch(method, path, options)
     }
   }

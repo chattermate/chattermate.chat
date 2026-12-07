@@ -573,6 +573,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/slack/{account_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Slack Settings
+         * @description Change how the workspace's DMs are grouped into conversations. Applies
+         *     to messages from now on; open conversations keep their current keying.
+         */
+        patch: operations["update_slack_settings_api_v1_channels_slack__account_id__settings_patch"];
+        trace?: never;
+    };
     "/api/v1/channels/slack/{account_id}": {
         parameters: {
             query?: never;
@@ -590,6 +611,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/email/address-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Address Name
+         * @description The forwarding address an inbox would get: `name` cleaned and checked
+         *     (free and not reserved, with a free one suggested when it isn't), or with
+         *     no name the one it would be given. An inbox that has one, or a support
+         *     address reconnected in this workspace, keeps its own.
+         */
+        get: operations["check_address_name_api_v1_channels_email_address_name_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/email": {
         parameters: {
             query?: never;
@@ -601,11 +645,76 @@ export interface paths {
         put?: never;
         /**
          * Connect Email
-         * @description Connect a support inbox. The response's webhook_url must be configured
-         *     as the inbound-parse/forwarding target on the email provider. Outbound
-         *     replies use the inbox's own SMTP when provided, else the platform SMTP.
+         * @description Connect a support inbox. Mail reaches it through a forwarding address
+         *     (hosted mode, shown in `email.forward_address`) or an inbound-parse
+         *     webhook (`webhook_url`). Replies use the inbox's own SMTP when provided,
+         *     else the hosted address, else the platform's. The address is the
+         *     organization's once a forwarding test comes back. `address_name` picks
+         *     the forwarding address's name (409 when taken, 400 when not allowed).
          */
         post: operations["connect_email_api_v1_channels_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Email Status
+         * @description Whether mail reaches the inbox, how to forward it, and how replies go out.
+         */
+        get: operations["get_email_status_api_v1_channels_email__account_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Email Check
+         * @description Email the support address a one-time test. When forwarding works it
+         *     comes back within a minute or two and the inbox shows as receiving.
+         */
+        post: operations["send_email_check_api_v1_channels_email__account_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/sending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Email Sending
+         * @description Send replies through the inbox's own SMTP server (checked by logging
+         *     in before saving), or the default: the hosted address, else the platform's.
+         */
+        put: operations["set_email_sending_api_v1_channels_email__account_id__sending_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1350,9 +1459,9 @@ export interface paths {
         put?: never;
         /**
          * Slack Webhook
-         * @description Slack Events API endpoint: URL verification handshake plus @mention and
-         *     DM events, verified against the app signing secret, acked immediately and
-         *     processed in the background.
+         * @description Slack Events API endpoint: URL verification handshake plus @mention,
+         *     DM and channel-thread events, verified against the app signing secret,
+         *     acked immediately and processed in the background.
          */
         post: operations["slack_webhook_api_v1_webhooks_slack_post"];
         delete?: never;
@@ -4174,11 +4283,13 @@ export interface paths {
         };
         /**
          * Launcher Logo
-         * @description The launcher logo for the embed loader's image: a redirect to the current file.
+         * @description The launcher logo for the embed loader's image, as bytes from this host.
          *
          *     The loader builds this address itself, so the page never puts a URL it was sent
-         *     in a message into an image, and an expired signature is never its problem.
-         *     Served only while the plan covers the logo, like everything else visitors get.
+         *     in a message into an image. Serving the file here rather than redirecting to
+         *     storage keeps storefronts to hosts they can declare (Shopify's network_access
+         *     refuses shared ones like s3.amazonaws.com). Served only while the plan covers
+         *     the logo, like everything else visitors get.
          */
         get: operations["launcher_logo_api_v1_widgets__widget_id__launcher_logo_get"];
         put?: never;
@@ -6666,10 +6777,16 @@ export interface components {
             needs_reconnect: boolean;
             /** Send Problem */
             send_problem?: string | null;
+            send_problem_advice?: components["schemas"]["SendProblemAdviceOut"] | null;
             /** Webhook Verify Token */
             webhook_verify_token?: string | null;
             /** Webhook Auto Configured */
             webhook_auto_configured?: boolean | null;
+            /** Dm Threads */
+            dm_threads?: boolean | null;
+            /** Permissions Outdated */
+            permissions_outdated?: boolean | null;
+            email?: components["schemas"]["EmailStatusOut"] | null;
         };
         /** ChatDetailResponse */
         ChatDetailResponse: {
@@ -7376,12 +7493,56 @@ export interface components {
             /** Domain Verified At */
             domain_verified_at?: string | null;
         };
+        /**
+         * EmailAddressNameOut
+         * @description A forwarding address's name, checked: see EmailHosting.check_name.
+         */
+        EmailAddressNameOut: {
+            /** Name */
+            name: string;
+            /** Address */
+            address: string;
+            /** Available */
+            available: boolean;
+            /**
+             * Kept
+             * @default false
+             */
+            kept: boolean;
+            /**
+             * Suffixed
+             * @default false
+             */
+            suffixed: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Suggestion */
+            suggestion?: string | null;
+        };
+        /**
+         * EmailCheckOut
+         * @description A forwarding test in flight.
+         */
+        EmailCheckOut: {
+            /** Sent At */
+            sent_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** EmailCheckSentOut */
+        EmailCheckSentOut: {
+            /** Sent To */
+            sent_to: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** EmailConnectRequest */
         EmailConnectRequest: {
-            /** Inbound Address */
-            inbound_address: string;
-            /** Display Name */
-            display_name?: string | null;
             /** Smtp Host */
             smtp_host?: string | null;
             /** Smtp Port */
@@ -7394,6 +7555,93 @@ export interface components {
             from_email?: string | null;
             /** Smtp Use Ssl */
             smtp_use_ssl?: boolean | null;
+            /** Inbound Address */
+            inbound_address: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Inbound Mode */
+            inbound_mode?: ("hosted" | "webhook") | null;
+            /** Address Name */
+            address_name?: string | null;
+        };
+        /**
+         * EmailForwardCodeOut
+         * @description What the mail provider sent to the forwarding address to confirm it: a
+         *     code to type in (older Gmail), a link to open (Gmail now), or the email
+         *     itself when it was neither.
+         */
+        EmailForwardCodeOut: {
+            /** Code */
+            code?: string | null;
+            /** Confirm Url */
+            confirm_url?: string | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Provider */
+            provider: string;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+        };
+        /**
+         * EmailSendingRequest
+         * @description How replies go out: 'smtp' (the inbox's own server, fields required)
+         *     or 'default' (the hosted address, else the platform's).
+         */
+        EmailSendingRequest: {
+            /** Smtp Host */
+            smtp_host?: string | null;
+            /** Smtp Port */
+            smtp_port?: number | null;
+            /** Smtp Username */
+            smtp_username?: string | null;
+            /** Smtp Password */
+            smtp_password?: string | null;
+            /** From Email */
+            from_email?: string | null;
+            /** Smtp Use Ssl */
+            smtp_use_ssl?: boolean | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "smtp" | "default";
+        };
+        /**
+         * EmailStatusOut
+         * @description An email inbox's inbound path, for the setup screen and the CLI.
+         */
+        EmailStatusOut: {
+            /** Inbound Mode */
+            inbound_mode: string;
+            /** Forward Address */
+            forward_address?: string | null;
+            /** Webhook Url */
+            webhook_url?: string | null;
+            /** State */
+            state?: string | null;
+            /** Verified At */
+            verified_at?: string | null;
+            /** Last Inbound At */
+            last_inbound_at?: string | null;
+            /** Address Verified */
+            address_verified: boolean;
+            check?: components["schemas"]["EmailCheckOut"] | null;
+            forward_code?: components["schemas"]["EmailForwardCodeOut"] | null;
+            /** Send Mode */
+            send_mode: string;
+            /** From Address */
+            from_address: string;
+            /** Reply To */
+            reply_to?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Hosting Available */
+            hosting_available: boolean;
         };
         /**
          * EmbeddedSignupConfigOut
@@ -9364,6 +9612,32 @@ export interface components {
          */
         SSLStatus: "none" | "pending" | "active" | "failed";
         /**
+         * SendProblemAdviceOut
+         * @description How to fix what stops a number sending, from whatsapp_send_problems.
+         */
+        SendProblemAdviceOut: {
+            /** Code */
+            code?: string | null;
+            /** Title */
+            title: string;
+            /** Meta Side */
+            meta_side: string;
+            /** Meta Message */
+            meta_message: string;
+            /** Steps */
+            steps: string[];
+            /** Notes */
+            notes: string[];
+            /** Action Label */
+            action_label: string;
+            /** Action Url */
+            action_url: string;
+            /** Help Url */
+            help_url: string;
+            /** Reconnect */
+            reconnect: boolean;
+        };
+        /**
          * SessionStatus
          * @enum {string}
          */
@@ -9493,6 +9767,14 @@ export interface components {
             id: string;
             /** Shop Domain */
             shop_domain: string;
+        };
+        /**
+         * SlackSettingsRequest
+         * @description Slack workspace options the settings UI can change.
+         */
+        SlackSettingsRequest: {
+            /** Dm Threads */
+            dm_threads: boolean;
         };
         /** SmsConnectRequest */
         SmsConnectRequest: {
@@ -11863,6 +12145,43 @@ export interface operations {
             };
         };
     };
+    update_slack_settings_api_v1_channels_slack__account_id__settings_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SlackSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     disconnect_slack_api_v1_channels_slack__account_id__delete: {
         parameters: {
             query?: never;
@@ -11896,6 +12215,41 @@ export interface operations {
             };
         };
     };
+    check_address_name_api_v1_channels_email_address_name_get: {
+        parameters: {
+            query?: {
+                inbound_address?: string;
+                name?: string;
+                display_name?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailAddressNameOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     connect_email_api_v1_channels_email_post: {
         parameters: {
             query?: never;
@@ -11908,6 +12262,109 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["EmailConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_email_status_api_v1_channels_email__account_id__status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_email_check_api_v1_channels_email__account_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCheckSentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_email_sending_api_v1_channels_email__account_id__sending_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailSendingRequest"];
             };
         };
         responses: {
@@ -19101,7 +19558,9 @@ export interface operations {
     launcher_logo_api_v1_widgets__widget_id__launcher_logo_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "if-none-match"?: string | null;
+            };
             path: {
                 widget_id: string;
             };

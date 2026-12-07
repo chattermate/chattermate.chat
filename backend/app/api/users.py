@@ -37,6 +37,7 @@ from app.services.auth_sessions import (
     PASSWORD_LOGIN, REFRESH, issue_tokens, live_payload, revoke_session, revoke_user_sessions, session_id_of,
     session_method, session_user_payload,
 )
+from app.services import owner_marks
 from app.services.sign_in_policy import SignInRefused, check_sign_in
 from app.services.sso_accounts import forget_identities, same_address
 from app.core.logger import get_logger
@@ -503,6 +504,7 @@ async def login(
         revoke_presented_sessions(db, request)
         access_token, refresh_token = issue_tokens(db, user.id, user.organization_id, auth_method=PASSWORD_LOGIN)
         db.commit()
+        owner_marks.note_dashboard(db, request, user.organization_id)
 
         # Get role info
         role = db.query(Role).filter(Role.id == user.role_id).first()
@@ -605,6 +607,7 @@ async def refresh_token(
         user.last_seen = func.now()
         access_token, refresh_token = issue_tokens(db, user_id, org_id, sid=payload.get("sid"))
         db.commit()
+        owner_marks.note_dashboard(db, request, org_id)
 
         role = db.query(Role).filter(Role.id == user.role_id).first()
 

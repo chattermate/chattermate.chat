@@ -35,7 +35,7 @@ from app.channels.meta_base import (
     exchange_instagram_long_lived,
     graph_get,
     graph_list_all,
-    whatsapp_send_blocker,
+    whatsapp_health,
     graph_post,
     graph_post_json,
     instagram_token_payload,
@@ -855,53 +855,19 @@ class TestGraphPostAuthFailure:
         assert result.auth_failed is False
 
 
-class TestWhatsAppSendBlocker:
+class TestWhatsAppHealth:
     """Meta's health_status: registered and connected is not the same as able to send."""
 
     def _health(self, monkeypatch, response):
         monkeypatch.setattr("app.channels.meta_base.graph_get", AsyncMock(return_value=response))
 
     @pytest.mark.asyncio
-    async def test_a_blocked_waba_gives_metas_reason(self, monkeypatch):
-        """tkt-8's actual status: the number LIMITED, the WABA BLOCKED on billing."""
-        self._health(monkeypatch, (True, {"health_status": {
-            "can_send_message": "BLOCKED",
-            "entities": [
-                {"entity_type": "PHONE_NUMBER", "can_send_message": "LIMITED", "errors": [
-                    {"error_code": 138024, "error_description": "Calling cannot use SIP"}]},
-                {"entity_type": "WABA", "can_send_message": "BLOCKED", "errors": [
-                    {"error_code": 141006, "error_description": "There is an error with the payment method."}]},
-                {"entity_type": "BUSINESS", "can_send_message": "LIMITED", "errors": [
-                    {"error_code": 141010, "error_description": "Not verified."}]},
-            ]}}))
-
-        assert await whatsapp_send_blocker("PN1", "token") == "There is an error with the payment method."
+    async def test_returns_the_status_as_meta_gave_it(self, monkeypatch):
+        status = {"can_send_message": "BLOCKED", "entities": []}
+        self._health(monkeypatch, (True, {"health_status": status}))
+        assert await whatsapp_health("PN1", "token") == status
 
     @pytest.mark.asyncio
-    async def test_limited_or_available_is_not_blocked(self, monkeypatch):
-        self._health(monkeypatch, (True, {"health_status": {"can_send_message": "LIMITED", "entities": []}}))
-        assert await whatsapp_send_blocker("PN1", "token") is None
-
-    @pytest.mark.asyncio
-    async def test_blocked_without_a_description_still_says_so(self, monkeypatch):
-        self._health(monkeypatch, (True, {"health_status": {"can_send_message": "BLOCKED"}}))
-        assert await whatsapp_send_blocker("PN1", "token")
-
-    @pytest.mark.asyncio
-    async def test_an_unreadable_status_is_not_a_problem(self, monkeypatch):
+    async def test_an_unreadable_status_is_none(self, monkeypatch):
         self._health(monkeypatch, (False, {"error": {"message": "Unsupported get request"}}))
-        assert await whatsapp_send_blocker("PN1", "token") is None
-
-
-@pytest.mark.asyncio
-async def test_a_refused_send_keeps_metas_error_code(monkeypatch):
-    """A queue of business messages tells "add a payment method" from "try again" by the code."""
-    import httpx
-    from app.channels import meta_base
-
-    def refuse(request):
-        return httpx.Response(400, json={"error": {"message": "Payment issue", "code": 131042}})
-    client = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
-    monkeypatch.setattr(meta_base, "_get_http_client", lambda: client)
-    result = await meta_base.graph_post("PN1/messages", "tok", {"to": "1"})
-    assert (result.ok, result.error, result.error_code) == (False, "Payment issue", 131042)
+        assert await whatsapp_health("PN1", "token") is None

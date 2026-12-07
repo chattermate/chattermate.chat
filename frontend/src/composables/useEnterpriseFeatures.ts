@@ -16,6 +16,7 @@ limitations under the License.
 
 import { ref, readonly, defineComponent, defineAsyncComponent, h } from 'vue'
 import type { Component } from 'vue'
+import type { LocationQuery } from 'vue-router'
 
 // Create a proper Vue component for the fallback
 const NotAvailableComponent = defineComponent({
@@ -61,7 +62,7 @@ interface SubscriptionGuard {
   subscriptionGuard: (to: any, from: any, next: any) => void
 }
 
-type EnterpriseModule = {
+export type EnterpriseModule = {
   default?: Component
   subscriptionStore?: SubscriptionStore
   subscriptionGuard?: (to: any, from: any, next: any) => void
@@ -71,6 +72,7 @@ type EnterpriseModule = {
   useShopifyIntegration?: (agentId: string) => any
   setupService?: { getProgress: () => Promise<{ step: string; agent_id: string | null; widget_id: string | null }> }
   wordpressSites?: { connectToken: (widgetId: string, siteUrl: string, returnUrl: string) => Promise<string> }
+  captureSignupAttribution?: (query: LocationQuery) => void
 }
 
 // Create a mapping of module paths to their direct imports
@@ -151,6 +153,10 @@ const moduleImports = {
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // Which emails the user gets, on their settings page (nothing in open source)
+  userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
+  // Counts a dashboard visit that came from one of our emails (nothing in open source)
+  emailClickReporter: '/src/modules/enterprise/components/email/EmailClickReporter.vue',
 }
 
 /** Renders nothing: the open-source stand-in for an enterprise-only surface. */

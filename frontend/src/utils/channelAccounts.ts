@@ -29,7 +29,7 @@ export const accountWarning = (accounts: ChannelAccount[]): string | undefined =
       ? `Access expired for ${expired.map(accountName).join(', ')} — reconnect to resume replies.`
       : '',
     blocked.length
-      ? `${blocked.map(accountName).join(', ')} can't send replies — open it to see why.`
+      ? `Meta is blocking replies from ${blocked.map(accountName).join(', ')}. Open it for the fix.`
       : '',
   ].filter(Boolean)
   return warnings.length ? warnings.join(' ') : undefined
@@ -53,11 +53,12 @@ export const noAgentWarning = (accounts: ChannelAccount[]): string | undefined =
 
 /** The account a card's Manage opens: one that needs fixing first, so the
  *  card's warning leads to its fix (credentials, then sending, then a missing
- *  agent), else the first connected. */
+ *  agent, then permissions to grant), else the first connected. */
 export const accountToManage = (accounts: ChannelAccount[]): ChannelAccount | null =>
   accounts.find(a => a.needs_reconnect)
   ?? accounts.find(a => a.send_problem)
   ?? accounts.find(a => !a.agent_id)
+  ?? accounts.find(a => a.permissions_outdated)
   ?? accounts[0]
   ?? null
 
@@ -69,7 +70,18 @@ export const accountNamesSummary = (accounts: ChannelAccount[], shown = 2): stri
   return `${names.slice(0, shown).join(', ')} and ${names.length - shown} more`
 }
 
-export interface NumberLimitState {
+/** What a capped channel's accounts are called, and the word that names them
+ *  in the plan's limit ("2 WhatsApp numbers", "1 email inbox"). */
+export interface AccountNoun {
+  one: string
+  many: string
+  qualifier: string
+}
+
+export const WHATSAPP_NUMBER: AccountNoun = { one: 'number', many: 'numbers', qualifier: 'WhatsApp' }
+export const EMAIL_INBOX: AccountNoun = { one: 'inbox', many: 'inboxes', qualifier: 'email' }
+
+export interface AccountLimitState {
   /** "1 of 2 numbers on your plan", or "2 numbers connected" with no limit */
   usage: string
   /** Connected as many as the plan allows */
@@ -79,18 +91,20 @@ export interface NumberLimitState {
 }
 
 /** How a channel's connected count reads against the plan's limit (null = none). */
-export const numberLimitState = (connected: number, limit: number | null): NumberLimitState => {
-  const plural = (n: number) => (n === 1 ? 'number' : 'numbers')
+export const accountLimitState = (
+  connected: number, limit: number | null, noun: AccountNoun,
+): AccountLimitState => {
+  const plural = (n: number) => (n === 1 ? noun.one : noun.many)
   if (limit === null) {
     return { usage: `${connected} ${plural(connected)} connected`, atLimit: false, limitText: '' }
   }
-  // Past the limit after a downgrade: every number keeps working, none can be added
+  // Past the limit after a downgrade: every account keeps working, none can be added
   const usage = connected > limit
     ? `${connected} ${plural(connected)} connected · your plan includes ${limit}`
     : `${connected} of ${limit} ${plural(limit)} on your plan`
   return {
     usage,
     atLimit: connected >= limit,
-    limitText: `Your plan includes ${limit} WhatsApp ${plural(limit)}.`,
+    limitText: `Your plan includes ${limit} ${noun.qualifier} ${plural(limit)}.`,
   }
 }

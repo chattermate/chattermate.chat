@@ -42,6 +42,18 @@ export function connectEmail(api: ApiClient, inboundAddress: string): Promise<Ch
   return connect(api, '/channels/email', { inbound_address: inboundAddress })
 }
 
+/** Whether mail reaches an email inbox, and where its mail goes in (EmailStatusOut). */
+export type EmailStatus = Schemas['EmailStatusOut']
+
+export function emailStatus(api: ApiClient, accountId: string): Promise<EmailStatus> {
+  return api.get<EmailStatus>(`/channels/email/${accountId}/status`)
+}
+
+/** Emails the support address a forwarding test, as the setup panel's button does. */
+export async function sendEmailTest(api: ApiClient, accountId: string): Promise<void> {
+  await api.post(`/channels/email/${accountId}/check`)
+}
+
 export function connectSms(
   api: ApiClient,
   provider: 'twilio' | 'plivo',
@@ -64,6 +76,11 @@ export async function installSlack(api: ApiClient, code: string): Promise<void> 
   const callback = await api.raw('GET', '/channels/slack/callback', { params: { code, state }, maxRedirects: 0 })
   const location = callback.headers().location ?? ''
   if (!location.includes('status=success')) throw new Error(`Slack callback → ${location || callback.status()}`)
+}
+
+/** Slack: answer each top-level DM in its own thread, as its own conversation. */
+export async function setSlackDmThreads(api: ApiClient, accountId: string, on: boolean): Promise<void> {
+  await api.patch(`/channels/slack/${accountId}/settings`, { data: { dm_threads: on } })
 }
 
 export async function listChannelAccounts(api: ApiClient): Promise<ChannelAccount[]> {
