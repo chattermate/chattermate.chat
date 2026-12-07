@@ -4,7 +4,7 @@
 export { test, expect, type AgentSettings, type HandoverTeam, type Member, type MemberOptions, type TestAgent } from './fixtures'
 export { ApiClient, NO_COOKIES } from './api/client'
 export { createGroup, createUser, roleId } from './api/team'
-export { orgDomain, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
+export { orgDomain, orgName, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
 export { chatMessages, chatsWithAgent, reassignChat, type ChatMessage, type ChatOverview } from './api/chats'
 export { notificationsFor, type AppNotification } from './api/notifications'
 export { findPerson, type Person } from './api/people'
@@ -19,7 +19,7 @@ export { publishWorkflow, type WorkflowGraph } from './api/workflows'
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, type Article, type HelpCenterChat,
 } from './api/help-center'
-export { connectEmail, listChannelAccounts } from './api/channels'
+export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'
 export { createAgent, enableLeadCapture, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
 export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
@@ -41,6 +41,7 @@ export { declareAction, listActions, type AgentAction, type SiteAction } from '.
 export { createJourney, listJourneys, type Journey, type JourneyStep } from './api/journeys'
 export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, type ChannelAccount } from './api/channels'
 export { channels, channelsWithButtons, type ButtonChat, type EmailChat, type ChannelChat, type ChannelConnector, type ConnectedChannel } from './channels'
+export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {

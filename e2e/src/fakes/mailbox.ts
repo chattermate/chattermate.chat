@@ -6,13 +6,21 @@ interface MailpitMessage {
   Subject: string
   Created: string
   From: { Address: string; Name: string }
+  ReplyTo: Array<{ Address: string; Name: string }> | null
+  MessageID: string
 }
 
 export interface Email {
   id: string
   from: string
+  /** The display name on From ("Acme" in "Acme <help@acme.com>"). */
+  fromName: string
+  /** Reply-To addresses: the support inbox, when the platform sends on its behalf. */
+  replyTo: string[]
   subject: string
   text: string
+  /** The Message-ID header, in angle brackets as replies quote it. */
+  messageId: string
 }
 
 interface Lookup {
@@ -54,7 +62,10 @@ export class Mailbox {
     return Promise.all(messages.reverse().map(async (m) => ({
       id: m.ID,
       from: m.From.Address,
+      fromName: m.From.Name,
+      replyTo: (m.ReplyTo ?? []).map((r) => r.Address),
       subject: m.Subject,
+      messageId: `<${m.MessageID.replace(/^<|>$/g, '')}>`,
       text: String((await (await this.request.get(`${env.mailUrl}/api/v1/message/${m.ID}`)).json()).Text ?? ''),
     })))
   }
@@ -62,6 +73,19 @@ export class Mailbox {
   /** One email's raw headers, e.g. In-Reply-To for threading. */
   async headers(id: string): Promise<Record<string, string[]>> {
     return (await this.request.get(`${env.mailUrl}/api/v1/message/${id}/headers`)).json()
+  }
+
+  /** One header of one email, whatever case Mailpit keys it by; '' when absent. */
+  async header(id: string, name: string): Promise<string> {
+    const headers = await this.headers(id)
+    const key = Object.keys(headers).find((k) => k.toLowerCase() === name.toLowerCase())
+    return key ? headers[key].join(', ') : ''
+  }
+
+  /** An email's header block exactly as it arrived (what an inbound-parse provider forwards as `headers`). */
+  async rawHeaders(id: string): Promise<string> {
+    const raw = await (await this.request.get(`${env.mailUrl}/api/v1/message/${id}/raw`)).text()
+    return raw.split(/\r?\n\r?\n/, 1)[0]
   }
 
   private async search(query: string): Promise<MailpitMessage[]> {

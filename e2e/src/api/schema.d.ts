@@ -622,11 +622,75 @@ export interface paths {
         put?: never;
         /**
          * Connect Email
-         * @description Connect a support inbox. The response's webhook_url must be configured
-         *     as the inbound-parse/forwarding target on the email provider. Outbound
-         *     replies use the inbox's own SMTP when provided, else the platform SMTP.
+         * @description Connect a support inbox. Mail reaches it through a forwarding address
+         *     (hosted mode, shown in `email.forward_address`) or an inbound-parse
+         *     webhook (`webhook_url`). Replies use the inbox's own SMTP when provided,
+         *     else the hosted address, else the platform's. The address is the
+         *     organization's once a forwarding test comes back.
          */
         post: operations["connect_email_api_v1_channels_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Email Status
+         * @description Whether mail reaches the inbox, how to forward it, and how replies go out.
+         */
+        get: operations["get_email_status_api_v1_channels_email__account_id__status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Email Check
+         * @description Email the support address a one-time test. When forwarding works it
+         *     comes back within a minute or two and the inbox shows as receiving.
+         */
+        post: operations["send_email_check_api_v1_channels_email__account_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/email/{account_id}/sending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Email Sending
+         * @description Send replies through the inbox's own SMTP server (checked by logging
+         *     in before saving), or the default: the hosted address, else the platform's.
+         */
+        put: operations["set_email_sending_api_v1_channels_email__account_id__sending_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6698,6 +6762,7 @@ export interface components {
             dm_threads?: boolean | null;
             /** Permissions Outdated */
             permissions_outdated?: boolean | null;
+            email?: components["schemas"]["EmailStatusOut"] | null;
         };
         /** ChatDetailResponse */
         ChatDetailResponse: {
@@ -7404,12 +7469,28 @@ export interface components {
             /** Domain Verified At */
             domain_verified_at?: string | null;
         };
+        /**
+         * EmailCheckOut
+         * @description A forwarding test in flight.
+         */
+        EmailCheckOut: {
+            /** Sent At */
+            sent_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+        };
+        /** EmailCheckSentOut */
+        EmailCheckSentOut: {
+            /** Sent To */
+            sent_to: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+        };
         /** EmailConnectRequest */
         EmailConnectRequest: {
-            /** Inbound Address */
-            inbound_address: string;
-            /** Display Name */
-            display_name?: string | null;
             /** Smtp Host */
             smtp_host?: string | null;
             /** Smtp Port */
@@ -7422,6 +7503,91 @@ export interface components {
             from_email?: string | null;
             /** Smtp Use Ssl */
             smtp_use_ssl?: boolean | null;
+            /** Inbound Address */
+            inbound_address: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Inbound Mode */
+            inbound_mode?: ("hosted" | "webhook") | null;
+        };
+        /**
+         * EmailForwardCodeOut
+         * @description What the mail provider sent to the forwarding address to confirm it: a
+         *     code to type in (older Gmail), a link to open (Gmail now), or the email
+         *     itself when it was neither.
+         */
+        EmailForwardCodeOut: {
+            /** Code */
+            code?: string | null;
+            /** Confirm Url */
+            confirm_url?: string | null;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Provider */
+            provider: string;
+            /**
+             * Received At
+             * Format: date-time
+             */
+            received_at: string;
+        };
+        /**
+         * EmailSendingRequest
+         * @description How replies go out: 'smtp' (the inbox's own server, fields required)
+         *     or 'default' (the hosted address, else the platform's).
+         */
+        EmailSendingRequest: {
+            /** Smtp Host */
+            smtp_host?: string | null;
+            /** Smtp Port */
+            smtp_port?: number | null;
+            /** Smtp Username */
+            smtp_username?: string | null;
+            /** Smtp Password */
+            smtp_password?: string | null;
+            /** From Email */
+            from_email?: string | null;
+            /** Smtp Use Ssl */
+            smtp_use_ssl?: boolean | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "smtp" | "default";
+        };
+        /**
+         * EmailStatusOut
+         * @description An email inbox's inbound path, for the setup screen and the CLI.
+         */
+        EmailStatusOut: {
+            /** Inbound Mode */
+            inbound_mode: string;
+            /** Forward Address */
+            forward_address?: string | null;
+            /** Webhook Url */
+            webhook_url?: string | null;
+            /** State */
+            state?: string | null;
+            /** Verified At */
+            verified_at?: string | null;
+            /** Last Inbound At */
+            last_inbound_at?: string | null;
+            /** Address Verified */
+            address_verified: boolean;
+            check?: components["schemas"]["EmailCheckOut"] | null;
+            forward_code?: components["schemas"]["EmailForwardCodeOut"] | null;
+            /** Send Mode */
+            send_mode: string;
+            /** From Address */
+            from_address: string;
+            /** Reply To */
+            reply_to?: string | null;
+            /** Hint */
+            hint?: string | null;
+            /** Hosting Available */
+            hosting_available: boolean;
         };
         /**
          * EmbeddedSignupConfigOut
@@ -12007,6 +12173,109 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["EmailConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_email_status_api_v1_channels_email__account_id__status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_email_check_api_v1_channels_email__account_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCheckSentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_email_sending_api_v1_channels_email__account_id__sending_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailSendingRequest"];
             };
         };
         responses: {

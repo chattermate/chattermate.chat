@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     # How long mail skips a main relay that keeps refusing, in seconds
     SMTP_FALLBACK_COOLDOWN_SECONDS: int = max(0, int(os.getenv("SMTP_FALLBACK_COOLDOWN_SECONDS", "300")))
     FROM_NAME: str = os.getenv("FROM_NAME", "ChatterMate")
+    # Where alerts that need a person go (e.g. a mail provider changed its
+    # forwarding confirmation). Empty: alerts are only logged.
+    OPS_ALERT_EMAIL: str = os.getenv("OPS_ALERT_EMAIL", "").strip()
 
     # Shopify
     SHOPIFY_API_KEY: str = os.getenv("SHOPIFY_API_KEY", "")

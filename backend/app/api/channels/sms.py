@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404, to_account_out
+from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
 from app.channels.sms import get_provider, list_providers
 from app.core.auth import get_current_organization, require_permissions
 from app.core.config import settings
@@ -108,5 +108,5 @@ async def disconnect_sms(
     account = get_org_account_or_404(db, account_id, organization)
     if account.channel_type != ChannelType.SMS.value:
         raise HTTPException(status_code=404, detail="Channel account not found")
-    ChannelAccountRepository(db).delete(account)
+    delete_account_or_500(db, account)
     return {"status": "disconnected"}

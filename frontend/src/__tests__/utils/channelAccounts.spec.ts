@@ -21,7 +21,9 @@ import {
   accountWarning,
   accountsWithoutAgent,
   noAgentWarning,
-  numberLimitState,
+  accountLimitState,
+  EMAIL_INBOX,
+  WHATSAPP_NUMBER,
 } from '@/utils/channelAccounts'
 import type { ChannelAccount } from '@/services/channels'
 
@@ -148,7 +150,10 @@ describe('accountToManage', () => {
   })
 })
 
-describe('numberLimitState', () => {
+describe('accountLimitState', () => {
+  const numberLimitState = (connected: number, limit: number | null) =>
+    accountLimitState(connected, limit, WHATSAPP_NUMBER)
+
   it('reads as a count when the plan sets no limit', () => {
     expect(numberLimitState(1, null)).toEqual({ usage: '1 number connected', atLimit: false, limitText: '' })
     expect(numberLimitState(3, null).usage).toBe('3 numbers connected')
@@ -168,6 +173,12 @@ describe('numberLimitState', () => {
     expect(numberLimitState(3, 2).usage).toBe('3 numbers connected · your plan includes 2')
     expect(numberLimitState(1, 1).limitText).toBe('Your plan includes 1 WhatsApp number.')
     expect(numberLimitState(1, 1).usage).toBe('1 of 1 number on your plan')
+  })
+
+  it('names the channel\'s own accounts', () => {
+    expect(accountLimitState(1, 3, EMAIL_INBOX).usage).toBe('1 of 3 inboxes on your plan')
+    expect(accountLimitState(1, 1, EMAIL_INBOX).limitText).toBe('Your plan includes 1 email inbox.')
+    expect(accountLimitState(2, null, EMAIL_INBOX).usage).toBe('2 inboxes connected')
   })
 })
 

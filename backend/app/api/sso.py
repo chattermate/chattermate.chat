@@ -31,7 +31,7 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.role import Role
-from app.services import sso, sso_state
+from app.services import owner_marks, sso, sso_state
 from app.services.auth_sessions import SSO_LOGIN, issue_tokens
 from app.services.profile_pictures import adopt_provider_photo
 from app.services.shopify_links import link_shop_at_sign_in
@@ -220,6 +220,7 @@ async def _complete_sign_in(
         db, user.id, user.organization_id, auth_method=SSO_LOGIN, identity_id=link.id
     )
     db.commit()
+    owner_marks.note_dashboard(db, request, user.organization_id)
     role = db.query(Role).filter(Role.id == user.role_id).first()
 
     if carried.get("shop_id"):
