@@ -15,7 +15,7 @@ export {
   putBackOnSale, routeTicketsToJira, shopifyOrderNow, storefrontAction, uninstallShopify, useShopForAgent,
 } from './api/integrations'
 export type { FakeShopifyOrder } from './api/integrations'
-export { publishWorkflow, type WorkflowGraph } from './api/workflows'
+export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, type Article, type HelpCenterChat,
 } from './api/help-center'

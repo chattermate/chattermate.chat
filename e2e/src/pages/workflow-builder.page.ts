@@ -52,4 +52,28 @@ export class WorkflowBuilder {
       await expect(this.page.getByText('Workflow saved successfully')).toBeVisible()
     })
   }
+
+  /** The builder's header: name, status and the Nodes, Close, Publish and Save actions. */
+  get header(): Locator {
+    return this.page.locator('.builder-header')
+  }
+
+  /** A header action by its name; on phones the label is hidden and the name stays. */
+  action(name: 'Node types' | 'Close' | 'Publish' | 'Unpublish' | 'Save'): Locator {
+    return this.header.getByRole('button', { name, exact: true })
+  }
+
+  /** The node type list: a sidebar on wide screens, a drawer on narrow ones. */
+  get nodeTypes(): Locator {
+    return this.page.locator('#workflow-node-types')
+  }
+
+  /** Narrow screens: open the drawer and tap a node type to add it. */
+  async addNodeByTap(label: string): Promise<void> {
+    await step(`Add a ${label} node from the drawer`, async () => {
+      await this.action('Node types').click()
+      await this.nodeTypes.getByText(label, { exact: true }).click()
+      await expect(this.nodeTypes).toBeHidden()
+    })
+  }
 }
