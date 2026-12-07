@@ -51,6 +51,10 @@ export async function createGroup(api: ApiClient, name: string, members: User[])
   return String(group.id)
 }
 
+export async function deleteGroup(api: ApiClient, groupId: string): Promise<void> {
+  await api.delete(`/groups/${groupId}`)
+}
+
 /** Creates the user unless one with that email exists — setup reruns against a reused DB. */
 export async function ensureUser(
   api: ApiClient,
