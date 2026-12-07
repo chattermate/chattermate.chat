@@ -164,9 +164,9 @@ onBeforeUnmount(stopPolling)
     <div class="email-state" :class="receiving ? 'is-ok' : 'is-waiting'" role="status" data-testid="email-state">
       <span class="email-dot" aria-hidden="true" />
       <div>
-        <strong v-if="receiving">Connected: receiving email</strong>
-        <strong v-else-if="waitingForTest">Waiting for the test email…</strong>
-        <strong v-else>Not receiving email yet</strong>
+        <strong v-if="receiving" data-testid="email-state-title">Connected: receiving email</strong>
+        <strong v-else-if="waitingForTest" data-testid="email-state-title">Waiting for the test email…</strong>
+        <strong v-else data-testid="email-state-title">Not receiving email yet</strong>
         <span v-if="receiving">Customer emails reach your agent.</span>
         <span v-else-if="!waitingForTest">Finish forwarding below, then send a test email.</span>
       </div>

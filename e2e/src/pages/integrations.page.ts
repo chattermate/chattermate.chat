@@ -217,13 +217,14 @@ export class IntegrationsPage {
       const dialog = this.emailDialog()
       await this.emailAddressField().fill(address)
       await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
-      await expect(dialog).toContainText(`${address} is connected.`)
+      // A new inbox is "added" until mail comes through its forwarding
+      await expect(dialog).toContainText(`${address} is added.`)
     })
   }
 
-  /** "Receiving email", "Waiting for the test email…" or "Not receiving email yet". */
+  /** "Connected: receiving email", "Waiting for the test email…" or "Not receiving email yet". */
   emailState(): Locator {
-    return this.emailDialog().getByTestId('email-state')
+    return this.emailDialog().getByTestId('email-state-title')
   }
 
   /** Where the inbox's mail goes in, when it receives through a webhook. */
