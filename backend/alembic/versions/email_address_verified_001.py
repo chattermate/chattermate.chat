@@ -7,7 +7,7 @@ existing row is proven (the default), so nothing changes owner. An
 organization still holds a given account once.
 
 Revision ID: email_address_verified_001
-Revises: notify_new_message_001
+Revises: pdf_chunk_names_001
 Create Date: 2026-12-03
 """
 from typing import Sequence, Union
@@ -17,7 +17,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = 'email_address_verified_001'
-down_revision: Union[str, None] = 'notify_new_message_001'
+down_revision: Union[str, None] = 'pdf_chunk_names_001'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
