@@ -1509,6 +1509,9 @@ import {
     if (cachedLook) revealWhenLogoReady()
 
     let isOpen = false
+    // The page closed the chat in code (ChatterMate.close()): a journey step must not
+    // open it again by itself until someone opens it.
+    let closedByPage = false
     // While the frame starts: the listener for this page refusing it, and the host
     // of another refused frame (the frame host a redirect went to)
     let policyListener = null
@@ -1567,6 +1570,7 @@ import {
     // own minimize, so focus goes back to the launcher.
     function toggleChat(options) {
       isOpen = !isOpen
+      if (isOpen) closedByPage = false
       container.classList.toggle('active')
       backdrop.classList.toggle('active', isOpen)
       button.classList.toggle('active')
@@ -2079,8 +2083,9 @@ import {
       if (hostActions.handleFrameMessage(event.data)) return
       if (pageExtension && pageExtension.handleFrameMessage(event.data)) return
       if (event.data.type === 'WIDGET_OPEN_REQUEST') {
-        // A journey step that opens the chat by itself (once per step).
-        if (!isOpen) toggleChat()
+        // A journey step that opens the chat by itself (once per step), unless the
+        // page closed it: a step that was on its way when it did must not reopen it.
+        if (!isOpen && !closedByPage) toggleChat()
         return
       }
       if (event.data.type === 'WIDGET_ERROR') {
@@ -2313,6 +2318,10 @@ import {
       },
       close: function (opts) {
         if (isOpen) toggleChat(opts)
+      },
+      closeFromPage: function () {
+        if (isOpen) toggleChat()
+        closedByPage = true
       },
       // A page prompt() while the redesigned panel is closed also shows in its peek.
       peekPrompt: function (message) { panel.show('', message) },
@@ -2795,7 +2804,7 @@ import {
       withController(function () { controller.open(opts) })
     },
     close: function () {
-      withController(function () { controller.close() })
+      withController(function () { controller.closeFromPage() })
     },
     toggle: function () {
       withController(function () { controller.toggle() })

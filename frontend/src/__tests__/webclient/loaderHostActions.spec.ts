@@ -244,4 +244,18 @@ describe('ChatterMate.notify and startJourney', () => {
     fromFrame({ type: 'WIDGET_OPEN_REQUEST' })
     expect(api().isOpen()).toBe(true)
   })
+
+  it('does not reopen a chat the page closed, until it is opened again', async () => {
+    await loadLoader()
+    bringUp()
+    api().open()
+    api().close()
+    fromFrame({ type: 'WIDGET_OPEN_REQUEST' })
+    expect(api().isOpen()).toBe(false)
+
+    api().open()
+    api().toggle()
+    fromFrame({ type: 'WIDGET_OPEN_REQUEST' })
+    expect(api().isOpen()).toBe(true)
+  })
 })
