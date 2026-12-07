@@ -64,6 +64,10 @@ const providerSteps = computed(() => PROVIDERS.find(p => p.id === provider.value
 
 const hosted = computed(() => props.status.inbound_mode === 'hosted')
 const forwardCode = computed(() => props.status.forward_code)
+// Gmail's email as it came: only Google's own https links are made clickable
+const GOOGLE_LINK = /^https:\/\/([a-z0-9-]+\.)*google\.com\//i
+const messageParts = computed(() => (forwardCode.value?.message ?? '').split(/(https:\/\/\S+)/)
+  .filter(Boolean).map(text => ({ text, link: GOOGLE_LINK.test(text) })))
 const receiving = computed(() => props.status.state === 'receiving')
 const hint = computed(() => (props.status.hint && HINTS[props.status.hint]) || '')
 const sendingLine = computed(() => {
@@ -176,10 +180,15 @@ onBeforeUnmount(stopPolling)
           <span>Gmail sent a confirmation link</span>
           <a class="email-btn" :href="forwardCode.confirm_url" target="_blank" rel="noopener noreferrer">Confirm in Gmail</a>
         </template>
-        <template v-else>
+        <template v-else-if="forwardCode.code">
           <span>Gmail confirmation code</span>
           <strong>{{ forwardCode.code }}</strong>
         </template>
+        <div v-else-if="forwardCode.message" class="email-message">
+          <span>Gmail sent this to confirm forwarding. Follow its steps:</span>
+          <p><template v-for="(part, i) in messageParts" :key="i"><a v-if="part.link" :href="part.text" target="_blank"
+               rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></p>
+        </div>
       </div>
 
       <div v-if="!receiving" class="email-steps">
@@ -267,6 +276,20 @@ onBeforeUnmount(stopPolling)
   background: var(--background-soft);
   border: 1px solid var(--border-color);
   font-size: 13px;
+}
+
+.email-message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.email-message p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
 
 .email-code a {

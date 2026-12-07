@@ -173,6 +173,7 @@ export interface EmailStatus {
     code?: string | null
     confirm_url?: string | null
     confirmed_at?: string | null
+    message?: string | null
     provider: string
     received_at: string
   } | null

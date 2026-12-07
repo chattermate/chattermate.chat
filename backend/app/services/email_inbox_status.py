@@ -20,7 +20,7 @@ from email.utils import formataddr
 from typing import Optional
 
 from app.channels.email import account_smtp_credentials, smtp_config
-from app.channels.email_control import current_forward_code
+from app.channels.email_gmail_confirm import current_forward_code
 from app.channels.email_hosting import hosting
 from app.channels.email_state import (
     CHECK, HINT, LAST_INBOUND_AT, MODE_HOSTED, VERIFIED_AT,
@@ -52,7 +52,8 @@ def email_status(account: ChannelAccount, webhook_url: Optional[str]) -> EmailSt
         check=EmailCheckOut(sent_at=parse_iso(check.get("sent_at")),
                             expires_at=parse_iso(check.get("expires_at"))) if check.get("token_hash") else None,
         forward_code=EmailForwardCodeOut(code=code.get("code"), confirm_url=code.get("confirm_url"),
-                                         confirmed_at=parse_iso(code.get("confirmed_at")), provider=code["provider"],
+                                         confirmed_at=parse_iso(code.get("confirmed_at")),
+                                         message=code.get("message"), provider=code["provider"],
                                          received_at=parse_iso(code["received_at"])) if code else None,
         send_mode=_send_mode(account, cfg),
         from_address=formataddr((cfg.get("from_name"), cfg["from_email"])) if cfg.get("from_name") else cfg["from_email"],

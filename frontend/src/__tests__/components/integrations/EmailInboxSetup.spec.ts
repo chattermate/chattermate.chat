@@ -100,6 +100,15 @@ describe('EmailInboxSetup', () => {
     expect(link.attributes('target')).toBe('_blank')
   })
 
+  it('shows an unrecognised Gmail confirmation as it came, with only Google links clickable', () => {
+    const message = 'Open https://mail.google.com/mail/vf-new to allow it, not https://evil.example/x'
+    const wrapper = mountPanel(status({ forward_code: { message, provider: 'gmail', received_at: '' } }))
+    const panel = wrapper.find('[data-testid="email-forward-code"]')
+    expect(panel.text()).toContain('Follow its steps')
+    expect(panel.findAll('a').map(a => a.attributes('href'))).toEqual(['https://mail.google.com/mail/vf-new'])
+    expect(panel.text()).toContain('https://evil.example/x')
+  })
+
   it('shows the Gmail confirmation code', () => {
     const wrapper = mountPanel(status({ forward_code: { code: '123456789', provider: 'gmail', received_at: '' } }))
     expect(wrapper.find('[data-testid="email-forward-code"]').text()).toContain('123456789')

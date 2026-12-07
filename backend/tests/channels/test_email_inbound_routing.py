@@ -26,10 +26,12 @@ import pytest
 from sqlalchemy import update
 
 from app.channels.email import build_inbound
-from app.channels.email_control import (
-    CHECKS_PER_HOUR, CheckRateLimited, GMAIL_FORWARDING_SENDER, check_message,
-    confirm_gmail_forwarding, current_forward_code, gmail_confirm_link, gmail_forwarding_code, start_check,
+from app.channels.email_control import CHECKS_PER_HOUR, CheckRateLimited, check_message, start_check
+from app.channels.email_gmail_confirm import (
+    ALERT_KIND, GMAIL_FORWARDING_SENDER, confirm_gmail_forwarding, current_forward_code, gmail_confirm_link,
+    gmail_forwarding_code,
 )
+from app.services.ops_alert import alert_ops
 from app.channels.email_inbound import Outcome, deliver
 from app.channels.email_state import (
     CHECK, FORWARD_ADDRESS, FORWARD_CODE, HINT, HINT_ADDRESS_TAKEN, HINT_SENDER_REWRITTEN,
@@ -73,7 +75,7 @@ def run(db, account, inbound, **kwargs):
     return outcome, schedule
 
 
-def gmail_page(db, account, page_text, result_text):
+def gmail_page(db, account, page_text, result_text, alert=None):
     """Run confirm_gmail_forwarding against a fake Gmail; the methods it used."""
     seen = []
 
@@ -82,10 +84,11 @@ def gmail_page(db, account, page_text, result_text):
         return httpx.Response(200, text=page_text if request.method == "GET" else result_text)
 
     real = httpx.AsyncClient
-    with patch("app.channels.email_control.httpx.AsyncClient",
+    with patch("app.channels.email_gmail_confirm.httpx.AsyncClient",
                lambda **kw: real(transport=httpx.MockTransport(handler), **kw)), \
-            patch("app.channels.email_control.session_off_loop", AsyncMock(return_value=db)), \
-            patch("app.channels.email_control.close_session"):
+            patch("app.channels.email_gmail_confirm.session_off_loop", AsyncMock(return_value=db)), \
+            patch("app.channels.email_gmail_confirm.close_session"), \
+            patch("app.channels.email_gmail_confirm.alert_ops", alert or AsyncMock()):
         asyncio.run(confirm_gmail_forwarding(account.id, TestGmailConfirmation.LINK, FORWARD))
     return seen
 
@@ -249,16 +252,25 @@ class TestGmailConfirmation:
     def test_link_left_for_the_user_when_gmail_doesnt_confirm(self, db, account, page, result):
         run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
                               text=self.LINK_EMAIL), sender_authenticated=True)
-        gmail_page(db, account, page, result)
+        alert = AsyncMock()
+        gmail_page(db, account, page, result, alert)
         db.refresh(account)
         shown = current_forward_code(account)
         assert shown["confirm_url"] == self.LINK and not shown.get("confirmed_at")
+        assert alert.await_args.args[0] == ALERT_KIND
 
-    def test_confirmation_with_nothing_to_show_is_not_answered(self, db, account):
+    def test_an_unknown_confirmation_is_shown_as_it_came_and_alerted(self, db, account):
+        text = "Gmail now wants you to tap Yes on your phone."
         outcome, schedule = run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject="Gmail Forwarding Confirmation",
-                                                  text="Something changed"), sender_authenticated=True)
-        assert outcome == Outcome.CONTROL and FORWARD_CODE not in (account.settings or {})
-        schedule.assert_not_called()
+                                                  text=text), sender_authenticated=True)
+        assert outcome == Outcome.CONTROL
+        shown = current_forward_code(account)
+        assert shown["message"] == text and not shown["code"] and not shown["confirm_url"]
+        assert schedule.call_args.args[:2] == (alert_ops, ALERT_KIND)
+
+    def test_a_known_confirmation_keeps_no_copy_of_the_email(self, db, account):
+        run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject=self.SUBJECT), sender_authenticated=True)
+        assert "message" not in current_forward_code(account)
 
     def test_code_hidden_once_receiving_or_old(self, db, account):
         run(db, account, mail(sender=GMAIL_FORWARDING_SENDER, subject=self.SUBJECT), sender_authenticated=True)
