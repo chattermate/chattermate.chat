@@ -26,7 +26,8 @@ setup screen as it came, and the operator is alerted: Gmail changed again.
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from sqlalchemy.orm import Session
@@ -47,6 +48,7 @@ _GMAIL_CONFIRM_LINK_RE = re.compile(r"https://mail(?:-settings)?\.google\.com/ma
 # Gmail's page for the link says this once forwarding is allowed
 _GMAIL_CONFIRMED_TEXT = "may now forward mail to"
 GMAIL_CONFIRM_TIMEOUT = 15
+GMAIL_MAX_REDIRECTS = 3
 # Gmail's email as it came, when we can't read it: enough for its instructions
 MESSAGE_CHARS = 3000
 # What we kept is shown for this long after it arrived
@@ -90,11 +92,11 @@ async def confirm_gmail_forwarding(account_id, link: str, address: str) -> None:
     failure = None
     try:
         async with httpx.AsyncClient(timeout=GMAIL_CONFIRM_TIMEOUT, follow_redirects=False) as client:
-            page = await client.get(link)
+            page, page_url = await _open_confirm_page(client, link)
             if page.status_code != 200 or address.lower() not in page.text.lower():
                 failure = f"Gmail's confirm page was not as expected ({page.status_code})"
             else:
-                done = await client.post(link, data={})
+                done = await client.post(page_url, data={})
                 if not (done.status_code == 200 and _GMAIL_CONFIRMED_TEXT in done.text
                         and address.lower() in done.text.lower()):
                     failure = f"Gmail did not say it confirmed ({done.status_code})"
@@ -105,6 +107,30 @@ async def confirm_gmail_forwarding(account_id, link: str, address: str) -> None:
                                     f"{failure}. The setup screen shows the link instead.")
         return
     _mark_confirmed(account_id, link, await session_off_loop())
+
+
+async def _open_confirm_page(client: httpx.AsyncClient, link: str) -> Tuple[httpx.Response, str]:
+    """GET Gmail's confirm page. The link may hop through Google redirects
+    (mail-settings.google.com sends you on to mail.google.com); follow them
+    only while they stay on Google over https, and return the page with the
+    URL its form posts back to."""
+    url = link
+    page = await client.get(url)
+    for _ in range(GMAIL_MAX_REDIRECTS):
+        if not page.is_redirect:
+            break
+        target = urljoin(url, page.headers.get("location", ""))
+        if not _is_google_https(target):
+            break
+        url = target
+        page = await client.get(url)
+    return page, url
+
+
+def _is_google_https(url: str) -> bool:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme == "https" and (host == "google.com" or host.endswith(".google.com"))
 
 
 def _mark_confirmed(account_id, link: str, db: Session) -> None:

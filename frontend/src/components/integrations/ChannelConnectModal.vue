@@ -283,7 +283,8 @@ const saveAgent = async () => {
       <!-- Step 2: webhook URL (if applicable) + agent routing -->
       <div v-else class="cc-modal-body">
         <p class="cc-intro">
-          <strong>{{ account.display_name }}</strong> is connected.
+          <strong>{{ account.display_name }}</strong>
+          {{ channel === 'email' && account.email?.state !== 'receiving' ? 'is added. Finish forwarding so your agent gets its mail.' : 'is connected.' }}
         </p>
         <EmailInboxSetup v-if="channel === 'email' && account.email" :account-id="account.id"
                          :address="account.external_account_id" :status="account.email"

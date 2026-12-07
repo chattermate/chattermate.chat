@@ -44,7 +44,7 @@ test.describe('a support inbox', () => {
 
     await forwardTestEmail(adminApi, request, address)
     // The panel looks every few seconds
-    await expect(integrations.emailState()).toHaveText('Receiving email', { timeout: 15_000 })
+    await expect(integrations.emailState()).toHaveText('Connected: receiving email', { timeout: 15_000 })
     await expect(integrations.emailTestButton()).toHaveText('Send another test')
     await expect(integrations.emailTestButton()).toBeEnabled()
     // Mail about the inbox itself is never answered as a customer's
@@ -68,7 +68,7 @@ test.describe('a support inbox', () => {
     await expect(integrations.emailState()).toHaveText('Waiting for the test email…')
 
     await forwardTestEmail(adminApi, request, address)
-    await expect(integrations.emailState()).toHaveText('Receiving email', { timeout: 15_000 })
+    await expect(integrations.emailState()).toHaveText('Connected: receiving email', { timeout: 15_000 })
   })
 
   test('a sixth test in an hour is refused, and the panel says so @channels', async ({ adminApi, page }) => {
