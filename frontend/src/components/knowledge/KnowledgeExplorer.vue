@@ -486,8 +486,8 @@ onUnmounted(() => {
 .btn--ghost:hover:not(:disabled) { background: var(--o08); }
 
 .btn--danger-solid {
-  background: var(--c-coral);
-  color: var(--on-accent-solid);
+  background: var(--c-danger);
+  color: var(--on-danger);
 }
 
 .btn--danger-solid:hover:not(:disabled) { filter: brightness(1.05); }
