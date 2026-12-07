@@ -20,6 +20,7 @@ import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount, type EmailStatus, type SmsProviderInfo } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
+import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import type { Agent } from '@/types/agent'
 import CopyField from './CopyField.vue'
 import EmailInboxSetup from './EmailInboxSetup.vue'
@@ -303,6 +304,7 @@ const saveAgent = async () => {
             {{ agent.display_name || agent.name }}
           </option>
         </select>
+        <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <label v-if="channel === 'slack'" class="cc-check" for="cc-dm-threads">
           <input id="cc-dm-threads" v-model="dmThreads" type="checkbox"
                  :disabled="savingDmThreads" @change="saveDmThreads" />

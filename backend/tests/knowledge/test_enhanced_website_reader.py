@@ -592,6 +592,15 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(get.call_count, 1)
         browser.return_value.fetch_with_browser.assert_not_called()
+        self.assertEqual(self.reader._failure_causes, {FailureCause.NO_ANSWER: 1})
+
+    def test_a_read_timeout_after_connecting_is_still_a_slow_site(self):
+        """Connected, then went quiet: unlike a host that never answers, a slow
+        page may load next time, so it is retried and called slow."""
+        result, get, _, _ = self._crawl_with(httpx.ReadTimeout("timed out"))
+
+        self.assertIsNone(result)
+        self.assertGreater(get.call_count, 1)
         self.assertEqual(self.reader._failure_causes, {FailureCause.TIMEOUT: 1})
 
     def test_a_bad_certificate_is_reported_as_such_not_as_a_crawler_block(self):

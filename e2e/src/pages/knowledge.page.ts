@@ -49,6 +49,27 @@ export class KnowledgePage {
     return this.source(name).getByText('No agent', { exact: true })
   }
 
+  /** The question asked before a source is removed from this agent. */
+  get removeFromAgentDialog(): Locator {
+    return this.page.getByRole('dialog', { name: 'Remove from agent' })
+  }
+
+  /** Starts removing a source from this agent, up to the question asked first. */
+  async startRemoving(name: string): Promise<void> {
+    await step(`Start removing "${name}" from the agent`, async () => {
+      await this.source(name).getByTitle('Delete this source').click()
+      await expect(this.removeFromAgentDialog).toBeVisible()
+    })
+  }
+
+  /** Answers the open removal question with Cancel: nothing is removed. */
+  async cancelRemoving(): Promise<void> {
+    await step('Cancel the removal', async () => {
+      await this.removeFromAgentDialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(this.removeFromAgentDialog).toBeHidden()
+    })
+  }
+
   /** From the agent tab's warning, link an organization source to this agent. */
   async linkFromWarning(sourceName: string): Promise<void> {
     await step(`Link "${sourceName}" from the no-knowledge warning`, async () => {

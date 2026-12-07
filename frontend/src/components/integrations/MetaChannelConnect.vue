@@ -20,6 +20,7 @@ import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount } from '@/services/channels'
 import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
+import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import SendProblemGuide from './SendProblemGuide.vue'
 import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
@@ -298,6 +299,7 @@ const saveAgent = async () => {
             {{ agent.display_name || agent.name }}
           </option>
         </select>
+        <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <div class="meta-actions">
           <button class="meta-btn meta-btn-secondary" @click="emit('connected', account)">Skip for now</button>
           <button class="meta-btn meta-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">

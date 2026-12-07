@@ -19,6 +19,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ChannelConnectModal from '../../../components/integrations/ChannelConnectModal.vue'
 import type { ChannelAccount } from '../../../services/channels'
 
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/services/channels', () => ({
   default: { getSlackInstallUrl: () => '/api/v1/channels/slack/install' },

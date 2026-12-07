@@ -62,6 +62,18 @@ export class IntegrationsPage {
     return this.page.getByRole('alert').filter({ hasText: "No agent: messages wait in your inbox." })
   }
 
+  /** In an open connect/manage dialog: the warning that the chosen agent has nothing to answer from. */
+  agentKnowledgeNotice(): Locator {
+    return this.page.getByRole('dialog').getByRole('status').filter({ hasText: 'This agent has no knowledge yet' })
+  }
+
+  /** In an open connect/manage dialog: pick `agentName` without assigning it yet. */
+  async chooseAgentInDialog(agentName: string): Promise<void> {
+    await step(`Choose ${agentName}`, async () => {
+      await this.page.getByRole('dialog').getByLabel('AI agent').selectOption({ label: agentName })
+    })
+  }
+
   /** In an open connect/manage dialog: route the account to `agentName`. */
   async assignAgentInDialog(agentName: string): Promise<void> {
     await step(`Assign ${agentName}`, async () => {

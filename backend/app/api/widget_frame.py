@@ -136,15 +136,22 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _note_refused_embedder(db: Session, widget, ancestors: Optional[str], request: Request,
-                           background_tasks: BackgroundTasks) -> None:
-    """A site the widget's allowed domains refuse framing it: the browser only
-    shows a blank frame, so tell the org where it was tried."""
-    if not widget.allowed_domains or request.headers.get("sec-fetch-dest") != "iframe":
+def _note_embedder(db: Session, widget, ancestors: Optional[str], request: Request,
+                   background_tasks: BackgroundTasks) -> None:
+    """The site framing this page, from its Referer. One the widget's allowed
+    domains refuse only shows a blank frame, so the org is told where it was
+    tried. One they allow is an install, but only for a pasted iframe: the embed
+    loader's frame (`host=1`) reports its host itself at bootstrap."""
+    if request.headers.get("sec-fetch-dest") != "iframe":
         return
     embedder = widget_embed_policy.origin_of(request.headers.get("referer") or "")
-    if embedder and not widget_embed_policy.directive_allows(ancestors, embedder):
+    if not embedder:
+        return
+    if not widget_embed_policy.directive_allows(ancestors, embedder):
         note_install(db, widget, embedder, request, background_tasks, REFUSED)
+    elif request.query_params.get("host") != "1":
+        # Our own dashboard's Test & Preview frame is screened out by install tracking
+        note_install(db, widget, embedder, request, background_tasks, FRAMED)
 
 
 def _launcher_look_script(db: Session, widget, request: Request) -> str:
@@ -175,7 +182,7 @@ def get_widget_frame(widget_id: str, request: Request, background_tasks: Backgro
 
     widget = widget_bootstrap.find_widget(db, widget_id)
     ancestors = frame_ancestors(db, widget)
-    _note_refused_embedder(db, widget, ancestors, request, background_tasks)
+    _note_embedder(db, widget, ancestors, request, background_tasks)
 
     config = _frame_config(request)
     launcher_look_script = _launcher_look_script(db, widget, request)

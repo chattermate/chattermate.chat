@@ -153,6 +153,19 @@ async function onReplaceSource(replacedId: number, payload: AddSourcePayload) {
   }
 }
 
+// In an agent's tab: nothing else is linked and no other crawl is on its way
+// (a re-learn of this same source goes with it).
+function isAgentsLastSource(source: ExplorerSource): boolean {
+  const others = ex.sourceTotal.value > 1 || ex.sources.value.some((s) => s.id !== source.id)
+  const crawling = ex.queueItems.value.some(
+    (q) =>
+      (q.status === 'pending' || q.status === 'processing') &&
+      q.knowledge_id !== source.id &&
+      q.source !== source.name,
+  )
+  return !others && !crawling
+}
+
 function askDeleteSource(source: ExplorerSource) {
   if (source.queued && source.queuedStatus === 'error') {
     // A failed crawl — not an in-flight one to "cancel".
@@ -174,9 +187,12 @@ function askDeleteSource(source: ExplorerSource) {
   } else if (props.mode === 'agent') {
     // In an agent's tab, "Remove" detaches the source from this agent but keeps
     // it in the organization's knowledge — it does not delete the source.
+    const bareNote = isAgentsLastSource(source)
+      ? ' This agent will have no knowledge left and can only give general answers.'
+      : ''
     confirmState.value = {
       title: 'Remove from agent',
-      message: `Remove “${source.label}” from this agent? It stays in your organization’s knowledge.`,
+      message: `Remove “${source.label}” from this agent? It stays in your organization’s knowledge.${bareNote}`,
       actionLabel: 'Remove',
       busyLabel: 'Removing…',
       action: () => ex.unlinkSource(source.id),
@@ -341,9 +357,9 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-if="confirmState" class="confirm" role="dialog" aria-modal="true">
+    <div v-if="confirmState" class="confirm" role="dialog" aria-modal="true" aria-labelledby="kx-confirm-title">
       <div class="confirm__card">
-        <h3 class="confirm__title">{{ confirmState.title }}</h3>
+        <h3 id="kx-confirm-title" class="confirm__title">{{ confirmState.title }}</h3>
         <p class="confirm__msg">{{ confirmState.message }}</p>
         <div class="confirm__actions">
           <button class="btn btn--ghost" type="button" :disabled="ex.isDeleting.value" @click="confirmState = null">Cancel</button>
@@ -470,8 +486,8 @@ onUnmounted(() => {
 .btn--ghost:hover:not(:disabled) { background: var(--o08); }
 
 .btn--danger-solid {
-  background: var(--c-coral);
-  color: var(--on-accent-solid);
+  background: var(--c-danger);
+  color: var(--on-danger);
 }
 
 .btn--danger-solid:hover:not(:disabled) { filter: brightness(1.05); }
