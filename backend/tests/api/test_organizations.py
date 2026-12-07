@@ -214,9 +214,16 @@ def test_create_organization(client, db, monkeypatch):
         
     }
 
-    response = client.post("/api/v1/organizations", json=org_data)
+    from app.services import owner_marks
+    reported = []
+    monkeypatch.setattr(owner_marks, "enterprise_hook",
+                        lambda module, name: lambda db, *args: reported.append((name, *args)))
+
+    response = client.post("/api/v1/organizations", json=org_data, headers={"X-Forwarded-For": "203.0.113.7"})
     assert response.status_code == 201
     data = response.json()
+    # The new admin's network is reported, as on every sign-in
+    assert reported == [("note_dashboard", UUID(data["id"]), "203.0.113.7")]
     
     # Basic organization data validation
     assert data["name"] == org_data["name"]
