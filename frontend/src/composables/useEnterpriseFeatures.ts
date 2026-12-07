@@ -153,6 +153,10 @@ const moduleImports = {
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // Which emails the user gets, on their settings page (nothing in open source)
+  userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
+  // Counts a dashboard visit that came from one of our emails (nothing in open source)
+  emailClickReporter: '/src/modules/enterprise/components/email/EmailClickReporter.vue',
 }
 
 /** Renders nothing: the open-source stand-in for an enterprise-only surface. */
