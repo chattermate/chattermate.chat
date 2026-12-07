@@ -75,7 +75,13 @@ class ShopifyShopRepository:
                 # If not a valid UUID, continue with string version
                 pass
                 
-        return self.db.query(ShopifyShop).filter(ShopifyShop.organization_id == org_id).offset(skip).limit(limit).all()
+        # Installed shops first, the newest first: callers that read only the first
+        # shop (is Shopify connected? which shop does an agent use?) must not land
+        # on one the merchant uninstalled.
+        return (self.db.query(ShopifyShop)
+                .filter(ShopifyShop.organization_id == org_id)
+                .order_by(ShopifyShop.is_installed.desc(), ShopifyShop.updated_at.desc(), ShopifyShop.id)
+                .offset(skip).limit(limit).all())
     
     def create_shop(self, shop: ShopifyShopCreate) -> ShopifyShop:
         """
