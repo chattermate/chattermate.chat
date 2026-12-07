@@ -20,6 +20,7 @@ import { defineComponent, h } from 'vue'
 import IntegrationsSettings from '@/views/settings/IntegrationsSettings.vue'
 import channelsService from '@/services/channels'
 import { WORDPRESS_PLUGIN_URL } from '@/config/docs'
+import { toast } from 'vue-sonner'
 
 vi.mock('vue-router', async importOriginal => ({
   ...(await importOriginal<typeof import('vue-router')>()),
@@ -48,7 +49,8 @@ vi.mock('@/services/shopify', () => ({
 vi.mock('@/services/channels', () => ({
   default: {
     listAccounts: vi.fn().mockResolvedValue([]),
-    getAccountLimits: vi.fn().mockResolvedValue({ whatsapp: 2 }),
+    getAccountLimits: vi.fn().mockResolvedValue({ whatsapp: 2, email: 1 }),
+    disconnectEmail: vi.fn(),
   },
 }))
 vi.mock('@/services/crm', () => ({ default: { listConnections: vi.fn().mockResolvedValue([]) } }))
@@ -62,7 +64,7 @@ const mountView = async (): Promise<VueWrapper> => {
         TelegramConnectModal: stub,
         MetaChannelConnect: stub,
         WhatsAppTemplateManager: stub,
-        WhatsAppNumbersModal: stub,
+        ChannelAccountsModal: stub,
         ChannelConnectModal: stub,
       },
     },
@@ -119,8 +121,8 @@ describe('IntegrationsSettings: WordPress + WooCommerce card', () => {
 
 describe('IntegrationsSettings: WhatsApp numbers', () => {
   const numbersStub = defineComponent({
-    name: 'WhatsAppNumbersModal',
-    props: { accounts: { type: Array, required: true }, limit: { type: Number, default: null } },
+    name: 'ChannelAccountsModal',
+    props: { channel: String, accounts: { type: Array, required: true }, limit: { type: Number, default: null } },
     emits: ['close', 'add', 'manage', 'disconnected'],
     setup: () => () => h('div', { class: 'numbers-stub' }),
   })
@@ -142,7 +144,7 @@ describe('IntegrationsSettings: WhatsApp numbers', () => {
           TelegramConnectModal: stub,
           MetaChannelConnect: metaStub,
           WhatsAppTemplateManager: stub,
-          WhatsAppNumbersModal: numbersStub,
+          ChannelAccountsModal: numbersStub,
           ChannelConnectModal: stub,
         },
       },
@@ -157,6 +159,7 @@ describe('IntegrationsSettings: WhatsApp numbers', () => {
     const modal = wrapper.findComponent(numbersStub)
 
     expect(modal.exists()).toBe(true)
+    expect(modal.props('channel')).toBe('whatsapp')
     expect(modal.props('accounts')).toHaveLength(2)
     expect(modal.props('limit')).toBe(2)
   })
@@ -191,7 +194,7 @@ describe('IntegrationsSettings: WhatsApp numbers', () => {
     vi.mocked(channelsService.listAccounts).mockResolvedValueOnce(numbers as never)
     const wrapper = mount(IntegrationsSettings, {
       global: { stubs: { TelegramConnectModal: stub, MetaChannelConnect: stub, WhatsAppTemplateManager: stub,
-        WhatsAppNumbersModal: stub, ChannelConnectModal: stub } },
+        ChannelAccountsModal: stub, ChannelConnectModal: stub } },
     })
     await flushPromises()
     await cardNamed(wrapper, 'WhatsApp')!.findAll('button').find(b => b.text() === 'Disconnect')!.trigger('click')
@@ -207,6 +210,112 @@ describe('IntegrationsSettings: WhatsApp numbers', () => {
 
     expect(wrapper.findComponent(numbersStub).props('accounts')).toHaveLength(1)
     expect(cardNamed(wrapper, 'WhatsApp')!.text()).not.toContain('Sales')
+  })
+})
+
+describe('IntegrationsSettings: email inboxes', () => {
+  const listStub = defineComponent({
+    name: 'ChannelAccountsModal',
+    props: { channel: String, accounts: { type: Array, required: true }, limit: { type: Number, default: null } },
+    emits: ['close', 'add', 'manage', 'disconnected'],
+    setup: () => () => h('div', { class: 'list-stub' }),
+  })
+  const channelStub = defineComponent({
+    name: 'ChannelConnectModal',
+    props: { channel: String, existingAccount: { type: Object, default: null } },
+    setup: () => () => h('div', { class: 'channel-stub' }),
+  })
+  const inboxes = [
+    { id: 'e1', channel_type: 'email', external_account_id: 'support@acme.test', display_name: 'support@acme.test', is_active: true, agent_id: 'ag1' },
+    { id: 'e2', channel_type: 'email', external_account_id: 'sales@acme.test', display_name: 'sales@acme.test', is_active: true, agent_id: 'ag1' },
+  ]
+
+  const mountWithInboxes = async () => {
+    vi.mocked(channelsService.listAccounts).mockResolvedValueOnce(inboxes as never)
+    const wrapper = mount(IntegrationsSettings, {
+      global: {
+        stubs: {
+          TelegramConnectModal: stub, MetaChannelConnect: stub, WhatsAppTemplateManager: stub,
+          ChannelAccountsModal: listStub, ChannelConnectModal: channelStub,
+        },
+      },
+    })
+    await flushPromises()
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Manage')!.trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('Manage lists every inbox with the plan limit', async () => {
+    const wrapper = await mountWithInboxes()
+    const list = wrapper.findComponent(listStub)
+
+    expect(list.props('channel')).toBe('email')
+    expect(list.props('accounts')).toHaveLength(2)
+    expect(list.props('limit')).toBe(1)
+  })
+
+  it('adding an inbox opens a blank email form in place of the list', async () => {
+    const wrapper = await mountWithInboxes()
+    wrapper.findComponent(listStub).vm.$emit('add')
+    await flushPromises()
+
+    expect(wrapper.findComponent(listStub).exists()).toBe(false)
+    const form = wrapper.findComponent(channelStub)
+    expect(form.props('channel')).toBe('email')
+    expect(form.props('existingAccount')).toBeNull()
+  })
+
+  it('managing one inbox opens its own settings', async () => {
+    const wrapper = await mountWithInboxes()
+    wrapper.findComponent(listStub).vm.$emit('manage', inboxes[1])
+    await flushPromises()
+
+    expect(wrapper.findComponent(channelStub).props('existingAccount')).toEqual(inboxes[1])
+  })
+
+  it('closes the list once its last inbox is disconnected', async () => {
+    const wrapper = await mountWithInboxes()
+    wrapper.findComponent(listStub).vm.$emit('disconnected', inboxes[0])
+    await flushPromises()
+    expect(wrapper.findComponent(listStub).props('accounts')).toHaveLength(1)
+
+    wrapper.findComponent(listStub).vm.$emit('disconnected', inboxes[1])
+    await flushPromises()
+    expect(wrapper.findComponent(listStub).exists()).toBe(false)
+  })
+
+  it('warns that the card\'s Disconnect removes every inbox', async () => {
+    vi.mocked(channelsService.listAccounts).mockResolvedValueOnce(inboxes as never)
+    const wrapper = mount(IntegrationsSettings, {
+      global: { stubs: { TelegramConnectModal: stub, MetaChannelConnect: stub, WhatsAppTemplateManager: stub,
+        ChannelAccountsModal: stub, ChannelConnectModal: stub } },
+    })
+    await flushPromises()
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Disconnect')!.trigger('click')
+
+    expect(wrapper.find('[data-testid="email-disconnect-all"]').text())
+      .toBe('This disconnects all 2 email inboxes. To remove just one, use Manage.')
+  })
+
+  it('keeps only the inboxes still connected when Disconnect fails part-way', async () => {
+    vi.mocked(channelsService.listAccounts).mockResolvedValueOnce(inboxes as never)
+    vi.mocked(channelsService.disconnectEmail)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ response: { data: { detail: "We couldn't disconnect the inbox. Try again." } } })
+    const wrapper = mount(IntegrationsSettings, {
+      global: { stubs: { TelegramConnectModal: stub, MetaChannelConnect: stub, WhatsAppTemplateManager: stub,
+        ChannelAccountsModal: listStub, ChannelConnectModal: channelStub } },
+    })
+    await flushPromises()
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Disconnect')!.trigger('click')
+    await wrapper.findAll('.btn-disconnect').find(b => b.text() === 'Disconnect Email')!.trigger('click')
+    await flushPromises()
+
+    expect(toast.error).toHaveBeenCalledWith("We couldn't disconnect the inbox. Try again.")
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Manage')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(listStub).props('accounts')).toEqual([inboxes[1]])
   })
 })
 
@@ -233,7 +342,7 @@ describe('IntegrationsSettings: accounts no agent answers', () => {
           TelegramConnectModal: stub,
           MetaChannelConnect: metaStub,
           WhatsAppTemplateManager: stub,
-          WhatsAppNumbersModal: stub,
+          ChannelAccountsModal: stub,
           ChannelConnectModal: channelStub,
         },
       },

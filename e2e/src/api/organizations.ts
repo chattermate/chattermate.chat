@@ -30,6 +30,11 @@ export async function orgDomain(api: ApiClient, orgId: string): Promise<string> 
   return (await api.get<{ domain: string }>(`/organizations/${orgId}`)).domain
 }
 
+/** The org's name, which customers see on its replies. */
+export async function orgName(api: ApiClient, orgId: string): Promise<string> {
+  return (await api.get<{ name: string }>(`/organizations/${orgId}`)).name
+}
+
 /** Change the org's website, which decides the sites allowed to call the API (`*.org.spec.ts` only). */
 export async function setOrgDomain(api: ApiClient, orgId: string, domain: string): Promise<void> {
   await api.patch(`/organizations/${orgId}`, { data: { domain } })

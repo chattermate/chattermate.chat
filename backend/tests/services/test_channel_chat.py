@@ -343,6 +343,72 @@ async def test_the_adapter_hears_only_when_a_conversation_starts(db, routed_acco
     assert started.await_args.args[2].text == "first"
 
 
+class TestEmailThreads:
+    """Each email thread is its own conversation, as in the customer's mail
+    client: a reply stays in it, a new subject starts another."""
+
+    @pytest.fixture
+    def email_account(self, db, test_organization, test_agent):
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="email",
+            external_account_id="support@acme.com", credentials={}, display_name="Acme")
+        AgentChannelConfigRepository(db).set_agent(account.id, test_agent.id)
+        return account
+
+    @staticmethod
+    def _email(subject, text, message_id, sender="Ada@Example.com", references=""):
+        from app.channels import get_adapter
+        return get_adapter("email").parse_inbound({
+            "from": f"Ada <{sender}>", "subject": subject, "text": text,
+            "headers": f"Message-ID: {message_id}\nReferences: {references}"})[0]
+
+    async def _receive(self, account, *messages):
+        response = SimpleNamespace(message="ok", transfer_to_human=False,
+                                   end_chat=False, request_lead_capture=False)
+        fake_agent = MagicMock()
+        fake_agent.get_response = AsyncMock(return_value=response)
+        fake_agent.safe_cleanup_mcp_tools = AsyncMock()
+        with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+             patch.object(channel_chat, "deliver_to_customer", AsyncMock()):
+            for message in messages:
+                await process_channel_message(account.id, message)
+
+    @pytest.mark.asyncio
+    async def test_replies_join_their_thread_and_new_subjects_start_another(
+            self, db, email_account, use_test_db, test_ai_config, mock_sio):
+        await self._receive(
+            email_account,
+            self._email("Where is my order?", "It hasn't come", "<a1@mail>"),
+            self._email("Re: Where is my order?", "Still waiting", "<a2@mail>", references="<a1@mail> <ours@acme>"),
+            self._email("Refund for a broken mug", "It arrived broken", "<b1@mail>"),
+            self._email("RE: re: where is my ORDER?", "Any news?", "<a3@mail>"),
+        )
+        conversations = db.query(ChannelConversation).order_by(ChannelConversation.created_at).all()
+        assert len(conversations) == 2
+        sessions = {c.session_id: db.query(SessionToAgent).filter_by(session_id=c.session_id).one()
+                    for c in conversations}
+        titles = sorted(s.title for s in sessions.values())
+        assert titles == ["Refund for a broken mug", "Where is my order?"]
+        order = next(c for c in conversations if sessions[c.session_id].title == "Where is my order?")
+        # One customer across both threads, answered at their own address
+        assert {c.customer_id for c in conversations} == {conversations[0].customer_id}
+        assert {c.external_user_id for c in conversations} == {"ada@example.com"}
+        # The last reply landed in the order thread, not the refund one
+        assert order.extra["last_message_id"] == "<a3@mail>"
+
+    @pytest.mark.asyncio
+    async def test_a_conversation_from_before_threads_still_answers(
+            self, db, email_account, use_test_db, test_ai_config, mock_sio):
+        """Open conversations keyed by the bare address (before threads were
+        kept) take the customer's next email instead of starting another."""
+        await self._receive(email_account, self._email("Hello", "first", "<l1@mail>"))
+        legacy = db.query(ChannelConversation).one()
+        legacy.external_conversation_id = "ada@example.com"
+        db.commit()
+        await self._receive(email_account, self._email("Something else", "second", "<l2@mail>"))
+        assert db.query(ChannelConversation).count() == 1
+
+
 class TestAgentChangeStartsANewSession:
     """A session belongs to one agent: its history, and the AI runtime's memory
     for that session id, are that agent's. Reusing it after the channel is

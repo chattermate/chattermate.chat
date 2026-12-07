@@ -39,13 +39,18 @@ AI_OFF_ATTRIBUTE = "ai_off_notice"
 FORM_RECEIVED_NOTICE = "Thanks, we've got that."
 
 
-def plan_allows_ai(db: Session, organization_id: UUID | str, model_type, on_channel: bool = False) -> bool:
+def plan_allows_ai(db: Session, organization_id: UUID | str, model_type, on_channel: bool = False,
+                   channel: str | None = None) -> bool:
     """False only when the plan really says no. Community installs have no
-    plans, and a failed lookup must never silence a customer's agent."""
+    plans, and a failed lookup must never silence a customer's agent.
+    `channel` names the channel the reply goes out on, when the plan counts
+    some channels' replies differently."""
     if ai_replies_allowed is None:
         return True
     try:
-        return ai_replies_allowed(db, organization_id, model_type, on_channel=on_channel)
+        if channel is None:
+            return ai_replies_allowed(db, organization_id, model_type, on_channel=on_channel)
+        return ai_replies_allowed(db, organization_id, model_type, on_channel=on_channel, channel=channel)
     except Exception as e:
         logger.error(f"AI access check failed for org {organization_id} (allowing): {e}")
         return True

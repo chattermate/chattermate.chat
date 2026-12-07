@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404, to_account_out
+from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
 from app.channels.slack import (
     DM_THREADS_SETTING, GRANTED_SCOPES_SETTING, OAUTH_SCOPES, SLACK_API_BASE, slack_api,
 )
@@ -145,19 +145,17 @@ async def _revoke(token: str | None) -> None:
         logger.warning(f"Slack auth.revoke failed, carrying on: {e}")
 
 
-async def _revoke_token(repo: ChannelAccountRepository, account: ChannelAccount) -> None:
-    """Revoke a stored token before the account goes.
+def _stored_token(repo: ChannelAccountRepository, account: ChannelAccount) -> str | None:
+    """The account's token, read before it goes so it can be revoked after.
 
-    Never blocks the disconnect — an already-revoked token, an undecryptable
-    blob, or an unreachable Slack must still leave the workspace disconnected
-    on our side.
+    Never blocks the disconnect — an undecryptable blob must still leave the
+    workspace disconnected on our side.
     """
     try:
-        token = repo.get_credentials(account).get("access_token")
+        return repo.get_credentials(account).get("access_token")
     except Exception as e:
         logger.warning(f"Slack token unreadable, disconnecting anyway: {e}")
-        return
-    await _revoke(token)
+        return None
 
 
 def _get_slack_account_or_404(db: Session, account_id: UUID, organization: Organization) -> ChannelAccount:
@@ -194,7 +192,7 @@ async def disconnect_slack(
     db: Session = Depends(get_db),
 ):
     account = _get_slack_account_or_404(db, account_id, organization)
-    repo = ChannelAccountRepository(db)
-    await _revoke_token(repo, account)
-    repo.delete(account)
+    token = _stored_token(ChannelAccountRepository(db), account)
+    delete_account_or_500(db, account)
+    await _revoke(token)
     return {"status": "disconnected"}

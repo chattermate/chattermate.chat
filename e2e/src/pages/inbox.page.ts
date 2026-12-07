@@ -86,6 +86,24 @@ export class InboxPage {
     })
   }
 
+  /** One of a customer's conversations, by its title (an email thread's subject) */
+  conversationAbout(customerName: string, title: string): Locator {
+    return this.conversation(customerName).filter({ hasText: title })
+  }
+
+  /** Like openConversationWith, for a customer with several conversations: the one titled `title` */
+  async openConversationAbout(customerName: string, title: string): Promise<void> {
+    await step(`Agent opens ${customerName}'s chat "${title}"`, async () => {
+      const item = this.conversationAbout(customerName, title)
+      await expect(async () => {
+        await this.page.reload()
+        await this.searchBox.fill(customerName)
+        await item.click({ timeout: 3_000 })
+      }).toPass({ timeout: 30_000 })
+      await expect(this.page.getByRole('heading', { name: customerName })).toBeVisible()
+    })
+  }
+
   /** Opens the view's first conversation (an org with one chat) */
   async openFirstConversation(): Promise<void> {
     await step('Agent opens the first conversation', async () => {

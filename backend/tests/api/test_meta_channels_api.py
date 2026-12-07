@@ -714,17 +714,17 @@ class TestWhatsAppNumberLimit:
         r = client.get("/api/v1/channels/limits")
 
         assert r.status_code == 200
-        assert r.json() == {"whatsapp": 3}
+        assert r.json() == {"whatsapp": 3, "email": 3}
 
     def test_limits_endpoint_reports_no_limit_as_null(self, client, cap):
         cap(None)
-        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": None}
+        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": None, "email": None}
 
     def test_limits_endpoint_shows_zero_without_a_plan(self, client, monkeypatch):
         def no_plan(db, org, key):
             raise HTTPException(status_code=403, detail="No active subscription")
         monkeypatch.setattr(channel_limits, "feature_limit", no_plan)
-        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": 0}
+        assert client.get("/api/v1/channels/limits").json() == {"whatsapp": 0, "email": 0}
 
 
 class TestEmbeddedSignupConnect:

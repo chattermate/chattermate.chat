@@ -65,6 +65,10 @@ def find_ticket_for_reply(
     number = ticket_number_from_subject(profile.get("subject"))
     if number is None:
         return None
+    # The sender check below means nothing when the receiving server found
+    # the From forged; webhook routes can't tell, and leave this unset.
+    if profile.get("sender_authenticated") is False:
+        return None
     ticket = repo.get_by_number(organization_id, number)
     if ticket is None:
         return None

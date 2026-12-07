@@ -30,7 +30,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.channels.email import open_smtp, platform_smtp_config, smtp_config
+from app.channels.email import open_smtp, platform_smtp_config, set_sender, smtp_config
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.models.channels import ChannelAccount
@@ -165,7 +165,7 @@ async def send_ticket_email(
     try:
         cfg = resolve_org_smtp(db, organization_id)
         message = EmailMessage()
-        message["From"] = cfg["from_email"]
+        set_sender(message, cfg)
         message["To"] = to_email
         message["Subject"] = subject
         if ticket_id is not None:

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 How many accounts of one channel an org may connect: the plan's numeric limit
-on cloud (``max_whatsapp_numbers``), no limit on community installs or when the
+on cloud (``max_whatsapp_numbers``, ``max_email_inboxes``), no limit on community installs or when the
 plan sets none. Like channel_access, only a new account is checked: one that is
 already connected can always be refreshed, and a plan that drops below what an
 org has keeps every account it connected.
@@ -33,11 +33,13 @@ from app.services.feature_gate import feature_limit
 # Channel type -> the plan key that caps it. Channels absent here are uncapped.
 ACCOUNT_LIMIT_FEATURES: Dict[str, str] = {
     ChannelType.WHATSAPP.value: "max_whatsapp_numbers",
+    ChannelType.EMAIL.value: "max_email_inboxes",
 }
 
 # How a limit names the thing it counts, singular and plural
 _NOUNS: Dict[str, tuple] = {
     ChannelType.WHATSAPP.value: ("WhatsApp number", "WhatsApp numbers"),
+    ChannelType.EMAIL.value: ("email inbox", "email inboxes"),
 }
 
 
@@ -56,11 +58,15 @@ def limit_message(channel_type: str, cap: int) -> str:
 
 def check_account_quota(db: Session, organization_id: UUID, channel_type: str) -> None:
     """403 when connecting one more account of `channel_type` would pass the
-    plan's limit. Call it only for an account the org has not connected yet."""
+    plan's limit. Call it only for an account the org has not connected yet,
+    and create that account in the same transaction: the count is locked until
+    the caller commits, so two connects at once can't both take the last place."""
     cap = account_cap(db, organization_id, channel_type)
     if cap is None:
         return
-    connected = len(ChannelAccountRepository(db).list_by_org(organization_id, channel_type))
+    repo = ChannelAccountRepository(db)
+    repo.lock_org_channel(organization_id, channel_type)
+    connected = len(repo.list_by_org(organization_id, channel_type))
     if connected >= cap:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
                             detail=limit_message(channel_type, cap))

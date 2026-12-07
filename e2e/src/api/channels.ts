@@ -42,6 +42,18 @@ export function connectEmail(api: ApiClient, inboundAddress: string): Promise<Ch
   return connect(api, '/channels/email', { inbound_address: inboundAddress })
 }
 
+/** Whether mail reaches an email inbox, and where its mail goes in (EmailStatusOut). */
+export type EmailStatus = Schemas['EmailStatusOut']
+
+export function emailStatus(api: ApiClient, accountId: string): Promise<EmailStatus> {
+  return api.get<EmailStatus>(`/channels/email/${accountId}/status`)
+}
+
+/** Emails the support address a forwarding test, as the setup panel's button does. */
+export async function sendEmailTest(api: ApiClient, accountId: string): Promise<void> {
+  await api.post(`/channels/email/${accountId}/check`)
+}
+
 export function connectSms(
   api: ApiClient,
   provider: 'twilio' | 'plivo',
