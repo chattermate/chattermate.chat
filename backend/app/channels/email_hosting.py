@@ -21,16 +21,54 @@ An extension registers one EmailHosting. Its hooks take plain ids, never ORM
 objects; inbound mail it receives goes through app.channels.email_inbound.
 """
 
+from dataclasses import dataclass
 from typing import Optional, Protocol
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+# Why a name can't be had
+NAME_INVALID = "invalid"
+NAME_RESERVED = "reserved"
+NAME_TAKEN = "taken"
+NAME_PROTECTED = "protected"   # a brand's name
+NAME_NOT_OWN = "not_own"       # not the business's own name
+
+
+@dataclass(frozen=True)
+class AddressName:
+    """What a forwarding address's name would be issued as."""
+    name: str                         # cleaned; '' when nothing usable is left
+    address: str                      # name@domain; '' without a name
+    available: bool
+    kept: bool = False                # the support address's earlier address, which it gets back
+    # Issued with a few random characters after the name (name-x7k2@domain)
+    suffixed: bool = False
+    reason: Optional[str] = None      # one of the NAME_ reasons above
+    message: Optional[str] = None     # why, for the user
+    suggestion: Optional[str] = None  # a free name close to it
+
+
+class AddressNameUnavailable(Exception):
+    def __init__(self, check: AddressName):
+        super().__init__(check.message or check.reason)
+        self.check = check
+
 
 class EmailHosting(Protocol):
-    def allocate(self, db: Session, organization_id: UUID, account_id: UUID, label: str) -> str:
-        """A new forwarding address for the inbox, saved; `label` (the
-        support address) may shape its readable part."""
+    def allocate(self, db: Session, organization_id: UUID, account_id: UUID, label: str,
+                 name: Optional[str] = None) -> str:
+        """A new forwarding address for the inbox, saved. `name` is the one
+        the business chose, raising AddressNameUnavailable when it can't be
+        had; without it one is made up, which `label` (the support address)
+        may shape. A support address that had an address in this workspace
+        gets it back, whatever `name` says."""
+
+    def check_name(self, db: Session, organization_id: UUID, label: str, name: Optional[str],
+                   inbox_name: Optional[str] = None) -> AddressName:
+        """Whether `name` can be the forwarding address of support address
+        `label`; with no `name`, the one allocate would make up (from `label`,
+        else `inbox_name`)."""
 
     def release(self, db: Session, account_id: UUID) -> None:
         """Retire the inbox's address: mail to it is dropped from now on.

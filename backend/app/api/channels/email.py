@@ -16,10 +16,12 @@ limitations under the License.
 
 import asyncio
 import smtplib
+from dataclasses import asdict
 from email.utils import parseaddr
+from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.channels.accounts import (
@@ -29,10 +31,10 @@ from app.api.channels.accounts import (
     to_account_out,
 )
 from app.channels.email import (
-    REQUIRE_TLS_KEY, SMTP_PORTS, clean_smtp_host, inbox_smtp_config, validate_smtp,
+    REQUIRE_TLS_KEY, SMTP_PORTS, clean_smtp_host, inbox_sender_name, inbox_smtp_config, validate_smtp,
 )
 from app.channels.email_control import CheckRateLimited, send_check, start_check
-from app.channels.email_hosting import hosting
+from app.channels.email_hosting import NAME_TAKEN, AddressName, AddressNameUnavailable, hosting
 from app.channels.email_state import (
     FORWARD_ADDRESS, INBOUND_MODE, MODE_HOSTED, MODE_WEBHOOK, forward_address, inbound_mode,
 )
@@ -43,8 +45,8 @@ from app.database import get_db
 from app.models.channels import ChannelAccount, ChannelType
 from app.models.organization import Organization
 from app.models.schemas.channel import (
-    ChannelAccountOut, EmailCheckSentOut, EmailConnectRequest, EmailSendingRequest,
-    EmailSmtpFields, EmailStatusOut,
+    ADDRESS_NAME_MAX, ChannelAccountOut, EmailAddressNameOut, EmailCheckSentOut, EmailConnectRequest,
+    EmailSendingRequest, EmailSmtpFields, EmailStatusOut,
 )
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
@@ -56,6 +58,9 @@ from app.core.logger import get_logger
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+NO_HOSTING = "This server has no forwarding address. Use the webhook instead."
+INBOX_ADDRESS_MAX = 320
 
 
 def _email_account_or_404(db: Session, account_id: UUID, organization: Organization) -> ChannelAccount:
@@ -123,16 +128,66 @@ def _inbound_mode(requested: str | None, existing: ChannelAccount | None) -> str
     else:
         mode = MODE_HOSTED if hosting() else MODE_WEBHOOK
     if mode == MODE_HOSTED and hosting() is None:
-        raise HTTPException(status_code=400, detail="This server has no forwarding address. Use the webhook instead.")
+        raise HTTPException(status_code=400, detail=NO_HOSTING)
     return mode
 
 
-def _ensure_forward_address(db: Session, account: ChannelAccount) -> None:
-    """Give a hosted inbox its forwarding address, once."""
+def _clean_address(text: str) -> str:
+    _, address = parseaddr(text or "")
+    return (address or "").lower()
+
+
+def _name_refused(check: AddressName) -> HTTPException:
+    """The error for a chosen name that can't be had, offering a free one."""
+    detail = check.message or "That name can't be used."
+    if check.suggestion:
+        detail += f" Try {check.suggestion}."
+    return HTTPException(status_code=409 if check.reason == NAME_TAKEN else 400, detail=detail)
+
+
+def _check_chosen_name(db: Session, organization_id: UUID, address: str, name: Optional[str]) -> None:
+    """Refuse a chosen name before anything is saved (a support address that
+    had a forwarding address gets it back instead, so passes)."""
+    if not name:
+        return
+    check = hosting().check_name(db, organization_id, address, name)
+    if not check.available:
+        raise _name_refused(check)
+
+
+def _ensure_forward_address(db: Session, account: ChannelAccount, name: Optional[str] = None) -> None:
+    """Give a hosted inbox its forwarding address, once: `name` if the
+    business chose one."""
     if forward_address(account):
         return
-    address = hosting().allocate(db, account.organization_id, account.id, account.external_account_id)
+    address = hosting().allocate(db, account.organization_id, account.id, account.external_account_id, name)
     ChannelAccountRepository(db).update_settings(account, {FORWARD_ADDRESS: address})
+
+
+@router.get("/address-name", response_model=EmailAddressNameOut)
+async def check_address_name(
+    inbound_address: str = Query("", max_length=INBOX_ADDRESS_MAX),
+    name: str = Query("", max_length=ADDRESS_NAME_MAX),
+    display_name: str = Query("", max_length=255),
+    current_user: User = Depends(require_permissions("manage_organization")),
+    organization: Organization = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    """The forwarding address an inbox would get: `name` cleaned and checked
+    (free and not reserved, with a free one suggested when it isn't), or with
+    no name the one it would be given. An inbox that has one, or a support
+    address reconnected in this workspace, keeps its own."""
+    if hosting() is None:
+        raise HTTPException(status_code=404, detail=NO_HOSTING)
+    address = _clean_address(inbound_address)
+    account = (ChannelAccountRepository(db).get_org_account(organization.id, ChannelType.EMAIL.value, address)
+               if address else None)
+    current = forward_address(account) if account is not None else None
+    if current:
+        return EmailAddressNameOut(name=current.partition("@")[0], address=current, available=True, kept=True)
+    check = hosting().check_name(db, organization.id, address, name.strip() or None,
+                                 inbox_sender_name(display_name or None, organization))
+    return EmailAddressNameOut(**asdict(check))
 
 
 @router.post("", response_model=ChannelAccountOut)
@@ -146,9 +201,9 @@ async def connect_email(
     (hosted mode, shown in `email.forward_address`) or an inbound-parse
     webhook (`webhook_url`). Replies use the inbox's own SMTP when provided,
     else the hosted address, else the platform's. The address is the
-    organization's once a forwarding test comes back."""
-    _, address = parseaddr(request.inbound_address)
-    address = (address or "").lower()
+    organization's once a forwarding test comes back. `address_name` picks
+    the forwarding address's name (409 when taken, 400 when not allowed)."""
+    address = _clean_address(request.inbound_address)
     if "@" not in address:
         raise HTTPException(status_code=400, detail="Enter a valid email address")
     repo = ChannelAccountRepository(db)
@@ -157,8 +212,12 @@ async def connect_email(
         raise HTTPException(status_code=409, detail="This address is already connected to another organization")
     account = repo.get_org_account(organization.id, ChannelType.EMAIL.value, address)
     mode = _inbound_mode(request.inbound_mode, account)
+    chosen_name = (request.address_name or "").strip() or None
+    if mode == MODE_HOSTED and not (account is not None and forward_address(account)):
+        _check_chosen_name(db, organization.id, address, chosen_name)
 
     credentials = await _build_smtp_credentials(request, address)
+    created = account is None
     if account is not None:
         # Only overwrite SMTP creds when new ones were supplied — reconnecting
         # to update the agent/webhook must not silently wipe stored SMTP.
@@ -179,7 +238,13 @@ async def connect_email(
             address_verified=False,
         )
     if mode == MODE_HOSTED:
-        _ensure_forward_address(db, account)
+        try:
+            _ensure_forward_address(db, account, chosen_name)
+        except AddressNameUnavailable as e:
+            # Taken since the check: a new inbox goes again, so a retry starts clean
+            if created:
+                delete_account_or_500(db, account)
+            raise _name_refused(e.check)
     assign_sole_agent(db, account)
     return to_account_out(db, account)
 

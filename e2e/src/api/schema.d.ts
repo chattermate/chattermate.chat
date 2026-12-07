@@ -611,6 +611,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/email/address-name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Address Name
+         * @description The forwarding address an inbox would get: `name` cleaned and checked
+         *     (free and not reserved, with a free one suggested when it isn't), or with
+         *     no name the one it would be given. An inbox that has one, or a support
+         *     address reconnected in this workspace, keeps its own.
+         */
+        get: operations["check_address_name_api_v1_channels_email_address_name_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/email": {
         parameters: {
             query?: never;
@@ -626,7 +649,8 @@ export interface paths {
          *     (hosted mode, shown in `email.forward_address`) or an inbound-parse
          *     webhook (`webhook_url`). Replies use the inbox's own SMTP when provided,
          *     else the hosted address, else the platform's. The address is the
-         *     organization's once a forwarding test comes back.
+         *     organization's once a forwarding test comes back. `address_name` picks
+         *     the forwarding address's name (409 when taken, 400 when not allowed).
          */
         post: operations["connect_email_api_v1_channels_email_post"];
         delete?: never;
@@ -7470,6 +7494,34 @@ export interface components {
             domain_verified_at?: string | null;
         };
         /**
+         * EmailAddressNameOut
+         * @description A forwarding address's name, checked: see EmailHosting.check_name.
+         */
+        EmailAddressNameOut: {
+            /** Name */
+            name: string;
+            /** Address */
+            address: string;
+            /** Available */
+            available: boolean;
+            /**
+             * Kept
+             * @default false
+             */
+            kept: boolean;
+            /**
+             * Suffixed
+             * @default false
+             */
+            suffixed: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Suggestion */
+            suggestion?: string | null;
+        };
+        /**
          * EmailCheckOut
          * @description A forwarding test in flight.
          */
@@ -7509,6 +7561,8 @@ export interface components {
             display_name?: string | null;
             /** Inbound Mode */
             inbound_mode?: ("hosted" | "webhook") | null;
+            /** Address Name */
+            address_name?: string | null;
         };
         /**
          * EmailForwardCodeOut
@@ -12148,6 +12202,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_address_name_api_v1_channels_email_address_name_get: {
+        parameters: {
+            query?: {
+                inbound_address?: string;
+                name?: string;
+                display_name?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailAddressNameOut"];
                 };
             };
             /** @description Validation Error */

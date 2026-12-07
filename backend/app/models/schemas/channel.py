@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.channels.constants import DEFAULT_TEMPLATE_LANGUAGE
 from app.channels.credentials import fits_in_header, stray_character_message
@@ -324,12 +324,31 @@ class EmailSmtpFields(BaseModel):
     smtp_use_ssl: Optional[bool] = None  # None = auto (port 465 → implicit TLS)
 
 
+# Longer is cut down when cleaned; this only bounds the input
+ADDRESS_NAME_MAX = 64
+
+
 class EmailConnectRequest(EmailSmtpFields):
     inbound_address: str      # e.g. support@acme.com (the address customers write to)
     display_name: Optional[str] = None
     # 'hosted' (forward to an address we run) or 'webhook' (an inbound-parse
     # provider posts mail). Default: hosted when the server runs it.
     inbound_mode: Optional[Literal["hosted", "webhook"]] = None
+    # Hosted: the forwarding address's name the business chose (name@domain);
+    # None makes one up
+    address_name: Optional[str] = Field(None, max_length=ADDRESS_NAME_MAX)
+
+
+class EmailAddressNameOut(BaseModel):
+    """A forwarding address's name, checked: see EmailHosting.check_name."""
+    name: str
+    address: str
+    available: bool
+    kept: bool = False
+    suffixed: bool = False
+    reason: Optional[str] = None
+    message: Optional[str] = None
+    suggestion: Optional[str] = None
 
 
 class EmailSendingRequest(EmailSmtpFields):
