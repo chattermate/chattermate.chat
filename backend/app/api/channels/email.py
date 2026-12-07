@@ -32,6 +32,7 @@ from app.channels.email_state import (
     FORWARD_ADDRESS, INBOUND_MODE, MODE_HOSTED, MODE_WEBHOOK, forward_address, inbound_mode,
 )
 from app.core.auth import get_current_organization, require_permissions
+from app.core.error_handlers import ClientSafeHTTPException
 from app.core.outbound_policy import OutboundTargetBlocked
 from app.database import get_db
 from app.models.channels import ChannelAccount, ChannelType
@@ -208,7 +209,7 @@ async def send_email_check(
         await send_check(account.external_account_id, token)
     except Exception as e:
         logger.error(f"Forwarding test to {account.id} failed to send: {e}")
-        raise HTTPException(status_code=502, detail="We couldn't send the test email. Try again in a minute.")
+        raise ClientSafeHTTPException(status_code=502, detail="We couldn't send the test email. Try again in a minute.")
     return EmailCheckSentOut(sent_to=account.external_account_id, expires_at=expires_at)
 
 
@@ -252,7 +253,10 @@ async def disconnect_email(
     db: Session = Depends(get_db),
 ):
     account = _email_account_or_404(db, account_id, organization)
+    # Retired in the same transaction as the delete: a failed delete rolls it
+    # back, so the inbox never stays connected with its address gone
     if forward_address(account) and hosting():
         hosting().release(db, account.id)
-    ChannelAccountRepository(db).delete(account)
+    if not ChannelAccountRepository(db).delete(account):
+        raise ClientSafeHTTPException(status_code=500, detail="We couldn't disconnect the inbox. Try again.")
     return {"status": "disconnected"}

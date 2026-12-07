@@ -33,7 +33,9 @@ class EmailHosting(Protocol):
         support address) may shape its readable part."""
 
     def release(self, db: Session, account_id: UUID) -> None:
-        """Retire the inbox's address: mail to it is dropped from now on."""
+        """Retire the inbox's address: mail to it is dropped from now on.
+        Leaves the commit to the caller, which deletes the inbox in the same
+        transaction."""
 
     def sending_config(self, organization_id: UUID, from_email: str) -> Optional[dict]:
         """SMTP settings that send as `from_email` (a hosted address), in the

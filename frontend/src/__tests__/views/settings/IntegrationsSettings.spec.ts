@@ -20,6 +20,7 @@ import { defineComponent, h } from 'vue'
 import IntegrationsSettings from '@/views/settings/IntegrationsSettings.vue'
 import channelsService from '@/services/channels'
 import { WORDPRESS_PLUGIN_URL } from '@/config/docs'
+import { toast } from 'vue-sonner'
 
 vi.mock('vue-router', async importOriginal => ({
   ...(await importOriginal<typeof import('vue-router')>()),
@@ -49,6 +50,7 @@ vi.mock('@/services/channels', () => ({
   default: {
     listAccounts: vi.fn().mockResolvedValue([]),
     getAccountLimits: vi.fn().mockResolvedValue({ whatsapp: 2, email: 1 }),
+    disconnectEmail: vi.fn(),
   },
 }))
 vi.mock('@/services/crm', () => ({ default: { listConnections: vi.fn().mockResolvedValue([]) } }))
@@ -294,6 +296,26 @@ describe('IntegrationsSettings: email inboxes', () => {
 
     expect(wrapper.find('[data-testid="email-disconnect-all"]').text())
       .toBe('This disconnects all 2 email inboxes. To remove just one, use Manage.')
+  })
+
+  it('keeps only the inboxes still connected when Disconnect fails part-way', async () => {
+    vi.mocked(channelsService.listAccounts).mockResolvedValueOnce(inboxes as never)
+    vi.mocked(channelsService.disconnectEmail)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce({ response: { data: { detail: "We couldn't disconnect the inbox. Try again." } } })
+    const wrapper = mount(IntegrationsSettings, {
+      global: { stubs: { TelegramConnectModal: stub, MetaChannelConnect: stub, WhatsAppTemplateManager: stub,
+        ChannelAccountsModal: listStub, ChannelConnectModal: channelStub } },
+    })
+    await flushPromises()
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Disconnect')!.trigger('click')
+    await wrapper.findAll('.btn-disconnect').find(b => b.text() === 'Disconnect Email')!.trigger('click')
+    await flushPromises()
+
+    expect(toast.error).toHaveBeenCalledWith("We couldn't disconnect the inbox. Try again.")
+    await cardNamed(wrapper, 'Email')!.findAll('button').find(b => b.text() === 'Manage')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(listStub).props('accounts')).toEqual([inboxes[1]])
   })
 })
 

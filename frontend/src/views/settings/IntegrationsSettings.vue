@@ -276,8 +276,9 @@ const disconnectChannelAccounts = async (channelType: string, label: string) => 
       } else {
         await channelsService.disconnectMeta(account.id)
       }
+      // Off the list as soon as it's gone, so a later failure leaves only the rest
+      channelAccounts.value = channelAccounts.value.filter(a => a.id !== account.id)
     }
-    channelAccounts.value = channelAccounts.value.filter(a => a.channel_type !== channelType)
     toast.success(`${label} disconnected successfully`)
   } catch (error: any) {
     toast.error(error?.response?.data?.detail || `Error disconnecting ${label}`)

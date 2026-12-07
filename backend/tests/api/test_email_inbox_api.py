@@ -230,7 +230,9 @@ class TestCheckAndStatus:
     def test_check_send_failure_is_reported(self, client):
         account_id = connect(client).json()["id"]
         with patch("app.api.channels.email.send_check", AsyncMock(side_effect=OSError("down"))):
-            assert client.post(f"{BASE}/{account_id}/check").status_code == 502
+            r = client.post(f"{BASE}/{account_id}/check")
+        assert r.status_code == 502
+        assert r.json()["detail"] == "We couldn't send the test email. Try again in a minute."
 
     def test_status_of_another_orgs_inbox_is_hidden(self, client, db, other_org):
         account = ChannelAccountRepository(db).create_account(
@@ -258,6 +260,14 @@ class TestSendingAndDisconnect:
         account_id = connect(client).json()["id"]
         assert client.delete(f"{BASE}/{account_id}").status_code == 200
         assert [str(a) for a in hosted.released] == [account_id]
+
+    def test_a_failed_disconnect_is_reported(self, client, hosted):
+        account_id = connect(client).json()["id"]
+        with patch.object(ChannelAccountRepository, "delete", return_value=False):
+            r = client.delete(f"{BASE}/{account_id}")
+        assert r.status_code == 500
+        assert r.json()["detail"] == "We couldn't disconnect the inbox. Try again."
+        assert client.get(f"{BASE}/{account_id}/webhook-url").status_code == 200
 
 
 def test_hosted_sending_uses_the_forwarding_address(db, test_organization, hosted):
