@@ -266,7 +266,7 @@ class TestSendingAndDisconnect:
         with patch.object(ChannelAccountRepository, "delete", return_value=False):
             r = client.delete(f"{BASE}/{account_id}")
         assert r.status_code == 500
-        assert r.json()["detail"] == "We couldn't disconnect the inbox. Try again."
+        assert r.json()["detail"] == "We couldn't disconnect it. Try again."
         assert client.get(f"{BASE}/{account_id}/webhook-url").status_code == 200
 
 

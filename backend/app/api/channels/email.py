@@ -22,7 +22,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import channel_webhook_url, get_org_account_or_404, to_account_out
+from app.api.channels.accounts import (
+    channel_webhook_url,
+    delete_account_or_500,
+    get_org_account_or_404,
+    to_account_out,
+)
 from app.channels.email import (
     REQUIRE_TLS_KEY, SMTP_PORTS, clean_smtp_host, inbox_smtp_config, validate_smtp,
 )
@@ -257,6 +262,5 @@ async def disconnect_email(
     # back, so the inbox never stays connected with its address gone
     if forward_address(account) and hosting():
         hosting().release(db, account.id)
-    if not ChannelAccountRepository(db).delete(account):
-        raise ClientSafeHTTPException(status_code=500, detail="We couldn't disconnect the inbox. Try again.")
+    delete_account_or_500(db, account)
     return {"status": "disconnected"}

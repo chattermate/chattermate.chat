@@ -23,7 +23,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.channels.accounts import get_org_account_or_404, to_account_out
+from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
 from app.channels.instagram import PAGE_ID_SETTING
 from app.channels.meta_base import (
     debug_token,
@@ -864,6 +864,6 @@ async def disconnect_meta_account(
                                     ChannelType.MESSENGER.value,
                                     ChannelType.INSTAGRAM.value):
         raise HTTPException(status_code=404, detail="Channel account not found")
+    delete_account_or_500(db, account)
     await leave_own_app(account)
-    ChannelAccountRepository(db).delete(account)
     return {"status": "disconnected"}

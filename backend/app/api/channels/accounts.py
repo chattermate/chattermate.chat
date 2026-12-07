@@ -32,6 +32,7 @@ from app.services.email_inbox_status import email_status
 from app.services.meta_own_app import AUTO_WEBHOOK_SETTING, is_own_app, own_app_webhook_url
 from app.channels.slack import dm_threads_enabled, permissions_outdated
 from app.core.config import webhooks_base_url
+from app.core.error_handlers import ClientSafeHTTPException
 from app.database import get_db
 from app.models.channels import ChannelType
 from app.models.organization import Organization
@@ -69,6 +70,17 @@ def get_org_account_or_404(db: Session, account_id: UUID, organization: Organiza
     if account is None or account.organization_id != organization.id:
         raise HTTPException(status_code=404, detail="Channel account not found")
     return account
+
+
+DISCONNECT_FAILED = "We couldn't disconnect it. Try again."
+
+
+def delete_account_or_500(db: Session, account) -> None:
+    """Delete a channel account, or tell the caller it is still connected.
+    Run any cleanup outside our database (webhooks, tokens) after this, so a
+    failed delete leaves the account working as it was."""
+    if not ChannelAccountRepository(db).delete(account):
+        raise ClientSafeHTTPException(status_code=500, detail=DISCONNECT_FAILED)
 
 
 def to_account_out(

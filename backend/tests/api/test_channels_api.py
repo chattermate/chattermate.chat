@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -32,6 +33,7 @@ from app.repositories.channels import (
 from app.repositories.customer import CustomerRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import channel_access
+from app.services.meta_own_app import APP_ID_SETTING
 
 BASE = "/api/v1/channels"
 WEBHOOK_BASE = "/api/v1/webhooks"
@@ -626,3 +628,50 @@ class TestSlackDmThreads:
             response = client.post(f"{WEBHOOK_BASE}/slack", json=self.DM)
         assert response.status_code == 200
         process.assert_not_awaited()
+
+
+
+class TestAFailedDisconnect:
+    """A delete that fails says so, keeps the account, and leaves everything
+    outside our database (webhooks, tokens, callbacks) as it was."""
+
+    # channel type -> (route, credentials, settings, what reaches outside on a disconnect)
+    CHANNELS = {
+        "telegram": ("telegram", {"bot_token": "777:token"}, None,
+                     "app.api.channels.telegram.telegram_api.delete_webhook"),
+        "slack": ("slack", {"access_token": "xoxb-1"}, None, "app.api.channels.slack.slack_api"),
+        "whatsapp": ("meta", {"access_token": "EAAG-x"}, {APP_ID_SETTING: "app-1"},
+                     "app.services.meta_own_app.graph_post_json"),
+        "messenger": ("meta", {"access_token": "EAAG-x"}, None, None),
+        "instagram": ("meta", {"access_token": "EAAG-x"}, None, None),
+        "line": ("line", {"channel_secret": "s", "channel_access_token": "t"}, None, None),
+        "sms": ("sms", {"provider": "twilio"}, None, None),
+        "email": ("email", {}, None, None),
+    }
+
+    @pytest.mark.parametrize("channel_type", list(CHANNELS))
+    def test_reports_it_and_keeps_the_account(self, client, db, test_organization, channel_type):
+        route, credentials, settings, outside = self.CHANNELS[channel_type]
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type=channel_type,
+            external_account_id=f"{channel_type}-1", credentials=credentials, settings=settings)
+        outside_call = AsyncMock(return_value=(True, {}))
+        with patch.object(ChannelAccountRepository, "delete", return_value=False), \
+                (patch(outside, outside_call) if outside else nullcontext()):
+            response = client.delete(f"{BASE}/{route}/{account.id}")
+        assert response.status_code == 500
+        assert response.json()["detail"] == "We couldn't disconnect it. Try again."
+        assert ChannelAccountRepository(db).get_by_id(account.id) is not None
+        outside_call.assert_not_awaited()
+
+    @pytest.mark.parametrize("channel_type", ["telegram", "slack", "whatsapp"])
+    def test_a_good_one_still_cleans_up_outside(self, client, db, test_organization, channel_type):
+        route, credentials, settings, outside = self.CHANNELS[channel_type]
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type=channel_type,
+            external_account_id=f"{channel_type}-1", credentials=credentials, settings=settings)
+        outside_call = AsyncMock(return_value=(True, {}))
+        with patch(outside, outside_call):
+            assert client.delete(f"{BASE}/{route}/{account.id}").status_code == 200
+        assert ChannelAccountRepository(db).get_by_id(account.id) is None
+        outside_call.assert_awaited_once()
