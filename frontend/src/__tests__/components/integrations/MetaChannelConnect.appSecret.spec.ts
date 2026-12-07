@@ -22,6 +22,7 @@ import MetaChannelConnect from '../../../components/integrations/MetaChannelConn
 import channelsService from '../../../services/channels'
 import { toast } from 'vue-sonner'
 
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('../../../services/channels', () => ({
   default: { connectWhatsApp: vi.fn(), connectMessenger: vi.fn(), connectInstagram: vi.fn() },

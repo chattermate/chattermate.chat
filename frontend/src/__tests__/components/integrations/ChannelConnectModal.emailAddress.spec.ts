@@ -21,6 +21,7 @@ import ChannelConnectModal from '../../../components/integrations/ChannelConnect
 import type { ChannelAccount } from '../../../services/channels'
 
 const { connectEmail } = vi.hoisted(() => ({ connectEmail: vi.fn() }))
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/services/channels', () => ({ default: { connectEmail, getSlackInstallUrl: () => '' } }))
 vi.mock('@/services/agent', () => ({

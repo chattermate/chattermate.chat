@@ -28,12 +28,7 @@ vi.mock('@/utils/metaSdk', async (original) => ({
   loadMetaSdk: vi.fn().mockResolvedValue(undefined),
 }))
 // An agent with a source unless a test says otherwise
-vi.mock('@/services/knowledge', () => ({
-  knowledgeService: {
-    getKnowledgeByAgent: vi.fn().mockResolvedValue({ knowledge: [], pagination: { total: 1 } }),
-    getAgentQueueItems: vi.fn().mockResolvedValue({ queue_items: [] }),
-  },
-}))
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('@/services/channels', () => ({
   default: {
     getEmbeddedSignupConfig: vi.fn().mockResolvedValue({ enabled: false }),

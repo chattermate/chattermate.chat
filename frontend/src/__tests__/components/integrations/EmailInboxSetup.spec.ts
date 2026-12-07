@@ -33,6 +33,7 @@ const { plans } = vi.hoisted(() => {
   const plans = { enterprise: false, currentPlan: null as null | { plan: { max_messages: number | null } } }
   return { plans }
 })
+vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('@/composables/useEnterpriseFeatures', async () => {
   const { ref } = await import('vue')
   return {
