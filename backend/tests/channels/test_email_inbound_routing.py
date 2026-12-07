@@ -196,6 +196,8 @@ class TestForwardingTest:
         message = check_message(ADDRESS, "cm-check-xyz")
         assert message["To"] == ADDRESS and "cm-check-xyz" in message["Subject"]
         assert settings.FROM_EMAIL in message["From"] and token_of(message) == "cm-check-xyz"
+        sender_domain = settings.FROM_EMAIL.rpartition("@")[2]
+        assert message["Date"] and message["Message-ID"].endswith(f"@{sender_domain}>")
 
 
 class TestGmailConfirmation:
