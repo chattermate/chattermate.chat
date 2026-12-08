@@ -624,6 +624,27 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
         return httpx.HTTPStatusError(
             "403 Forbidden", request=request, response=httpx.Response(403, request=request))
 
+    def test_a_cdn_error_page_is_reported_as_the_site_being_down(self):
+        """staffpacts.com, 2026-12-08: Cloudflare answered 522 because the
+        origin was down. The browser fallback rendered that error page and it
+        was stored as the site's content, so the agent told every visitor the
+        website "is returning a connection error". The browser now hands back
+        nothing for a 5xx, and the page fails as a down site."""
+        request = httpx.Request("GET", "https://example.com")
+        error = httpx.HTTPStatusError(
+            "522", request=request, response=httpx.Response(522, request=request))
+        result, get, browser, _ = self._crawl_with(error)
+
+        self.assertIsNone(result)
+        self.assertEqual(get.call_count, self.reader.max_retries)
+        self.assertEqual(self.reader._failure_causes, {FailureCause.SERVER_ERROR: 1})
+        self.assertIn("is down", FAILURE_ADVICE[FailureCause.SERVER_ERROR])
+
+    def test_a_4xx_other_than_a_block_is_still_a_plain_error_response(self):
+        self.assertEqual(EnhancedWebsiteReader._http_failure_cause(404), FailureCause.HTTP_ERROR)
+        self.assertEqual(EnhancedWebsiteReader._http_failure_cause(429), FailureCause.BOT_BLOCKED)
+        self.assertEqual(EnhancedWebsiteReader._http_failure_cause(500), FailureCause.SERVER_ERROR)
+
     def test_with_checks_off_a_wrong_hosts_certificate_is_reported_not_a_block(self):
         """How the queue really crawls: verify_ssl=False, so httpx accepts the
         *.wordpress.com certificate and gets WordPress's 403 page instead."""
@@ -744,11 +765,49 @@ class TestWwwApexFallback(unittest.TestCase):
             out = self.reader._seed_with_resolvable_host("https://www.utsabzone.store")
         self.assertEqual(out, "https://utsabzone.store")
 
+    def _statuses(self, by_url):
+        return patch.object(EnhancedWebsiteReader, '_status_of', side_effect=lambda url: by_url[url])
+
     def test_a_working_www_seed_is_left_alone(self):
         with patch('app.knowledge.enhanced_website_reader.socket.getaddrinfo',
-                   side_effect=self._resolver({"www.example.com", "example.com"})):
+                   side_effect=self._resolver({"www.example.com", "example.com"})), \
+             self._statuses({"https://www.example.com/pricing": 200}) as status:
             out = self.reader._seed_with_resolvable_host("https://www.example.com/pricing")
         self.assertEqual(out, "https://www.example.com/pricing")
+        status.assert_called_once()
+
+    def test_a_www_seed_failing_at_the_cdn_falls_back_to_a_working_apex(self):
+        """staffpacts.com, 2026-12-08: both names resolve to Cloudflare, but
+        www answers 522 and the apex serves the site. The customer signed up
+        with the www address and their agent learned Cloudflare's error page."""
+        with patch('app.knowledge.enhanced_website_reader.socket.getaddrinfo',
+                   side_effect=self._resolver({"www.staffpacts.com", "staffpacts.com"})), \
+             self._statuses({"https://www.staffpacts.com:8443/about": 522,
+                             "https://staffpacts.com:8443/about": 200}):
+            out = self.reader._seed_with_resolvable_host("https://www.staffpacts.com:8443/about")
+        self.assertEqual(out, "https://staffpacts.com:8443/about")
+
+    def test_a_www_seed_is_kept_when_the_apex_is_failing_too(self):
+        """So the 'site is down' message names what they typed."""
+        for apex_status in (503, None):
+            with patch('app.knowledge.enhanced_website_reader.socket.getaddrinfo',
+                       side_effect=self._resolver({"www.example.com", "example.com"})), \
+                 self._statuses({"https://www.example.com": 522, "https://example.com": apex_status}):
+                out = self.reader._seed_with_resolvable_host("https://www.example.com")
+            self.assertEqual(out, "https://www.example.com")
+
+    def test_a_www_seed_that_cannot_be_checked_is_left_alone(self):
+        with patch('app.knowledge.enhanced_website_reader.socket.getaddrinfo',
+                   side_effect=self._resolver({"www.example.com", "example.com"})), \
+             self._statuses({"https://www.example.com": None}) as status:
+            out = self.reader._seed_with_resolvable_host("https://www.example.com")
+        self.assertEqual(out, "https://www.example.com")
+        status.assert_called_once()
+
+    def test_the_status_check_reads_no_body_and_survives_any_failure(self):
+        with patch('app.knowledge.enhanced_website_reader.safe_stream',
+                   side_effect=httpx.ConnectError("refused")):
+            self.assertIsNone(self.reader._status_of("https://www.example.com"))
 
     def test_a_non_www_seed_costs_no_lookup(self):
         """The common case must not pay for DNS it does not need."""

@@ -94,6 +94,32 @@ class TestCrawl4AIFallback:
         mock_crawler_instance.arun.assert_called_once()
     
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [500, 502, 503, 522])
+    async def test_a_server_error_page_is_not_returned_as_content(self, status):
+        """A Cloudflare 522 renders fine in the browser and crawl4ai reports
+        success. Its text is the CDN's apology, not the site: storing it made
+        an agent answer every question with "the website is returning a
+        connection error" (staffpacts.com, 2026-12-08)."""
+        page = "<html><body><h1>Connection timed out</h1>Error code 522 ... Cloudflare</body></html>"
+        result = MagicMock(success=True, status_code=status, html=page, error_message=None)
+        result.markdown.raw_markdown = "# Connection timed out\nError code 522"
+        crawler_class, _ = self._crawler_that(result)
+        fallback = Crawl4AIFallback()
+        with patch('app.knowledge.crawl4ai_fallback.AsyncWebCrawler', crawler_class):
+            assert await fallback._async_fetch("https://example.com") == (None, None, None)
+
+    @pytest.mark.asyncio
+    async def test_a_bot_challenge_status_still_returns_the_page(self):
+        """Challenges answer 403 on the first response and clear in the
+        browser; that page must still come back."""
+        result = MagicMock(success=True, status_code=403, html="<html>real</html>", error_message=None)
+        result.markdown.raw_markdown = "real content"
+        crawler_class, _ = self._crawler_that(result)
+        with patch('app.knowledge.crawl4ai_fallback.AsyncWebCrawler', crawler_class):
+            html, markdown, _ = await Crawl4AIFallback()._async_fetch("https://example.com")
+        assert (html, markdown) == ("<html>real</html>", "real content")
+
+    @pytest.mark.asyncio
     @patch('app.knowledge.crawl4ai_fallback.CRAWL4AI_AVAILABLE', True)
     @patch('app.knowledge.crawl4ai_fallback.AsyncWebCrawler')
     async def test_async_fetch_failure(self, mock_crawler_class):
