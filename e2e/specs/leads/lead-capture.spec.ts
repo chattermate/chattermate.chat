@@ -30,4 +30,21 @@ test.describe('lead capture', () => {
     expect(person).toMatchObject({ name, email })
     expect(JSON.stringify(person.captured_attributes)).toContain('Acme Corp')
   })
+
+  test('the visitor is asked for their details only after a reply that helped @leads', async ({ agent, widget, llm }) => {
+    const miss = "I couldn't find the price for fries with ranch dust in our menu."
+    const answer = 'Classic fries are 4.50 €.'
+    await llm.script(agent, (s) => s
+      .when(/ranch dust/i).replyAndAskForDetails(miss, "What's your name?", { couldNotAnswer: true })
+      .otherwise().replyAndAskForDetails(answer, "What's the best email to reach you?"))
+
+    await widget.embed()
+    await widget.open()
+    await widget.send('How much is french fries with ranch dust?')
+    await expect(widget.lastAgentMessage()).toHaveText(miss, AI_REPLY)
+
+    await widget.send('How much are classic fries?')
+    await expect(widget.lastAgentMessage()).toContainText(answer, AI_REPLY)
+    await expect(widget.lastAgentMessage()).toContainText("What's the best email to reach you?")
+  })
 })

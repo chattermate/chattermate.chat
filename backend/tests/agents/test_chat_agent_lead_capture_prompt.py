@@ -14,12 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.orm import Session
 
 from app.agents.chat_agent import ChatAgent
+from app.core.config import settings
+from app.models.schemas.chat import ChatResponse
 
 LEAD_FIELDS = [
     {"key": "email", "standard": True, "enabled": True, "required": True},
@@ -157,3 +162,93 @@ class TestLeadCaptureOnThePlan:
             agent = build_agent()
 
         assert agent.lead_capture_enabled is True
+
+
+@pytest.fixture
+def ask_after_answer(monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_LEAD_ASK_AFTER_ANSWER", True)
+
+
+@pytest.fixture
+def ask_legacy(monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_LEAD_ASK_AFTER_ANSWER", False)
+
+
+class TestAskAfterAnswerPrompt:
+    """A Dust & Fry bot answered "how much is french fries with ranch dust" with
+    "I couldn't find the price… What's your name?". The old prompt said a great
+    time to ask is "right after you have answered", and the model counted the
+    miss as an answer."""
+
+    def test_a_reply_that_could_not_answer_must_not_ask(self, ask_after_answer):
+        prompt = prompt_of(build_agent())
+
+        assert "only in a reply that actually answered" in prompt
+        assert "NEVER ask in a reply where you say you don't know, couldn't find it" in prompt
+        assert "set could_not_answer=true" in prompt
+        assert "Never ask on the very first message" in prompt
+
+    def test_the_ask_goes_in_its_own_field(self, ask_after_answer):
+        prompt = prompt_of(build_agent())
+
+        assert "in lead_question, NOT in message" in prompt
+
+    def test_the_old_timing_is_gone(self, ask_after_answer):
+        prompt = prompt_of(build_agent())
+
+        assert "a great time is right after" not in prompt
+        assert "optional details EARLY" not in prompt
+
+    def test_the_existing_rules_stay(self, ask_after_answer):
+        prompt = prompt_of(build_agent())
+
+        assert "Ask for each optional field AT MOST ONCE." in prompt
+        assert "EMAIL VALIDATION" in prompt
+        assert "RECORD NOW" in prompt
+
+    def test_switched_off_the_prompt_is_as_it_was(self, ask_legacy):
+        prompt = prompt_of(build_agent())
+
+        assert "a great time is right after you have answered" in prompt
+        assert "optional details EARLY" in prompt
+        assert "lead_question" not in prompt
+
+    def test_a_captured_lead_takes_no_more_asks(self):
+        agent = build_agent()
+        assert agent._lead_pending() is True
+
+        agent.lead_already_captured = True
+        reply = finished_turn(agent, model_reply("Sure, we open at 11.", lead_question="Your email?"))
+
+        assert reply.message == "Sure, we open at 11."
+
+def finished_turn(agent: ChatAgent, reply: ChatResponse) -> ChatResponse:
+    """Run the end of a turn on a reply the model has already produced."""
+    agent.knowledge_tool = None
+    chat_repo = Mock()
+    chat_repo.create_message.return_value = SimpleNamespace(id=1)
+    with patch('app.agents.chat_agent.parse_response_content', return_value=reply):
+        return asyncio.run(agent._finish_turn(
+            Mock(), None, str(uuid4()), agent.org_id, agent.agent_id, agent.customer_id,
+            Mock(), chat_repo))
+
+
+def model_reply(message: str, **fields) -> ChatResponse:
+    return ChatResponse(message=message, transfer_to_human=False, end_chat=False,
+                        request_rating=False, create_ticket=False, **fields)
+
+
+class TestLeadQuestionOnTheTurn:
+    def test_an_answered_turn_carries_the_ask(self):
+        reply = finished_turn(build_agent(), model_reply(
+            "Fries with ranch dust are 5.90 €.", lead_question="What's your email?"))
+
+        assert reply.message == "Fries with ranch dust are 5.90 €.\n\nWhat's your email?"
+
+    def test_a_turn_that_could_not_answer_does_not(self):
+        miss = "I couldn't find the price for fries with ranch dust in the menu information I have."
+        reply = finished_turn(build_agent(), model_reply(
+            miss, lead_question="What's your name?", could_not_answer=True))
+
+        assert reply.message == miss
+        assert reply.lead_question is None

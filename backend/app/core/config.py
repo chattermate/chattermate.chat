@@ -343,6 +343,10 @@ class Settings(BaseSettings):
     #                                      rule gives way when the agent's own
     #                                      instructions say not to share links.
     AGENT_LINKS_DEFER_TO_INSTRUCTIONS: bool = os.getenv("AGENT_LINKS_DEFER_TO_INSTRUCTIONS", "true").lower() == "true"
+    # AGENT_LEAD_ASK_AFTER_ANSWER       -> lead capture asks for details only in a
+    #                                      reply that answered, never after "I
+    #                                      couldn't find that" (agents/lead_ask.py).
+    AGENT_LEAD_ASK_AFTER_ANSWER: bool = os.getenv("AGENT_LEAD_ASK_AFTER_ANSWER", "true").lower() == "true"
     # AGENT_HANDOVER_BUSY_LINE          -> the handover line says the team is busy,
     #                                      has been notified and will be there as
     #                                      soon as possible (transfer_agent.py).

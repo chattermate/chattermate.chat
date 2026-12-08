@@ -29,6 +29,7 @@ from tests.agents.prompt_matrix import (
     flat_prompt,
     golden_path,
     raw_prompt,
+    switch_off_all,
 )
 
 URL_RULE_END = "Always preserve and share URLs that are relevant to the customer's query."
@@ -36,6 +37,7 @@ URL_RULE_END = "Always preserve and share URLs that are relevant to the customer
 
 @pytest.fixture
 def links_defer(monkeypatch):
+    switch_off_all(monkeypatch)
     monkeypatch.setattr(settings, "AGENT_LINKS_DEFER_TO_INSTRUCTIONS", True)
 
 

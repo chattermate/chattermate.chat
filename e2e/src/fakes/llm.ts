@@ -81,6 +81,15 @@ class RuleBuilder {
     })
   }
 
+  /**
+   * An answer that also asks for the visitor's details. The model writes the
+   * ask in its own field; the backend adds it to the reply only when the reply
+   * helped (`couldNotAnswer`, a handover, a ticket or the end of the chat drop it).
+   */
+  replyAndAskForDetails(message: string, question: string, opts: { couldNotAnswer?: boolean } = {}): Script {
+    return this.reply(message, { lead_question: question, could_not_answer: opts.couldNotAnswer ?? false })
+  }
+
   /** The model calls a backend tool first, then answers with `reply` once the result is back. */
   callTool(name: string, args: Record<string, unknown>) {
     return this.callTools([{ name, arguments: args }])

@@ -55,6 +55,7 @@ from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
+from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -119,6 +120,8 @@ _GROQ_JSON_TOOL_SCHEMA = {
         "lead_phone": {"type": ["string", "null"]},
         "lead_summary": {"type": ["string", "null"]},
         "lead_consent": {"type": ["boolean", "null"]},
+        "lead_question": {"type": ["string", "null"], "description": ChatResponse.model_fields["lead_question"].description},
+        "could_not_answer": {"type": ["boolean", "null"], "description": ChatResponse.model_fields["could_not_answer"].description},
         "request_contact": {"type": ["boolean", "null"]},
     },
     "required": ["message"],
@@ -743,7 +746,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # The agent collects details conversationally and reports them as structured
             # output (lead_data / lead_summary / request_lead_capture). No form, no triggers.
             # Only prompt while the lead is still pending — once captured, don't nag.
-            lead_pending = self.lead_capture_enabled and not self.lead_already_captured
+            lead_pending = self._lead_pending()
             if lead_pending:
                 # Standard contact fields map to explicit scalar response fields
                 # (lead_email/lead_name/lead_company/lead_phone) — these populate reliably
@@ -767,21 +770,27 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 # Email is always the minimum needed to record a lead.
                 if not required_labels:
                     required_labels = ['email']
-                lc_prompt = (
-                    "\n\nLEAD CAPTURE (IMPORTANT): This is a lead-generation agent — collecting the visitor's "
-                    "contact details is a primary goal. Help and deliver value first, then PROACTIVELY ask for "
-                    "their details at a natural moment (a great time is right after you have answered their "
-                    "question or given them something useful). Ask conversationally, one detail at a time — never "
-                    "on the very first message, never mid-answer."
-                )
+                ask_after_answer = settings.AGENT_LEAD_ASK_AFTER_ANSWER
+                if ask_after_answer:
+                    lc_prompt = LEAD_ASK_INTRO
+                else:
+                    lc_prompt = (
+                        "\n\nLEAD CAPTURE (IMPORTANT): This is a lead-generation agent — collecting the visitor's "
+                        "contact details is a primary goal. Help and deliver value first, then PROACTIVELY ask for "
+                        "their details at a natural moment (a great time is right after you have answered their "
+                        "question or given them something useful). Ask conversationally, one detail at a time — never "
+                        "on the very first message, never mid-answer."
+                    )
                 lc_prompt += " Collect these details, asking naturally one at a time. REQUIRED: " + \
                     ", ".join(required_labels) + "."
                 if optional_labels:
                     lc_prompt += (
                         " ALSO TRY TO COLLECT (optional — they enrich the lead; genuinely ask for each one, but "
                         "do not insist if the visitor skips or declines): " + ", ".join(optional_labels) + "."
-                        " Ask for these optional details EARLY, while collecting — do not skip straight to "
-                        "recording after only getting the email. Ask for each optional field AT MOST ONCE."
+                        + (LEAD_ASK_OPTIONAL_TIMING if ask_after_answer else
+                           " Ask for these optional details EARLY, while collecting — do not skip straight to "
+                           "recording after only getting the email.")
+                        + " Ask for each optional field AT MOST ONCE."
                     )
                 lc_prompt += (
                     " As you learn each standard detail, set the matching response field: email in lead_email, "
@@ -1138,8 +1147,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return recovered
         can_transfer = self._can_reach_a_person()
         # A pending lead capture must ask for details before the chat ends
-        can_end_chat = not (getattr(self, 'lead_capture_enabled', False)
-                            and not getattr(self, 'lead_already_captured', False))
+        can_end_chat = not self._lead_pending()
         timeout = self._reask_budget()
         # Nothing it could record, or no time left in the turn for it
         if not (can_transfer or can_end_chat) or timeout < _REASK_MIN_SECONDS:
@@ -1157,6 +1165,11 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return recovered
         logger.info(f"json-tool re-ask recovered the turn's actions: {sorted(k for k, v in fields.items() if v)}")
         return _build_chat_response_from_capture({**fields, "message": recovered.message}, self._response_model)
+
+    def _lead_pending(self) -> bool:
+        """Lead capture is on and this visitor's lead isn't recorded yet."""
+        return bool(getattr(self, 'lead_capture_enabled', False)
+                    and not getattr(self, 'lead_already_captured', False))
 
     def _can_reach_a_person(self) -> bool:
         return bool(self.agent_data and self.transfer_to_human and getattr(self.agent_data, 'groups', None))
@@ -1253,6 +1266,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 else:
                     response_content = parse_response_content(response, self._response_model)
 
+            place_lead_question(response_content, self._lead_pending())
             response_content = ensure_nonempty_message(response_content)
             logger.debug(f"Response content: {response_content}")
 
@@ -1752,6 +1766,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
         # request_contact is system-managed (set only by the transfer handler);
         # clear anything the LLM may have produced.
         response_content.request_contact = False
+
+        # The lead ask joins the reply only on a turn that helped (lead_ask.py)
+        place_lead_question(response_content, self._lead_pending())
 
         # What the model itself wrote — before an empty-turn fallback or
         # the guardrail can replace it (see drop_stale_choices)

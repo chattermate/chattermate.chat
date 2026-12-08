@@ -363,6 +363,10 @@ class ChatResponse(BaseModel):
     lead_data: Optional[Dict[str, Any]] = Field(default=None, description="System-managed. Do not populate — use lead_email/lead_name/lead_company/lead_phone instead.")
     lead_summary: Optional[str] = Field(default=None, description="A 1-2 sentence qualification summary of this lead from the whole conversation (e.g. '40-person fintech replacing Intercom, ~800 Shopify orders/week, wants a demo this week').")
     lead_consent: bool = Field(default=False, description="Set to true only when the visitor has explicitly agreed to be contacted / share their details.")
+    # Lead capture: the ask is kept apart from the reply so the code can leave
+    # it out of a reply that didn't help (app.agents.lead_ask).
+    lead_question: Optional[str] = Field(default=None, description="Leave empty unless your instructions tell you to ask for contact details. The one question asking the visitor for a contact detail this turn.")
+    could_not_answer: bool = Field(default=False, description="Set to true when this reply does not answer the visitor's question: you say you don't know, couldn't find it, or point them elsewhere because you have no answer.")
 
     class Config:
         from_attributes = True
