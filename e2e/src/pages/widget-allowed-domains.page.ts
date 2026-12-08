@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 
 /**
- * The agent editor's Widget tab: the "Allowed domains" editor, which saves every
+ * The agent editor's Go live tab: the "Allowed domains" editor, which saves every
  * add and remove straight away and shows the list as the server stored it.
  */
 export class WidgetAllowedDomainsPage {

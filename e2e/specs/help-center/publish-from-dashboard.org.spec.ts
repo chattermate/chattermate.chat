@@ -4,6 +4,9 @@ import { test, expect, enableHelpCenter, FaqPage, unpublishHelpCenter } from '@e
 // serial `org` project. Until it is published the public site is not found, so
 // the dashboard offers to publish it instead of linking to a missing page.
 
+// Other org specs expect it on: put it back even when this test fails part way
+test.afterEach(async ({ adminApi }) => { await enableHelpCenter(adminApi) })
+
 test('an unpublished help center offers Publish, not a link that is not found, and publishing puts it live @help-center', async ({ adminApi, anonymousPage, page }) => {
   const site = await unpublishHelpCenter(adminApi)
   expect((await anonymousPage.request.get(site)).status()).toBe(404)
@@ -17,7 +20,4 @@ test('an unpublished help center offers Publish, not a link that is not found, a
   await expect(faq.viewPublicSite).toHaveAttribute('href', site)
   await expect(faq.notPublicYet).toHaveCount(0)
   await expect.poll(async () => (await anonymousPage.request.get(site)).status()).toBe(200)
-
-  // The next spec expects it on, as publishing leaves it
-  await enableHelpCenter(adminApi)
 })
