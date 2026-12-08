@@ -68,7 +68,9 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     profile_pic = Column(String, nullable=True)
     is_online = Column(Boolean, default=False)
-    last_seen = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # Set where presence is meant (sign-in, status, heartbeat), not on every row
+    # write, or an admin edit would make a departed agent routable again
+    last_seen = Column(DateTime(timezone=True), server_default=func.now())
     organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
