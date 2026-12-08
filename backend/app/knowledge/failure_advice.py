@@ -46,6 +46,8 @@ class FailureCause:
     NO_ANSWER = "no_answer"
     BOT_BLOCKED = "bot_blocked"
     HTTP_ERROR = "http_error"
+    # The site's server (or its CDN in front) answered with a 5xx: the site is down
+    SERVER_ERROR = "server_error"
     EMPTY_RESPONSE = "empty_response"
     THIN_CONTENT = "thin_content"
     BLOCKED_HOST = "blocked_host"
@@ -93,6 +95,10 @@ FAILURE_ADVICE = {
     FailureCause.HTTP_ERROR: (
         "{url} returned an error response. Check the URL is correct and "
         "publicly accessible, then try again."
+    ),
+    FailureCause.SERVER_ERROR: (
+        "{url} is down right now: its server returned an error. Add it again "
+        "once the site opens in your browser."
     ),
     FailureCause.EMPTY_RESPONSE: (
         "{url} returned an empty page. Check the site is published and serving "

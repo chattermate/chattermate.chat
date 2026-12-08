@@ -223,6 +223,7 @@ class TestEnhancedWebsiteKnowledgeBase:
         (FailureCause.EMPTY_RESPONSE, "returned an empty page"),
         (FailureCause.THIN_CONTENT, "JavaScript"),
         (FailureCause.HTTP_ERROR, "error response"),
+        (FailureCause.SERVER_ERROR, "is down right now"),
         (FailureCause.BLOCKED_HOST, "not allowed to fetch"),
     ])
     def test_the_message_names_the_cause_the_crawl_actually_hit(self, cause, expected):

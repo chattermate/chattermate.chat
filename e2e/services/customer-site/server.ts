@@ -19,6 +19,10 @@
 //     &shopify=<domain> → a Shopify storefront for that shop: window.Shopify, and a cart at
 //                        /cart/add.js and /cart (kept in a cookie, per browser, as a store's is)
 //
+//   http://127.0.0.1:13000/cdn-down/<anything>
+//                      → a site whose CDN can't reach its server: HTTP 522 with the CDN's own
+//                        error page, which reads like content but must never be learned
+//
 // The same site also listens on --legacy-port (127.0.0.1:13001), where it embeds the
 // last release's loader (frontend/public/webclient/chattermate-legacy.min.js, as a browser's cache still serves it)
 // instead of the current one. That loader fetches the widget cross-origin, so only
@@ -77,6 +81,30 @@ interface Embed {
 const SOLD_OUT_VARIANT = 222
 const SOLD_OUT_REASON = 'The product \'E2E Cap\' is already sold out.'
 const CART_COOKIE = 'e2e_cart'
+
+const CDN_DOWN_PATH = '/cdn-down/'
+
+// The page Cloudflare serves when it can't reach a site's server: long enough,
+// and wordy enough, to pass for content if the crawler ignores the status.
+function cdnErrorPage(host: string): string {
+  return `<!doctype html>
+<html lang="en">
+  <head><title>${host} | 522: Connection timed out</title></head>
+  <body>
+    <h1>Connection timed out</h1>
+    <p>Error code 522. Visit the CDN's error help page for more information.</p>
+    <h2>What happened?</h2>
+    <p>The initial connection between the CDN's network and the origin web server timed out.
+    As a result, the web page can not be displayed.</p>
+    <h2>What can I do?</h2>
+    <p>If you're a visitor of this website, please try again in a few minutes.</p>
+    <p>If you're the owner of this website, contact your hosting provider letting them know
+    your web server is not completing requests. An Error 522 means that the request was able
+    to connect to your web server, but that the request didn't finish. The most likely cause
+    is that something on your server is hogging resources.</p>
+  </body>
+</html>`
+}
 
 function cartIn(req: IncomingMessage): string[] {
   const cookie = (req.headers.cookie ?? '').split('; ').find((c) => c.startsWith(`${CART_COOKIE}=`))
@@ -239,6 +267,10 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
     }
     if (url.pathname === '/cart') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(cartPage(req))
+      return
+    }
+    if (url.pathname.startsWith(CDN_DOWN_PATH)) {
+      res.writeHead(522, { 'content-type': 'text/html; charset=utf-8' }).end(cdnErrorPage(url.host))
       return
     }
     if (url.pathname !== '/') {

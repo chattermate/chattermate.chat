@@ -41,6 +41,13 @@ SQLITE_LOCK_ATTEMPTS = 3
 SQLITE_LOCK_RETRY_SECONDS = 1
 
 
+def _is_server_error(status_code: object) -> bool:
+    """The page the browser loaded is the host's (or its CDN's) own error page:
+    a Cloudflare 522, a 502 Bad Gateway. Its text is not the site's content.
+    Bot challenges answer 403, so they are not caught here."""
+    return isinstance(status_code, int) and status_code >= 500
+
+
 def _is_sqlite_locked(error: BaseException) -> bool:
     # SQLITE_BUSY clears once the other crawler is done; "database table is locked" (SQLITE_LOCKED) does not
     return isinstance(error, sqlite3.OperationalError) and "database is locked" in str(error).lower()
@@ -206,6 +213,10 @@ class Crawl4AIFallback:
             logger.info(f"🌐 Starting Crawl4AI for content extraction: {url}")
             
             result = await self._arun_with_lock_retry(url, browser_config, crawler_config)
+
+            if _is_server_error(result.status_code):
+                logger.warning(f"❌ Crawl4AI got HTTP {result.status_code} for {url}: the site's server is failing, not storing its error page")
+                return None, None, screenshot_base64
 
             if result.success:
                 html_length = len(result.html) if result.html else 0

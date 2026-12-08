@@ -178,7 +178,7 @@ const MAX_AVATARS = 3
           </button>
         </div>
 
-        <div v-if="source.queued && source.queuedError" class="src__error">
+        <div v-if="source.queued && source.queuedError" class="src__error" role="note" aria-label="Why it failed">
           {{ source.queuedError }}
         </div>
 

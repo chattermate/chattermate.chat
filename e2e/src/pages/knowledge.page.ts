@@ -45,6 +45,11 @@ export class KnowledgePage {
     return this.source(name).getByText(/sub-pages|Crawling|Pending|Failed/)
   }
 
+  /** Why a source could not be read, shown under it until it is dismissed. */
+  sourceError(name: string): Locator {
+    return this.source(name).getByRole('note', { name: 'Why it failed' })
+  }
+
   unlinkedTag(name: string): Locator {
     return this.source(name).getByText('No agent', { exact: true })
   }

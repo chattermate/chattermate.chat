@@ -174,31 +174,30 @@ async def process_queue_item(queue_item_id: int):
                 agent_id=queue_item.agent_id
             )
 
-            # Process if status is pending
-            if queue_item.status == QueueStatus.PENDING:
-                # Update to processing
-                queue_item.status = QueueStatus.PROCESSING
-                queue_item.processing_stage = ProcessingStage.NOT_STARTED
-                queue_item.progress_percentage = 0.0
-                db.commit()
+            # Another pass that also listed it as pending may already be
+            # reading it, or have finished it: leave its status alone
+            if not queue_repo.claim_pending(queue_item_id):
+                logger.info(f"Queue item {queue_item_id} is no longer pending; another pass has it")
+                return
+            db.refresh(queue_item)
 
-                await knowledge.process_knowledge(queue_item)
-                # The run wrote its progress through its own sessions
-                db.refresh(queue_item)
+            await knowledge.process_knowledge(queue_item)
+            # The run wrote its progress through its own sessions
+            db.refresh(queue_item)
 
-                _sync_vector_agent_links(db, queue_item)
+            _sync_vector_agent_links(db, queue_item)
 
-                await _notify(db, queue_item, NotificationType.KNOWLEDGE_PROCESSED,
-                              "Knowledge Processing Complete", _processed_message(queue_item))
+            await _notify(db, queue_item, NotificationType.KNOWLEDGE_PROCESSED,
+                          "Knowledge Processing Complete", _processed_message(queue_item))
 
-                # Auto-draft FAQs from the new source for orgs using the help
-                # center. Fully non-fatal — even an import failure of the FAQ
-                # stack must not flip an already-successful run to FAILED.
-                try:
-                    from app.services.faq_generation import maybe_enqueue_auto_faq_job
-                    maybe_enqueue_auto_faq_job(db, queue_item)
-                except Exception as faq_hook_err:
-                    logger.error(f"Auto FAQ hook unavailable (non-fatal): {faq_hook_err}")
+            # Auto-draft FAQs from the new source for orgs using the help
+            # center. Fully non-fatal — even an import failure of the FAQ
+            # stack must not flip an already-successful run to FAILED.
+            try:
+                from app.services.faq_generation import maybe_enqueue_auto_faq_job
+                maybe_enqueue_auto_faq_job(db, queue_item)
+            except Exception as faq_hook_err:
+                logger.error(f"Auto FAQ hook unavailable (non-fatal): {faq_hook_err}")
 
             queue_item.status = QueueStatus.COMPLETED
             db.commit()

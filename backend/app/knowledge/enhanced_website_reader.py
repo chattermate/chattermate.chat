@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple, Optional, Callable
 from urllib.parse import urljoin, urlparse, urldefrag, urlunparse
 from app.knowledge.crawler_identity import CRAWLER_USER_AGENT
-from app.knowledge.url_safety import BlockedHostError
+from app.knowledge.url_safety import BlockedHostError, safe_stream
 from app.knowledge.deadline import Deadline
 from app.knowledge.page_fetch import NotAPage, fetch_page
 from app.knowledge.tls_check import certificate_names_another_host
@@ -53,6 +53,10 @@ from app.knowledge.main_content import select_main_node
 
 # Initialize logger for this module
 logger = get_logger(__name__)
+
+# The www/apex check before a crawl only needs a status line. A host that
+# hangs must not cost a full page timeout before the crawl even starts.
+STATUS_CHECK_TIMEOUT_SECONDS = 8
 
 
 class BotProtectionError(SourceUnreadable):
@@ -158,7 +162,17 @@ class EnhancedWebsiteReader(WebsiteReader):
     # Set by the knowledge base for the source being read: no new pages are
     # fetched once it passes (see app/knowledge/deadline.py).
     deadline: Optional[Deadline] = None
-    
+
+    @staticmethod
+    def _http_failure_cause(status_code: int) -> str:
+        """401/403/429 are the shapes bot protection takes; they need the "add
+        it manually" advice. A 5xx means the site itself is down."""
+        if status_code in (401, 403, 429):
+            return FailureCause.BOT_BLOCKED
+        if status_code >= 500:
+            return FailureCause.SERVER_ERROR
+        return FailureCause.HTTP_ERROR
+
     @staticmethod
     def _classify_transport_error(error: Exception) -> Tuple[str, bool, bool]:
         """Map a transport failure to (cause, retry_is_useful, browser_may_help).
@@ -272,8 +286,21 @@ class EnhancedWebsiteReader(WebsiteReader):
         except Exception:
             return False
 
+    def _status_of(self, url: str) -> Optional[int]:
+        """The HTTP status `url` answers with, or None if it could not be asked.
+
+        Reads no body. Every hop goes through the SSRF guard like a real fetch."""
+        try:
+            timeout = min(self.timeout, STATUS_CHECK_TIMEOUT_SECONDS)
+            with httpx.Client(timeout=timeout, headers=self.headers, verify=self.verify_ssl) as client:
+                with safe_stream(client, url) as response:
+                    return response.status_code
+        except Exception as e:
+            logger.info(f"Could not check {url} before crawling: {type(e).__name__}: {e}")
+            return None
+
     def _seed_with_resolvable_host(self, url: str) -> str:
-        """Swap a dead ``www`` seed for its apex when only the apex resolves.
+        """Swap a dead ``www`` seed for its apex when only the apex works.
 
         utsabzone.store serves its site on the apex but has a broken CNAME on
         ``www``, so a customer who pasted the ``www`` address was told the domain
@@ -289,24 +316,32 @@ class EnhancedWebsiteReader(WebsiteReader):
         if not host.startswith("www."):
             return url
 
-        # Only pay for a lookup once we know there is an alternative to try.
-        if self._host_resolves(host):
-            return url
-
         apex = host[4:]
-        if not apex or not self._host_resolves(apex):
-            return url
-
         netloc = parsed.netloc
-        if "@" in netloc or not netloc.lower().startswith(host):
+        if not apex or "@" in netloc or not netloc.lower().startswith(host):
             # Credentials or an unexpected shape: do not rewrite it.
             return url
-
         swapped = parsed._replace(netloc=apex + netloc[len(host):]).geturl()
-        logger.warning(
-            f"{host} has no address; crawling {apex} instead (the apex resolves)"
-        )
+
+        # Only pay for a lookup once we know there is an alternative to try.
+        if not self._host_resolves(host):
+            if not self._host_resolves(apex):
+                return url
+        elif not self._fails_where_the_apex_works(url, swapped):
+            return url
+
+        logger.warning(f"{host} is not reachable; crawling {apex} instead")
         return swapped
+
+    def _fails_where_the_apex_works(self, www_url: str, apex_url: str) -> bool:
+        """staffpacts.com: www resolves to Cloudflare, but Cloudflare can't
+        reach the origin for that name (522) while the apex serves the site.
+        Same outcome as a dead CNAME, one layer up."""
+        www_status = self._status_of(www_url)
+        if www_status is None or www_status < 500:
+            return False
+        apex_status = self._status_of(apex_url)
+        return apex_status is not None and apex_status < 500
 
     def _canonical_url(self, url: str) -> str:
         """Canonicalize a URL so variants of the same page collapse to one id.
@@ -1029,9 +1064,7 @@ class EnhancedWebsiteReader(WebsiteReader):
                 last_error = f"HTTP {status_code}: {e.response.reason_phrase}"
                 logger.warning(f"HTTP error on attempt {retry_count}/{self.max_retries} for {current_url}: {last_error}")
                 
-                # 401/403/429 are the shapes bot protection takes; they need the
-                # "add it manually" advice rather than "check the URL".
-                last_cause = FailureCause.BOT_BLOCKED if status_code in (401, 403, 429) else FailureCause.HTTP_ERROR
+                last_cause = self._http_failure_cause(status_code)
 
                 # With checks off, a domain pointed at a server that doesn't
                 # host it answers with that server's error page. Neither a

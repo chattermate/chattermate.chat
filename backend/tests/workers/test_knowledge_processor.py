@@ -97,6 +97,18 @@ async def test_process_queue_item_success(mock_dependencies, mock_queue_item):
     mock_dependencies['fcm'].assert_awaited_once()
 
 @pytest.mark.asyncio
+async def test_an_item_another_pass_took_is_left_alone(mock_dependencies, mock_queue_item):
+    """Two passes list the same pending item. The one that loses the claim
+    used to stamp it COMPLETED, over the other pass's FAILED or mid-read."""
+    mock_dependencies['queue_repo'].claim_pending.return_value = False
+    mock_queue_item.status = QueueStatus.FAILED
+
+    await process_queue_item(1)
+
+    mock_dependencies['knowledge_manager'].process_knowledge.assert_not_called()
+    assert mock_queue_item.status == QueueStatus.FAILED
+
+@pytest.mark.asyncio
 async def test_process_queue_item_not_found(mock_dependencies):
     """Test processing when queue item is not found"""
     # Setup
