@@ -277,11 +277,13 @@ const handleRequestPasswordReset = async () => {
 const handleVerifyAndResetPassword = async () => {
     const success = await verifyAndResetPassword()
     if (success) {
-        // Wait a moment to show success message, then close modal
+        // Closing clears the reset form, so keep its address for the sign-in form
+        const resetEmail = forgotPasswordEmail.value
+        // Leave the success message up a moment, unless they closed it already
         setTimeout(() => {
-            closeForgotPasswordModal()
-            // Optionally pre-fill the email in login form
-            email.value = forgotPasswordEmail.value
+            if (showForgotPasswordModal.value) closeForgotPasswordModal()
+            // Pre-fill, never overwrite what they have typed since
+            if (!email.value) email.value = resetEmail
         }, 2000)
     }
 }

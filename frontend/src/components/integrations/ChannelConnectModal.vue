@@ -350,6 +350,11 @@ const saveAgent = async () => {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg, 12px);
   width: min(480px, calc(100vw - 32px));
+  /* A connected inbox's steps run taller than a laptop screen: the body
+     scrolls under the header, so × stays on screen */
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
   padding: 24px;
 }
 
@@ -357,7 +362,16 @@ const saveAgent = async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   margin-bottom: 16px;
+}
+
+.cc-modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the 2px focus outline (offset 2px), which scrolling would clip */
+  margin: 0 -4px;
+  padding: 4px;
 }
 
 .cc-modal-header h3 {

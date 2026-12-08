@@ -14,9 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, VueWrapper, flushPromises, config } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { nextTick, ref } from 'vue'
 import { createRouter, createWebHistory, Router } from 'vue-router'
 import LoginView from '../../views/LoginView.vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -108,6 +108,7 @@ vi.mock('@/composables/useNotifications', () => ({
 // Import the mocked modules
 import { authService } from '@/services/auth'
 import { ssoService } from '@/services/sso'
+import { useForgotPassword } from '@/composables/useForgotPassword'
 import { userWithPermissions } from '../fixtures/permissions'
 
 describe('LoginView', () => {
@@ -759,6 +760,60 @@ describe('LoginView', () => {
       loadModule.mockRejectedValue(new Error('chunk failed to load'))
       await remountAt('/?utm_source=chatgpt.com')
       expect(wrapper.find('.signup-callout').exists()).toBe(true)
+    })
+  })
+
+  describe('after a password reset', () => {
+    // The real composable's refs: closing the dialog clears its form, address included
+    const resetWith = (address: string) => {
+      const email = ref('')
+      vi.mocked(useForgotPassword).mockReturnValueOnce({
+        isLoading: ref(false), error: ref(''), success: ref('Password reset.'),
+        currentStep: ref(2), email, otp: ref('123456'),
+        newPassword: ref('E2e-New-Passw0rd!'), confirmPassword: ref('E2e-New-Passw0rd!'),
+        passwordValidation: ref({ score: 4, hasMinLength: true, hasUpperCase: true, hasLowerCase: true, hasNumber: true, hasSpecialChar: true }),
+        requestPasswordReset: vi.fn(),
+        verifyAndResetPassword: vi.fn(async () => true),
+        resetForm: vi.fn(() => { email.value = '' }),
+        goBackToEmailStep: vi.fn(),
+      } as any)
+      return { setAddress: () => { email.value = address } }
+    }
+
+    const resetPassword = async (address: string) => {
+      enterprise.value = true
+      const { setAddress } = resetWith(address)
+      await remountAt('/')
+      await wrapper.find('.forgot-link').trigger('click')
+      setAddress()
+      await nextTick()
+      // Only the dialog's own timer: flushPromises needs the real ones
+      vi.useFakeTimers({ toFake: ['setTimeout'] })
+      await wrapper.findAll('button').find((b) => b.text() === 'Reset Password')!.trigger('click')
+      for (let i = 0; i < 3; i++) await Promise.resolve()
+    }
+
+    afterEach(() => { vi.useRealTimers() })
+
+    it('fills in the address they reset when the dialog closes itself', async () => {
+      await resetPassword('sasha@example.com')
+
+      vi.advanceTimersByTime(2000)
+      await nextTick()
+
+      expect(wrapper.find('.modal-overlay').exists()).toBe(false)
+      expect((wrapper.find('#email').element as HTMLInputElement).value).toBe('sasha@example.com')
+    })
+
+    it('keeps what they typed after closing the dialog themselves', async () => {
+      await resetPassword('sasha@example.com')
+      await wrapper.find('.modal-overlay button[aria-label="Close"]').trigger('click')
+      await wrapper.find('#email').setValue('typed@example.com')
+
+      vi.advanceTimersByTime(2000)
+      await nextTick()
+
+      expect((wrapper.find('#email').element as HTMLInputElement).value).toBe('typed@example.com')
     })
   })
 })
