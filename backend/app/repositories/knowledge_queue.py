@@ -16,7 +16,7 @@ limitations under the License.
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
-from app.models.knowledge_queue import KnowledgeQueue, QueueStatus, STOPPED_AT_TIME_LIMIT
+from app.models.knowledge_queue import KnowledgeQueue, ProcessingStage, QueueStatus, STOPPED_AT_TIME_LIMIT
 from typing import List, Optional
 from datetime import datetime, timezone
 from uuid import UUID
@@ -40,6 +40,21 @@ class KnowledgeQueueRepository:
         return self.db.query(KnowledgeQueue).filter(
             KnowledgeQueue.id == queue_id
         ).first()
+
+    def claim_pending(self, queue_id: int) -> bool:
+        """Move a pending item to processing, unless another worker pass got
+        there first. One UPDATE, so two passes that both listed it as pending
+        can't both read it."""
+        claimed = self.db.query(KnowledgeQueue).filter(
+            KnowledgeQueue.id == queue_id,
+            KnowledgeQueue.status == QueueStatus.PENDING,
+        ).update({
+            KnowledgeQueue.status: QueueStatus.PROCESSING,
+            KnowledgeQueue.processing_stage: ProcessingStage.NOT_STARTED,
+            KnowledgeQueue.progress_percentage: 0.0,
+        }, synchronize_session=False)
+        self.db.commit()
+        return claimed == 1
 
     def get_pending(self) -> List[KnowledgeQueue]:
         """Get all pending queue items ordered by priority (highest first), then by creation time"""

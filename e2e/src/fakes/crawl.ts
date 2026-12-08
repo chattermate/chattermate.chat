@@ -10,6 +10,23 @@ function site(value: string): string {
   return value
 }
 
+const CUSTOMER_SITE_PAGE = /^http:\/\/127\.0\.0\.1:\d+\/[a-z0-9/-]+$/i
+
+/**
+ * Queues a page of the pretend customer site for the real knowledge worker, as
+ * the add-website API would (pending, one page). The API itself only takes
+ * https:// addresses on a real domain, which the local site can't be; the
+ * worker's tick trusts that site's origin (scripts/stack.sh), so the crawl,
+ * browser fallback included, is the real one.
+ */
+export function queueCustomerSiteCrawl(target: { orgId: string; agentId: string; url: string }): void {
+  if (!CUSTOMER_SITE_PAGE.test(target.url)) throw new Error(`not a customer-site page: ${target.url}`)
+  sql(`
+    INSERT INTO knowledge_queue (organization_id, agent_id, source_type, source, status, queue_metadata, priority)
+    VALUES ('${uuid(target.orgId)}', '${uuid(target.agentId)}', 'website', '${target.url}', 'pending',
+      '{"max_links": 1, "crawl_scope": null}', 0)`)
+}
+
 /**
  * Plays the knowledge worker reading a website page by page.
  *

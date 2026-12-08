@@ -31,16 +31,6 @@ export async function uploadKnowledgePdf(
   })
 }
 
-/** Adds a website for the agent to learn. It is queued; the knowledge worker crawls it. */
-export async function addKnowledgeWebsite(
-  api: ApiClient,
-  source: { orgId: string; agentId: string; url: string },
-): Promise<void> {
-  await api.post('/knowledge/add/urls', {
-    data: { org_id: source.orgId, agent_id: source.agentId, websites: [source.url], max_links: 1 },
-  })
-}
-
 /**
  * The agent's sources the knowledge worker has not finished: pending or still
  * processing, and any that failed (with why). Empty once everything is indexed.

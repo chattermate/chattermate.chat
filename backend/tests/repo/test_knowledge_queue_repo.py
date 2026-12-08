@@ -148,3 +148,18 @@ def test_update_status_nonexistent(queue_repo):
     """Test updating status of nonexistent queue item"""
     success = queue_repo.update_status(999, QueueStatus.COMPLETED)
     assert success is False 
+
+def test_a_pending_item_is_claimed_only_once(queue_repo, test_queue_item, db):
+    """Two worker passes that both listed it as pending: only one reads it."""
+    assert queue_repo.claim_pending(test_queue_item.id) is True
+    assert queue_repo.claim_pending(test_queue_item.id) is False
+    db.refresh(test_queue_item)
+    assert test_queue_item.status == QueueStatus.PROCESSING
+
+
+def test_a_finished_item_is_never_claimed_back(queue_repo, test_queue_item, db):
+    test_queue_item.status = QueueStatus.FAILED
+    db.commit()
+    assert queue_repo.claim_pending(test_queue_item.id) is False
+    db.refresh(test_queue_item)
+    assert test_queue_item.status == QueueStatus.FAILED
