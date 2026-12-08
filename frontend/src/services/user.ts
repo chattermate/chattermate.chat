@@ -73,8 +73,11 @@ export const userService = {
     return this.getCurrentUser()?.role?.name || 'User'
   },
 
-  async updateFCMToken(token: string): Promise<unknown> {
-    const response = await api.post('/users/token/fcm-token', { token })
+  async updateFCMToken(token: string, isPhone = false): Promise<unknown> {
+    const response = await api.post('/users/token/fcm-token', {
+      token,
+      is_phone: isPhone,
+    })
     return response.data
   },
 

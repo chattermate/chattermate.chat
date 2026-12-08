@@ -46,6 +46,61 @@ const setPermission = (permission: NotificationPermission) => {
   })
 }
 
+// Answers the media queries the way a given device would
+const stubDevice = (matching: string[]) => {
+  Object.defineProperty(window, 'matchMedia', {
+    value: (query: string) => ({
+      matches: matching.includes(query),
+      addEventListener: vi.fn(),
+    }),
+    configurable: true,
+  })
+}
+
+const TOUCH_SCREEN = '(hover: none) and (pointer: coarse)'
+
+describe('which device registered', () => {
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    vi.stubEnv('DEV', false)
+    mocks.getSWRegistration.mockResolvedValue({})
+    mocks.isSupported.mockResolvedValue(true)
+    mocks.getToken.mockResolvedValue('device_token')
+    mocks.updateFCMToken.mockResolvedValue({})
+    setPermission('granted')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    stubDevice([])
+  })
+
+  it('marks a phone, which push reaches after it locks', async () => {
+    stubDevice([TOUCH_SCREEN])
+    const { refreshFCMToken } = await import('@/services/firebase')
+
+    await refreshFCMToken()
+    expect(mocks.updateFCMToken).toHaveBeenCalledWith('device_token', true)
+  })
+
+  it('marks a phone the same in a browser tab and the installed app, which share a token', async () => {
+    stubDevice([TOUCH_SCREEN, '(display-mode: standalone)'])
+    const { refreshFCMToken } = await import('@/services/firebase')
+
+    await refreshFCMToken()
+    expect(mocks.updateFCMToken).toHaveBeenCalledWith('device_token', true)
+  })
+
+  it('does not mark a laptop, even with the app installed', async () => {
+    stubDevice(['(display-mode: standalone)'])
+    const { refreshFCMToken } = await import('@/services/firebase')
+
+    await refreshFCMToken()
+    expect(mocks.updateFCMToken).toHaveBeenCalledWith('device_token', false)
+  })
+})
+
 describe('device registration state', () => {
   afterEach(() => {
     vi.unstubAllEnvs()

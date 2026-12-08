@@ -7817,6 +7817,11 @@ export interface components {
         FCMTokenUpdate: {
             /** Token */
             token: string;
+            /**
+             * Is Phone
+             * @default false
+             */
+            is_phone: boolean;
         };
         /** Finish */
         Finish: {

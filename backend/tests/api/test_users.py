@@ -736,6 +736,26 @@ def test_team_overview_shows_an_agent_who_left_without_signing_out_as_offline(
     assert [a["is_online"] for a in data["agents"]] == [True]
 
 
+def test_an_agent_on_their_phone_stays_reachable_after_it_locks(
+    client: TestClient, db: Session, test_user: User
+):
+    """No heartbeat from a locked phone, but push still reaches it."""
+    _gone_quiet(db, test_user)
+    client.post("/api/v1/users/token/fcm-token", json={"token": "laptop_token"})
+    db.expire_all()
+    assert not is_available(db.get(User, test_user.id))
+
+    client.post("/api/v1/users/token/fcm-token", json={"token": "phone_token", "is_phone": True})
+    db.expire_all()
+    assert is_available(db.get(User, test_user.id))
+
+    # Signing out on the phone removes its token, and with it the reach
+    client.post("/api/v1/users/logout", json={"fcm_token": "phone_token"})
+    _gone_quiet(db, test_user)
+    db.expire_all()
+    assert not is_available(db.get(User, test_user.id))
+
+
 def test_get_nonexistent_user(client: TestClient):
     """Test getting a nonexistent user"""
     nonexistent_id = uuid4()

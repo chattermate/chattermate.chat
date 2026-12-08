@@ -56,11 +56,21 @@ export async function isOnline(api: ApiClient): Promise<boolean> {
 
 /**
  * Whether handovers can reach the user now, as the Team page shows it: switched
- * Online and their dashboard still heard from. Read with an admin client.
+ * Online, and their dashboard still heard from or their phone app opened
+ * recently. Read with an admin client.
  */
 export async function isAvailable(api: ApiClient, userId: string): Promise<boolean> {
   const overview = await api.get<{ agents: { id: string; is_online: boolean }[] }>('/users/team-overview')
   return overview.agents.find((a) => a.id === userId)?.is_online ?? false
+}
+
+/**
+ * Registers a push device for the signed-in user, as the dashboard does on
+ * load: `phone` for a touch-screen phone, which push reaches after it locks
+ * and the dashboard heartbeat stops.
+ */
+export async function registerPushDevice(api: ApiClient, token: string, { phone }: { phone: boolean }): Promise<void> {
+  await api.post('/users/token/fcm-token', { data: { token, is_phone: phone } })
 }
 
 /** A new group with `members`. */

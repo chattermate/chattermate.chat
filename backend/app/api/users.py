@@ -668,6 +668,9 @@ async def logout(
 
 class FCMTokenUpdate(BaseModel):
     token: str
+    # Sent from a phone: push keeps reaching it after the heartbeat stops,
+    # so routing keeps the teammate available
+    is_phone: bool = False
 
 
 @router.post("/token/fcm-token")
@@ -679,7 +682,8 @@ async def register_fcm_token(
     """Register this browser's web-push token for the signed-in user."""
     try:
         token_repo = FCMTokenRepository(db)
-        success = token_repo.register(current_user.id, token_data.token)
+        success = token_repo.register(
+            current_user.id, token_data.token, token_data.is_phone)
 
         if success:
             return {"message": "FCM token registered successfully"}

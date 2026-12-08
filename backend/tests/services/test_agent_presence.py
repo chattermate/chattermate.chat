@@ -23,6 +23,7 @@ from uuid import uuid4
 import pytest
 
 from app.core.config import settings
+from app.models.fcm_token import FCMToken
 from app.models.user import User
 from app.services.agent_presence import (
     available_clause,
@@ -36,8 +37,15 @@ FRESH = NOW - TIMEOUT + timedelta(seconds=1)
 STALE = NOW - TIMEOUT - timedelta(seconds=1)
 
 
-def person(is_online=True, last_seen=FRESH):
-    return SimpleNamespace(is_online=is_online, last_seen=last_seen)
+PHONE_WINDOW = timedelta(hours=settings.AGENT_PHONE_PRESENCE_HOURS)
+
+
+def device(is_phone, opened=NOW - timedelta(hours=1)):
+    return SimpleNamespace(is_phone=is_phone, last_registered_at=opened)
+
+
+def person(is_online=True, last_seen=FRESH, devices=()):
+    return SimpleNamespace(is_online=is_online, last_seen=last_seen, fcm_tokens=list(devices))
 
 
 def test_online_and_recently_heard_from_is_available():
@@ -51,6 +59,34 @@ def test_online_but_gone_quiet_is_not():
 
 def test_offline_by_choice_stays_offline_however_fresh():
     assert not is_available(person(is_online=False, last_seen=NOW), NOW)
+
+
+def test_gone_quiet_but_on_their_phone_recently_is_available():
+    """The phone locked, so no heartbeat, but push still reaches it."""
+    assert is_available(person(last_seen=STALE, devices=[device(True)]), NOW)
+    assert is_available(person(last_seen=None, devices=[device(True)]), NOW)
+
+
+def test_push_to_a_desktop_browser_does_not_keep_someone_available():
+    """A laptop browser's token outlives a closed tab or a sleeping laptop."""
+    assert not is_available(person(last_seen=STALE, devices=[device(False)]), NOW)
+
+
+def test_a_phone_app_opened_long_ago_does_not_keep_someone_available():
+    """Installed once, then back on the laptop and gone without signing out."""
+    long_ago = device(True, opened=NOW - PHONE_WINDOW - timedelta(minutes=1))
+    assert not is_available(person(last_seen=STALE, devices=[long_ago]), NOW)
+    assert is_available(person(last_seen=STALE, devices=[device(True, opened=NOW - PHONE_WINDOW + timedelta(minutes=1))]), NOW)
+
+
+def test_the_phone_window_comes_from_settings(monkeypatch):
+    monkeypatch.setattr(settings, "AGENT_PHONE_PRESENCE_HOURS", 48)
+    opened = device(True, opened=NOW - timedelta(hours=30))
+    assert is_available(person(last_seen=STALE, devices=[opened]), NOW)
+
+
+def test_offline_by_choice_stays_offline_with_their_phone():
+    assert not is_available(person(is_online=False, last_seen=STALE, devices=[device(True)]), NOW)
 
 
 def test_never_seen_is_not_available():
@@ -82,19 +118,26 @@ def test_the_heartbeat_interval_never_reaches_zero(monkeypatch):
 def org_people(db, test_organization):
     now = datetime.now(timezone.utc)
 
-    def add(name, is_online, last_seen):
+    def add(name, is_online, last_seen, phone=None, opened=None):
         user = User(id=uuid4(), email=f"{name}@example.com", full_name=name,
                     organization_id=test_organization.id, is_online=is_online, last_seen=last_seen)
         db.add(user)
+        if phone is not None:
+            db.add(FCMToken(user_id=user.id, token=f"token-{name}", is_phone=phone,
+                            last_registered_at=opened or now))
         return user
 
     add("fresh", True, now - TIMEOUT / 2)
     add("stale", True, now - TIMEOUT * 2)
     add("away", False, now)
+    add("on-phone", True, now - TIMEOUT * 2, phone=True)
+    add("phone-long-ago", True, now - TIMEOUT * 2, phone=True, opened=now - PHONE_WINDOW * 2)
+    add("laptop-push", True, now - TIMEOUT * 2, phone=False)
+    add("away-on-phone", False, now - TIMEOUT * 2, phone=True)
     db.commit()
     return db
 
 
 def test_the_query_filter_counts_only_the_people_still_there(org_people):
     names = {u.full_name for u in org_people.query(User).filter(available_clause())}
-    assert names == {"fresh"}
+    assert names == {"fresh", "on-phone"}

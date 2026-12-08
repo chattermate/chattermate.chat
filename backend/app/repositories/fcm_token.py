@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -31,29 +32,30 @@ class FCMTokenRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def register(self, user_id: UUID, token: str) -> bool:
+    def register(self, user_id: UUID, token: str, is_phone: bool = False) -> bool:
         """Store `token` for `user_id`, creating or reassigning its row.
 
         FCM hands the same token back to a given browser install no matter who
         is signed in, so an existing row is moved to the current user rather
         than duplicated — otherwise a shared browser would keep receiving the
-        previous account's notifications.
+        previous account's notifications. Each call also stamps
+        `last_registered_at`: the app registers on every load.
         """
         try:
-            if self._claim(user_id, token):
+            if self._claim(user_id, token, is_phone):
                 return True
             # Lost the insert race: the client posts on every app load, so two
             # tabs opening together both see no row and both insert. Re-run
             # against the row the winner committed instead of failing the
             # request and leaving this browser unregistered for the session.
             self.db.rollback()
-            return self._claim(user_id, token)
+            return self._claim(user_id, token, is_phone)
         except Exception as e:
             logger.error(f"Error registering FCM token: {str(e)}")
             self.db.rollback()
             return False
 
-    def _claim(self, user_id: UUID, token: str) -> bool:
+    def _claim(self, user_id: UUID, token: str, is_phone: bool) -> bool:
         """Point `token` at `user_id`. False if a concurrent insert won."""
         existing = self.db.query(FCMToken).filter(
             FCMToken.token == token).first()
@@ -63,8 +65,10 @@ class FCMTokenRepository:
                 logger.info(
                     f"Reassigning FCM token from user {existing.user_id} to {user_id}")
                 existing.user_id = user_id
+            existing.is_phone = is_phone
+            existing.last_registered_at = func.now()
         else:
-            self.db.add(FCMToken(user_id=user_id, token=token))
+            self.db.add(FCMToken(user_id=user_id, token=token, is_phone=is_phone))
 
         try:
             self.db.commit()
