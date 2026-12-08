@@ -134,4 +134,10 @@ export async function uploadProfilePic(formData: FormData): Promise<User> {
 
 export async function updateUserStatus(id: string, isOnline: boolean): Promise<void> {
   await api.post(`/users/${id}/status`, { is_online: isOnline })
-} 
+}
+
+/** The open dashboard telling the server it is still here; returns seconds until the next beat. */
+export async function sendHeartbeat(): Promise<number> {
+  const response = await api.post('/users/me/heartbeat')
+  return response.data?.interval_seconds
+}

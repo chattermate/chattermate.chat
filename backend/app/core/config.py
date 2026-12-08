@@ -289,6 +289,13 @@ class Settings(BaseSettings):
     # Inbox search reads message text in the app (it's encrypted at rest, so SQL
     # can't): this many of an org's most recent messages are searched.
     INBOX_MESSAGE_SEARCH_LIMIT: int = int(os.getenv("INBOX_MESSAGE_SEARCH_LIMIT", "20000"))
+    # A person switched Online stops getting handovers once their dashboard has
+    # not been heard from for this long (tab closed, laptop asleep). The
+    # dashboard's heartbeat runs at a third of it (app.services.agent_presence).
+    AGENT_PRESENCE_TIMEOUT_SECONDS: int = int(os.getenv("AGENT_PRESENCE_TIMEOUT_SECONDS", "180"))
+    # A locked phone sends no heartbeat but still gets push, so a teammate whose
+    # phone app opened within this many hours keeps getting handovers.
+    AGENT_PHONE_PRESENCE_HOURS: int = int(os.getenv("AGENT_PHONE_PRESENCE_HOURS", "12"))
 
     # Chars of previous-turn history re-sent to the model each turn. Tool
     # results from earlier turns are always stubbed out (see

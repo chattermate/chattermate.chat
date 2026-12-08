@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from sqlalchemy import Column, String, DateTime, ForeignKey, func
+from sqlalchemy import Boolean, Column, String, DateTime, ForeignKey, func, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
@@ -47,6 +47,14 @@ class FCMToken(Base):
         index=True,
     )
     token = Column(String, nullable=False, unique=True)
+    # Registered from a phone. Push still reaches it after the phone locks and
+    # its heartbeat stops, so routing keeps the teammate available while the
+    # app registered recently; see app/services/agent_presence.py
+    is_phone = Column(Boolean, nullable=False, default=False,
+                      server_default=text("false"))
+    # Every app load registers again, so this is when the app was last opened
+    last_registered_at = Column(DateTime(timezone=True), nullable=False,
+                                server_default=func.now())
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

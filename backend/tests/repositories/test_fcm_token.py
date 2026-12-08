@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import pytest
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.models.fcm_token import FCMToken
@@ -90,6 +91,23 @@ class TestRegister:
 
         assert repo.get_tokens(test_user.id) == []
         assert repo.get_tokens(other_user.id) == ["shared_browser_token"]
+
+    def test_marks_a_phone_and_stamps_every_registration(self, repo, test_user, db):
+        """The app registers on every load: the stamp says when it last opened."""
+        long_ago = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        repo.register(test_user.id, "phone", is_phone=True)
+        row = db.query(FCMToken).filter(FCMToken.token == "phone").one()
+        assert row.is_phone is True
+        row.last_registered_at = long_ago
+        db.commit()
+
+        repo.register(test_user.id, "phone", is_phone=True)
+        db.refresh(row)
+        assert row.last_registered_at.replace(tzinfo=timezone.utc) > long_ago
+
+    def test_a_laptop_is_not_a_phone(self, repo, test_user, db):
+        repo.register(test_user.id, "laptop")
+        assert db.query(FCMToken.is_phone).filter(FCMToken.token == "laptop").scalar() is False
 
 
 class TestGetTokens:

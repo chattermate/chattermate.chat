@@ -108,6 +108,16 @@ class UserRepository:
             self.db.refresh(user)
         return user
 
+    def touch_last_seen(self, user_id) -> None:
+        """Record that the person's dashboard is still open. One UPDATE of
+        last_seen alone: it runs every minute per open dashboard, and must not
+        read as a profile edit (updated_at) or change their online switch."""
+        self.db.query(User).filter(User.id == user_id).update(
+            {User.last_seen: func.now(), User.updated_at: User.updated_at},
+            synchronize_session=False,
+        )
+        self.db.commit()
+
     def delete_user(self, user_id: str) -> bool:
         """Delete user"""
         user = self.get_user(user_id)

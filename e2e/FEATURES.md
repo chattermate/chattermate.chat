@@ -75,6 +75,8 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Human handover | Hand to my team asks the visitor for the name and email we lack, and the team sees them | `specs/handover/hand-to-team.spec.ts` | P1 | ✅ |
 | Human handover | After hours, or nobody online: the chat waits in the team's queue with a reply that says so | `specs/handover/after-hours.org.spec.ts`, `nobody-online.spec.ts` | P1 | ✅ |
 | Human handover | A visitor's attachment reaches the teammate through a signed link | `specs/handover/attachments.spec.ts` | P2 | ✅ |
+| Human handover | An open dashboard keeps its teammate available; one closed without signing out stops getting handovers until they come back | `specs/handover/left-without-signing-out.spec.ts` | P1 | ✅ |
+| Human handover | A teammate on their phone keeps getting handovers after it locks; push to a laptop browser alone does not | `specs/handover/phone-teammate.spec.ts` | P1 | ✅ |
 | Agents | Create in the dashboard → edit instructions → they reach the model | `specs/agents/agent-editor.spec.ts` | P1 | ✅ |
 | Agents | Duplicate from the card menu makes a "(copy)" with the same instructions; Delete says what goes with it (widget stops working) and what stays, removes the card, and the agent's past chat stays in the inbox | `specs/agents/duplicate-delete.spec.ts` | P2 | ✅ |
 | Agents | Every agent gets the new panel: one that chose the original widget and a new one, in the preview and on the site; no design choice left | `specs/agents/widget-design.spec.ts` | P1 | ✅ |

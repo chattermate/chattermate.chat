@@ -1944,6 +1944,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Heartbeat
+         * @description The open dashboard saying it is still there. Keeps someone switched
+         *     Online reachable for handovers; never changes the switch itself. Answers
+         *     how long to wait before the next beat. A plain def, so the write runs off
+         *     the event loop.
+         */
+        post: operations["heartbeat_api_v1_users_me_heartbeat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{user_id}/status": {
         parameters: {
             query?: never;
@@ -7794,6 +7817,11 @@ export interface components {
         FCMTokenUpdate: {
             /** Token */
             token: string;
+            /**
+             * Is Phone
+             * @default false
+             */
+            is_phone: boolean;
         };
         /** Finish */
         Finish: {
@@ -14728,6 +14756,37 @@ export interface operations {
                 "application/json": components["schemas"]["AdminPasswordReset"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    heartbeat_api_v1_users_me_heartbeat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

@@ -20,7 +20,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { ref } from 'vue'
 import DashboardLayout from '../../layouts/DashboardLayout.vue'
 import { createPinia, setActivePinia } from 'pinia'
-import { updateUserStatus } from '@/services/users'
+import { sendHeartbeat, updateUserStatus } from '@/services/users'
+import { resetHeartbeat } from '@/composables/usePresenceHeartbeat'
 import { toast } from 'vue-sonner'
 
 vi.mock('@/composables/useAuth', () => ({
@@ -86,7 +87,8 @@ vi.mock('@/services/notification', () => ({
 }))
 
 vi.mock('@/services/users', () => ({
-  updateUserStatus: vi.fn()
+  updateUserStatus: vi.fn(),
+  sendHeartbeat: vi.fn().mockResolvedValue(60)
 }))
 
 vi.mock('vue-sonner', () => ({
@@ -128,8 +130,14 @@ describe('DashboardLayout', () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1920 })
     setActivePinia(createPinia())
     vi.mocked(updateUserStatus).mockReset()
+    vi.mocked(sendHeartbeat).mockClear()
+    resetHeartbeat()
     vi.mocked(toast.error).mockReset()
     ;({ wrapper } = await mountAt('/analytics'))
+  })
+
+  it('tells the server the dashboard is open, so an Online agent keeps getting handovers', () => {
+    expect(sendHeartbeat).toHaveBeenCalledTimes(1)
   })
 
   it('renders the shell without the old page footer', () => {

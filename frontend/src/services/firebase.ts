@@ -18,6 +18,7 @@ import { ref, readonly } from 'vue'
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import { isSupported, type Messaging } from 'firebase/messaging'
 import { userService } from './user'
+import { useBreakpoint } from '@/composables/useBreakpoint'
 import { getSWRegistration } from '@/pwa/register'
 import {
   getFirebaseApiKey,
@@ -145,7 +146,9 @@ const registerFCMToken = (): Promise<boolean> => {
         return false
       }
 
-      await userService.updateFCMToken(token)
+      // A phone keeps getting push after it locks and its heartbeat stops,
+      // so the server keeps routing chats to this teammate meanwhile
+      await userService.updateFCMToken(token, useBreakpoint().hasTouchKeyboard.value)
       // The next account must not name this token on its own logout
       if (startedIn === signOuts) deviceToken = token
       settle('registered')
