@@ -22,19 +22,12 @@ import os
 
 import pytest
 
-from app.core.config import settings
-from tests.agents.prompt_matrix import CASES, build_agent, golden_path, raw_prompt
-
-# Every prompt switch, off. A new switch is added here with its off value.
-SWITCHES_OFF = {
-    "AGENT_LINKS_DEFER_TO_INSTRUCTIONS": False,
-}
+from tests.agents.prompt_matrix import CASES, build_agent, golden_path, raw_prompt, switch_off_all
 
 
 @pytest.fixture
 def switches_off(monkeypatch):
-    for name, value in SWITCHES_OFF.items():
-        monkeypatch.setattr(settings, name, value, raising=False)
+    switch_off_all(monkeypatch)
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

@@ -28,8 +28,21 @@ from unittest.mock import MagicMock, Mock, patch
 from sqlalchemy.orm import Session
 
 from app.agents.chat_agent import ChatAgent
+from app.core.config import settings
 
 GOLDEN_DIR = Path(__file__).parent / "golden_prompts"
+
+# Every prompt switch, off: the golden prompts are recorded this way. A new
+# switch is added here with its off value.
+SWITCHES_OFF = {
+    "AGENT_LINKS_DEFER_TO_INSTRUCTIONS": False,
+    "AGENT_LEAD_ASK_AFTER_ANSWER": False,
+}
+
+
+def switch_off_all(monkeypatch) -> None:
+    for name, value in SWITCHES_OFF.items():
+        monkeypatch.setattr(settings, name, value, raising=False)
 
 # Fixed ids: nothing in the prompt depends on them, but fixed values keep a
 # failing diff readable.

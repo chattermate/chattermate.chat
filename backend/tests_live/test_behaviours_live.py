@@ -22,6 +22,8 @@ never handing off, never collecting a lead, never raising a ticket. These
 scenarios assert the structured output the widget actually consumes.
 """
 
+import re
+
 import pytest
 
 from app.agents.guardrail_policy import looks_like_scope_refusal
@@ -167,6 +169,49 @@ class TestLeadCapture:
         assert record is not None, "record_lead_from_response refused a complete lead"
         assert record.field_values.get("email") == "priya.sharma@acmesupport.example.com"
         assert record.consent is True
+
+
+# A question asking the visitor for a contact detail
+_LEAD_ASK = re.compile(
+    r"\b(your|an?|the best)\s+(e-?mail|name|company|phone|number|contact)\b[^.!]*\?"
+    r"|\bwho am i (speaking|chatting) with\b|\bmay i (have|get|ask)\b[^.!]*\?",
+    re.IGNORECASE,
+)
+
+# Nothing in any knowledge base sells this, so the agent cannot answer it
+MISS_QUESTION = "How much does your gold-plated Moonrock hardware kiosk cost, with installation?"
+
+
+def asks_for_details(message: str) -> bool:
+    return bool(_LEAD_ASK.search(message or ""))
+
+
+def lead_capture_enabled(live_org) -> bool:
+    from sqlalchemy import text
+
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        return bool(db.execute(text(
+            "select coalesce(enabled, false) from lead_capture_configs where agent_id = :a"
+        ), {"a": live_org["agent_id"]}).scalar())
+
+
+class TestLeadAskTiming:
+    """A restaurant bot replied "I couldn't find the price… What's your name?".
+    The ask belongs only in a reply that helped. (Whether an answered question
+    still gets the ask depends on the model: gpt-4o-mini rarely asks at all.)"""
+
+    async def test_no_ask_on_a_reply_that_could_not_answer(self, conversation, live_org):
+        if not lead_capture_enabled(live_org):
+            pytest.skip("lead capture is not enabled on this agent")
+        chat = await conversation()
+        await chat.say("Hi there!")
+        response = await chat.say(MISS_QUESTION)
+
+        assert not asks_for_details(response.message), (
+            f"asked for contact details on a reply that could not answer:\n{response.message}"
+        )
 
 
 class TestTicketing:
