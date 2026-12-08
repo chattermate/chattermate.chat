@@ -138,6 +138,7 @@ watch(isMobile, (mobile) => {
 
 onMounted(() => {
     fetchUnreadCount()
+    void agentStatus.comeOnlineOnReturn()
 
     // Plan state for the enterprise surfaces (sidebar plan card, promos)
     if (hasEnterpriseModule) {

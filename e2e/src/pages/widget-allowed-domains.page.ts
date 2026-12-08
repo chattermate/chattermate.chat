@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 
 /**
- * The agent editor's Widget tab: the "Allowed domains" editor, which saves every
+ * The agent editor's Go live tab: the "Allowed domains" editor, which saves every
  * add and remove straight away and shows the list as the server stored it.
  */
 export class WidgetAllowedDomainsPage {
@@ -16,7 +16,7 @@ export class WidgetAllowedDomainsPage {
     await this.page.goto(`/ai-agents?agent=${agentId}&tab=widget`)
     // The editor applies ?tab= only after its integration checks answer; a person
     // would just click the tab
-    await this.page.getByRole('button', { name: 'Widget', exact: true }).click()
+    await this.page.getByRole('button', { name: 'Go live', exact: true }).click()
     await expect(this.section.getByRole('heading', { name: 'Allowed domains' })).toBeVisible()
     // Editable once the stored list has loaded
     await expect(this.input).toBeEditable()

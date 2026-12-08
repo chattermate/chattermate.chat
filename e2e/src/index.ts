@@ -3,7 +3,7 @@
 // Playwright instance and one place to change shared behaviour.
 export { test, expect, type AgentSettings, type HandoverTeam, type Member, type MemberOptions, type TestAgent } from './fixtures'
 export { ApiClient, NO_COOKIES } from './api/client'
-export { createGroup, createUser, deleteGroup, roleId } from './api/team'
+export { createGroup, createUser, deleteGroup, isOnline, roleId, setOwnStatus } from './api/team'
 export { orgDomain, orgName, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from './api/organizations'
 export { chatMessages, chatsWithAgent, reassignChat, type ChatMessage, type ChatOverview } from './api/chats'
 export { notificationsFor, type AppNotification } from './api/notifications'
@@ -17,7 +17,7 @@ export {
 export type { FakeShopifyOrder } from './api/integrations'
 export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
 export {
-  askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, type Article, type HelpCenterChat,
+  askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, unpublishHelpCenter, type Article, type HelpCenterChat,
 } from './api/help-center'
 export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'

@@ -117,6 +117,20 @@ export class InboxPage {
   }
 
   /**
+   * Searches for `text` until `customerName`'s chat is listed. The list
+   * refreshes every 30s; reloading picks up a message sent just now.
+   */
+  async searchFor(text: string, customerName: string): Promise<void> {
+    await step(`Agent searches for "${text}" and finds the chat with ${customerName}`, async () => {
+      await expect(async () => {
+        await this.page.reload()
+        await this.searchBox.fill(text)
+        await expect(this.conversation(customerName)).toBeVisible({ timeout: 3_000 })
+      }).toPass({ timeout: 30_000 })
+    })
+  }
+
+  /**
    * Opens `view` narrowed to one customer, so a check that their chat is (or
    * isn't) in it holds however many chats the shared test org has piled up
    * past the first page.

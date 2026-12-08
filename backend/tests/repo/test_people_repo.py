@@ -20,6 +20,7 @@ from uuid import uuid4
 from app.models.customer import Customer, LeadStage
 from app.models.lead_capture import LeadCaptureResponse
 from app.models.chat_history import ChatHistory
+from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.repositories.people import PeopleRepository
 
 
@@ -106,6 +107,23 @@ def test_get_detail_and_mark_customer(repo, db, test_organization_id, test_agent
 
     updated = repo.mark_customer(test_organization_id, person.id)
     assert updated.lead_stage == LeadStage.CUSTOMER
+
+
+def test_detail_lists_only_conversations_with_messages(repo, db, test_organization_id, test_agent):
+    """A chat that ended and a widget reopened afterwards: one conversation,
+    not the real one plus an empty "Open" one."""
+    person = _customer(db, test_organization_id, chatted=False, email="sarav@acme.com")
+    ended = SessionToAgent(session_id=uuid4(), organization_id=test_organization_id,
+                           customer_id=person.id, agent_id=test_agent.id, status=SessionStatus.CLOSED)
+    reopened = SessionToAgent(session_id=uuid4(), organization_id=test_organization_id,
+                              customer_id=person.id, agent_id=test_agent.id, status=SessionStatus.OPEN)
+    db.add_all([ended, reopened]); db.commit()
+    db.add(ChatHistory(organization_id=test_organization_id, customer_id=person.id,
+                       session_id=ended.session_id, message="hi", message_type="user"))
+    db.commit()
+
+    conversations = repo.get_detail(test_organization_id, person.id)["conversations"]
+    assert [c["session_id"] for c in conversations] == [ended.session_id]
 
 
 def test_get_detail_missing_returns_none(repo, test_organization_id):

@@ -176,7 +176,7 @@ defineExpose({ focusSearch })
           ref="searchInput"
           v-model="search"
           type="search"
-          placeholder="Search customers or orders"
+          placeholder="Search customers, orders or messages"
           title="Search by name, email, phone or order number"
           aria-label="Search conversations"
           aria-keyshortcuts="/"

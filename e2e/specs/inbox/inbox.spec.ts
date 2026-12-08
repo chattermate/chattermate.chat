@@ -1,4 +1,4 @@
-import { test, expect, askForAPerson, AI_REPLY } from '@e2e'
+import { test, expect, askForAPerson, AI_REPLY, unique } from '@e2e'
 
 test.describe('inbox', () => {
   test.use({ agentSettings: { transferToHuman: true } })
@@ -124,6 +124,21 @@ test.describe('inbox', () => {
     await inbox.search(widget.customer.email.toUpperCase())
     await expect(inbox.conversation(widget.customer.name)).toBeVisible()
     await inbox.search('nobody-by-this-name')
+    await expect(inbox.conversation(widget.customer.name)).toBeHidden()
+  })
+
+  test("search finds a chat by what was said in it, the customer's words and the AI's @inbox", async ({ agent, widget, inbox, llm }) => {
+    const order = unique('ORD')
+    const courier = unique('Courier')
+    await askForAPerson(agent, widget, llm, (s) => s.when(/parcel/i).reply(`It went out with ${courier}.`))
+    await widget.send(`Where is my parcel? Order ${order}`)
+    await expect(widget.lastAgentMessage()).toHaveText(`It went out with ${courier}.`, AI_REPLY)
+
+    await inbox.goto()
+    // Messages are stored encrypted: neither is in the customer's name or email
+    await inbox.searchFor(order.toLowerCase(), widget.customer.name)
+    await inbox.searchFor(courier, widget.customer.name)
+    await inbox.search(unique('never-said'))
     await expect(inbox.conversation(widget.customer.name)).toBeHidden()
   })
 })

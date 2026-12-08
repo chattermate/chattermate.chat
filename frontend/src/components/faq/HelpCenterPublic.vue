@@ -53,10 +53,16 @@ function onAgentChange(event: Event) {
             <span class="status-pill__dot" :class="{ 'status-pill__dot--glow': settings.enabled }"></span>
             {{ settings.enabled ? 'Published' : 'Draft' }}
           </span>
-          <span class="publish-row__text">{{ settings.published_count }} published FAQs live at</span>
-          <a v-if="settings.live_url" class="publish-row__url" :href="settings.live_url" target="_blank" rel="noopener">{{ settings.live_url }}</a>
+          <template v-if="settings.enabled">
+            <span class="publish-row__text">{{ settings.published_count }} published FAQs live at</span>
+            <a v-if="settings.live_url" class="publish-row__url" :href="settings.live_url" target="_blank" rel="noopener">{{ settings.live_url }}</a>
+          </template>
+          <span v-else class="publish-row__text">
+            Not public yet. Publish to put it live<template v-if="settings.live_url"> at <span class="publish-row__url publish-row__url--pending">{{ settings.live_url }}</span></template>.
+          </span>
         </div>
-        <a v-if="settings.live_url" class="btn-ghost" :href="settings.live_url" target="_blank" rel="noopener">Open help center →</a>
+        <a v-if="settings.enabled && settings.live_url" class="btn-ghost" :href="settings.live_url" target="_blank" rel="noopener">Open help center →</a>
+        <button v-else-if="!settings.enabled" class="btn-ghost" type="button" @click="emit('toggle-enabled', true)">Publish help center</button>
       </div>
 
       <!-- AI agent + surfaces -->
@@ -149,7 +155,13 @@ function onAgentChange(event: Event) {
   text-decoration: none;
 }
 
+.publish-row__url--pending {
+  color: var(--muted);
+}
+
 .btn-ghost {
+  cursor: pointer;
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
   gap: 8px;

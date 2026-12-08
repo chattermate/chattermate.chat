@@ -19,8 +19,17 @@ import { toast } from 'vue-sonner'
 import { updateUserStatus } from '@/services/users'
 import { userService } from '@/services/user'
 import type { User } from '@/types/user'
+import { choseOffline, rememberChoice } from '@/utils/offlineChoice'
 
 export const STATUS_CHANGE_FAILED = 'Could not change your status. Try again.'
+
+// Coming back is checked once per page load, not on every page's layout mount.
+let returnHandled = false
+
+/** Test hook: forget that this page load already came back online. */
+export function resetReturnCheck() {
+  returnHandled = false
+}
 
 /**
  * The signed-in agent's online/offline availability: one copy of the logic for
@@ -34,7 +43,7 @@ export function useAgentStatus(currentUser: Ref<User | null>) {
   const statusUpdating = ref(false)
   const isOnline = computed(() => !!currentUser.value?.is_online)
 
-  const setOnline = async (online: boolean) => {
+  const applyStatus = async (online: boolean, { quiet = false } = {}) => {
     const user = currentUser.value
     if (!user?.id || statusUpdating.value) return
 
@@ -46,15 +55,35 @@ export function useAgentStatus(currentUser: Ref<User | null>) {
       userService.setCurrentUser(updated)
     } catch (error) {
       console.error('Failed to update status:', error)
-      toast.error(STATUS_CHANGE_FAILED)
+      if (!quiet) toast.error(STATUS_CHANGE_FAILED)
     } finally {
       statusUpdating.value = false
     }
   }
 
+  /** The agent's own switch: remembered, so a return visit keeps it. */
+  const setOnline = async (online: boolean) => {
+    const userId = currentUser.value?.id
+    await applyStatus(online)
+    if (userId && currentUser.value?.is_online === online) rememberChoice(userId, online)
+  }
+
   const toggleOnline = () => setOnline(!isOnline.value)
 
-  return { isOnline, statusUpdating, setOnline, toggleOnline }
+  /**
+   * Opening the dashboard means they're here: show them available, unless they
+   * switched themselves offline. Sent even when the stored copy says online,
+   * since that copy can be stale (signed out elsewhere). Once per page load.
+   */
+  const comeOnlineOnReturn = async () => {
+    const userId = currentUser.value?.id
+    if (returnHandled || !userId) return
+    returnHandled = true
+    if (choseOffline(userId)) return
+    await applyStatus(true, { quiet: true })
+  }
+
+  return { isOnline, statusUpdating, setOnline, toggleOnline, comeOnlineOnReturn }
 }
 
 export type AgentStatus = ReturnType<typeof useAgentStatus>

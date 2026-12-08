@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from typing import Optional, Tuple
 from uuid import UUID
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, create_refresh_token, verify_token
@@ -46,6 +46,13 @@ REFRESH = "refresh"
 PASSWORD_LOGIN = "password"
 SIGNUP = "signup"
 SSO_LOGIN = "sso"
+
+
+def mark_signed_in(user) -> None:
+    """A person who just signed in (or signed up) is at the dashboard: show them
+    available, so handovers reach them. Signing out sets them offline again."""
+    user.is_online = True
+    user.last_seen = func.now()
 
 
 def issue_tokens(db: Session, user_id, org_id, sid=None, auth_method=None, identity_id=None) -> Tuple[str, str]:

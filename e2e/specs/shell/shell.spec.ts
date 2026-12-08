@@ -1,4 +1,4 @@
-import { test, expect, Dashboard, Sidebar } from '@e2e'
+import { test, expect, Dashboard, isOnline, LoginPage, setOwnStatus, Sidebar } from '@e2e'
 
 test.describe('dashboard shell', () => {
   test('each page names itself in the browser tab and the header @shell', async ({ page, dashboard }) => {
@@ -82,6 +82,37 @@ test.describe('agent status in the shell', () => {
     // And back online from the menu, which the header follows
     await sidebar.accountStatusSwitch.click()
     await expect(dashboard.statusToggle).toHaveText('Online')
+  })
+
+  test('back on the dashboard a teammate is Online again, unless they chose Offline themself @shell', async ({ makeMember, anonymousPage }) => {
+    const member = await makeMember()
+    const login = new LoginPage(anonymousPage)
+    const dashboard = new Dashboard(anonymousPage)
+    await login.goto()
+    await login.signIn(member.email, member.password)
+    await expect(anonymousPage).not.toHaveURL(/\/login/)
+    await dashboard.goto('/people')
+    await expect(dashboard.statusToggle).toHaveText('Online')
+
+    // Set offline while away (another device signed out): opening the dashboard brings them back
+    await setOwnStatus(member.api, member.id, false)
+    await dashboard.goto('/people')
+    await expect(dashboard.statusToggle).toHaveText('Online')
+    await expect.poll(() => isOnline(member.api)).toBe(true)
+
+    // Their own Offline sticks across a reload
+    await dashboard.statusToggle.click()
+    await expect(dashboard.statusToggle).toHaveText('Offline')
+    await dashboard.goto('/people')
+    await expect(dashboard.statusToggle).toHaveText('Offline')
+    expect(await isOnline(member.api)).toBe(false)
+
+    // Until they go Online again
+    await dashboard.statusToggle.click()
+    await expect(dashboard.statusToggle).toHaveText('Online')
+    await dashboard.goto('/people')
+    await expect(dashboard.statusToggle).toHaveText('Online')
+    expect(await isOnline(member.api)).toBe(true)
   })
 })
 

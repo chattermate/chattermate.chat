@@ -62,7 +62,9 @@ const embedCode = computed(() => buildWidgetEmbed(props.widget?.id ?? '', requir
 // For an AI website builder to add it (hosted edition only). Offered with the
 // plain snippet only: a token-auth install needs backend work no site builder
 // can do from a prompt.
-const { hasEnterpriseModule } = useEnterpriseFeatures()
+const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+// "Live on <site>" once their site loads the widget (enterprise; nothing in open source)
+const WidgetInstallStatus = enterpriseComponent(moduleImports.widgetInstallStatus)
 const aiInstallPrompt = computed(() =>
   props.widget?.id && !requiresTokenAuth.value ? buildAiInstallPrompt(embedCode.value) : '',
 )
@@ -146,10 +148,11 @@ const iframeEmbedCode = computed(() => {
 <template>
   <div class="widget-tab">
     <section class="detail-section">
-      <h3 class="section-title">Widget Integration</h3>
+      <h3 class="section-title">Go live on your website</h3>
       <p class="section-description">
-        Add your agent to any website by copying and pasting the code snippet below into your HTML.
+        Paste the code below into your site, just before <code>&lt;/body&gt;</code>, on every page. Your chat appears there straight away.
       </p>
+      <WidgetInstallStatus v-if="hasEnterpriseModule && widget" :widget-id="widget.id" class="install-status" />
 
       <div class="widget-info">
         <h4 class="widget-section-title">Embed Code</h4>
@@ -432,6 +435,10 @@ const { data } = await response.json();
   font-size: 14px;
   margin-bottom: 22px;
   line-height: 1.6;
+}
+
+.install-status {
+  margin: -12px 0 22px;
 }
 
 .widget-section-title {

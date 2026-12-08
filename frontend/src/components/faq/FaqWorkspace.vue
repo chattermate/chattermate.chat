@@ -115,7 +115,10 @@ watch(
   },
 )
 
-defineExpose({ settings })
+// The page header offers Publish while the site is a draft (its link 404s until then)
+const publishSite = () => saveNow({ enabled: true })
+
+defineExpose({ settings, publishSite })
 
 // Tabs keep the (potentially long) FAQ list and the settings on separate
 // panes so neither forces the other into a long scroll.

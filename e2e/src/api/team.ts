@@ -44,6 +44,16 @@ export async function createUser(api: ApiClient, user: NewUser): Promise<User> {
   return { ...created, id: String(created.id) }
 }
 
+/** Sets the signed-in user's own Online/Offline status, as the dashboard switch does. */
+export async function setOwnStatus(api: ApiClient, userId: string, online: boolean): Promise<void> {
+  await api.post(`/users/${userId}/status`, { data: { is_online: online } })
+}
+
+/** Whether the signed-in user is shown Online to the team (handovers reach them). */
+export async function isOnline(api: ApiClient): Promise<boolean> {
+  return (await api.get<{ is_online: boolean }>('/users/me')).is_online
+}
+
 /** A new group with `members`. */
 export async function createGroup(api: ApiClient, name: string, members: User[]): Promise<string> {
   const group = await api.post<Group>('/groups', { data: { name } })

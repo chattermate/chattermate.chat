@@ -332,9 +332,13 @@ class PeopleRepository:
         return [e for e in entries if e["at"] is not None]
 
     def _conversations(self, customer_id: UUID) -> List[dict]:
+        # Only conversations with messages, like the inbox: the widget opens a
+        # session whenever it loads (after a chat ends, too), and listing those
+        # empty ones split one person's chat into a real one and a blank "Open" one.
         sessions = (
             self.db.query(SessionToAgent)
-            .filter(SessionToAgent.customer_id == customer_id)
+            .filter(SessionToAgent.customer_id == customer_id,
+                    ChatRepository.has_listed_messages())
             .order_by(desc(SessionToAgent.assigned_at))
             .limit(20)
             .all()

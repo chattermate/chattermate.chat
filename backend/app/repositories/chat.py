@@ -26,6 +26,7 @@ from sqlalchemy.sql import case
 from app.models.agent import Agent
 from app.models.session_to_agent import SessionToAgent
 from app.repositories import inbox_views
+from app.repositories.message_search import sessions_mentioning
 from app.repositories.channels import ChannelConversationRepository
 from app.core.logger import get_logger
 from app.channels.constants import UNMETERED_SOURCES, is_widget_channel
@@ -504,7 +505,7 @@ class ChatRepository:
         return or_(*visibility) if visibility else None
 
     @staticmethod
-    def _has_listed_messages():
+    def has_listed_messages():
         """At least one message whose customer still exists, the rows the list
         joins. The widget opens a session on page load, long before anyone
         writes; counting it would leave a badge nobody can clear. A deleted
@@ -534,7 +535,7 @@ class ChatRepository:
         - resolved_by_ai_today: closed since `today_start` by the AI alone
         - channels: open conversations per channel
 
-        Only sessions the list can show count (_has_listed_messages).
+        Only sessions the list can show count (has_listed_messages).
         """
         organization_id = UUID(str(organization_id))
         current_user_id = UUID(str(current_user_id)) if current_user_id else None
@@ -547,7 +548,7 @@ class ChatRepository:
                 query.outerjoin(Agent, SessionToAgent.agent_id == Agent.id)
                 .filter(
                     SessionToAgent.organization_id == organization_id,
-                    self._has_listed_messages(),
+                    self.has_listed_messages(),
                     *conditions,
                 )
             )
@@ -697,7 +698,8 @@ class ChatRepository:
         if channel:
             query = query.filter(SessionToAgent.channel == channel)
         if search:
-            query = query.filter(inbox_views.search_clause(search))
+            text_matches = sessions_mentioning(self.db, organization_id, search) if organization_id else set()
+            query = query.filter(inbox_views.search_clause(search, text_matches))
         
         # Filter by organization
         if organization_id:

@@ -23,7 +23,6 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.auth import revoke_presented_sessions, set_session_cookies
@@ -32,7 +31,7 @@ from app.core.logger import get_logger
 from app.database import get_db
 from app.models.role import Role
 from app.services import owner_marks, sso, sso_state
-from app.services.auth_sessions import SSO_LOGIN, issue_tokens
+from app.services.auth_sessions import SSO_LOGIN, issue_tokens, mark_signed_in
 from app.services.profile_pictures import adopt_provider_photo
 from app.services.shopify_links import link_shop_at_sign_in
 from app.services.sign_in_policy import SignInRefused, check_sign_in, end_refused_sessions, password_form_primary
@@ -213,8 +212,7 @@ async def _complete_sign_in(
 
     if not user.full_name and identity.name:
         user.full_name = identity.name
-    user.is_online = True
-    user.last_seen = func.now()
+    mark_signed_in(user)
     revoke_presented_sessions(db, request)
     access_token, refresh_token = issue_tokens(
         db, user.id, user.organization_id, auth_method=SSO_LOGIN, identity_id=link.id

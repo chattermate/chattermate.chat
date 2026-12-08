@@ -872,6 +872,16 @@ onMounted(async () => {
                                     </button>
                                 </div>
                             </div>
+
+                            <button
+                                v-if="activeTab !== 'widget'"
+                                type="button"
+                                class="go-live-button"
+                                @click="switchTab('widget')"
+                            >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                                Go live on your site
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -916,6 +926,15 @@ onMounted(async () => {
                             @click="switchTab('preview')"
                         >
                             Test & Preview
+                        </button>
+                        <!-- The install code: its own tab right after trying it, so
+                             nobody has to hunt for it among the settings -->
+                        <button
+                            class="tab-button"
+                            :class="{ 'active': activeTab === 'widget' }"
+                            @click="switchTab('widget')"
+                        >
+                            Go live
                         </button>
                         <button 
                             class="tab-button" 
@@ -964,13 +983,6 @@ onMounted(async () => {
                         >
                             Journeys
                             <font-awesome-icon v-if="hasEnterpriseModule && isJourneysLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
-                        </button>
-                        <button 
-                            class="tab-button" 
-                            :class="{ 'active': activeTab === 'widget' }"
-                            @click="switchTab('widget')"
-                        >
-                            Widget
                         </button>
                         <button 
                             class="tab-button" 
@@ -1135,7 +1147,7 @@ onMounted(async () => {
                             <AgentJourneysTab :agent-id="agentData.id" />
                         </div>
 
-                        <!-- Widget Tab -->
+                        <!-- Go live (install code) Tab -->
                         <div v-if="activeTab === 'widget'" class="tab-content">
                             <AgentWidgetTab
                                 :widget="widget"
@@ -1167,6 +1179,10 @@ onMounted(async () => {
 
                         <!-- Customization Tab -->
                         <div v-if="activeTab === 'customization'" class="tab-content">
+                            <p class="go-live-hint">
+                                Changes here show on your site once the chat is installed.
+                                <button type="button" class="go-live-hint__link" @click="switchTab('widget')">Get the install code</button>
+                            </p>
                             <div class="customization-tab-layout">
                                 <div class="customization-panel">
                                     <AgentCustomizationView
@@ -1771,6 +1787,46 @@ onMounted(async () => {
 /* Mode Selection Styles — standalone solid pills */
 .mode-selection {
     margin-top: 0;
+}
+
+.go-live-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 999px;
+    background: var(--accent-solid);
+    color: var(--on-accent-solid);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.go-live-button:hover {
+    filter: brightness(1.05);
+}
+
+.go-live-hint {
+    margin: 0 0 var(--space-md);
+    font-size: 13.5px;
+    color: var(--muted);
+}
+
+.go-live-hint__link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent-ink);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.go-live-hint__link:hover {
+    text-decoration: underline;
 }
 
 .mode-toggle {

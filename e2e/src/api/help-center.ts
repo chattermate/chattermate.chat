@@ -15,6 +15,12 @@ export async function enableHelpCenter(api: ApiClient): Promise<string> {
   return `${env.backendUrl}/help/${settings.slug}`
 }
 
+/** Takes the org's public help center offline (a draft again) and returns its public base URL. */
+export async function unpublishHelpCenter(api: ApiClient): Promise<string> {
+  const settings = await api.put<{ slug: string }>('/help-center/settings', { data: { enabled: false } })
+  return `${env.backendUrl}/help/${settings.slug}`
+}
+
 export async function createArticle(api: ApiClient, article: { question: string; answer: string }): Promise<Article> {
   return api.post<Article>('/help-center/faqs', { data: { ...article, status: 'draft' } })
 }
