@@ -22,7 +22,7 @@ export {
 export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'
 export { createAgent, enableLeadCapture, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
-export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
+export { addKnowledgeText, addKnowledgeWebsite, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
 export { createWidget, loadWidgetFrom, openFramedWidgetFrom, requestFrameAfterHop, requestFrameFrom, setAllowedDomains } from './api/widgets'
 export { textPdf } from './support/pdf'
 export { askForAPerson } from './support/handover'
