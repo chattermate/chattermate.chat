@@ -29,7 +29,8 @@ from app.models.permission import (
     DEFAULT_AGENT_ROLE_PERMISSIONS,
 )
 from uuid import UUID, uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from app.core.config import settings
 from app.api import organizations as organizations_router
 from app.repositories.agent import AgentRepository
 from app.utils.domain_check import LOCALHOST_DOMAIN_MESSAGE, WEBSITE_INVALID_MESSAGE, WEBSITE_REQUIRED_MESSAGE
@@ -342,6 +343,19 @@ def test_get_organization_stats(client, test_organization, test_user):
     assert "active_users" in data
     assert data["total_users"] == 1
     assert data["active_users"] == 1
+
+
+def test_active_now_leaves_out_someone_who_left_without_signing_out(client, db, test_organization, test_user):
+    url = f"/api/v1/organizations/{test_organization.id}/stats"
+    db.query(User).filter(User.id == test_user.id).update(
+        {User.is_online: True, User.last_seen: datetime.now(timezone.utc)}, synchronize_session=False)
+    db.commit()
+    assert client.get(url).json()["active_now"] == 1
+
+    gone = datetime.now(timezone.utc) - timedelta(seconds=settings.AGENT_PRESENCE_TIMEOUT_SECONDS * 2)
+    db.query(User).filter(User.id == test_user.id).update({User.last_seen: gone}, synchronize_session=False)
+    db.commit()
+    assert client.get(url).json()["active_now"] == 0
 
 
 # Negative test cases

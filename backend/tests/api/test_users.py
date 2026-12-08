@@ -42,7 +42,8 @@ from app.core.config import settings
 from app.services.avatar_image import AVATAR_PIXELS
 from app.services.file_storage import local_upload_path, profile_pic_folder
 from app.core.security import get_password_hash, verify_password
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from app.services.agent_presence import heartbeat_interval_seconds, is_available
 import json
 from urllib.parse import unquote
 from tests.conftest import engine, TestingSessionLocal, create_tables, test_organization
@@ -687,6 +688,53 @@ def test_update_status(client: TestClient, test_user: User):
     data = response.json()
     assert data["is_online"] == status_data["is_online"]
     assert "last_seen" in data
+
+def _gone_quiet(db: Session, user: User, is_online: bool = True) -> None:
+    """Switched as given, and the dashboard last heard from well past the timeout."""
+    stale = datetime.now(timezone.utc) - timedelta(seconds=settings.AGENT_PRESENCE_TIMEOUT_SECONDS * 2)
+    db.query(User).filter(User.id == user.id).update(
+        {User.is_online: is_online, User.last_seen: stale}, synchronize_session=False)
+    db.commit()
+
+
+def test_heartbeat_keeps_an_online_agent_reachable(client: TestClient, db: Session, test_user: User):
+    _gone_quiet(db, test_user)
+    assert not is_available(db.get(User, test_user.id))
+
+    response = client.post("/api/v1/users/me/heartbeat")
+
+    assert response.status_code == 200
+    assert response.json() == {"interval_seconds": heartbeat_interval_seconds()}
+    db.expire_all()
+    assert is_available(db.get(User, test_user.id))
+
+
+def test_heartbeat_never_puts_someone_who_chose_offline_back_online(client: TestClient, db: Session, test_user: User):
+    _gone_quiet(db, test_user, is_online=False)
+
+    assert client.post("/api/v1/users/me/heartbeat").status_code == 200
+
+    db.expire_all()
+    user = db.get(User, test_user.id)
+    assert user.is_online is False
+    assert not is_available(user)
+
+
+def test_team_overview_shows_an_agent_who_left_without_signing_out_as_offline(
+    admin_client: TestClient, db: Session, test_user: User
+):
+    _gone_quiet(db, test_user)
+
+    data = admin_client.get("/api/v1/users/team-overview").json()
+
+    assert data["kpis"]["online_now"] == 0
+    assert [a["is_online"] for a in data["agents"]] == [False]
+
+    admin_client.post("/api/v1/users/me/heartbeat")
+    data = admin_client.get("/api/v1/users/team-overview").json()
+    assert data["kpis"]["online_now"] == 1
+    assert [a["is_online"] for a in data["agents"]] == [True]
+
 
 def test_get_nonexistent_user(client: TestClient):
     """Test getting a nonexistent user"""

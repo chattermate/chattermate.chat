@@ -36,6 +36,7 @@ import { usePushStatus } from '@/composables/usePushStatus'
 import { notificationService } from '@/services/notification'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { AGENT_STATUS_KEY, useAgentStatus } from '@/composables/useAgentStatus'
+import { usePresenceHeartbeat } from '@/composables/usePresenceHeartbeat'
 import { useNavCounts } from '@/composables/useNavCounts'
 import { useDocumentTitle } from '@/composables/useDocumentTitle'
 import { routePageTitle } from '@/router/pageTitles'
@@ -63,6 +64,8 @@ const { mode: themeMode, toggle: toggleTheme } = useTheme()
 const agentStatus = useAgentStatus(currentUser)
 const { isOnline, statusUpdating, toggleOnline } = agentStatus
 provide(AGENT_STATUS_KEY, agentStatus)
+// Keeps an Online agent reachable while this dashboard stays open
+const heartbeat = usePresenceHeartbeat()
 const { waitingForHuman, openTickets } = useNavCounts()
 const { sectionFor } = useNavItems()
 // Attaches push listeners when permission is already granted; the permission
@@ -139,6 +142,7 @@ watch(isMobile, (mobile) => {
 onMounted(() => {
     fetchUnreadCount()
     void agentStatus.comeOnlineOnReturn()
+    heartbeat.start()
 
     // Plan state for the enterprise surfaces (sidebar plan card, promos)
     if (hasEnterpriseModule) {
@@ -171,6 +175,7 @@ watch(isSidebarOpen, (open) => {
     else document.removeEventListener('keydown', closeSidebarOnEscape)
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', closeSidebarOnEscape))
+onBeforeUnmount(heartbeat.stop)
 
 // Computed for layout classes
 const layoutClasses = computed(() => ({

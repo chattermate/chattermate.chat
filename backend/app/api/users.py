@@ -38,6 +38,7 @@ from app.services.auth_sessions import (
     session_id_of, session_method, session_user_payload,
 )
 from app.services import owner_marks
+from app.services.agent_presence import heartbeat_interval_seconds, is_available
 from app.services.sign_in_policy import SignInRefused, check_sign_in
 from app.services.sso_accounts import forget_identities, same_address
 from app.core.logger import get_logger
@@ -316,7 +317,8 @@ async def get_team_overview(
             is_admin = bool(perms & {"manage_organization", "super_admin"}) or (role_name == "Admin")
             if is_admin:
                 admins += 1
-            if user.is_online:
+            available = is_available(user)
+            if available:
                 online_now += 1
 
             active = active_counts.get(uid, 0)
@@ -330,7 +332,7 @@ async def get_team_overview(
                 full_name=user.full_name,
                 email=user.email,
                 profile_pic=profile_pic,
-                is_online=bool(user.is_online),
+                is_online=available,
                 last_seen=user.last_seen,
                 is_active=bool(user.is_active),
                 role=role_name,
@@ -946,6 +948,19 @@ async def reset_user_password(
 
     logger.info(f"User {current_user.id} reset the password of user {user_id}")
     return {"message": "Password reset successfully"}
+
+
+@router.post("/me/heartbeat")
+def heartbeat(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """The open dashboard saying it is still there. Keeps someone switched
+    Online reachable for handovers; never changes the switch itself. Answers
+    how long to wait before the next beat. A plain def, so the write runs off
+    the event loop."""
+    UserRepository(db).touch_last_seen(current_user.id)
+    return {"interval_seconds": heartbeat_interval_seconds()}
 
 
 @router.post("/{user_id}/status")

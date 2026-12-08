@@ -55,6 +55,8 @@ export const env = {
   },
   /** Signs conversation tokens; the same CONVERSATION_SECRET_KEY is set in .env.e2e. */
   conversationTokenSecret: 'e2e-conversation-secret-not-for-production',
+  /** How long a quiet dashboard keeps its teammate available; the same AGENT_PRESENCE_TIMEOUT_SECONDS is set in .env.e2e. */
+  presenceTimeoutMs: 12_000,
   /** The Shopify app's key and secret, which sign embedded-app session tokens. */
   shopifyApp: { key: 'e2e-shopify-api-key', secret: 'e2e-shopify-api-secret' },
 } as const

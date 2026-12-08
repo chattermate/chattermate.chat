@@ -31,6 +31,7 @@ from app.models.schemas.organization import (
 from app.core.auth import get_current_user, require_permissions, set_session_cookies
 from app.services import owner_marks
 from app.services.auth_sessions import SIGNUP, issue_tokens, mark_signed_in
+from app.services.agent_presence import available_clause
 from app.core.logger import get_logger
 from app.models.role import Role
 from app.models.permission import Permission, DEFAULT_AGENT_ROLE_PERMISSIONS
@@ -610,7 +611,7 @@ async def get_organization_stats(
     # --- Active now (online) ---
     active_now = db.query(User).filter(
         User.organization_id == org_id,
-        User.is_online == True
+        available_clause(),
     ).count()
 
     # --- AI agents (live vs draft) ---

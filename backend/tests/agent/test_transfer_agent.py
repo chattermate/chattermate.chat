@@ -96,7 +96,8 @@ def test_user(test_user_group):
         email="test@example.com",
         full_name="Test User",
         is_online=True,
-        is_active=True
+        is_active=True,
+        last_seen=datetime.now(pytz.utc),
     )
     test_user_group.users.append(user)
     return user
@@ -509,6 +510,7 @@ async def test_business_hours_calculation(test_agent, test_organization):
         mock_user = MagicMock()
         mock_user.is_online = True
         mock_user.is_active = True
+        mock_user.last_seen = datetime.now(pytz.utc)
         mock_db_group.users = [mock_user]
         mock_group_repo.get_group_with_users.return_value = mock_db_group
         
@@ -568,6 +570,7 @@ async def test_timezone_handling(test_agent):
     mock_user = MagicMock()
     mock_user.is_online = True
     mock_user.is_active = True
+    mock_user.last_seen = datetime.now(pytz.utc)
     mock_db_group.users = [mock_user]
     
     with patch('app.agents.transfer_agent.CustomerRepository', return_value=mock_customer_repo), \
@@ -613,3 +616,47 @@ async def test_timezone_handling(test_agent):
         
         # Verify that timezone was called with the invalid timezone
         mock_pytz.timezone.assert_called_with("Invalid/Timezone") 
+
+@pytest.mark.asyncio
+async def test_a_teammate_who_left_without_signing_out_gets_no_handover(
+    test_agent, test_user_group, test_user, test_chat_history
+):
+    """Still switched Online, but the dashboard has not been heard from: no
+    transfer, so the visitor is not left waiting on someone who is gone."""
+    test_agent.groups = [test_user_group]
+    test_user.last_seen = datetime.now(pytz.utc) - timedelta(
+        seconds=settings.AGENT_PRESENCE_TIMEOUT_SECONDS + 60
+    )
+    group_repo = MagicMock()
+    group_repo.get_group_with_users.return_value = test_user_group
+
+    with patch('app.agents.transfer_agent.CustomerRepository', return_value=MagicMock()), \
+         patch('app.agents.transfer_agent.GroupRepository', return_value=group_repo), \
+         patch('app.agents.transfer_agent.is_within_business_hours', return_value=True):
+        response = await get_agent_availability_response(
+            agent=test_agent,
+            customer_id=None,
+            chat_history=test_chat_history,
+            db=MagicMock(),
+            api_key="test_key",
+            model_name="gpt-4",
+            model_type="OPENAI",
+            session_id="test_session_id",
+            fixed_message="Connecting you to the team.",
+        )
+        assert response["transfer_to_human"] is False
+
+        # Back at the dashboard: the next heartbeat makes them reachable again
+        test_user.last_seen = datetime.now(pytz.utc)
+        response = await get_agent_availability_response(
+            agent=test_agent,
+            customer_id=None,
+            chat_history=test_chat_history,
+            db=MagicMock(),
+            api_key="test_key",
+            model_name="gpt-4",
+            model_type="OPENAI",
+            session_id="test_session_id",
+            fixed_message="Connecting you to the team.",
+        )
+        assert response["transfer_to_human"] is True

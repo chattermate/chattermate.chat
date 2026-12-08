@@ -54,6 +54,15 @@ export async function isOnline(api: ApiClient): Promise<boolean> {
   return (await api.get<{ is_online: boolean }>('/users/me')).is_online
 }
 
+/**
+ * Whether handovers can reach the user now, as the Team page shows it: switched
+ * Online and their dashboard still heard from. Read with an admin client.
+ */
+export async function isAvailable(api: ApiClient, userId: string): Promise<boolean> {
+  const overview = await api.get<{ agents: { id: string; is_online: boolean }[] }>('/users/team-overview')
+  return overview.agents.find((a) => a.id === userId)?.is_online ?? false
+}
+
 /** A new group with `members`. */
 export async function createGroup(api: ApiClient, name: string, members: User[]): Promise<string> {
   const group = await api.post<Group>('/groups', { data: { name } })

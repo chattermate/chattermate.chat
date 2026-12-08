@@ -24,6 +24,7 @@ from app.repositories.customer import CustomerRepository
 from app.core.logger import get_logger
 from app.utils.business_hours import DEFAULT_BUSINESS_HOURS, is_within_business_hours
 from app.repositories.group import GroupRepository
+from app.services.agent_presence import is_available
 from app.tools.jira_toolkit import JiraTools
 from app.models.schemas.chat import ChatResponse
 from app.utils.response_parser import parse_response_content, strip_prose_fence
@@ -283,14 +284,15 @@ async def get_agent_availability_response(
         if CustomerRepository.is_placeholder_email(customer_email):
             customer_email = None
 
-    # Get available users with proper session handling
+    # Get available users with proper session handling. Online alone is not
+    # enough: someone who closed the tab without signing out is still "online".
     available_users = []
     for group in agent_groups:
         # Reload group with users relationship
         db_group = group_repo.get_group_with_users(group.id)
         if db_group:
             for user in db_group.users:
-                if user.is_online and user.is_active:
+                if user.is_active and is_available(user):
                     available_users.append(user)
 
     # Get organization's business hours
