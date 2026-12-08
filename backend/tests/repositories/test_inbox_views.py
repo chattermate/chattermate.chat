@@ -24,12 +24,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import Text, cast
 
 from app.models.chat_history import ChatHistory
 from app.models.customer import Customer
 from app.models.session_to_agent import SessionStatus
 from app.repositories.chat import ChatRepository
 from app.repositories.inbox_views import InboxSort, InboxView
+from app.repositories.message_search import sessions_mentioning
 from app.repositories.session_to_agent import SessionToAgentRepository
 
 # Each view's count, by the key /chats/counts returns it under
@@ -276,3 +278,57 @@ class TestSearch:
         rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search="priya")
 
         assert rows[0]["customer"]["phone"] == "+44 7700 900123"
+
+
+class TestMessageSearch:
+    """Messages and titles are encrypted at rest; search still finds them."""
+
+    def _say(self, db, chat, text, minutes_ago=0):
+        db.add(ChatHistory(
+            message=text, message_type="user", session_id=chat.session_id,
+            organization_id=chat.organization_id, agent_id=chat.agent_id, customer_id=chat.customer_id,
+            created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+        ))
+        db.commit()
+
+    def test_finds_a_chat_by_what_was_said_in_it(self, db, test_organization_id, make_session):
+        refund, other = make_session(), make_session()
+        self._say(db, refund, "Where is my REFUND for order 7?")
+        stored = (db.query(cast(ChatHistory.message, Text))
+                  .filter(ChatHistory.session_id == refund.session_id)
+                  .order_by(ChatHistory.id.desc()).limit(1).scalar())
+        assert stored.startswith("enc:")  # what SQL alone could never match
+
+        rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search="my refund")
+
+        assert _ids(rows) == {str(refund.session_id)}
+
+    def test_finds_a_chat_by_its_title(self, db, test_organization_id, make_session):
+        chat = make_session()
+        chat.title = "Delivery delayed to Leeds"
+        db.commit()
+
+        rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search="leeds")
+
+        assert _ids(rows) == {str(chat.session_id)}
+
+    def test_never_matches_another_orgs_messages(self, db, test_organization_id, make_session):
+        chat = make_session()
+        self._say(db, chat, "secret pineapple")
+
+        assert sessions_mentioning(db, uuid4(), "pineapple") == set()
+        assert sessions_mentioning(db, test_organization_id, "pineapple") == {chat.session_id}
+
+    def test_a_term_too_short_to_mean_anything_skips_messages(self, db, test_organization_id, make_session):
+        chat = make_session()
+        self._say(db, chat, "ok")
+
+        assert sessions_mentioning(db, test_organization_id, "ok") == set()
+        assert sessions_mentioning(db, test_organization_id, "  ok  ") == set()
+
+    def test_reads_only_the_newest_messages_up_to_the_limit(self, db, test_organization_id, make_session):
+        old, new = make_session(), make_session()
+        self._say(db, old, "blue widget", minutes_ago=60)
+        self._say(db, new, "blue widget")
+
+        assert sessions_mentioning(db, test_organization_id, "blue widget", limit=1) == {new.session_id}

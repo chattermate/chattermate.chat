@@ -18,6 +18,7 @@ import type { AxiosError } from 'axios'
 import api from './api'
 import { subscriptionStorage } from '@/utils/storage'
 import { userService } from './user'
+import { forgetOfflineChoice } from '@/utils/offlineChoice'
 import type { User } from '../types/user'
 interface ErrorResponse {
   detail: string
@@ -65,6 +66,8 @@ export const authService = {
   async logout(fcmToken?: string | null): Promise<void> {
     try {
       await api.post('/users/logout', fcmToken ? { fcm_token: fcmToken } : {})
+      const userId = userService.getCurrentUser()?.id
+      if (userId) forgetOfflineChoice(userId)
       userService.clearCurrentUser()
       localStorage.removeItem('agents')
       // The plan and the plan catalog both belong to the org signing out

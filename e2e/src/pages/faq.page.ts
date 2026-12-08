@@ -1,4 +1,5 @@
-import { type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { step } from '../support/step'
 
 /** /faq — the help center's questions and answers, and the editor for one. */
 export class FaqPage {
@@ -6,6 +7,29 @@ export class FaqPage {
 
   constructor(page: Page) {
     this.page = page
+  }
+
+  async goto(): Promise<void> {
+    await this.page.goto('/faq')
+    await expect(this.page.getByRole('heading', { name: 'Help center', level: 1 })).toBeVisible()
+  }
+
+  /** The header link to the public site: only there once it is published */
+  get viewPublicSite(): Locator {
+    return this.page.getByRole('link', { name: 'View public help center' })
+  }
+
+  /** Shown in the header while the help center is unpublished */
+  get notPublicYet(): Locator {
+    return this.page.getByText('Not public yet', { exact: true })
+  }
+
+  async publish(): Promise<void> {
+    await step('Admin publishes the help center', async () => {
+      // The header's button; the site settings panel, when open, has one too
+      await this.page.getByRole('button', { name: 'Publish help center' }).first().click()
+      await expect(this.viewPublicSite).toBeVisible()
+    })
   }
 
   /** The question field of the FAQ being written */

@@ -16,7 +16,7 @@ export class WidgetAllowedDomainsPage {
     await this.page.goto(`/ai-agents?agent=${agentId}&tab=widget`)
     // The editor applies ?tab= only after its integration checks answer; a person
     // would just click the tab
-    await this.page.getByRole('button', { name: 'Widget', exact: true }).click()
+    await this.page.getByRole('button', { name: 'Go live', exact: true }).click()
     await expect(this.section.getByRole('heading', { name: 'Allowed domains' })).toBeVisible()
     // Editable once the stored list has loaded
     await expect(this.input).toBeEditable()

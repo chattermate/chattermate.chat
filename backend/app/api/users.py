@@ -34,8 +34,8 @@ from app.core.auth import (
     revoke_presented_sessions, set_session_cookies,
 )
 from app.services.auth_sessions import (
-    PASSWORD_LOGIN, REFRESH, issue_tokens, live_payload, revoke_session, revoke_user_sessions, session_id_of,
-    session_method, session_user_payload,
+    PASSWORD_LOGIN, REFRESH, issue_tokens, live_payload, mark_signed_in, revoke_session, revoke_user_sessions,
+    session_id_of, session_method, session_user_payload,
 )
 from app.services import owner_marks
 from app.services.sign_in_policy import SignInRefused, check_sign_in
@@ -499,8 +499,7 @@ async def login(
 
         # Update online status and open a session for this sign-in, ending the
         # one this browser had
-        user.is_online = True
-        user.last_seen = func.now()
+        mark_signed_in(user)
         revoke_presented_sessions(db, request)
         access_token, refresh_token = issue_tokens(db, user.id, user.organization_id, auth_method=PASSWORD_LOGIN)
         db.commit()

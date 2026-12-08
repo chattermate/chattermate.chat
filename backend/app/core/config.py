@@ -286,6 +286,9 @@ class Settings(BaseSettings):
     JOURNEY_NEW_USER_DAYS: int = int(os.getenv("JOURNEY_NEW_USER_DAYS", "14"))
     # Journey and action-call rows older than this are deleted by the purge job.
     JOURNEY_DATA_RETENTION_DAYS: int = int(os.getenv("JOURNEY_DATA_RETENTION_DAYS", "365"))
+    # Inbox search reads message text in the app (it's encrypted at rest, so SQL
+    # can't): this many of an org's most recent messages are searched.
+    INBOX_MESSAGE_SEARCH_LIMIT: int = int(os.getenv("INBOX_MESSAGE_SEARCH_LIMIT", "20000"))
 
     # Chars of previous-turn history re-sent to the model each turn. Tool
     # results from earlier turns are always stubbed out (see

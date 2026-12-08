@@ -16,7 +16,7 @@ limitations under the License.
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Collection, Optional
 from uuid import UUID
 
 from sqlalchemy import String, and_, cast, false, not_, or_, select
@@ -167,17 +167,22 @@ def _like_pattern(term: str) -> str:
     return f'%{escaped}%'
 
 
-def search_clause(term: str) -> ColumnElement:
+def search_clause(term: str, text_matches: Collection[UUID] = ()) -> ColumnElement:
     """Customer name, email, phone, or a value the site passed about them
-    (custom_data: an order number, an account id) containing `term`.
+    (custom_data: an order number, an account id) containing `term`, or one of
+    `text_matches`: conversations whose messages or title contain it.
 
     Messages and titles are encrypted at rest, so SQL cannot search them; the
+    caller finds those in the app (ChatRepository.sessions_mentioning). The
     customer's contact fields and custom data are stored plain.
     """
     pattern = _like_pattern(term)
-    return or_(
+    clauses = [
         Customer.full_name.ilike(pattern, escape='\\'),
         Customer.email.ilike(pattern, escape='\\'),
         Customer.phone.ilike(pattern, escape='\\'),
         cast(Customer.meta_data, String).ilike(pattern, escape='\\'),
-    )
+    ]
+    if text_matches:
+        clauses.append(SessionToAgent.session_id.in_(list(text_matches)))
+    return or_(*clauses)
