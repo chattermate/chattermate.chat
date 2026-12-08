@@ -804,6 +804,16 @@ class TestWwwApexFallback(unittest.TestCase):
         self.assertEqual(out, "https://www.example.com")
         status.assert_called_once()
 
+    def test_the_status_check_has_its_own_short_timeout(self):
+        """A www host that hangs must not stall the crawl for a full page timeout."""
+        from app.knowledge.enhanced_website_reader import STATUS_CHECK_TIMEOUT_SECONDS
+        self.reader.timeout = 60
+        with patch('app.knowledge.enhanced_website_reader.httpx.Client') as client, \
+             patch('app.knowledge.enhanced_website_reader.safe_stream') as stream:
+            stream.return_value.__enter__.return_value.status_code = 522
+            self.assertEqual(self.reader._status_of("https://www.example.com"), 522)
+        self.assertEqual(client.call_args.kwargs["timeout"], STATUS_CHECK_TIMEOUT_SECONDS)
+
     def test_the_status_check_reads_no_body_and_survives_any_failure(self):
         with patch('app.knowledge.enhanced_website_reader.safe_stream',
                    side_effect=httpx.ConnectError("refused")):

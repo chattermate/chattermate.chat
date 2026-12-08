@@ -54,6 +54,10 @@ from app.knowledge.main_content import select_main_node
 # Initialize logger for this module
 logger = get_logger(__name__)
 
+# The www/apex check before a crawl only needs a status line. A host that
+# hangs must not cost a full page timeout before the crawl even starts.
+STATUS_CHECK_TIMEOUT_SECONDS = 8
+
 
 class BotProtectionError(SourceUnreadable):
     """Raised when a crawl produced no content because the site's bot protection
@@ -287,7 +291,8 @@ class EnhancedWebsiteReader(WebsiteReader):
 
         Reads no body. Every hop goes through the SSRF guard like a real fetch."""
         try:
-            with httpx.Client(timeout=self.timeout, headers=self.headers, verify=self.verify_ssl) as client:
+            timeout = min(self.timeout, STATUS_CHECK_TIMEOUT_SECONDS)
+            with httpx.Client(timeout=timeout, headers=self.headers, verify=self.verify_ssl) as client:
                 with safe_stream(client, url) as response:
                     return response.status_code
         except Exception as e:
