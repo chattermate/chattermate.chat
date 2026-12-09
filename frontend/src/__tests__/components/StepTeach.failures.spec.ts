@@ -208,6 +208,8 @@ describe('StepTeach - a website that fails fast', () => {
 
     expect(wrapper.emitted('next')).toBeFalsy()
     expect(wrapper.find('.crawl-failure').text()).toContain("We couldn't read https://erfanpv.com. This site could not be found")
+    // The wizard stops following the site: what they add instead is theirs
+    expect(wrapper.emitted('site-failed')).toHaveLength(1)
     expect(wrapper.find('.btn-accent').text()).toContain('Continue without it')
 
     await wrapper.findAll('button').find((b: any) => b.text().includes('Paste some text instead'))!.trigger('click')

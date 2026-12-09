@@ -235,6 +235,9 @@ def test_create_organization(client, db, monkeypatch):
     assert data["is_active"] == True
     assert "id" in data
     
+    # Signing up signs them in: the page must not start from an Offline copy
+    assert data["user"]["is_online"] is True
+
     # Token validation
     assert "access_token" in data
     assert "refresh_token" in data

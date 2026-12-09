@@ -180,7 +180,8 @@ async def create_organization(
                 "email": admin.email,
                 "full_name": admin.full_name,
                 "organization_id": organization.id,
-                "role": admin_role.to_dict()
+                "role": admin_role.to_dict(),
+                "is_online": bool(admin.is_online),
             }
         }
 
