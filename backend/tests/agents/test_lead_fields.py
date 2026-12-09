@@ -18,7 +18,8 @@ import pytest
 
 from app.agents.chat_agent import _GROQ_JSON_TOOL_SCHEMA, _build_chat_response_from_capture
 from app.agents.lead_fields import (
-    LEAD_EXTRA_INSTRUCTION, STANDARD_LEAD_SLOTS, describe_lead_field, has_custom_fields, lead_extra_values,
+    LEAD_EXTRA_INSTRUCTION, STANDARD_LEAD_SLOTS, describe_lead_field, fit_to_options, has_custom_fields,
+    lead_extra_values,
 )
 from app.models.schemas.chat import ChatResponse
 
@@ -60,7 +61,7 @@ class TestDescribeLeadField:
         assert describe_lead_field({"key": "email", "standard": True, "enabled": True}) == "email"
 
     def test_options_come_before_the_key(self):
-        assert describe_lead_field(SPORT) == "Sport (one of: Tennis, Golf) [key: sport]"
+        assert describe_lead_field(SPORT) == "Sport (exactly one of: Tennis | Golf) [key: sport]"
 
     def test_a_disabled_field_is_left_out(self):
         assert describe_lead_field({**DEMO_TIME, "enabled": False}) is None
@@ -68,6 +69,28 @@ class TestDescribeLeadField:
     def test_only_enabled_custom_fields_count(self):
         assert has_custom_fields([{"key": "email", "enabled": True}, DEMO_TIME])
         assert not has_custom_fields([{"key": "email", "enabled": True}, {**DEMO_TIME, "enabled": False}])
+
+
+    def test_the_instruction_says_to_pick_an_option(self):
+        assert "must be one of them, copied exactly" in LEAD_EXTRA_INSTRUCTION
+
+
+class TestFitToOptions:
+    """Fields with options feed CRM picklists, so only a listed option is kept."""
+
+    FIELDS = [SPORT, DEMO_TIME]
+
+    def test_an_option_is_kept_as_configured(self):
+        assert fit_to_options(self.FIELDS, {"sport": " golf "}) == {"sport": "Golf"}
+
+    def test_an_answer_that_is_no_option_is_dropped(self):
+        assert fit_to_options(self.FIELDS, {"sport": "about 30 people", "email": "a@b.co"}) == {"email": "a@b.co"}
+
+    def test_free_text_fields_are_untouched(self):
+        assert fit_to_options(self.FIELDS, {"preferred_demo_time": "Monday 11am"}) == {"preferred_demo_time": "Monday 11am"}
+
+    def test_blank_options_mean_free_text(self):
+        assert fit_to_options([{"key": "sport", "options": ["", " "]}], {"sport": "Chess"}) == {"sport": "Chess"}
 
 
 def reply(**fields) -> ChatResponse:

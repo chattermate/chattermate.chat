@@ -20,7 +20,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
-from app.agents.lead_fields import STANDARD_LEAD_SLOTS, lead_extra_values
+from app.agents.lead_fields import STANDARD_LEAD_SLOTS, fit_to_options, lead_extra_values
 from app.models.lead_capture import LeadCaptureConfig, LeadCaptureResponse
 from app.repositories.customer import CustomerRepository
 from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
@@ -103,6 +103,7 @@ def record_lead_capture(
         field_values = {k: v for k, v in lead_data.items() if k in field_keys and v}
     else:
         field_values = {k: v for k, v in lead_data.items() if v}
+    field_values = fit_to_options(config.fields or [], field_values)
 
     email = (str(field_values.get("email") or "")).strip()
     if not _valid_email(email):

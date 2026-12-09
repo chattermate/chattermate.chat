@@ -59,6 +59,8 @@ export interface LeadField {
   label?: string
   standard?: boolean
   required?: boolean
+  /** Fixed answers; a value that is none of them isn't saved. */
+  options?: string[]
 }
 
 /** Lead capture on, without the consent gate; `fields` replaces the default set. */

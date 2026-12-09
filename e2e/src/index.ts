@@ -26,7 +26,7 @@ export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowl
 export { createWidget, loadWidgetFrom, openFramedWidgetFrom, requestFrameAfterHop, requestFrameFrom, setAllowedDomains } from './api/widgets'
 export { textPdf } from './support/pdf'
 export { askForAPerson } from './support/handover'
-export { bookDemoWithTime, capturedDetail, DEMO_TIME } from './support/lead-fields'
+export { bookDemoWithTime, capturedDetail, DEMO_TIME, TEAM_SIZE } from './support/lead-fields'
 export { logoPng } from './support/png'
 export { conversationTokenExpiry, createWidgetApp, issueConversationToken, revokeConversationToken, tokenRunningOut } from './api/widget-apps'
 export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from './components/chat-widget'

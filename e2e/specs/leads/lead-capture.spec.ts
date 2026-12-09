@@ -1,4 +1,4 @@
-import { test, expect, AI_REPLY, bookDemoWithTime, capturedDetail, DEMO_TIME } from '@e2e'
+import { test, expect, AI_REPLY, bookDemoWithTime, capturedDetail, DEMO_TIME, TEAM_SIZE } from '@e2e'
 
 interface People { items: Array<{ id: string; email: string | null }> }
 interface Person { name: string | null; email: string | null; lead_stage: string; captured_attributes: Record<string, unknown> }
@@ -32,12 +32,22 @@ test.describe('lead capture', () => {
   })
 
   test('a detail the business added to the lead form is saved on the lead @leads', async ({ agent, widget, llm, adminApi }) => {
-    const prompt = await bookDemoWithTime(agent, widget, llm, adminApi, 'Tuesday 3pm')
+    const prompt = await bookDemoWithTime(agent, widget, llm, adminApi, 'Tuesday 3pm', { [TEAM_SIZE.key]: '11-50' })
 
     // The agent is told where the detail goes, so it doesn't invent a field for it
     expect(prompt).toContain(`[key: ${DEMO_TIME.key}]`)
     expect(prompt).toContain('lead_extra')
     await expect.poll(() => capturedDetail(adminApi, widget.customer.email, DEMO_TIME.key)).toBe('Tuesday 3pm')
+    expect(await capturedDetail(adminApi, widget.customer.email, TEAM_SIZE.key)).toBe('11-50')
+  })
+
+  test('a detail with fixed answers keeps only one of them @leads', async ({ agent, widget, llm, adminApi }) => {
+    const prompt = await bookDemoWithTime(agent, widget, llm, adminApi, 'Monday 11am', { [TEAM_SIZE.key]: 'about 30 people' })
+
+    expect(prompt).toContain('Team size (exactly one of: 1-10 | 11-50 | 51+)')
+    // The visitor's own words aren't an option, so the picklist stays clean; the rest is saved
+    await expect.poll(() => capturedDetail(adminApi, widget.customer.email, DEMO_TIME.key)).toBe('Monday 11am')
+    expect(await capturedDetail(adminApi, widget.customer.email, TEAM_SIZE.key)).toBeUndefined()
   })
 
   test('the visitor is asked for their details only after a reply that helped @leads', async ({ agent, widget, llm }) => {
