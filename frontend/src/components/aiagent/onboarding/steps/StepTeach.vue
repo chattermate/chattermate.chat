@@ -42,13 +42,16 @@ import { organizationService } from '@/services/organization'
 const props = defineProps<{
   agentId: string
   organizationId: string
-  /** The assistant added a source: move on by itself once it has been read. */
+  /** A source was added for them (by the assistant, or the signup site):
+   *  move on by itself once it has been read. */
   followAssistant?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'next'): void
   (e: 'back'): void
+  /** A site couldn't be read: what is added next is theirs to move on from. */
+  (e: 'site-failed'): void
 }>()
 
 const {
@@ -98,6 +101,7 @@ onBeforeUnmount(stopCrawlCheck)
 const setFailure = (failure: QueueItem | null) => {
   crawlFailure.value = failure
   showTextFallback.value = false
+  if (failure) emit('site-failed')
 }
 
 // Nothing new to send: Continue would move on without the site that failed.

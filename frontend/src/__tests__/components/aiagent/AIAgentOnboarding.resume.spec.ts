@@ -39,7 +39,7 @@ const stubs = {
   },
   StepTeach: {
     props: ['agentId', 'followAssistant'],
-    emits: ['back'],
+    emits: ['back', 'site-failed'],
     template: `<button class="step-teach" :data-follow="String(!!followAssistant)" @click="$emit('back')">{{ agentId }}</button>`,
   },
   StepTest: { props: ['widgetId'], template: '<div class="step-test">{{ widgetId }}</div>' },
@@ -227,6 +227,18 @@ describe('AIAgentOnboarding - where it resumes', () => {
       sent(true)
       await flushPromises()
       expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('false')
+    })
+
+    it('stops following the site once it cannot be read, while the assistant still leads', async () => {
+      learnSignupSite.mockResolvedValue(true)
+      const wrapper = await create()
+      wrapper.findComponent(stubs.StepTeach).vm.$emit('site-failed')
+      await flushPromises()
+      expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('false')
+
+      await wrapper.find('.taught').trigger('click')  // the assistant adds a source
+      await flushPromises()
+      expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('true')
     })
 
     it('leaves Teach waiting when no site was sent', async () => {

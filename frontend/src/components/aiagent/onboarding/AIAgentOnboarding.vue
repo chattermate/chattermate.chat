@@ -117,6 +117,7 @@ let handMoves = 0
 const goTo = (step: OnboardingStepIndex) => {
   handMoves += 1
   followAssistant.value = false
+  followSignupSite.value = false
   currentStep.value = step
   onboarding.goTo(orgId, step)
 }
@@ -162,7 +163,7 @@ const handleCreated = async (agent: Agent) => {
   // We started the reading for them, as the assistant would have: Teach moves
   // on to Try by itself once the first pages are in - unless they picked a
   // step by hand meanwhile.
-  if (sent && handMoves === handMovesBefore) followAssistant.value = true
+  if (sent && handMoves === handMovesBefore) followSignupSite.value = true
   settingUp.value = false
   // Saving Create moves on; nothing else that happened meanwhile is undone
   if (currentStep.value === 0) currentStep.value = 1
@@ -184,6 +185,9 @@ const refreshKey = ref(0)
 // The assistant taught the agent from Teach, so Teach moves on when it's done.
 // Coming back to the step by hand ends that.
 const followAssistant = ref(false)
+// The site given at signup is being read for them: followed the same way,
+// until it can't be read - what they add instead is theirs to move on from.
+const followSignupSite = ref(false)
 const AREAS_SHOWN: Record<StepKey, string[]> = {
   create: ['agent', 'look'], teach: ['knowledge'], test: ['agent', 'look'], launch: ['widget'],
 }
@@ -207,6 +211,7 @@ const handleAssistantStep = (key: StepKey) => {
   // finishes nothing.
   if (index > currentStep.value) {
     followAssistant.value = false
+    followSignupSite.value = false
     const from = currentStep.value
     for (let step = from; step < index; step++) {
       completeAndAdvance(step as OnboardingStepIndex, index)
@@ -274,7 +279,8 @@ const handleFinish = async () => {
         :key="'teach' + refreshKey"
         :agent-id="agentId"
         :organization-id="orgId"
-        :follow-assistant="followAssistant"
+        :follow-assistant="followAssistant || followSignupSite"
+        @site-failed="followSignupSite = false"
         @next="completeAndAdvance(1, 2)"
         @back="goTo(0)"
       />
