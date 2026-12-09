@@ -49,6 +49,7 @@ const stubs = {
     template: `<div class="assistant">
       <button class="to-launch" @click="$emit('go-to-step', 'launch')" />
       <button class="to-teach" @click="$emit('go-to-step', 'teach')" />
+      <button class="to-create" @click="$emit('go-to-step', 'create')" />
       <button class="taught" @click="$emit('changed', 'knowledge')" />
       <button class="restyled" @click="$emit('changed', 'look')" />
     </div>`,
@@ -210,6 +211,28 @@ describe('AIAgentOnboarding - where it resumes', () => {
       sent()
       await flushPromises()
       expect(wrapper.find('.step-teach').exists()).toBe(true)
+    })
+
+    it('moves Teach on by itself when the site was sent, as it does for the assistant', async () => {
+      learnSignupSite.mockResolvedValue(true)
+      const wrapper = await create()
+      expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('true')
+    })
+
+    it('leaves Teach waiting when they were taken back while the site was being sent', async () => {
+      let sent!: (v: boolean) => void
+      learnSignupSite.mockReturnValue(new Promise<boolean>((resolve) => { sent = resolve }))
+      const wrapper = await create()
+      await wrapper.find('.to-create').trigger('click')
+      sent(true)
+      await flushPromises()
+      expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('false')
+    })
+
+    it('leaves Teach waiting when no site was sent', async () => {
+      learnSignupSite.mockResolvedValue(false)
+      const wrapper = await create()
+      expect(wrapper.find('.step-teach').attributes('data-follow')).toBe('false')
     })
 
     it('is not sent again when Create is saved for the same agent', async () => {

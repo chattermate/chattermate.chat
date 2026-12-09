@@ -112,7 +112,10 @@ onMounted(async () => {
   }
 })
 
+// Steps picked by hand, so a slow setup knows if they moved meanwhile
+let handMoves = 0
 const goTo = (step: OnboardingStepIndex) => {
+  handMoves += 1
   followAssistant.value = false
   currentStep.value = step
   onboarding.goTo(orgId, step)
@@ -152,9 +155,14 @@ const handleCreated = async (agent: Agent) => {
     currentStep: 1,
     completedSteps: [0],
   })
+  const handMovesBefore = handMoves
   // Sent before Teach opens, so it opens on the site being read.
   const [, sent] = await Promise.all([ensureWidget(agent), isNew ? learnSignupSite(orgId, agent.id) : false])
   if (isNew) onboarding.patch(orgId, { signupSiteOffered: sent })
+  // We started the reading for them, as the assistant would have: Teach moves
+  // on to Try by itself once the first pages are in - unless they picked a
+  // step by hand meanwhile.
+  if (sent && handMoves === handMovesBefore) followAssistant.value = true
   settingUp.value = false
   // Saving Create moves on; nothing else that happened meanwhile is undone
   if (currentStep.value === 0) currentStep.value = 1
