@@ -1,4 +1,4 @@
-import { test, expect, AI_REPLY } from '@e2e'
+import { test, expect, AI_REPLY, bookDemoWithTime, capturedDetail, DEMO_TIME } from '@e2e'
 
 interface People { items: Array<{ id: string; email: string | null }> }
 interface Person { name: string | null; email: string | null; lead_stage: string; captured_attributes: Record<string, unknown> }
@@ -29,6 +29,15 @@ test.describe('lead capture', () => {
     const person = await adminApi.get<Person>(`/people/${found.id}`)
     expect(person).toMatchObject({ name, email })
     expect(JSON.stringify(person.captured_attributes)).toContain('Acme Corp')
+  })
+
+  test('a detail the business added to the lead form is saved on the lead @leads', async ({ agent, widget, llm, adminApi }) => {
+    const prompt = await bookDemoWithTime(agent, widget, llm, adminApi, 'Tuesday 3pm')
+
+    // The agent is told where the detail goes, so it doesn't invent a field for it
+    expect(prompt).toContain(`[key: ${DEMO_TIME.key}]`)
+    expect(prompt).toContain('lead_extra')
+    await expect.poll(() => capturedDetail(adminApi, widget.customer.email, DEMO_TIME.key)).toBe('Tuesday 3pm')
   })
 
   test('the visitor is asked for their details only after a reply that helped @leads', async ({ agent, widget, llm }) => {

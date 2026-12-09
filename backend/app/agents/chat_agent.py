@@ -56,6 +56,7 @@ from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
+from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -118,6 +119,16 @@ _GROQ_JSON_TOOL_SCHEMA = {
         "lead_name": {"type": ["string", "null"]},
         "lead_company": {"type": ["string", "null"]},
         "lead_phone": {"type": ["string", "null"]},
+        "lead_extra": {
+            "type": ["array", "null"],
+            "description": ChatResponse.model_fields["lead_extra"].description,
+            "items": {
+                "type": "object",
+                "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
+                "required": ["key", "value"],
+                "additionalProperties": False,
+            },
+        },
         "lead_summary": {"type": ["string", "null"]},
         "lead_consent": {"type": ["boolean", "null"]},
         "lead_question": {"type": ["string", "null"], "description": ChatResponse.model_fields["lead_question"].description},
@@ -748,25 +759,13 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # Only prompt while the lead is still pending — once captured, don't nag.
             lead_pending = self._lead_pending()
             if lead_pending:
-                # Standard contact fields map to explicit scalar response fields
-                # (lead_email/lead_name/lead_company/lead_phone) — these populate reliably
-                # under strict structured outputs, unlike a free-form dict. Split the
-                # configured fields into required vs optional and describe how to report each.
-                STANDARD_FIELD_SLOT = {
-                    'email': 'lead_email', 'name': 'lead_name',
-                    'company': 'lead_company', 'phone': 'lead_phone',
-                }
+                # Split the configured fields into required vs optional; where each
+                # one is reported is in app.agents.lead_fields.
                 required_labels, optional_labels = [], []
                 for f in self.lead_capture_fields:
-                    if not f.get('enabled', True):
-                        continue
-                    label = f.get('label') or f.get('key')
-                    if not label:
-                        continue
-                    options = [str(o) for o in (f.get('options') or []) if str(o).strip()]
-                    if options:
-                        label = f"{label} (one of: {', '.join(options)})"
-                    (required_labels if f.get('required') else optional_labels).append(label)
+                    label = describe_lead_field(f)
+                    if label:
+                        (required_labels if f.get('required') else optional_labels).append(label)
                 # Email is always the minimum needed to record a lead.
                 if not required_labels:
                     required_labels = ['email']
@@ -797,6 +796,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     "name in lead_name, company in lead_company, phone in lead_phone. Only fill a field with what "
                     "the visitor ACTUALLY told you — never guess or infer a value (e.g. do not use the company as "
                     "the name); leave a field empty if they did not give it."
+                    + (LEAD_EXTRA_INSTRUCTION if has_custom_fields(self.lead_capture_fields) else "") +
                     " EMAIL VALIDATION: a valid email must contain an '@' and a domain with a dot (e.g. "
                     "jane@acme.com). If what the visitor gives is NOT a valid email (e.g. 'arun.com', a bare "
                     "domain, or just a name), do NOT accept it, do NOT set lead_email, and do NOT claim you "

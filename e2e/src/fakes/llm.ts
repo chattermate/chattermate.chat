@@ -70,14 +70,18 @@ class RuleBuilder {
     return this.reply(message, { end_chat: true, end_chat_reason: 'ISSUE_RESOLVED', request_rating: true })
   }
 
-  /** The agent records a lead from details the visitor gave (with their consent). */
-  captureLead(message: string, lead: { email?: string; name?: string; company?: string }): Script {
+  /**
+   * The agent records a lead from details the visitor gave (with their consent).
+   * `extra` holds the agent's custom fields by key, reported in lead_extra.
+   */
+  captureLead(message: string, lead: { email?: string; name?: string; company?: string; extra?: Record<string, string> }): Script {
     return this.reply(message, {
       request_lead_capture: true,
       lead_email: lead.email ?? null,
       lead_name: lead.name ?? null,
       lead_company: lead.company ?? null,
       lead_consent: true,
+      ...(lead.extra && { lead_extra: Object.entries(lead.extra).map(([key, value]) => ({ key, value })) }),
     })
   }
 

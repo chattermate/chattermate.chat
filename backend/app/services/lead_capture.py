@@ -20,6 +20,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
+from app.agents.lead_fields import STANDARD_LEAD_SLOTS, lead_extra_values
 from app.models.lead_capture import LeadCaptureConfig, LeadCaptureResponse
 from app.repositories.customer import CustomerRepository
 from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
@@ -331,8 +332,9 @@ def record_lead_from_response(
             return None
 
         lead_data = dict(getattr(response, 'lead_data', None) or {})
-        for key, attr in (('email', 'lead_email'), ('name', 'lead_name'),
-                          ('company', 'lead_company'), ('phone', 'lead_phone')):
+        for key, val in lead_extra_values(response).items():
+            lead_data.setdefault(key, val)
+        for key, attr in STANDARD_LEAD_SLOTS.items():
             val = getattr(response, attr, None)
             if val and not lead_data.get(key):
                 lead_data[key] = val
