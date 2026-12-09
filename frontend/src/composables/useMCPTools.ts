@@ -76,6 +76,16 @@ export function useMCPTools(agentId: string) {
       command: 'uvx',
       args: ["--from", "git+https://github.com/adhikasp/mcp-weather.git", "mcp-weather"],
       env_vars: { ACCUWEATHER_API_KEY: 'your-api-key' }
+    },
+    {
+      name: 'Floo',
+      description: 'Build and run production web apps with your agent: deploy and manage Floo apps, logs and env vars',
+      transport_type: 'http' as MCPTransportType,
+      command: '',
+      args: [],
+      env_vars: {},
+      url: 'https://api.getfloo.com/mcp',
+      headers: { Authorization: 'Bearer your-floo-api-key' }
     }
   ]
 
