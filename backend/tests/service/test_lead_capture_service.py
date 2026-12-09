@@ -489,3 +489,19 @@ def test_custom_fields_the_agent_reported_are_stored(db, test_agent, test_organi
     assert recorded is not None
     assert recorded.field_values["preferred_demo_time"] == "Tuesday 3pm"
     assert "ssn" not in recorded.field_values
+
+
+def test_lead_extra_never_overrides_a_standard_field(db, test_agent, test_organization_id, config, monkeypatch):
+    """An email echoed into lead_extra can't replace lead_email and cost the lead."""
+    from app.services import lead_capture
+    monkeypatch.setattr(lead_capture, "plan_feature_on", lambda *a: True)
+    customer = _anon(db, test_organization_id)
+    response = ChatResponse(
+        message="Thanks!", transfer_to_human=False, end_chat=False, request_rating=False, create_ticket=False,
+        request_lead_capture=True, lead_email="jane@acme.com", lead_consent=True,
+        lead_extra=[{"key": "email", "value": "jane at acme"}],
+    )
+    recorded = lead_capture.record_lead_from_response(
+        db, response, test_organization_id, test_agent.id, customer.id, None, scope=VERIFIED_SCOPE)
+    assert recorded is not None
+    assert recorded.field_values["email"] == "jane@acme.com"

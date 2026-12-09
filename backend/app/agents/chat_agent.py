@@ -44,7 +44,7 @@ from app.services import widget_plan
 from app.services.widget_plan import MY_ORDERS_FEATURE, SHOP_IN_CHAT_FEATURE
 from app.services.widget_identity import trusts_identity_in_session
 from app.models.session_to_agent import SessionStatus
-from app.models.schemas.chat import ChannelChatResponse, ChatResponse, TransferReasonType, EndChatReasonType
+from app.models.schemas.chat import ChannelChatResponse, ChatResponse, LeadExtraField, TransferReasonType, EndChatReasonType
 from app.core.config import settings
 from app.agents.structured_output import (
     build_groq_json_tool,
@@ -122,12 +122,7 @@ _GROQ_JSON_TOOL_SCHEMA = {
         "lead_extra": {
             "type": ["array", "null"],
             "description": ChatResponse.model_fields["lead_extra"].description,
-            "items": {
-                "type": "object",
-                "properties": {"key": {"type": "string"}, "value": {"type": "string"}},
-                "required": ["key", "value"],
-                "additionalProperties": False,
-            },
+            "items": {**LeadExtraField.model_json_schema(), "additionalProperties": False},
         },
         "lead_summary": {"type": ["string", "null"]},
         "lead_consent": {"type": ["boolean", "null"]},

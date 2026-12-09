@@ -25,12 +25,14 @@ test.describe('reply buttons in the website chat', () => {
 
 test.describe('reply buttons switched off', () => {
   test('the AI is never offered buttons, so a reply carries none @widget', async ({ agent, widget, llm }) => {
-    await llm.script(agent, (s) => s.otherwise().reply('What can I help you with?', { quick_replies: ['Track my order'] }))
+    await llm.script(agent, (s) => s.otherwise().reply('What can I help you with?'))
 
     await widget.embed()
     await widget.open()
     await widget.send('Hi')
     await expect(widget.lastAgentMessage()).toHaveText('What can I help you with?', AI_REPLY)
+    // The reply schema has no quick_replies (a reply with them is refused, as by the provider)
+    expect((await llm.requests(agent)).at(-1)?.responseFormat).toBe('json_schema:ChatResponse')
     await expect(widget.replyChip('Track my order')).toHaveCount(0)
   })
 })

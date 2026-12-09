@@ -394,8 +394,11 @@ class ChatResponse(BaseModel):
             if not isinstance(item, dict):
                 continue
             key, val = item.get('key'), item.get('value')
-            if isinstance(key, str) and key.strip() and val is not None and str(val).strip():
-                items.append({'key': key.strip(), 'value': str(val).strip()})
+            # A number reads fine as text; a list or object would be stored as its repr
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                val = str(val)
+            if isinstance(key, str) and key.strip() and isinstance(val, str) and val.strip():
+                items.append({'key': key.strip(), 'value': val.strip()})
         return items or None
 
     @model_validator(mode='before')

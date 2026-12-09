@@ -44,7 +44,8 @@ class TestEveryFieldHasAPlaceInTheReply:
 
     def test_a_lead_extra_item_is_only_key_and_value(self):
         items = _GROQ_JSON_TOOL_SCHEMA["properties"]["lead_extra"]["items"]
-        assert items["required"] == ["key", "value"]
+        assert sorted(items["required"]) == ["key", "value"]
+        assert set(items["properties"]) == {"key", "value"}
         assert items["additionalProperties"] is False
 
     def test_the_instruction_names_the_slot(self):
@@ -82,7 +83,11 @@ class TestLeadExtra:
     def test_a_dict_is_taken_as_items(self):
         assert lead_extra_values(reply(lead_extra={"sport": "Golf"})) == {"sport": "Golf"}
 
-    @pytest.mark.parametrize("bad", ["Golf", [{"key": "", "value": "x"}], [{"key": "sport"}], ["junk", 3]])
+    def test_a_number_is_kept_as_text(self):
+        assert lead_extra_values(reply(lead_extra=[{"key": "team_size", "value": 40}])) == {"team_size": "40"}
+
+    @pytest.mark.parametrize("bad", ["Golf", [{"key": "", "value": "x"}], [{"key": "sport"}], ["junk", 3],
+                                     [{"key": "sport", "value": ["Golf"]}], [{"key": "sport", "value": True}]])
     def test_unusable_items_are_dropped_not_raised(self, bad):
         assert lead_extra_values(reply(lead_extra=bad)) == {}
 

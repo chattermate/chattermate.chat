@@ -332,8 +332,10 @@ def record_lead_from_response(
             return None
 
         lead_data = dict(getattr(response, 'lead_data', None) or {})
+        # The standard details have their own fields; lead_extra never overrides them
         for key, val in lead_extra_values(response).items():
-            lead_data.setdefault(key, val)
+            if key not in STANDARD_LEAD_SLOTS:
+                lead_data.setdefault(key, val)
         for key, attr in STANDARD_LEAD_SLOTS.items():
             val = getattr(response, attr, None)
             if val and not lead_data.get(key):

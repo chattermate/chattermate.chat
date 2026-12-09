@@ -42,7 +42,7 @@ interface ChatRequest {
   messages: ChatMessage[]
   stream?: boolean
   response_format?: { type: string; json_schema?: { name?: string; schema?: JsonSchema } }
-  tools?: Array<{ type: string; function: { name: string; parameters?: JsonSchema } }>
+  tools?: Array<{ type: string; function: { name: string; parameters?: JsonSchema; strict?: boolean } }>
 }
 
 const MARKER = /\[\[e2e:([\w-]+)\]\]/
@@ -124,14 +124,22 @@ function structuredContent(req: ChatRequest, reply: Reply): string {
   return JSON.stringify(content)
 }
 
-/** The tool's arguments, or Groq's own 400 when they don't fit its parameters. */
-function checkedToolArguments(req: ChatRequest, call: ToolCall): string {
-  const parameters = req.tools?.find((t) => t.function.name === call.name)?.function.parameters
-  const errors = parameters ? schemaErrors(call.arguments, parameters) : []
+/**
+ * The tool's arguments, or the provider's 400 when they don't fit its parameters.
+ * Groq checks every tool call; OpenAI only a strict tool's, and there the model
+ * writes every property (null where it has nothing), so the script's arguments
+ * go over those defaults. A non-strict tool (an in-app action) gets them as
+ * written, and the backend checks them itself.
+ */
+function checkedToolArguments(req: ChatRequest, call: ToolCall, groq: boolean): string {
+  const tool = req.tools?.find((t) => t.function.name === call.name)?.function
+  const strict = tool?.strict === true && tool.parameters
+  const args = strict ? { ...(defaultFor(tool.parameters!, tool.parameters!) as { [key: string]: Json }), ...call.arguments } : call.arguments
+  const errors = (groq || strict) && tool?.parameters ? schemaErrors(args, tool.parameters) : []
   if (errors.length) {
     throw new HttpError(400, `tool call validation failed: parameters for tool ${call.name} did not match schema: errors: [${errors.join(', ')}]`)
   }
-  return JSON.stringify(call.arguments)
+  return JSON.stringify(args)
 }
 
 /** On a json-tool provider (Groq) the structured reply is the `json` tool's arguments. */
@@ -141,13 +149,13 @@ function jsonToolCall(reply: Reply): ToolCall {
 
 // ---------- completion ----------
 
-function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number) {
+function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number, groq: boolean) {
   return {
     content: null,
     tool_calls: [{
       id: `call_e2e_${Date.now()}_${hop}`,
       type: 'function',
-      function: { name: call.name, arguments: checkedToolArguments(req, call) },
+      function: { name: call.name, arguments: checkedToolArguments(req, call, groq) },
     }],
   }
 }
@@ -189,7 +197,8 @@ function toolResultsSinceLastUser(messages: ChatRequest['messages']): number {
   return count
 }
 
-async function answer(req: ChatRequest, authorization: string) {
+/** `groq`: the request came through the Groq SDK's path, where every tool call is checked. */
+async function answer(req: ChatRequest, authorization: string, groq: boolean) {
   const scenarioId = selectScenario(req)
   const lastUserMsg = [...req.messages].reverse().find((m) => m.role === 'user')
   const lastUser = textOf(lastUserMsg?.content)
@@ -217,7 +226,7 @@ async function answer(req: ChatRequest, authorization: string) {
   if (rule?.fault && (rule.fault.status || rule.fault.malformed)) return faulted(req, rule.fault, record)
 
   try {
-    return reply(req, rule, scenarioId, tools, record)
+    return reply(req, rule, scenarioId, tools, record, groq)
   } catch (err) {
     // A reply the provider would refuse (schema.ts) shows in the record as the error it was
     if (err instanceof HttpError) record.answeredWith = `error:${err.status}`
@@ -225,7 +234,7 @@ async function answer(req: ChatRequest, authorization: string) {
   }
 }
 
-function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: string, tools: string[], record: RecordedRequest) {
+function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: string, tools: string[], record: RecordedRequest, groq: boolean) {
   const format = req.response_format
   const usage = rule?.reply.usage
   const calls = rule?.toolCalls ?? (rule?.toolCall ? [rule.toolCall] : [])
@@ -236,11 +245,11 @@ function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: str
       throw new HttpError(422, `scenario '${scenarioId}' wants tool '${nextCall.name}' but the request only offers [${tools.join(', ')}]`)
     }
     record.answeredWith = `tool_call:${nextCall.name}`
-    return completion(req, toolCallMessage(req, nextCall, hops))
+    return completion(req, toolCallMessage(req, nextCall, hops, groq))
   }
   if (!format && tools.includes(JSON_TOOL)) {
     record.answeredWith = `tool_call:${JSON_TOOL}`
-    return completion(req, toolCallMessage(req, jsonToolCall(rule?.reply ?? DEFAULT_REPLY), hops), usage)
+    return completion(req, toolCallMessage(req, jsonToolCall(rule?.reply ?? DEFAULT_REPLY), hops, groq), usage)
   }
   if (format && format.type !== 'text') {
     record.answeredWith = 'structured'
@@ -296,7 +305,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const body = (await readJson(req)) as ChatRequest
     if (body.stream) throw new HttpError(400, 'the e2e fake LLM does not stream — ChatterMate never asks it to; if it does now, extend services/fake-llm')
     if (!Array.isArray(body.messages)) throw new HttpError(400, 'messages[] is required')
-    return send(res, 200, await answer(body, req.headers.authorization ?? ''))
+    return send(res, 200, await answer(body, req.headers.authorization ?? '', path !== api))
   }
 
   if (scenarioPath && req.method === 'PUT' && !scenarioPath[2]) {
