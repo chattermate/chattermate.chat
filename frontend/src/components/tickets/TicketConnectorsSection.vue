@@ -184,7 +184,6 @@ function formPayload() {
     // Sent even when empty: an omitted key cannot clear a stored description.
     description: form.description.trim(),
     transport_type: form.transport,
-    enabled: true,
     url: isRemote ? form.url.trim() : '',
     headers: isRemote ? linesToRecord(form.headerLines) : {},
     command: isRemote ? '' : form.command.trim(),
@@ -207,7 +206,7 @@ async function saveConnector() {
       toast.success(`${updated.name} updated`)
       return
     }
-    const created = await mcpService.createMCPTool(formPayload())
+    const created = await mcpService.createMCPTool({ ...formPayload(), enabled: true })
     await fetchConnectors()
     // New investigation connectors are opted in immediately.
     emit('update:selected-ids', [...props.selectedIds, created.id])
@@ -376,7 +375,7 @@ onMounted(fetchConnectors)
           <input
             type="checkbox"
             :checked="selectedIds.includes(connector.id)"
-            :disabled="!connector.enabled"
+            :disabled="!connector.enabled && !selectedIds.includes(connector.id)"
             @change="toggleSelected(connector.id, ($event.target as HTMLInputElement).checked)"
           />
           <div class="connector-info">

@@ -100,7 +100,7 @@ export function useMCPTools(agentId: string) {
     isLoadingAvailable.value = true
     
     try {
-      const tools = await mcpService.getOrganizationMCPTools(true)
+      const tools = await mcpService.getOrganizationMCPTools(false)
       availableMCPTools.value = tools
     } catch (err: any) {
       console.error('Error fetching available MCP tools:', err)
@@ -217,6 +217,24 @@ export function useMCPTools(agentId: string) {
       testResults.value = { ...testResults.value, [toolId]: { success: false, functions: [], error: errorMessage } }
     } finally {
       testingToolId.value = null
+    }
+  }
+
+  // The tool whose on/off switch is being saved.
+  const switchingToolId = ref<number | null>(null)
+
+  // Switch a connector on or off. This is the connector itself, not the link,
+  // so it applies to every agent using it.
+  const setMCPToolEnabled = async (toolId: number, enabled: boolean) => {
+    switchingToolId.value = toolId
+    try {
+      const updated = await mcpService.updateMCPTool(toolId, { enabled })
+      agentMCPTools.value = agentMCPTools.value.map(tool => tool.id === toolId ? updated : tool)
+      toast.success(`${updated.name} turned ${enabled ? 'on' : 'off'}`)
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || `Failed to turn the MCP tool ${enabled ? 'on' : 'off'}`)
+    } finally {
+      switchingToolId.value = null
     }
   }
 
@@ -365,6 +383,8 @@ export function useMCPTools(agentId: string) {
     testMCPTool,
     testResults,
     testingToolId,
+    setMCPToolEnabled,
+    switchingToolId,
     applyPreset,
     resetCreateForm,
     confirmDelete,

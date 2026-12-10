@@ -118,3 +118,30 @@ describe('TicketConnectorsSection guidance', () => {
     expect(wrapper.find('.guided-tag').exists()).toBe(false)
   })
 })
+
+describe('TicketConnectorsSection with a switched-off connector', () => {
+  const OFF = { ...CONNECTOR, enabled: false }
+  beforeEach(() => vi.clearAllMocks())
+
+  it('does not switch it back on when it is edited', async () => {
+    vi.mocked(mcpService.updateMCPTool).mockResolvedValue(OFF)
+    const wrapper = mountIt([OFF])
+    await flushPromises()
+
+    await wrapper.find('.row-btn').trigger('click')
+    await wrapper.find('.connect-btn').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(mcpService.updateMCPTool).mock.calls[0][1]).not.toHaveProperty('enabled')
+  })
+
+  it('lets a selected one be deselected, but not selected', async () => {
+    const wrapper = mountIt([OFF])
+    await flushPromises()
+    const box = () => wrapper.find('input[type="checkbox"]').element as HTMLInputElement
+    expect(box().disabled).toBe(true)
+
+    await wrapper.setProps({ selectedIds: [OFF.id] })
+    expect(box().disabled).toBe(false)
+  })
+})

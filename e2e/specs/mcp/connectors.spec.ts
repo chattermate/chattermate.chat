@@ -62,6 +62,33 @@ test.describe('MCP connectors', () => {
     expect(toolResults).toContain(`Order ${orderId}: shipped on 2 May via DHL`)
   })
 
+  test('a connector switched off keeps its place but not its tools, until it is switched on again @mcp', async ({ agent, widget, llm, adminApi, mcpToolsTab, request }) => {
+    const mcp = new FakeMcp(request)
+    const connector = await createMcpConnector(adminApi, { name: unique('orders'), url: mcp.url })
+    await attachMcpConnector(adminApi, connector.id, agent.id)
+    await llm.script(agent, (s) => s
+      .when(/track/i).callTool('lookup_order', { order_id: 'A1' }).thenReply('Your order shipped on 2 May via DHL.')
+      .otherwise().reply('Happy to help!'))
+
+    await mcpToolsTab.open(agent.id)
+    await mcpToolsTab.turn(connector.name, 'off')
+    await expect(mcpToolsTab.switchFor(connector.name)).not.toBeChecked()
+    await mcpToolsTab.open(agent.id)
+    await expect(mcpToolsTab.switchFor(connector.name)).not.toBeChecked()
+
+    await widget.embed()
+    await widget.open()
+    await widget.send('Hello')
+    await expect(widget.lastAgentMessage()).toHaveText('Happy to help!', AI_REPLY)
+    expect((await llm.requests(agent)).flatMap((r) => r.tools)).not.toContain('lookup_order')
+
+    await mcpToolsTab.turn(connector.name, 'on')
+    await expect(mcpToolsTab.switchFor(connector.name)).toBeChecked()
+    await widget.send('Please track my order')
+    await expect(widget.lastAgentMessage()).toHaveText('Your order shipped on 2 May via DHL.', AI_REPLY)
+    expect((await llm.requests(agent)).flatMap((r) => r.toolResults).join('\n')).toContain('Order A1: shipped on 2 May via DHL')
+  })
+
   test('testing a server that is down says it could not connect @mcp', async ({ adminApi }) => {
     const down = await createMcpConnector(adminApi, { name: unique('down'), url: DEAD_SERVER })
 

@@ -141,6 +141,17 @@ def test_agent_associations(db: Session):
     assert repo.remove_mcp_tool_from_agent(tool.id, agent_id) is False
 
 
+def test_agent_tools_leave_out_switched_off_ones_unless_asked(db: Session):
+    repo = MCPToolRepository(db)
+    tool = _create_tool(repo, uuid4())
+    agent_id = uuid4()
+    repo.add_mcp_tool_to_agent(tool.id, agent_id)
+    repo.update_mcp_tool(tool.id, enabled=False)
+
+    assert repo.get_agent_mcp_tools(agent_id) == []
+    assert [t.id for t in repo.get_agent_mcp_tools(agent_id, enabled_only=False)] == [tool.id]
+
+
 def test_get_mcp_tool_with_agents(db: Session):
     repo = MCPToolRepository(db)
     org_id = uuid4()

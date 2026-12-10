@@ -180,13 +180,15 @@ class MCPToolRepository:
         self.db.commit()
         return True
 
-    def get_agent_mcp_tools(self, agent_id: UUID) -> List[MCPTool]:
-        """Get all MCP tools associated with an agent"""
-        return self.db.query(MCPTool)\
+    def get_agent_mcp_tools(self, agent_id: UUID, enabled_only: bool = True) -> List[MCPTool]:
+        """The MCP tools linked to an agent. Switched-off ones are left out
+        unless asked for: the agent must never run them."""
+        query = self.db.query(MCPTool)\
             .join(MCPToolToAgent)\
-            .filter(MCPToolToAgent.agent_id == agent_id)\
-            .filter(MCPTool.enabled == True)\
-            .all()
+            .filter(MCPToolToAgent.agent_id == agent_id)
+        if enabled_only:
+            query = query.filter(MCPTool.enabled == True)
+        return query.order_by(MCPTool.id).all()
 
     def get_mcp_tool_agents(self, mcp_tool_id: int) -> List[UUID]:
         """Get all agent IDs associated with an MCP tool"""
