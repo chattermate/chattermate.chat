@@ -42,6 +42,22 @@ def get_http_client() -> httpx.AsyncClient:
     return _http_client
 
 
+def failed_send(response: httpx.Response, error: Optional[str]) -> SendResult:
+    """A send the provider's API refused. 401 means the account's keys no
+    longer work, so it needs reconnecting."""
+    return SendResult(ok=False, error=str(error or f"HTTP {response.status_code}"),
+                      auth_failed=response.status_code == httpx.codes.UNAUTHORIZED)
+
+
+def json_body(response: httpx.Response) -> dict:
+    """The response's JSON object, or {}: a refused login may answer in plain text."""
+    try:
+        body = response.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 @dataclass
 class SmsWebhookRequest:
     """Everything a provider needs to verify and parse an inbound webhook,

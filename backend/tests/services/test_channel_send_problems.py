@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.channels.base import DeliveryState, SendResult, StatusEvent
 from app.channels.whatsapp_send_problems import SendProblem
@@ -67,6 +68,18 @@ def emails(monkeypatch):
         sent.append(account_id)
 
     monkeypatch.setattr(channel_send_problems, "email_send_problem", email_send_problem)
+    return sent
+
+
+@pytest.fixture
+def lost_emails(monkeypatch):
+    """The hosted email hook for a lost connection, as if installed."""
+    sent = []
+
+    async def email_access_lost(organization_id, account_id):
+        sent.append((organization_id, account_id))
+
+    monkeypatch.setattr(channel_send_problems, "email_access_lost", email_access_lost)
     return sent
 
 
@@ -305,3 +318,83 @@ class TestTrackSend:
         channel_send_problems.track_send(db, page, SendResult(
             ok=False, error="(#10) Application does not have permission", error_code=10))
         assert send_problem_record(page) is None
+
+
+# What Meta answered for a Page whose connecting person lost their role on it
+PAGE_ROLE_LOST = SendResult(
+    ok=False, auth_failed=True, error_code=190,
+    error="The user must be an administrator, editor, or moderator of the page in order to impersonate it.")
+
+
+class TestAccessLost:
+    """The business hears once when a channel has to be reconnected, and again
+    only when it breaks after being fixed."""
+
+    @pytest.fixture(params=["messenger", "instagram", "whatsapp", "telegram", "slack", "line", "email", "sms"])
+    def channel(self, request, repo, test_organization):
+        return repo.create_account(
+            organization_id=test_organization.id, channel_type=request.param,
+            external_account_id="ACC-1", credentials={"access_token": "t"})
+
+    @pytest.mark.asyncio
+    async def test_every_channel_is_announced_once(self, db, channel, lost_emails):
+        for _ in range(3):
+            channel_send_problems.track_send(db, channel, PAGE_ROLE_LOST)
+        await _drain()
+        assert lost_emails == [(channel.organization_id, channel.id)]
+
+    @pytest.mark.asyncio
+    async def test_announced_again_after_reconnecting_and_failing(self, db, repo, channel, lost_emails):
+        channel_send_problems.track_send(db, channel, PAGE_ROLE_LOST)
+        repo.update_credentials(channel, {"access_token": "new"})
+        channel_send_problems.track_send(db, channel, PAGE_ROLE_LOST)
+        await _drain()
+        assert len(lost_emails) == 2
+
+    @pytest.mark.asyncio
+    async def test_of_two_replies_failing_at_once_one_announces(self, db, account, lost_emails):
+        """The second reply read the account before the first one flagged it."""
+        healthy = dict(account.settings or {})
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        set_committed_value(account, "settings", healthy)  # what the second still has in hand
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        await _drain()
+        assert len(lost_emails) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_late_refusal_of_the_old_token_leaves_a_reconnected_account_alone(
+            self, db, repo, account, lost_emails):
+        old = account.encrypted_credentials
+        repo.update_credentials(account, {"access_token": "new"})
+        set_committed_value(account, "encrypted_credentials", old)  # what the slow send loaded
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        await _drain()
+        assert lost_emails == []
+        assert not account.settings.get("auth_failure")
+
+    @pytest.mark.asyncio
+    async def test_outside_a_send(self, db, account, lost_emails):
+        """Reading templates finds the refused token too."""
+        channel_send_problems.record_access_lost(db, account, "Authentication Error")
+        channel_send_problems.record_access_lost(db, account, "Authentication Error")
+        await _drain()
+        assert len(lost_emails) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_refused_message_is_not_announced(self, db, account, lost_emails):
+        channel_send_problems.track_send(db, account, SendResult(ok=False, error="timeout"))
+        await _drain()
+        assert lost_emails == []
+
+    @pytest.mark.asyncio
+    async def test_without_the_hook_the_account_is_still_flagged(self, db, account, monkeypatch):
+        monkeypatch.setattr(channel_send_problems, "email_access_lost", None)
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        assert account.settings["auth_failure"]["error"] == PAGE_ROLE_LOST.error
+
+    @pytest.mark.asyncio
+    async def test_a_flag_that_could_not_be_saved_is_not_announced(self, db, account, lost_emails, monkeypatch):
+        monkeypatch.setattr(ChannelAccountRepository, "update_settings", MagicMock(side_effect=RuntimeError("db down")))
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        await _drain()
+        assert lost_emails == []

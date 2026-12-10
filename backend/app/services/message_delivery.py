@@ -52,6 +52,8 @@ class DeliveryResult:
     # The platform's code for a refused send (Meta: 131030), for the advice
     # the inbox shows (app.channels.send_failures)
     error_code: Optional[str] = None
+    # The platform refused the account's credentials: it needs reconnecting
+    auth_failed: bool = False
     # The channel's id for the sent message (WhatsApp wamid), for callers that
     # report it on (the external-app send API)
     external_message_id: Optional[str] = None
@@ -141,7 +143,8 @@ async def _deliver_to_channel(db: Session, session_record: SessionToAgent,
         code = sent.result.error_code
         return DeliveryResult(ok=False, reason=sent.result.error or 'send_failed',
                               can_template=sent.result.can_template,
-                              error_code=str(code) if code is not None else None)
+                              error_code=str(code) if code is not None else None,
+                              auth_failed=sent.result.auth_failed)
     if message_id is not None:
         await _record_delivery(db, adapter, account, message_id, sent)
     if source == MessageSource.HUMAN:

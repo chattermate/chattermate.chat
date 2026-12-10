@@ -37,6 +37,8 @@ logger = get_logger(__name__)
 TELEGRAM_API_BASE = external_base("TELEGRAM_API_BASE", "https://api.telegram.org")
 # https://core.telegram.org/bots/api#sendmessage
 MAX_MESSAGE_LENGTH = TELEGRAM_LIMITS.body_max
+# The bot token was revoked, or the bot deleted
+TOKEN_REFUSED = 401
 REQUEST_TIMEOUT_SECONDS = 15.0
 
 # Shared client: keep-alive connection pooling to api.telegram.org instead of
@@ -255,7 +257,8 @@ class TelegramAdapter(ChannelAdapter):
                 payload["reply_markup"] = reply_markup
             data = await _call_api(self._bot_token(account), "sendMessage", payload)
             if not data.get("ok"):
-                return SendResult(ok=False, error=str(data.get("description") or "sendMessage failed"))
+                return SendResult(ok=False, error=str(data.get("description") or "sendMessage failed"),
+                                  auth_failed=data.get("error_code") == TOKEN_REFUSED)
             return SendResult(ok=True, external_message_id=str(data["result"].get("message_id", "")))
         except Exception as e:
             logger.error(f"Telegram send failed: {e}")

@@ -301,8 +301,10 @@ const saveAgent = async () => {
                    label="Webhook URL — set this on your provider" name="Webhook URL"
                    :value="account.webhook_url" />
         <NoAgentNotice v-if="!account.agent_id" />
-        <p v-if="channel === 'slack' && account.permissions_outdated" class="cc-reconnect" data-testid="slack-reconnect">
-          <span>Reconnect Slack so the agent can follow the threads it's mentioned in.</span>
+        <p v-if="channel === 'slack' && (account.needs_reconnect || account.permissions_outdated)" class="cc-reconnect" data-testid="slack-reconnect">
+          <span>{{ account.needs_reconnect
+            ? 'Slack stopped accepting this connection. Reconnect to resume replies.'
+            : 'Reconnect Slack so the agent can follow the threads it\'s mentioned in.' }}</span>
           <a class="cc-btn cc-btn-secondary" :href="slackInstallUrl">Reconnect</a>
         </p>
         <label class="cc-label" for="cc-agent">AI agent that answers this channel</label>

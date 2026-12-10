@@ -111,3 +111,25 @@ async def test_handover_notice_is_delivered_against_its_stored_row(db, open_sess
 
     notice = db.query(ChatHistory).filter_by(session_id=open_session.session_id).one()
     assert deliver.await_args.kwargs["message_id"] == notice.id
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_notice_says_why_and_what_to_do(db, open_session):
+    """A Messenger Page that can't be reached: the notice must not look sent,
+    in the stored thread or in an inbox that has it open."""
+    open_session.channel = "messenger"
+    db.commit()
+    refused = DeliveryResult(
+        ok=False, error_code="190", auth_failed=True,
+        reason="The user must be an administrator, editor, or moderator of the page in order to impersonate it.")
+    with patch("app.services.human_routing.deliver_to_customer", new=AsyncMock(return_value=refused)), \
+         patch("app.services.delivery_failures.emit_to_org_inbox", new=AsyncMock()) as emit:
+        await notify_customer(db, open_session, "Someone from our team will reply here shortly.")
+
+    notice = db.query(ChatHistory).filter_by(session_id=open_session.session_id).one()
+    assert notice.attributes["delivery_status"] == refused.reason
+    advice = notice.attributes["delivery_advice"]
+    assert "Page admin" in advice["fix"] and advice["action_label"] == "Reconnect"
+    event, payload = emit.await_args.args[:2]
+    assert event == "message_status"
+    assert payload["message_id"] == notice.id and payload["delivery_advice"] == advice

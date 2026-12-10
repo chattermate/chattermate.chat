@@ -91,3 +91,24 @@ def test_a_test_number_leads_with_connecting_your_own():
         "Connect your number", "/settings/integrations?connect=whatsapp")
     assert (advice.help_label, advice.help_url) == (
         "Open Meta test list", "https://developers.facebook.com/apps/")
+
+
+VEUR_ERROR = ("The user must be an administrator, editor, or moderator of the page in order to impersonate it. "
+              "If the page business requires Two Factor Authentication, the user also needs to enable "
+              "Two Factor Authentication.")
+
+
+@pytest.mark.parametrize("code", ["190", None])
+def test_a_lost_page_role_says_a_page_admin_must_reconnect(code):
+    advice = advice_for_failure(VEUR_ERROR, code, auth_failed=True)
+    assert advice.scope == NUMBER
+    assert "Facebook account" in advice.reason and "Page admin" in advice.fix and "two-factor" in advice.fix
+    assert (advice.action_label, advice.action_url) == ("Reconnect", "/settings/integrations")
+    assert advice.help_url == ""  # the WhatsApp guide would not help
+
+
+@pytest.mark.parametrize("reason, code", [("Unauthorized", None), ("invalid_auth", None), ("Authentication Error", "0")])
+def test_refused_credentials_on_any_channel_say_reconnect(reason, code):
+    advice = advice_for_failure(reason, code, auth_failed=True)
+    assert advice.scope == NUMBER and "Reconnect" in advice.fix
+    assert advice.reason == "This channel stopped accepting ChatterMate's access."

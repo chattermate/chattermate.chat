@@ -41,6 +41,9 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 MAX_SIGNATURE_AGE_SECONDS = 60 * 5
 # Slack recommends keeping messages well under the 40k hard limit
 MAX_MESSAGE_LENGTH = 12000
+# The app was removed from the workspace, or its token revoked
+TOKEN_REFUSED_ERRORS = frozenset({"invalid_auth", "not_authed", "account_inactive",
+                                  "token_revoked", "token_expired"})
 
 # App Home / Assistant (Agents & AI Apps) copy — kept in one place so the tone
 # stays consistent across the Messages tab, the Home tab, and the sidebar.
@@ -585,7 +588,8 @@ class SlackAdapter(ChannelAdapter):
         try:
             data = await slack_api("chat.postMessage", token, payload)
             if not data.get("ok"):
-                return SendResult(ok=False, error=str(data.get("error") or "chat.postMessage failed"))
+                return SendResult(ok=False, error=str(data.get("error") or "chat.postMessage failed"),
+                                  auth_failed=data.get("error") in TOKEN_REFUSED_ERRORS)
             return SendResult(ok=True, external_message_id=str(data.get("ts", "")))
         except Exception as e:
             logger.error(f"Slack send failed: {e}")

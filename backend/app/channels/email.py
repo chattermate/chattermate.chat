@@ -74,6 +74,13 @@ def smtp_config(account: ChannelAccount) -> dict:
             "reply_to": account.external_account_id}
 
 
+def _login_refused(account: ChannelAccount, error: Exception) -> bool:
+    """Whether the inbox's own mail server turned its login down for good (a
+    changed password). The platform relay's login isn't the shop's to fix."""
+    return (isinstance(error, smtplib.SMTPAuthenticationError) and error.smtp_code >= 500
+            and bool(account_smtp_credentials(account).get("smtp_host")))
+
+
 def account_smtp_credentials(account: ChannelAccount) -> dict:
     """The inbox's stored SMTP credentials, or {} (none, or unreadable)."""
     if not account.encrypted_credentials:
@@ -380,7 +387,7 @@ class EmailAdapter(ChannelAdapter):
             return SendResult(ok=True, external_message_id=message["Message-ID"])
         except Exception as e:
             logger.error(f"Email send failed: {e}")
-            return SendResult(ok=False, error=str(e))
+            return SendResult(ok=False, error=str(e), auth_failed=_login_refused(account, e))
 
     @staticmethod
     def _smtp_send(cfg: dict, message: EmailMessage) -> None:

@@ -32,6 +32,7 @@ export interface DeliveryAdvice {
   /** message: about this message or customer; number: every reply from the account fails */
   scope: 'message' | 'number'
   code?: string | null
+  /** Empty when there is no page to link */
   help_url: string
   /** The help link's text (absent on messages stored before it existed) */
   help_label?: string

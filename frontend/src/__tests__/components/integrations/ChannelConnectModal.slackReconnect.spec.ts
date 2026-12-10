@@ -48,6 +48,13 @@ describe('ChannelConnectModal — Slack permissions', () => {
     expect(line.find('a').text()).toBe('Reconnect')
   })
 
+  it('says replies have stopped when Slack refuses the connection', async () => {
+    const line = (await mountModal('slack', account({ needs_reconnect: true, permissions_outdated: true })))
+      .find('[data-testid="slack-reconnect"]')
+    expect(line.text()).toContain('Reconnect to resume replies')
+    expect(line.find('a').attributes('href')).toBe('/api/v1/channels/slack/install')
+  })
+
   it('says nothing to a workspace that is up to date, or for another channel', async () => {
     expect((await mountModal('slack', account({ permissions_outdated: false })))
       .find('[data-testid="slack-reconnect"]').exists()).toBe(false)

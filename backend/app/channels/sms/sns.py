@@ -31,6 +31,16 @@ from app.core.logger import get_logger
 
 logger = get_logger(__name__)
 
+# AWS refused the account's keys: deleted, replaced, or no longer allowed to send
+KEYS_REFUSED_CODES = frozenset({"InvalidClientTokenId", "SignatureDoesNotMatch", "ExpiredToken",
+                                "AccessDenied", "AuthorizationError"})
+
+
+def _keys_refused(error: Exception) -> bool:
+    # botocore's ClientError, read without importing boto3 for it
+    response = getattr(error, "response", None) or {}
+    return response.get("Error", {}).get("Code") in KEYS_REFUSED_CODES
+
 
 class SnsProvider(SmsProvider):
     """AWS SNS / End User Messaging. Outbound via SNS Publish; inbound arrives
@@ -83,7 +93,7 @@ class SnsProvider(SmsProvider):
             return SendResult(ok=True, external_message_id=message_id)
         except Exception as e:
             logger.error(f"SNS send failed: {e}")
-            return SendResult(ok=False, error=str(e))
+            return SendResult(ok=False, error=str(e), auth_failed=_keys_refused(e))
 
     @staticmethod
     def _publish(creds: dict, to: str, text: str) -> str:

@@ -1,4 +1,4 @@
-import { test, expect, channels, connectWhatsAppNumber, digits, unique, FakeExternals, IntegrationsPage, AI_REPLY } from '@e2e'
+import { test, expect, channels, connectWhatsAppNumber, digits, listChannelAccounts, unique, FakeExternals, IntegrationsPage, AI_REPLY } from '@e2e'
 
 // Marcos Antequera, 9 Dec 2026: he connected Meta's test number, and Meta
 // refused every AI reply with 131030 because the customer wasn't on the
@@ -15,6 +15,12 @@ const testNumberFields = (phoneNumberId: string, name: string) => ({
   name_status: 'AVAILABLE_WITHOUT_REVIEW',
   health_status: { can_send_message: 'AVAILABLE', entities: [] },
 })
+
+// VEUR, 7 Dec 2026: whoever connected the Facebook Page lost their role on it
+const PAGE_ROLE_LOST = { error: {
+  message: 'The user must be an administrator, editor, or moderator of the page in order to impersonate it. If the page business requires Two Factor Authentication, the user also needs to enable Two Factor Authentication.',
+  type: 'OAuthException', code: 190, error_subcode: 492, fbtrace_id: 'e2e',
+} }
 
 test.describe('why a reply was not delivered', () => {
   test('an AI reply Meta refuses shows the reason and the fix in the open inbox @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
@@ -73,6 +79,32 @@ test.describe('why a reply was not delivered', () => {
     await expect(note).toContainText('Send an approved template')
     // Not the number's fault: no account fix link
     await expect(note.getByRole('link', { name: 'How to fix' })).toHaveCount(0)
+    await restore()
+  })
+})
+
+test.describe('a Messenger Page nobody can manage anymore', () => {
+  test('is flagged for reconnecting, and the reply says a Page admin must do it @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
+    const reply = `We open at nine, ${unique('shop')}.`
+    await llm.script(agent, (s) => s.otherwise().reply(reply))
+    const customer = unique('Lucia')
+    const chat = (await channels.Messenger({ api: adminApi, request, agentId: agent.id })).chatWith(customer, { profileName: customer })
+    const restore = await new FakeExternals(request).fail({
+      provider: 'graph', action: 'messages', contains: reply, status: 400, body: PAGE_ROLE_LOST,
+    })
+    await chat.send('When do you open?')
+
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    const refused = inbox.aiMessage(reply)
+    await expect(refused).toContainText('Not delivered', AI_REPLY)
+    const note = inbox.deliveryNote(refused)
+    await expect(note).toContainText("The Facebook account that connected this Page can't manage it anymore.")
+    await expect(note).toContainText('Ask a Page admin to reconnect it')
+    await expect(note.getByRole('link')).toHaveCount(0) // no WhatsApp guide, and an agent can't open Settings
+
+    const page = (await listChannelAccounts(adminApi)).find((a) => a.channel_type === 'messenger' && a.agent_id === agent.id)
+    expect(page?.needs_reconnect).toBe(true)
     await restore()
   })
 })

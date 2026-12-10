@@ -53,7 +53,7 @@ from app.models.schemas.channel import (
 )
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, ChannelConversationRepository
-from app.services.channel_send_problems import track_send
+from app.services.channel_send_problems import record_access_lost, track_send
 from app.services.whatsapp_outbound import OutboundError, OutboundReason, start_outbound_conversation
 from app.channels.send_failures import plain_failure
 
@@ -88,8 +88,7 @@ async def _fetch_all_templates(db: Session, account) -> list[TemplateOut]:
     ok, data = await fetch_message_templates(waba_id, access_token)
     if not ok:
         if graph_auth_refused(data):
-            ChannelAccountRepository(db).record_auth_failure(
-                account, graph_detail(data, "Authentication Error"))
+            record_access_lost(db, account, graph_detail(data, "Authentication Error"))
         raise ClientSafeHTTPException(status_code=502,
                                      detail=graph_detail(data, "Could not list templates"))
     return [TemplateOut(**template) for template in data]

@@ -224,7 +224,8 @@ class ChatRepository:
 
     def mark_delivery_failed(self, message_id: int, reason: Optional[str],
                              blocked: bool = False, code: Optional[str] = None,
-                             can_template: bool = False) -> Dict[str, Any]:
+                             can_template: bool = False,
+                             auth_failed: bool = False) -> Dict[str, Any]:
         """Flag a stored message as never delivered to the customer, with why
         and what to do about it. Returns the attributes written.
 
@@ -233,8 +234,9 @@ class ChatRepository:
         `blocked`: the platform refused it because of the sending account
         (WhatsApp: Meta blocked the number), not this message.
         `code`: the platform's error code, when the reason text lacks it.
+        `auth_failed`: the account must be reconnected before anything sends.
         """
-        advice = advice_for_failure(reason, code, can_template=can_template)
+        advice = advice_for_failure(reason, code, can_template=can_template, auth_failed=auth_failed)
         attributes = {'delivery_status': reason or 'failed',
                       DELIVERY_ADVICE_ATTRIBUTE: advice.to_dict()}
         if blocked:

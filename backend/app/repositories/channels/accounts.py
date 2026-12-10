@@ -177,13 +177,15 @@ class ChannelAccountRepository:
             self.db.rollback()
             raise
 
-    def track_send_result(self, account: ChannelAccount, result: SendResult) -> None:
+    def track_send_result(self, account: ChannelAccount, result: SendResult) -> bool:
         """Keep the account's needs-reconnect flag in step with what the
-        platform just said about its credentials."""
+        platform just said about its credentials. Returns True when this send
+        is the first to find them refused (record_auth_failure)."""
         if result.auth_failed:
-            self.record_auth_failure(account, result.error)
-        elif result.ok:
+            return self.record_auth_failure(account, result.error)
+        if result.ok:
             self.clear_auth_failure(account)
+        return False
 
     def set_send_problem(self, account: ChannelAccount, problem: Optional[SendProblem]) -> bool:
         """Record why the platform will not let the account send, or clear an
@@ -205,15 +207,33 @@ class ChannelAccountRepository:
         return self._update_settings_quietly(account, {NUMBER_STATUS_SETTING: {
             **fields, "checked_at": datetime.now(timezone.utc).isoformat()}})
 
-    def record_auth_failure(self, account: ChannelAccount, error: Optional[str]) -> None:
+    def record_auth_failure(self, account: ChannelAccount, error: Optional[str]) -> bool:
         """Mark the account as needing reconnection after the platform refused
         its credentials. Keeps the first failure's time so the UI can say since
-        when."""
-        if needs_reconnect(account):
-            return
+        when. Returns True when the account was fine before: the moment worth
+        telling the business about."""
+        refused = account.encrypted_credentials
+        if needs_reconnect(account) or not self._lock_afresh(account):
+            return False
+        if needs_reconnect(account) or account.encrypted_credentials != refused:
+            # Another reply recorded it first, or the account was reconnected
+            # while this send was out: let the row go
+            self.db.commit()
+            return False
         logger.warning(f"{account.channel_type} account {account.id} needs reconnecting: {error}")
-        self._update_settings_quietly(account, {AUTH_FAILURE_SETTING: {
+        return self._update_settings_quietly(account, {AUTH_FAILURE_SETTING: {
             "error": error, "at": datetime.now(timezone.utc).isoformat()}})
+
+    def _lock_afresh(self, account: ChannelAccount) -> bool:
+        """Hold the account's row and read it again, so of several replies
+        failing at once only one sees it still healthy."""
+        try:
+            self.db.refresh(account, with_for_update=True)
+            return True
+        except Exception as e:
+            logger.warning(f"Could not lock {account.channel_type} account: {e}")
+            self.db.rollback()
+            return False
 
     def clear_auth_failure(self, account: ChannelAccount) -> None:
         """A send went through, so the credentials work again."""

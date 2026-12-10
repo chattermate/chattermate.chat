@@ -22,7 +22,7 @@ from typing import ClassVar, List
 from app.channels.base import InboundMessage, SendResult
 from app.channels.sms.base import (
     CredentialField, SmsProvider, SmsWebhookRequest,
-    get_http_client, inbound, register_provider,
+    failed_send, get_http_client, inbound, json_body, register_provider,
 )
 from app.models.channels import ChannelAccount
 from app.core.logger import get_logger
@@ -71,10 +71,10 @@ class MessageBirdProvider(SmsProvider):
                 headers={"Authorization": f"AccessKey {creds['access_key']}"},
                 json={"originator": account.external_account_id, "recipients": [to], "body": text},
             )
-            data = response.json()
+            data = json_body(response)
             if response.status_code >= 300:
                 errors = data.get("errors") or [{}]
-                return SendResult(ok=False, error=str(errors[0].get("description") or f"HTTP {response.status_code}"))
+                return failed_send(response, errors[0].get("description"))
             return SendResult(ok=True, external_message_id=str(data.get("id", "")))
         except Exception as e:
             logger.error(f"MessageBird send failed: {e}")

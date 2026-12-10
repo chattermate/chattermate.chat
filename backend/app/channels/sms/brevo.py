@@ -19,7 +19,7 @@ from typing import ClassVar, List
 from app.channels.base import InboundMessage, SendResult
 from app.channels.sms.base import (
     CredentialField, SmsProvider, SmsWebhookRequest,
-    get_http_client, inbound, register_provider,
+    failed_send, get_http_client, inbound, json_body, register_provider,
 )
 from app.models.channels import ChannelAccount
 from app.core.logger import get_logger
@@ -58,9 +58,9 @@ class BrevoProvider(SmsProvider):
                 headers={"api-key": creds["api_key"], "content-type": "application/json"},
                 json={"sender": account.external_account_id, "recipient": to, "content": text},
             )
-            data = response.json()
+            data = json_body(response)
             if response.status_code >= 300:
-                return SendResult(ok=False, error=str(data.get("message") or f"HTTP {response.status_code}"))
+                return failed_send(response, data.get("message"))
             return SendResult(ok=True, external_message_id=str(data.get("messageId", "")))
         except Exception as e:
             logger.error(f"Brevo send failed: {e}")

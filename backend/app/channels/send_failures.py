@@ -44,6 +44,7 @@ ACCOUNT_INACTIVE = "account_inactive"
 
 # Our own page, opened at connecting a WhatsApp number
 CONNECT_NUMBER_PATH = "/settings/integrations?connect=whatsapp"
+INTEGRATIONS_PATH = "/settings/integrations"
 WHATSAPP_MANAGER_URL = "https://business.facebook.com/wa/manage/home/"
 TEMPLATES_URL = "https://business.facebook.com/wa/manage/message-templates/"
 
@@ -52,6 +53,8 @@ TEMPLATES_URL = "https://business.facebook.com/wa/manage/message-templates/"
 _CODE_IN_TEXT = re.compile(r"^\s*\(#(\d+)\)\s*")
 
 _OUTSIDE_WINDOW = "outside of allowed window"
+# Meta's token error when whoever connected the Page lost their role on it
+_PAGE_ROLE_LOST = "administrator, editor, or moderator of the page"
 
 # Generic words we store when there is no platform text to show
 _NO_TEXT = frozenset({"failed", "send_failed", "unknown_channel", "no_channel_conversation"})
@@ -64,7 +67,7 @@ class FailureAdvice:
     fix: str                    # what to do about it
     scope: str = MESSAGE        # MESSAGE or NUMBER
     code: Optional[str] = None  # the platform's code, when it gave one
-    help_url: str = HELP_URL
+    help_url: str = HELP_URL    # "" when there is no page to link
     help_label: str = "How to fix"
     action_label: Optional[str] = None
     action_url: Optional[str] = None
@@ -76,6 +79,9 @@ class FailureAdvice:
 def _advice(reason: str, fix: str, scope: str = MESSAGE, **link: str) -> FailureAdvice:
     return FailureAdvice(reason=reason, fix=fix, scope=scope, **link)
 
+
+# The link under a reply that fails until the account is reconnected
+_RECONNECT = {"action_label": "Reconnect", "action_url": INTEGRATIONS_PATH, "help_url": ""}
 
 TEST_NUMBER = _advice(
     "This is a Meta test number, so it can't message your customers.",
@@ -94,7 +100,16 @@ WINDOW_CLOSED = _advice(
 
 TOKEN_EXPIRED = _advice(
     "Meta stopped accepting this account's access.",
-    "Reconnect it in Settings, Integrations.", NUMBER)
+    "Reconnect it in Settings, Integrations.", NUMBER, **_RECONNECT)
+
+PAGE_ROLE_LOST = _advice(
+    "The Facebook account that connected this Page can't manage it anymore.",
+    "Ask a Page admin to reconnect it in Settings, Integrations. If the Page requires "
+    "two-factor authentication, they need it turned on in Facebook.", NUMBER, **_RECONNECT)
+
+ACCESS_LOST = _advice(
+    "This channel stopped accepting ChatterMate's access.",
+    "Reconnect it in Settings, Integrations.", NUMBER, **_RECONNECT)
 
 NO_PERMISSION = _advice(
     "Meta says ChatterMate doesn't have permission to send from this account.",
@@ -202,6 +217,11 @@ def code_from(reason: Optional[str], code: Union[str, int, None] = None) -> Opti
     return match.group(1) if match else None
 
 
+def is_page_role_lost(reason: Optional[str]) -> bool:
+    """Whether Meta refused because whoever connected the Page can't manage it anymore."""
+    return _PAGE_ROLE_LOST in (reason or "").lower()
+
+
 def meta_text(reason: Optional[str]) -> Optional[str]:
     """Meta's own words without the "(#123)" prefix; None for our generic words."""
     if not reason or reason in _NO_TEXT or reason in (WINDOW_EXPIRED, ACCOUNT_INACTIVE):
@@ -210,11 +230,12 @@ def meta_text(reason: Optional[str]) -> Optional[str]:
 
 
 def advice_for_failure(reason: Optional[str], code: Union[str, int, None] = None,
-                       *, can_template: bool = False) -> FailureAdvice:
+                       *, can_template: bool = False, auth_failed: bool = False) -> FailureAdvice:
     """Plain advice for why a message didn't arrive.
 
     `reason` is what was stored: Meta's text or one of our own words.
-    `can_template`: a closed window a WhatsApp template could reopen."""
+    `can_template`: a closed window a WhatsApp template could reopen.
+    `auth_failed`: the platform refused the account's credentials."""
     code = code_from(reason, code)
     if reason == WINDOW_EXPIRED:
         return WINDOW_CLOSED_TEMPLATE if can_template else WINDOW_CLOSED
@@ -223,7 +244,9 @@ def advice_for_failure(reason: Optional[str], code: Union[str, int, None] = None
     if code == "10" and _OUTSIDE_WINDOW in (reason or "").lower():
         # Messenger/Instagram send a closed window as a permission error
         return FailureAdvice(**{**asdict(WINDOW_CLOSED), "code": code})
-    advice = CODE_ADVICE.get(code or "")
+    advice = PAGE_ROLE_LOST if is_page_role_lost(reason) else CODE_ADVICE.get(code or "")
+    if advice is None and auth_failed:
+        advice = ACCESS_LOST
     if advice is None and code in NUMBER_ADVICE:
         # The account card has the full steps for these
         number = NUMBER_ADVICE[code]

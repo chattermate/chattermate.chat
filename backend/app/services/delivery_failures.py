@@ -58,11 +58,12 @@ async def emit_message_status(db: Session, payload: dict, organization_id) -> No
 
 async def report_undelivered(db: Session, message: ChatHistory, reason: Optional[str], *,
                              code: Optional[str] = None, can_template: bool = False,
-                             blocked: bool = False) -> dict:
+                             blocked: bool = False, auth_failed: bool = False) -> dict:
     """Mark the message as not delivered and update open inboxes live.
     Returns the attributes written (delivery_status, delivery_advice)."""
     written = ChatRepository(db).mark_delivery_failed(
-        message.id, reason, blocked=blocked, code=code, can_template=can_template)
+        message.id, reason, blocked=blocked, code=code, can_template=can_template,
+        auth_failed=auth_failed)
     try:
         await emit_message_status(db, message_status_payload(
             message.id, message.session_id, written,
@@ -80,4 +81,5 @@ async def report_delivery_failure(db: Session, message_id: int, delivery) -> dic
     if message is None:
         return {}
     return await report_undelivered(db, message, delivery.reason, code=delivery.error_code,
-                                    can_template=delivery.can_template)
+                                    can_template=delivery.can_template,
+                                    auth_failed=delivery.auth_failed)

@@ -827,6 +827,9 @@ class TestGraphPostAuthFailure:
         (400, {"error": {"message": "Authentication Error", "code": 0}}),
         (400, {"error": {"message": "Session has expired", "code": 190, "error_subcode": 463}}),
         (400, {"error": {"message": "Error validating access token", "code": 102}}),
+        # Whoever connected the Page lost their role on it
+        (400, {"error": {"message": "The user must be an administrator, editor, or moderator of the page "
+                                    "in order to impersonate it.", "code": 190, "error_subcode": 492}}),
         (401, {}),
     ])
     async def test_token_refusals_are_auth_failures(self, graph_client, status, body):
