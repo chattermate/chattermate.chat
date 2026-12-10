@@ -21,6 +21,7 @@ from app.models.customer import Customer, LeadStage
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.services.conversation_token import VERIFIED_SCOPE
 from app.models.lead_capture import LeadCaptureConfig, LeadCaptureResponse
+from app.models.schemas.chat import ChatResponse
 from app.services.lead_capture import (
     has_captured_lead, record_lead_capture, _valid_email,
 )
@@ -465,3 +466,65 @@ class TestNameWithoutALead:
             channel="line", scope=VERIFIED_SCOPE) is None
         db.refresh(customer)
         assert customer.full_name == "Somchai P"
+
+
+def test_custom_fields_the_agent_reported_are_stored(db, test_agent, test_organization_id, monkeypatch):
+    """lead_extra reaches the lead; a key the agent isn't set to collect does not."""
+    from app.services import lead_capture
+    monkeypatch.setattr(lead_capture, "plan_feature_on", lambda *a: True)
+    cfg = LeadCaptureConfig(agent_id=test_agent.id, enabled=True, require_consent=False, fields=[
+        {"key": "email", "standard": True, "enabled": True, "required": True},
+        {"key": "preferred_demo_time", "standard": False, "label": "Preferred demo time", "enabled": True},
+    ])
+    db.add(cfg)
+    db.commit()
+    customer = _anon(db, test_organization_id)
+    response = ChatResponse(
+        message="Booked!", transfer_to_human=False, end_chat=False, request_rating=False, create_ticket=False,
+        request_lead_capture=True, lead_email="jane@acme.com",
+        lead_extra=[{"key": "preferred_demo_time", "value": "Tuesday 3pm"}, {"key": "ssn", "value": "leak"}],
+    )
+    recorded = lead_capture.record_lead_from_response(
+        db, response, test_organization_id, test_agent.id, customer.id, None, scope=VERIFIED_SCOPE)
+    assert recorded is not None
+    assert recorded.field_values["preferred_demo_time"] == "Tuesday 3pm"
+    assert "ssn" not in recorded.field_values
+
+
+def test_a_field_with_options_keeps_only_a_listed_option(db, test_agent, test_organization_id, monkeypatch):
+    """"about 30 people" for a Team size picklist is dropped; "11-50" is stored as configured."""
+    from app.services import lead_capture
+    monkeypatch.setattr(lead_capture, "plan_feature_on", lambda *a: True)
+    db.add(LeadCaptureConfig(agent_id=test_agent.id, enabled=True, require_consent=False, fields=[
+        {"key": "email", "standard": True, "enabled": True, "required": True},
+        {"key": "team_size", "standard": False, "label": "Team size", "enabled": True, "options": ["1-10", "11-50"]},
+        {"key": "industry", "standard": False, "label": "Industry", "enabled": True, "options": ["Retail", "SaaS"]},
+    ]))
+    db.commit()
+    customer = _anon(db, test_organization_id)
+    response = ChatResponse(
+        message="Thanks!", transfer_to_human=False, end_chat=False, request_rating=False, create_ticket=False,
+        request_lead_capture=True, lead_email="jane@acme.com",
+        lead_extra=[{"key": "team_size", "value": "11-50"}, {"key": "industry", "value": "bikes and yoga"}],
+    )
+    recorded = lead_capture.record_lead_from_response(
+        db, response, test_organization_id, test_agent.id, customer.id, None, scope=VERIFIED_SCOPE)
+    assert recorded is not None
+    assert recorded.field_values["team_size"] == "11-50"
+    assert "industry" not in recorded.field_values
+
+
+def test_lead_extra_never_overrides_a_standard_field(db, test_agent, test_organization_id, config, monkeypatch):
+    """An email echoed into lead_extra can't replace lead_email and cost the lead."""
+    from app.services import lead_capture
+    monkeypatch.setattr(lead_capture, "plan_feature_on", lambda *a: True)
+    customer = _anon(db, test_organization_id)
+    response = ChatResponse(
+        message="Thanks!", transfer_to_human=False, end_chat=False, request_rating=False, create_ticket=False,
+        request_lead_capture=True, lead_email="jane@acme.com", lead_consent=True,
+        lead_extra=[{"key": "email", "value": "jane at acme"}],
+    )
+    recorded = lead_capture.record_lead_from_response(
+        db, response, test_organization_id, test_agent.id, customer.id, None, scope=VERIFIED_SCOPE)
+    assert recorded is not None
+    assert recorded.field_values["email"] == "jane@acme.com"

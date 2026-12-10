@@ -20,6 +20,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
+from app.agents.lead_fields import STANDARD_LEAD_SLOTS, fit_to_options, lead_extra_values
 from app.models.lead_capture import LeadCaptureConfig, LeadCaptureResponse
 from app.repositories.customer import CustomerRepository
 from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
@@ -102,6 +103,7 @@ def record_lead_capture(
         field_values = {k: v for k, v in lead_data.items() if k in field_keys and v}
     else:
         field_values = {k: v for k, v in lead_data.items() if v}
+    field_values = fit_to_options(config.fields or [], field_values)
 
     email = (str(field_values.get("email") or "")).strip()
     if not _valid_email(email):
@@ -331,8 +333,11 @@ def record_lead_from_response(
             return None
 
         lead_data = dict(getattr(response, 'lead_data', None) or {})
-        for key, attr in (('email', 'lead_email'), ('name', 'lead_name'),
-                          ('company', 'lead_company'), ('phone', 'lead_phone')):
+        # The standard details have their own fields; lead_extra never overrides them
+        for key, val in lead_extra_values(response).items():
+            if key not in STANDARD_LEAD_SLOTS:
+                lead_data.setdefault(key, val)
+        for key, attr in STANDARD_LEAD_SLOTS.items():
             val = getattr(response, attr, None)
             if val and not lead_data.get(key):
                 lead_data[key] = val

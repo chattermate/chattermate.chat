@@ -53,8 +53,19 @@ export function storeOriginalDesignChoice(agentId: string): void {
 }
 
 /** Turns lead capture on without the consent gate, so a scripted reply records the lead. */
-export async function enableLeadCapture(api: ApiClient, agentId: string): Promise<void> {
-  await api.put(`/agent/${agentId}/lead-capture`, { data: { enabled: true, require_consent: false } })
+/** A detail a lead-capture agent collects, as the Lead Capture tab saves it. */
+export interface LeadField {
+  key: string
+  label?: string
+  standard?: boolean
+  required?: boolean
+  /** Fixed answers; a value that is none of them isn't saved. */
+  options?: string[]
+}
+
+/** Lead capture on, without the consent gate; `fields` replaces the default set. */
+export async function enableLeadCapture(api: ApiClient, agentId: string, fields?: LeadField[]): Promise<void> {
+  await api.put(`/agent/${agentId}/lead-capture`, { data: { enabled: true, require_consent: false, ...(fields && { fields }) } })
 }
 
 /** The org's agents as the agent list reads them. */

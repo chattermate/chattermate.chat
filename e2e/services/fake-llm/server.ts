@@ -8,6 +8,10 @@
 // It speaks only what ChatterMate uses: non-streaming /v1/chat/completions, with or
 // without a strict json_schema response_format (ChatAgent's ChatResponse), and tool
 // calls. Anything else fails loudly instead of returning something plausible.
+// The Groq SDK's /openai/v1 path is served too (GROQ_BASE_URL in .env.e2e), and on
+// it a reply goes out as a call to the backend's `json` tool, as GPT-OSS does there.
+// Every reply and tool call is checked against the schema the backend sent
+// (schema.ts): a field the schema doesn't have is a 400, as on the real provider.
 //
 // Control API (used by src/fakes/llm.ts):
 //   PUT    /__scenarios/:id            register/replace a ScenarioSpec
@@ -22,13 +26,10 @@
 // Run: node services/fake-llm/server.ts --port 14010   (Node >= 22.18 strips the types)
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { Fault, RecordedRequest, Reply, ScenarioRule, ScenarioSpec } from './protocol.ts'
+import type { Fault, RecordedRequest, Reply, ScenarioRule, ScenarioSpec, ToolCall } from './protocol.ts'
+import { resolveRef, schemaErrors, type JsonSchema } from './schema.ts'
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
-// JSON Schema is walked generically (properties, $ref, anyOf, …); typing every
-// keyword buys nothing here.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type JsonSchema = { [key: string]: any }
 
 interface ChatMessage {
   role: string
@@ -41,11 +42,13 @@ interface ChatRequest {
   messages: ChatMessage[]
   stream?: boolean
   response_format?: { type: string; json_schema?: { name?: string; schema?: JsonSchema } }
-  tools?: Array<{ type: string; function: { name: string } }>
+  tools?: Array<{ type: string; function: { name: string; parameters?: JsonSchema; strict?: boolean } }>
 }
 
 const MARKER = /\[\[e2e:([\w-]+)\]\]/
 const DEFAULT_SCENARIO = '__default'
+// The tool a json-tool provider's agent ends its turn with (backend app/agents/structured_output.py)
+const JSON_TOOL = 'json'
 const DEFAULT_REPLY: Reply = { message: 'Default reply from the e2e fake LLM.', text: 'OK' }
 const MAX_RECORDED = 50
 // Oldest scenarios are forgotten past this, so a fake that outlives many runs stays small.
@@ -78,12 +81,6 @@ function selectRule(spec: ScenarioSpec | undefined, lastUser: string): ScenarioR
 }
 
 // ---------- structured output ----------
-
-function resolveRef(schema: JsonSchema, root: JsonSchema): JsonSchema {
-  if (typeof schema.$ref !== 'string') return schema
-  const path = schema.$ref.replace(/^#\//, '').split('/')
-  return path.reduce((node: JsonSchema, key: string) => node?.[key], root) ?? {}
-}
 
 function isNullable(schema: JsonSchema): boolean {
   if (Array.isArray(schema.type)) return schema.type.includes('null')
@@ -119,10 +116,49 @@ function structuredContent(req: ChatRequest, reply: Reply): string {
   const schema = req.response_format?.json_schema?.schema
   const base = schema ? (defaultFor(schema, schema) as { [key: string]: Json }) : {}
   const message = reply.message ?? DEFAULT_REPLY.message
-  return JSON.stringify({ ...base, message, ...(reply.fields as { [key: string]: Json } | undefined) })
+  const content = { ...base, message, ...(reply.fields as { [key: string]: Json } | undefined) }
+  const errors = schema ? schemaErrors(content, schema) : []
+  if (errors.length) {
+    throw new HttpError(400, `the scripted reply does not fit response_format '${req.response_format?.json_schema?.name ?? ''}': ${errors.join('; ')}`)
+  }
+  return JSON.stringify(content)
+}
+
+/**
+ * The tool's arguments, or the provider's 400 when they don't fit its parameters.
+ * Groq checks every tool call; OpenAI only a strict tool's, and there the model
+ * writes every property (null where it has nothing), so the script's arguments
+ * go over those defaults. A non-strict tool (an in-app action) gets them as
+ * written, and the backend checks them itself.
+ */
+function checkedToolArguments(req: ChatRequest, call: ToolCall, groq: boolean): string {
+  const tool = req.tools?.find((t) => t.function.name === call.name)?.function
+  const strict = tool?.strict === true && tool.parameters
+  const args = strict ? { ...(defaultFor(tool.parameters!, tool.parameters!) as { [key: string]: Json }), ...call.arguments } : call.arguments
+  const errors = (groq || strict) && tool?.parameters ? schemaErrors(args, tool.parameters) : []
+  if (errors.length) {
+    throw new HttpError(400, `tool call validation failed: parameters for tool ${call.name} did not match schema: errors: [${errors.join(', ')}]`)
+  }
+  return JSON.stringify(args)
+}
+
+/** On a json-tool provider (Groq) the structured reply is the `json` tool's arguments. */
+function jsonToolCall(reply: Reply): ToolCall {
+  return { name: JSON_TOOL, arguments: { message: reply.message ?? DEFAULT_REPLY.message, ...reply.fields } }
 }
 
 // ---------- completion ----------
+
+function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number, groq: boolean) {
+  return {
+    content: null,
+    tool_calls: [{
+      id: `call_e2e_${Date.now()}_${hop}`,
+      type: 'function',
+      function: { name: call.name, arguments: checkedToolArguments(req, call, groq) },
+    }],
+  }
+}
 
 function completion(req: ChatRequest, message: { content: string | null; tool_calls?: unknown[] }, usage = { prompt_tokens: 1, completion_tokens: 1 }) {
   return {
@@ -161,7 +197,8 @@ function toolResultsSinceLastUser(messages: ChatRequest['messages']): number {
   return count
 }
 
-async function answer(req: ChatRequest, authorization: string) {
+/** `groq`: the request came through the Groq SDK's path, where every tool call is checked. */
+async function answer(req: ChatRequest, authorization: string, groq: boolean) {
   const scenarioId = selectScenario(req)
   const lastUserMsg = [...req.messages].reverse().find((m) => m.role === 'user')
   const lastUser = textOf(lastUserMsg?.content)
@@ -188,8 +225,18 @@ async function answer(req: ChatRequest, authorization: string) {
   if (rule?.fault?.delayMs) await sleep(rule.fault.delayMs)
   if (rule?.fault && (rule.fault.status || rule.fault.malformed)) return faulted(req, rule.fault, record)
 
+  try {
+    return reply(req, rule, scenarioId, tools, record, groq)
+  } catch (err) {
+    // A reply the provider would refuse (schema.ts) shows in the record as the error it was
+    if (err instanceof HttpError) record.answeredWith = `error:${err.status}`
+    throw err
+  }
+}
+
+function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: string, tools: string[], record: RecordedRequest, groq: boolean) {
+  const format = req.response_format
   const usage = rule?.reply.usage
-  let body
   const calls = rule?.toolCalls ?? (rule?.toolCall ? [rule.toolCall] : [])
   const hops = toolResultsSinceLastUser(req.messages)
   const nextCall = hops < calls.length ? calls[hops] : null
@@ -198,23 +245,19 @@ async function answer(req: ChatRequest, authorization: string) {
       throw new HttpError(422, `scenario '${scenarioId}' wants tool '${nextCall.name}' but the request only offers [${tools.join(', ')}]`)
     }
     record.answeredWith = `tool_call:${nextCall.name}`
-    body = completion(req, {
-      content: null,
-      tool_calls: [{
-        id: `call_e2e_${Date.now()}_${hops}`,
-        type: 'function',
-        function: { name: nextCall.name, arguments: JSON.stringify(nextCall.arguments) },
-      }],
-    })
-  } else if (format && format.type !== 'text') {
-    record.answeredWith = 'structured'
-    body = completion(req, { content: structuredContent(req, rule?.reply ?? DEFAULT_REPLY) }, usage)
-  } else {
-    const reply = rule?.reply ?? DEFAULT_REPLY
-    record.answeredWith = 'text'
-    body = completion(req, { content: reply.text ?? reply.message ?? DEFAULT_REPLY.text! }, usage)
+    return completion(req, toolCallMessage(req, nextCall, hops, groq))
   }
-  return body
+  if (!format && tools.includes(JSON_TOOL)) {
+    record.answeredWith = `tool_call:${JSON_TOOL}`
+    return completion(req, toolCallMessage(req, jsonToolCall(rule?.reply ?? DEFAULT_REPLY), hops, groq), usage)
+  }
+  if (format && format.type !== 'text') {
+    record.answeredWith = 'structured'
+    return completion(req, { content: structuredContent(req, rule?.reply ?? DEFAULT_REPLY) }, usage)
+  }
+  const text = rule?.reply ?? DEFAULT_REPLY
+  record.answeredWith = 'text'
+  return completion(req, { content: text.text ?? text.message ?? DEFAULT_REPLY.text! }, usage)
 }
 
 // ---------- http ----------
@@ -250,9 +293,11 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const scenarioPath = /^\/__scenarios\/([\w-]+)(\/requests)?$/.exec(path)
 
   if (req.method === 'GET' && path === '/health') return send(res, 200, { status: 'ok', scenarios: scenarios.size })
-  if (req.method === 'GET' && path === '/v1/models') return send(res, 200, { object: 'list', data: [{ id: 'e2e-fake', object: 'model' }] })
+  // The Groq SDK puts its OpenAI-compatible API under /openai/v1
+  const api = path.replace(/^\/openai\/v1\//, '/v1/')
+  if (req.method === 'GET' && api === '/v1/models') return send(res, 200, { object: 'list', data: [{ id: 'e2e-fake', object: 'model' }] })
 
-  if (req.method === 'POST' && path === '/v1/chat/completions') {
+  if (req.method === 'POST' && api === '/v1/chat/completions') {
     // Lets a test exercise the "invalid API key" path: the backend live-tests keys.
     if (/^Bearer e2e-invalid/.test(req.headers.authorization ?? '')) {
       throw new HttpError(401, 'Incorrect API key provided.')
@@ -260,7 +305,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const body = (await readJson(req)) as ChatRequest
     if (body.stream) throw new HttpError(400, 'the e2e fake LLM does not stream — ChatterMate never asks it to; if it does now, extend services/fake-llm')
     if (!Array.isArray(body.messages)) throw new HttpError(400, 'messages[] is required')
-    return send(res, 200, await answer(body, req.headers.authorization ?? ''))
+    return send(res, 200, await answer(body, req.headers.authorization ?? '', path !== api))
   }
 
   if (scenarioPath && req.method === 'PUT' && !scenarioPath[2]) {

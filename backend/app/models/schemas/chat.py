@@ -319,6 +319,12 @@ class SourceRef(BaseModel):
     description: Optional[str] = None
 
 
+class LeadExtraField(BaseModel):
+    """One lead detail the agent's settings ask for beyond email, name, company and phone."""
+    key: str = Field(description="The detail's key, exactly as your instructions give it.")
+    value: str = Field(description="What the visitor said for it.")
+
+
 class ChatResponse(BaseModel):
     message: str = Field(description="The response from the agent. IMPORTANT: When shopify_output is present, DO NOT include product images, URLs, prices, or product details in this field - all product info should ONLY go in the shopify_output field. Keep the message conversational.")
     transfer_to_human: bool = Field(description="Whether to transfer the conversation to a human")
@@ -361,6 +367,7 @@ class ChatResponse(BaseModel):
     lead_company: Optional[str] = Field(default=None, description="The visitor's company/organization, if they share it.")
     lead_phone: Optional[str] = Field(default=None, description="The visitor's phone number, if they share it.")
     lead_data: Optional[Dict[str, Any]] = Field(default=None, description="System-managed. Do not populate — use lead_email/lead_name/lead_company/lead_phone instead.")
+    lead_extra: Optional[List[LeadExtraField]] = Field(default=None, description="Leave empty unless your instructions list other details to collect. One item per such detail the visitor gave: its key and their answer.")
     lead_summary: Optional[str] = Field(default=None, description="A 1-2 sentence qualification summary of this lead from the whole conversation (e.g. '40-person fintech replacing Intercom, ~800 Shopify orders/week, wants a demo this week').")
     lead_consent: bool = Field(default=False, description="Set to true only when the visitor has explicitly agreed to be contacted / share their details.")
     # Lead capture: the ask is kept apart from the reply so the code can leave
@@ -370,7 +377,30 @@ class ChatResponse(BaseModel):
 
     class Config:
         from_attributes = True
-    
+
+    @field_validator('lead_extra', mode='before')
+    @classmethod
+    def clean_lead_extra(cls, value: Any) -> Optional[List[Dict[str, str]]]:
+        """Keep the usable items only, never raise: a validation error here
+        would cost the turn its whole reply."""
+        if isinstance(value, dict):  # {"custom_1": "40"} instead of a list of items
+            value = [{"key": k, "value": v} for k, v in value.items()]
+        if not isinstance(value, list):
+            return None
+        items = []
+        for item in value:
+            if isinstance(item, LeadExtraField):
+                item = item.model_dump()
+            if not isinstance(item, dict):
+                continue
+            key, val = item.get('key'), item.get('value')
+            # A number reads fine as text; a list or object would be stored as its repr
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                val = str(val)
+            if isinstance(key, str) and key.strip() and isinstance(val, str) and val.strip():
+                items.append({'key': key.strip(), 'value': val.strip()})
+        return items or None
+
     @model_validator(mode='before')
     @classmethod
     def normalize_fields(cls, data: Dict[str, Any]) -> Dict[str, Any]:

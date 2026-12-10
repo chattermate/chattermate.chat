@@ -6,6 +6,8 @@ export interface Person {
   email: string | null
   phone: string | null
   lead_stage: 'visitor' | 'lead' | 'customer'
+  /** Details the agent collected, by lead-capture field key. */
+  captured_attributes?: Record<string, unknown>
 }
 
 /** The one person whose email or phone matches `query` (People search). */
