@@ -362,6 +362,17 @@ class TestAccessLost:
         assert len(lost_emails) == 1
 
     @pytest.mark.asyncio
+    async def test_a_late_refusal_of_the_old_token_leaves_a_reconnected_account_alone(
+            self, db, repo, account, lost_emails):
+        old = account.encrypted_credentials
+        repo.update_credentials(account, {"access_token": "new"})
+        set_committed_value(account, "encrypted_credentials", old)  # what the slow send loaded
+        channel_send_problems.track_send(db, account, PAGE_ROLE_LOST)
+        await _drain()
+        assert lost_emails == []
+        assert not account.settings.get("auth_failure")
+
+    @pytest.mark.asyncio
     async def test_outside_a_send(self, db, account, lost_emails):
         """Reading templates finds the refused token too."""
         channel_send_problems.record_access_lost(db, account, "Authentication Error")

@@ -212,10 +212,13 @@ class ChannelAccountRepository:
         its credentials. Keeps the first failure's time so the UI can say since
         when. Returns True when the account was fine before: the moment worth
         telling the business about."""
+        refused = account.encrypted_credentials
         if needs_reconnect(account) or not self._lock_afresh(account):
             return False
-        if needs_reconnect(account):
-            self.db.commit()  # another reply recorded it first: let the row go
+        if needs_reconnect(account) or account.encrypted_credentials != refused:
+            # Another reply recorded it first, or the account was reconnected
+            # while this send was out: let the row go
+            self.db.commit()
             return False
         logger.warning(f"{account.channel_type} account {account.id} needs reconnecting: {error}")
         return self._update_settings_quietly(account, {AUTH_FAILURE_SETTING: {
