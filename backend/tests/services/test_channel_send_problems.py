@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.channels.base import DeliveryState, StatusEvent
+from app.channels.base import DeliveryState, SendResult, StatusEvent
 from app.channels.whatsapp_send_problems import SendProblem
 from app.repositories.channels import ChannelAccountRepository
 from app.repositories.channels.accounts import send_problem_record
@@ -267,3 +267,41 @@ def test_a_problem_that_could_not_be_saved_is_not_announced(db, repo, account, m
     monkeypatch.setattr(repo.__class__, "update_settings", MagicMock(side_effect=RuntimeError("db down")))
 
     assert repo.set_send_problem(account, SendProblem(error="x", code="141006")) is False
+
+
+class TestTrackSend:
+    """A send Meta refuses because of the number itself is the number's problem,
+    not just that message's: the card and inbox say so."""
+
+    def test_test_number_refusal_is_stored_on_the_account(self, db, account, emails):
+        refused = SendResult(ok=False, error="(#131030) Recipient phone number not in allowed list",
+                             error_code=131030)
+        channel_send_problems.track_send(db, account, refused)
+        problem = send_problem_record(account)
+        assert problem.code == "131030"
+        assert problem.error == "Recipient phone number not in allowed list"
+
+    def test_a_message_level_refusal_leaves_the_account_alone(self, db, account, emails):
+        channel_send_problems.track_send(db, account, SendResult(
+            ok=False, error="(#131047) Re-engagement message", error_code=131047))
+        channel_send_problems.track_send(db, account, SendResult(ok=False, error="timeout"))
+        assert send_problem_record(account) is None
+
+    def test_an_expired_token_flags_reconnect_not_a_send_problem(self, db, account, emails):
+        channel_send_problems.track_send(db, account, SendResult(
+            ok=False, error="Session has expired", error_code=190, auth_failed=True))
+        assert send_problem_record(account) is None
+        assert (account.settings or {}).get("auth_failure")
+
+    def test_a_known_problem_is_kept(self, db, account, emails):
+        record_send_problem(db, account, SendProblem(error="payment", code="141006"))
+        channel_send_problems.track_send(db, account, SendResult(
+            ok=False, error="(#10) Application does not have permission", error_code=10))
+        assert send_problem_record(account).code == "141006"
+
+    def test_only_whatsapp_numbers(self, db, repo, test_organization, emails):
+        page = repo.create_account(organization_id=test_organization.id, channel_type="messenger",
+                                   external_account_id="PAGE1", credentials={"access_token": "t"})
+        channel_send_problems.track_send(db, page, SendResult(
+            ok=False, error="(#10) Application does not have permission", error_code=10))
+        assert send_problem_record(page) is None

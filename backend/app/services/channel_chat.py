@@ -48,6 +48,7 @@ from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import customer_memory
 from app.services.app_first_routing import announce_inbound, app_claims, button_reply, text_reply
 from app.services.channel_opt_outs import opt_out_reply
+from app.services.delivery_failures import report_delivery_failure
 from app.services.chat_notifications import (
     notify_customer_message, notify_new_channel_chat_once, notify_team_chat_waits, team_not_yet_notified,
 )
@@ -254,7 +255,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         }, source=MessageSource.AI, message_id=bot_message_id,
             interactive=_offered_choices(response, choice_limits))
         if not delivery.ok and bot_message_id is not None:
-            ChatRepository(db).mark_delivery_failed(bot_message_id, delivery.reason)
+            await report_delivery_failure(db, bot_message_id, delivery)
 
         await _send_channel_prompts(db, adapter, account, conversation, response)
     except Exception as e:
@@ -619,11 +620,8 @@ def _offered_choices(response, limits: Optional[InteractiveLimits]) -> Optional[
 async def _deliver(db: Session, session_record, payload: dict, *, source: MessageSource,
                    message_id: Optional[int] = None,
                    interactive: Optional[InteractiveMessage] = None) -> DeliveryResult:
-    """Deliver a reply and log any failure.
-
-    Unlike the widget path there is no agent socket to notify here, so a failed
-    send would otherwise be silent: the customer gets nothing and nothing says
-    so. Callers that have a stored message act further on the result.
+    """Deliver a reply and log any failure. Callers that have a stored
+    message mark it (report_delivery_failure), which also tells open inboxes.
     """
     result = await deliver_to_customer(db, session_record, payload, message_id=message_id,
                                        interactive=interactive, source=source)

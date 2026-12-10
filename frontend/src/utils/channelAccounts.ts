@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import type { ChannelAccount } from '@/services/channels'
+import { isTestNumberProblem } from './sendProblem'
 
 const accountName = (a: ChannelAccount) => a.display_name || a.external_account_id
 
@@ -23,13 +24,18 @@ const accountName = (a: ChannelAccount) => a.display_name || a.external_account_
  *  accepting their credentials, and numbers the platform won't let send. */
 export const accountWarning = (accounts: ChannelAccount[]): string | undefined => {
   const expired = accounts.filter(a => a.needs_reconnect)
-  const blocked = accounts.filter(a => !a.needs_reconnect && a.send_problem)
+  const refused = accounts.filter(a => !a.needs_reconnect && a.send_problem)
+  const blocked = refused.filter(a => !isTestNumberProblem(a))
+  const testNumbers = refused.filter(isTestNumberProblem)
   const warnings = [
     expired.length
       ? `Access expired for ${expired.map(accountName).join(', ')} — reconnect to resume replies.`
       : '',
     blocked.length
       ? `Meta is blocking replies from ${blocked.map(accountName).join(', ')}. Open it for the fix.`
+      : '',
+    testNumbers.length
+      ? `Meta test numbers can't message your customers: ${testNumbers.map(accountName).join(', ')}. Connect your own number.`
       : '',
   ].filter(Boolean)
   return warnings.length ? warnings.join(' ') : undefined

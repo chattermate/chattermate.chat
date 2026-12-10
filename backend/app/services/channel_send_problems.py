@@ -25,8 +25,9 @@ from typing import Optional, Set
 
 from sqlalchemy.orm import Session
 
-from app.channels.base import DeliveryState, StatusEvent
+from app.channels.base import DeliveryState, SendResult, StatusEvent
 from app.channels.meta_base import MetaBaseAdapter, whatsapp_health
+from app.channels.send_failures import NUMBER, advice_for_failure, meta_text
 from app.channels.whatsapp_send_problems import (
     GENERIC,
     SendProblem,
@@ -107,6 +108,25 @@ async def diagnose_blocked_receipt(db: Session, account: ChannelAccount,
 
 def _from_receipt(event: StatusEvent) -> SendProblem:
     return SendProblem(error=event.error or f"{GENERIC.title}.", code=event.error_code)
+
+
+def track_send(db: Session, account: ChannelAccount, result: SendResult) -> None:
+    """Keep the account in step with what the platform just said about a send.
+
+    Expired credentials flag the account for reconnecting. A WhatsApp send
+    refused because of the number itself (Meta's test number, missing
+    permissions, a policy restriction) is stored as its send problem, so the
+    account card and inbox explain it instead of each reply failing alone."""
+    ChannelAccountRepository(db).track_send_result(account, result)
+    if result.ok or result.auth_failed or account.channel_type != ChannelType.WHATSAPP.value:
+        return
+    advice = advice_for_failure(result.error, result.error_code)
+    if advice.scope != NUMBER or not advice.code:
+        return
+    if send_problem_record(account):
+        return  # already explained (and the business told); a receipt clears it
+    record_send_problem(db, account, SendProblem(
+        error=meta_text(result.error) or advice.reason, code=advice.code))
 
 
 def record_send_problem(db: Session, account: ChannelAccount,

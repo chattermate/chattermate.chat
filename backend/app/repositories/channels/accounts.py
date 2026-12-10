@@ -40,6 +40,9 @@ AUTH_FAILURE_SETTING = "auth_failure"
 # SendProblem.to_setting() plus "at" (first seen) and "checked_at" (last
 # diagnosed), both ISO times
 SEND_PROBLEM_SETTING = "send_problem"
+# settings key with what Meta last said about a WhatsApp number (test number,
+# display name review, quality, limits): its Graph fields plus "checked_at"
+NUMBER_STATUS_SETTING = "number_status"
 
 
 class ChannelAccountRepository:
@@ -197,6 +200,11 @@ class ChannelAccountRepository:
             **problem.to_setting(), "at": first_seen or now, "checked_at": now}})
         return saved and not stored
 
+    def set_number_status(self, account: ChannelAccount, fields: dict) -> bool:
+        """Keep the number's latest Graph fields (whatsapp_number_status)."""
+        return self._update_settings_quietly(account, {NUMBER_STATUS_SETTING: {
+            **fields, "checked_at": datetime.now(timezone.utc).isoformat()}})
+
     def record_auth_failure(self, account: ChannelAccount, error: Optional[str]) -> None:
         """Mark the account as needing reconnection after the platform refused
         its credentials. Keeps the first failure's time so the UI can say since
@@ -305,3 +313,9 @@ def send_problem_checked_at(account: ChannelAccount) -> Optional[datetime]:
 def _without_auth_failure(settings: Optional[dict]) -> dict:
     # A new dict, not an in-place pop: the JSON column only notices reassignment
     return {k: v for k, v in (settings or {}).items() if k != AUTH_FAILURE_SETTING}
+
+
+def number_status_fields(account: ChannelAccount) -> Optional[dict]:
+    """The number's last-read Graph fields, with "checked_at"; None if never read."""
+    stored = (account.settings or {}).get(NUMBER_STATUS_SETTING)
+    return stored if isinstance(stored, dict) else None

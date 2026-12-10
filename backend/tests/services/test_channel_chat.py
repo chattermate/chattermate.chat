@@ -296,6 +296,35 @@ async def test_bot_reply_records_delivery_failure(db, routed_account, use_test_d
 
 
 @pytest.mark.asyncio
+async def test_a_refused_ai_reply_says_why_and_tells_open_inboxes(db, routed_account, use_test_db,
+                                                                  test_ai_config, mock_sio):
+    """Marcos Antequera, 9 Dec 2026: Meta's test number refused every AI reply
+    (131030) and the inbox showed a bare "Not delivered". The reply now carries
+    the reason and the fix, and every open inbox hears it at once."""
+    fake_agent = _agent_persisting_reply(db)
+    refused = DeliveryResult(ok=False, reason="(#131030) Recipient phone number not in allowed list",
+                             error_code="131030")
+
+    with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=fake_agent)), \
+         patch.object(channel_chat, "deliver_to_customer", AsyncMock(return_value=refused)):
+        await process_channel_message(routed_account.id, make_inbound())
+
+    message = db.query(ChatHistory).filter_by(message_type="bot").one()
+    advice = message.attributes["delivery_advice"]
+    assert message.attributes["delivery_status"] == refused.reason
+    assert advice["code"] == "131030" and advice["scope"] == "number"
+    assert "test number" in advice["reason"] and "Connect your own" in advice["fix"]
+
+    statuses = [c for c in mock_sio.emit.await_args_list if c.args[0] == "message_status"]
+    assert statuses, "no live message_status event for the failed AI reply"
+    payload = statuses[0].args[1]
+    assert payload["message_id"] == message.id
+    assert payload["session_id"] == str(message.session_id)
+    assert payload["delivery_advice"] == advice
+    assert statuses[0].kwargs["room"] == agent_rooms.org_inbox_room(routed_account.organization_id)
+
+
+@pytest.mark.asyncio
 async def test_bot_reply_marks_nothing_when_delivered(db, routed_account, use_test_db, test_ai_config, mock_sio):
     fake_agent = _agent_persisting_reply(db)
 

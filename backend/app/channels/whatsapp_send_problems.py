@@ -35,9 +35,17 @@ BILLING_URL = "https://business.facebook.com/billing_hub/accounts"
 SUPPORT_HOME_URL = "https://business.facebook.com/business-support-home"
 WHATSAPP_MANAGER_URL = "https://business.facebook.com/wa/manage/home/"
 
+# Where Meta lists a developer's apps; each has its test recipients under
+# WhatsApp, then API Setup
+META_APPS_URL = "https://developers.facebook.com/apps/"
+
 # The code a "locked" receipt carries. It says nothing about why, so its
 # advice depends on whether the health check found the cause.
 ACCOUNT_LOCKED = "131031"
+
+# A reply to a customer who isn't on a test number's list. The number isn't
+# blocked: it was never able to reach them.
+TEST_NUMBER_RECIPIENT = "131030"
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,8 @@ class Advice:
     notes: Tuple[str, ...] = ()
     # The fix ends with reconnecting the number in ChatterMate
     reconnect: bool = False
+    # Whose side the fix is on
+    meta_side: str = META_SIDE
 
 
 _ADD_A_CARD = Advice(
@@ -117,6 +127,55 @@ _RESET_PIN = Advice(
     reconnect=True,
 )
 
+_TEST_NUMBER = Advice(
+    title="This is a Meta test number, so it can't message your customers",
+    steps=(
+        "Go to Settings, Integrations, then Manage on the WhatsApp card.",
+        "Click Add number and connect your own WhatsApp number.",
+    ),
+    notes=(
+        "Just testing? On developers.facebook.com, open your app, go to WhatsApp, then API Setup, "
+        "and add the phone number under To (5 numbers at most).",
+    ),
+    action_label="Open Meta test list",
+    action_url=META_APPS_URL,
+    meta_side="This is how Meta's test numbers work, not a ChatterMate issue.",
+)
+
+_GRANT_PERMISSIONS = Advice(
+    title="Meta says ChatterMate can't send from this number",
+    steps=(
+        "In ChatterMate, go to Settings, Integrations, then Manage on the WhatsApp card.",
+        "Click Reconnect and allow every permission Meta asks for.",
+        "If you connected your own Meta app, check its system user has full control of this WhatsApp Business account.",
+    ),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+    reconnect=True,
+)
+
+_POLICY_RESTRICTED = Advice(
+    title="Meta has restricted this number for a policy issue",
+    steps=(
+        "Open WhatsApp Manager on business.facebook.com.",
+        "Read the alert on this number or its WhatsApp Business account.",
+        "Fix what it names, or request a review from Business Support Home.",
+    ),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+)
+
+_SPAM_LIMITED = Advice(
+    title="Meta limited this number because customers blocked or reported it",
+    steps=(
+        "Open WhatsApp Manager and check the number's quality rating.",
+        "Send fewer messages people didn't ask for, and make templates clearly useful.",
+    ),
+    notes=("The limit lifts as the quality rating improves.",),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+)
+
 GENERIC = Advice(
     title="Meta is blocking messages from this number",
     steps=(
@@ -135,6 +194,12 @@ ADVICE: Dict[str, Advice] = {
     ACCOUNT_LOCKED: _CHECK_CARD_THEN_REVIEW,
     "133010": _REGISTER_AGAIN,   # number not registered for Cloud API
     "133005": _RESET_PIN,        # two-step verification PIN mismatch
+    TEST_NUMBER_RECIPIENT: _TEST_NUMBER,  # recipient not on a test number's allowed list
+    "10": _GRANT_PERMISSIONS,    # permission denied
+    "200": _GRANT_PERMISSIONS,
+    "131005": _GRANT_PERMISSIONS,  # access denied
+    "368": _POLICY_RESTRICTED,   # temporarily blocked for policy violations
+    "131048": _SPAM_LIMITED,     # spam rate limit
 }
 
 # Codes that limit a number without blocking replies -> the note shown beside

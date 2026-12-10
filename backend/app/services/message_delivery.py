@@ -34,6 +34,7 @@ from app.models.session_to_agent import SessionToAgent
 from app.repositories.channels import ChannelAccountRepository, ChannelConversationRepository
 from app.repositories.chat import ChatRepository
 from app.services.business_message import forget_business_message
+from app.services.channel_send_problems import track_send
 from app.services.channel_status import record_sent
 from app.core.logger import get_logger
 
@@ -48,6 +49,9 @@ class DeliveryResult:
     reason: Optional[str] = None
     # A WhatsApp template message could reopen the conversation
     can_template: bool = False
+    # The platform's code for a refused send (Meta: 131030), for the advice
+    # the inbox shows (app.channels.send_failures)
+    error_code: Optional[str] = None
     # The channel's id for the sent message (WhatsApp wamid), for callers that
     # report it on (the external-app send API)
     external_message_id: Optional[str] = None
@@ -131,11 +135,13 @@ async def _deliver_to_channel(db: Session, session_record: SessionToAgent,
         return DeliveryResult(ok=True)
 
     sent = await _send_reply(adapter, account, conversation, text, interactive)
-    ChannelAccountRepository(db).track_send_result(account, sent.result)
+    track_send(db, account, sent.result)
     if not sent.result.ok:
         logger.error(f"Failed delivering to {channel} session {session_id}: {sent.result.error}")
+        code = sent.result.error_code
         return DeliveryResult(ok=False, reason=sent.result.error or 'send_failed',
-                              can_template=sent.result.can_template)
+                              can_template=sent.result.can_template,
+                              error_code=str(code) if code is not None else None)
     if message_id is not None:
         await _record_delivery(db, adapter, account, message_id, sent)
     if source == MessageSource.HUMAN:

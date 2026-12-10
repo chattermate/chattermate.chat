@@ -425,7 +425,7 @@ export class InboxPage {
 
   /** The strip's dialog: the steps for each blocked number */
   whatsAppBlockedFix(): Locator {
-    return this.page.getByRole('dialog', { name: 'WhatsApp replies blocked' })
+    return this.page.getByRole('dialog', { name: 'Fix WhatsApp replies' })
   }
 
   /** The agent's message bubble that carries `text`. */
@@ -436,6 +436,11 @@ export class InboxPage {
   /** An AI reply in the open thread */
   aiMessage(text: string): Locator {
     return this.page.locator('.message.bot').filter({ hasText: text })
+  }
+
+  /** Under a message that wasn't delivered: why, and what to do */
+  deliveryNote(message: Locator): Locator {
+    return message.getByRole('note', { name: 'Why it wasn\'t delivered' })
   }
 
   /** The download link for an attachment in the open chat. */

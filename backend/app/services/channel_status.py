@@ -32,9 +32,8 @@ from app.database import close_session, release_connection, session_off_loop
 from app.models.chat_history import ChatHistory
 from app.repositories.channels import ChannelAccountRepository
 from app.repositories.chat import ChatRepository
-from app.repositories.session_to_agent import SessionToAgentRepository
-from app.services.agent_rooms import emit_to_org_inbox
 from app.services.channel_send_problems import track_receipt
+from app.services.delivery_failures import emit_message_status, message_status_payload
 from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
@@ -131,16 +130,13 @@ async def _apply(db: Session, message: ChatHistory, event: StatusEvent) -> None:
         # that failure becomes visible.
         # Blocked: the platform refused it because of the account, which the
         # inbox explains rather than leaving it to look like our failure
-        chat_repo.mark_delivery_failed(message.id, event.error, blocked=event.account_blocked)
-    session = SessionToAgentRepository(db).get_session(message.session_id)
-    await emit_to_org_inbox('message_status', {
-        'session_id': str(message.session_id),
-        'message_id': message.id,
-        'external_message_id': message.external_message_id,
-        'channel_status': message.channel_status,
-        'delivery_status': (message.attributes or {}).get('delivery_status'),
-        'delivery_blocked': bool((message.attributes or {}).get('delivery_blocked')),
-    }, message.organization_id, session.user_id if session else None)
+        chat_repo.mark_delivery_failed(message.id, event.error, blocked=event.account_blocked,
+                                       code=event.error_code)
+        db.refresh(message)
+    await emit_message_status(db, message_status_payload(
+        message.id, message.session_id, message.attributes,
+        external_message_id=message.external_message_id,
+        channel_status=message.channel_status), message.organization_id)
 
 
 def _pending_key(account_id: UUID, external_message_id: str) -> str:
@@ -183,6 +179,7 @@ def _serialize(event: StatusEvent) -> str:
         'status': event.status.value,
         'timestamp': event.timestamp.isoformat() if event.timestamp else None,
         'error': event.error,
+        'error_code': event.error_code,
         'account_blocked': event.account_blocked,
     })
 
@@ -196,5 +193,6 @@ def _deserialize(raw: str, external_message_id: str) -> StatusEvent:
         status=DeliveryState(data['status']),
         timestamp=datetime.fromisoformat(data['timestamp']) if data['timestamp'] else None,
         error=data.get('error'),
+        error_code=data.get('error_code'),
         account_blocked=bool(data.get('account_blocked')),
     )

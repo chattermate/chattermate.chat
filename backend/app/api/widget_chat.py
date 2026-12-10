@@ -24,6 +24,7 @@ from typing import Optional
 from fastapi import APIRouter
 from socketio.exceptions import ConnectionRefusedError as SocketRefused
 from app.channels.constants import MessageSource
+from app.channels.send_failures import DELIVERY_ADVICE_ATTRIBUTE
 from app.core.config import settings
 from app.core.socketio import sio
 from app.core.logger import get_logger
@@ -93,6 +94,7 @@ from app.services.reply_turns import wait_for_reply, writing_reply
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
+from app.services.delivery_failures import report_delivery_failure
 from app.services.message_delivery import deliver_to_customer
 from app.repositories.rating import RatingRepository
 from app.services.ticket_csat import record_conversation_rating
@@ -1392,18 +1394,11 @@ async def handle_agent_message(sid, data):
                                              message_id=created_message.id,
                                              source=MessageSource.HUMAN)
         if not delivery.ok:
-            if delivery.reason == 'window_expired':
-                error_message = (
-                    "The customer's messaging window has expired — "
-                    "send an approved template message to re-open the conversation."
-                    if delivery.can_template else
-                    "The customer's messaging window has expired; this message could not be delivered."
-                )
-            else:
-                error_message = 'Message saved but could not be delivered to the customer.'
-            chat_repo.mark_delivery_failed(created_message.id, delivery.reason)
+            written = await report_delivery_failure(db, created_message.id, delivery)
+            advice = written.get(DELIVERY_ADVICE_ATTRIBUTE) or {}
             await sio.emit('error', {
-                'error': error_message,
+                'error': ' '.join(filter(None, (advice.get('reason'), advice.get('fix'))))
+                or 'Message saved but could not be delivered to the customer.',
                 'type': 'delivery_error',
                 'session_id': session_id,
                 'client_id': client_id,
@@ -1411,6 +1406,7 @@ async def handle_agent_message(sid, data):
                 # Lets the inbox offer the template action only when sending one
                 # would actually reopen the conversation.
                 'can_template': delivery.can_template,
+                DELIVERY_ADVICE_ATTRIBUTE: advice or None,
             }, to=sid, namespace='/agent')
 
     except Exception as e:

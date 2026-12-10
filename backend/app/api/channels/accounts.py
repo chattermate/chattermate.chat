@@ -36,11 +36,13 @@ from app.core.error_handlers import ClientSafeHTTPException
 from app.database import get_db
 from app.models.channels import ChannelType
 from app.models.organization import Organization
-from app.channels.whatsapp_send_problems import HELP_URL, META_SIDE, SendProblem, advice_for
-from app.models.schemas.channel import ChannelAccountOut, SendProblemAdviceOut
+from app.channels.whatsapp_send_problems import HELP_URL, SendProblem, advice_for
+from app.channels.whatsapp_number_status import is_test_number, number_status
+from app.models.schemas.channel import ChannelAccountOut, NumberStatusOut, SendProblemAdviceOut
+from app.services.whatsapp_number_status import refresh_number_status
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, AgentChannelConfigRepository
-from app.repositories.channels.accounts import needs_reconnect, send_problem_record
+from app.repositories.channels.accounts import needs_reconnect, number_status_fields, send_problem_record
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -103,6 +105,7 @@ def to_account_out(
     problem = send_problem_record(account)
     out.send_problem = problem.error if problem else None
     out.send_problem_advice = send_problem_advice_out(problem) if problem else None
+    out.number_status = number_status_out(account)
     # Meta asks for this token when the customer points their app at us
     if include_webhook_url and is_own_app(account):
         out.webhook_verify_token = account.webhook_secret
@@ -118,9 +121,39 @@ def to_account_out(
 def send_problem_advice_out(problem: SendProblem) -> SendProblemAdviceOut:
     advice = advice_for(problem)
     return SendProblemAdviceOut(
-        code=problem.code, title=advice.title, meta_side=META_SIDE, meta_message=problem.error,
+        code=problem.code, title=advice.title, meta_side=advice.meta_side, meta_message=problem.error,
         steps=list(advice.steps), notes=list(advice.notes), action_label=advice.action_label,
         action_url=advice.action_url, help_url=HELP_URL, reconnect=advice.reconnect)
+
+
+def number_status_out(account) -> Optional[NumberStatusOut]:
+    fields = number_status_fields(account)
+    status = number_status(fields)
+    if status is None:
+        return None
+    return NumberStatusOut(
+        state=status.state, headline=status.headline, details=list(status.details),
+        test_number=is_test_number(fields), quality_rating=fields.get("quality_rating"),
+        messaging_limit_tier=fields.get("messaging_limit_tier"), name_status=fields.get("name_status"),
+        display_phone_number=fields.get("display_phone_number"), checked_at=fields.get("checked_at"))
+
+
+@router.post("/accounts/{account_id}/number-status", response_model=ChannelAccountOut)
+async def refresh_channel_number_status(
+    account_id: UUID,
+    force: bool = False,
+    current_user: User = Depends(require_permissions("manage_organization")),
+    organization: Organization = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    """Read what Meta says about a WhatsApp number now (test number, display
+    name review, quality, limits, blocks). Reuses a read from the last few
+    minutes unless `force`."""
+    account = get_org_account_or_404(db, account_id, organization)
+    if account.channel_type != ChannelType.WHATSAPP.value:
+        raise HTTPException(status_code=400, detail="Only WhatsApp numbers have a number status")
+    await refresh_number_status(db, account, force=force)
+    return to_account_out(db, account)
 
 
 @router.get("/limits", response_model=Dict[str, Optional[int]])
