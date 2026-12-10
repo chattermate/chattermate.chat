@@ -29,7 +29,7 @@ from app.channels.constants import DEFAULT_TEMPLATE_LANGUAGE, MessageSource
 from app.utils.customer_names import placeholder_name
 from app.services.channel_opt_outs import is_opted_out
 from app.services.business_message import remember_business_message
-from app.services.channel_send_problems import track_send
+from app.services.channel_send_problems import record_access_lost, track_send
 from app.services.channel_status import record_sent
 from app.services.chat_notifications import team_not_yet_notified
 from app.channels.meta_base import fetch_message_templates, graph_auth_refused, graph_detail
@@ -165,7 +165,7 @@ async def _approved_outbound_template(db: Session, account: ChannelAccount,
         ok, data = await fetch_message_templates(waba_id, credentials["access_token"])
         if not ok:
             if graph_auth_refused(data):
-                repo.record_auth_failure(account, graph_detail(data, "Authentication Error"))
+                record_access_lost(db, account, graph_detail(data, "Authentication Error"))
             raise OutboundError(502, "Could not read the account's templates from Meta",
                                 OutboundReason.TEMPLATES_UNREADABLE)
         _template_cache[key] = (time.monotonic() + TEMPLATE_CACHE_SECONDS, data)

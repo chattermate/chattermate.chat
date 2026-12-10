@@ -118,6 +118,10 @@ const saveAgent = async () => {
 
       <!-- Step 2: route to an agent -->
       <div v-else class="tg-modal-body">
+        <div v-if="account.needs_reconnect" class="tg-reconnect" data-testid="telegram-reconnect">
+          <p>Telegram stopped accepting this bot's token. Reconnect to resume replies.</p>
+          <button class="tg-btn tg-btn-primary" @click="account = null">Reconnect</button>
+        </div>
         <p class="tg-connected-note">
           <strong>{{ account.display_name }}</strong> is connected.
           Choose which AI agent answers its messages:
@@ -216,6 +220,24 @@ const saveAgent = async () => {
   margin: 0 0 16px;
   color: var(--muted);
   font-size: 14px;
+}
+
+.tg-reconnect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--error-bg);
+}
+
+.tg-reconnect p {
+  margin: 0;
+  flex: 1;
+  color: var(--error-color);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .tg-actions {

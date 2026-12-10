@@ -40,6 +40,8 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 MAX_MESSAGE_LENGTH = 5000
 # Loading-animation duration: 5–60, in multiples of 5 (auto-dismissed on reply)
 LOADING_ANIMATION_SECONDS = 20
+# LINE no longer accepts the channel access token
+TOKEN_REFUSED = 401
 # Failures that happen before a request reaches LINE: safe to send again
 NOT_SENT_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
@@ -193,7 +195,8 @@ class LineAdapter(ChannelAdapter):
                 json={"to": to, "messages": messages},
             )
             if response.status_code >= 300:
-                return SendResult(ok=False, error=_error_message(response))
+                return SendResult(ok=False, error=_error_message(response),
+                                  auth_failed=response.status_code == TOKEN_REFUSED)
             return SendResult(ok=True)
         except Exception as e:
             logger.error(f"LINE send failed: {e}")

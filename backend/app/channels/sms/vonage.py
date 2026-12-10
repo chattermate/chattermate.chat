@@ -29,6 +29,8 @@ from app.core.logger import get_logger
 logger = get_logger(__name__)
 
 VONAGE_SMS_URL = "https://rest.nexmo.com/sms/json"
+# Vonage answers 200 with this status when the API key or secret is wrong
+INVALID_CREDENTIALS = "4"
 
 
 def _verify_hmac_signature(params: dict, signature_secret: str) -> bool:
@@ -90,7 +92,8 @@ class VonageProvider(SmsProvider):
             data = response.json()
             message = (data.get("messages") or [{}])[0]
             if message.get("status") != "0":
-                return SendResult(ok=False, error=str(message.get("error-text") or "Vonage send failed"))
+                return SendResult(ok=False, error=str(message.get("error-text") or "Vonage send failed"),
+                                  auth_failed=message.get("status") == INVALID_CREDENTIALS)
             return SendResult(ok=True, external_message_id=message.get("message-id"))
         except Exception as e:
             logger.error(f"Vonage send failed: {e}")

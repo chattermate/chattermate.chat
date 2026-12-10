@@ -312,6 +312,23 @@ describe('ThreadMessage', () => {
     expect(note.findAll('a').map(a => a.text())).toEqual(['Open Meta test list'])
   })
 
+  it('a lost connection offers only reconnecting: there is no guide to link', () => {
+    const note = mountMessage({
+      message_type: 'bot',
+      attributes: {
+        delivery_status: 'The user must be an administrator, editor, or moderator of the page',
+        delivery_advice: {
+          reason: "The Facebook account that connected this Page can't manage it anymore.",
+          fix: 'Ask a Page admin to reconnect it in Settings, Integrations.',
+          scope: 'number', code: '190', help_url: '',
+          action_label: 'Reconnect', action_url: '/settings/integrations',
+        },
+      },
+    }).find('.delivery-note')
+    expect(note.findAllComponents(RouterLinkStub).map(l => [l.text(), l.props('to')])).toEqual([['Reconnect', '/settings/integrations']])
+    expect(note.findAll('a').map(a => a.text())).toEqual(['Reconnect'])
+  })
+
   it('a reply refused for its own reason has no account fix link', () => {
     const note = mountMessage({
       message_type: 'agent', user_id: 'me',

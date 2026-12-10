@@ -151,7 +151,7 @@ async def test_a_refused_token_marks_the_account_for_reconnection(db, test_agent
     monkeypatch.setattr(message_delivery, "get_adapter", lambda c: adapter)
 
     result = await deliver_to_customer(db, session, {'message': 'hello'}, source=MessageSource.AI)
-    assert result.ok is False
+    assert (result.ok, result.auth_failed) == (False, True)
     db.refresh(account)
     assert needs_reconnect(account) is True
 

@@ -13,15 +13,16 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-Keeping a channel account's send problem current: set it when the platform
-blocks the account, diagnose why, clear it once a message gets through, and
-tell the business the first time it appears.
+Keeping what stops a channel account sending current: set it when the
+platform blocks the account or refuses its credentials, diagnose why, clear it
+once a message gets through, and tell the business the first time it appears.
 """
 
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Set
+from typing import Awaitable, Callable, Optional, Set
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -49,6 +50,12 @@ try:
     from app.enterprise.services.send_problem_email import email_send_problem
 except ImportError:
     email_send_problem = None
+
+try:
+    # Hosted: email the business when a channel has to be reconnected
+    from app.enterprise.services.access_lost_email import email_access_lost
+except ImportError:
+    email_access_lost = None
 
 logger = get_logger(__name__)
 
@@ -117,7 +124,8 @@ def track_send(db: Session, account: ChannelAccount, result: SendResult) -> None
     refused because of the number itself (Meta's test number, missing
     permissions, a policy restriction) is stored as its send problem, so the
     account card and inbox explain it instead of each reply failing alone."""
-    ChannelAccountRepository(db).track_send_result(account, result)
+    if ChannelAccountRepository(db).track_send_result(account, result):
+        _announce(account, email_access_lost)
     if result.ok or result.auth_failed or account.channel_type != ChannelType.WHATSAPP.value:
         return
     advice = advice_for_failure(result.error, result.error_code)
@@ -129,6 +137,13 @@ def track_send(db: Session, account: ChannelAccount, result: SendResult) -> None
         error=meta_text(result.error) or advice.reason, code=advice.code))
 
 
+def record_access_lost(db: Session, account: ChannelAccount, error: Optional[str]) -> None:
+    """Flag the account for reconnecting (the platform refused its credentials
+    outside a send) and, the first time, tell the business."""
+    if ChannelAccountRepository(db).record_auth_failure(account, error):
+        _announce(account, email_access_lost)
+
+
 def record_send_problem(db: Session, account: ChannelAccount,
                         problem: Optional[SendProblem]) -> None:
     """Store the problem (None clears it) and, the first time an account
@@ -136,7 +151,7 @@ def record_send_problem(db: Session, account: ChannelAccount,
     if ChannelAccountRepository(db).set_send_problem(account, problem):
         logger.warning(f"{account.channel_type} account {account.id} cannot send: "
                        f"{problem.code} {problem.error}")
-        _announce(account)
+        _announce(account, email_send_problem)
 
 
 def _recheck_due(account: ChannelAccount) -> bool:
@@ -144,13 +159,14 @@ def _recheck_due(account: ChannelAccount) -> bool:
     return checked is None or datetime.now(timezone.utc) - checked >= RECHECK_AFTER
 
 
-def _announce(account: ChannelAccount) -> None:
-    if email_send_problem is None:
+def _announce(account: ChannelAccount,
+              email: Optional[Callable[[UUID, UUID], Awaitable[None]]]) -> None:
+    if email is None:
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return  # no loop to send from (a script): the dashboard still shows it
-    task = loop.create_task(email_send_problem(account.organization_id, account.id))
+    task = loop.create_task(email(account.organization_id, account.id))
     _announcements.add(task)
     task.add_done_callback(_announcements.discard)

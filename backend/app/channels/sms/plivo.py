@@ -22,7 +22,7 @@ from typing import ClassVar, List
 from app.channels.base import InboundMessage, SendResult
 from app.channels.sms.base import (
     CredentialField, SmsProvider, SmsWebhookRequest,
-    get_http_client, inbound, register_provider,
+    failed_send, get_http_client, inbound, json_body, register_provider,
 )
 from app.models.channels import ChannelAccount
 from app.core.logger import get_logger
@@ -70,9 +70,9 @@ class PlivoProvider(SmsProvider):
                 auth=(creds["auth_id"], creds["auth_token"]),
                 json={"src": account.external_account_id, "dst": to, "text": text},
             )
-            data = response.json()
+            data = json_body(response)
             if response.status_code >= 300:
-                return SendResult(ok=False, error=str(data.get("error") or f"HTTP {response.status_code}"))
+                return failed_send(response, data.get("error"))
             ids = data.get("message_uuid") or []
             return SendResult(ok=True, external_message_id=ids[0] if ids else None)
         except Exception as e:

@@ -92,6 +92,8 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
 const failure = computed(() => deliveryAdvice(props.message.attributes))
 // A fix in our own dashboard is in Settings, which not everyone can open
 const fixInDashboard = computed(() => !!failure.value?.action_url?.startsWith('/'))
+// The help page is for the business: only problems with its account have one
+const showHelpLink = computed(() => failure.value?.scope === 'number' && !!failure.value.help_url)
 const showFixLink = computed(() => !!failure.value?.action_url
   && (!fixInDashboard.value || permissionChecks.canManageOrganization()))
 </script>
@@ -174,7 +176,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
       <p v-if="failure" class="delivery-note" role="note" aria-label="Why it wasn't delivered">
         <span class="delivery-reason">{{ failure.reason }}</span>
         {{ failure.fix }}
-        <span v-if="showFixLink || failure.scope === 'number'" class="delivery-links">
+        <span v-if="showFixLink || showHelpLink" class="delivery-links">
         <router-link v-if="showFixLink && fixInDashboard" :to="failure.action_url!" class="delivery-fix">{{ failure.action_label }}</router-link>
         <a
           v-else-if="showFixLink"
@@ -184,7 +186,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
           class="delivery-fix"
         >{{ failure.action_label }}</a>
         <a
-          v-if="failure.scope === 'number'"
+          v-if="showHelpLink"
           :href="failure.help_url"
           target="_blank"
           rel="noopener noreferrer"
