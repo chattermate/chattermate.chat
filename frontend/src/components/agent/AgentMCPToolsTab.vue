@@ -543,7 +543,7 @@ onMounted(() => {
             <div v-for="tool in availableMCPTools" :key="tool.id" class="tool-row">
               <div class="cell name-cell">
                 <div class="tool-name">
-                  <h5>{{ tool.name }}<span v-if="!tool.enabled" class="off-tag">off</span></h5>
+                  <h5>{{ tool.name }} <span v-if="!tool.enabled" class="off-tag">off</span></h5>
                   <p v-if="tool.description">{{ tool.description }}</p>
                 </div>
               </div>

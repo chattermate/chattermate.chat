@@ -23,6 +23,7 @@ vi.mock('@/services/mcp', () => ({
   mcpService: {
     testMCPTool: vi.fn(),
     updateMCPTool: vi.fn(),
+    getAgentMCPTools: vi.fn(),
     getOrganizationMCPTools: vi.fn(),
   },
 }))
@@ -156,6 +157,17 @@ describe('useMCPTools on/off switch', () => {
     expect(agentMCPTools.value[0].enabled).toBe(false)
     expect(toast.error).toHaveBeenCalledWith('Not allowed')
     expect(switchingToolId.value).toBeNull()
+  })
+
+  it('saving an edit never touches the switch', async () => {
+    vi.mocked(mcpService.updateMCPTool).mockResolvedValue(connector(1, false))
+    vi.mocked(mcpService.getAgentMCPTools).mockResolvedValue({ id: 'agent-1', name: 'A', mcp_tools: [] })
+    const { startEdit, saveMCPTool } = useMCPTools('agent-1')
+
+    startEdit({ ...connector(1, true), transport_type: 'http', url: 'https://x.test/mcp' })
+    await saveMCPTool()
+
+    expect(vi.mocked(mcpService.updateMCPTool).mock.calls[0][1]).not.toHaveProperty('enabled')
   })
 
   it('offers switched-off connectors for linking too', async () => {
