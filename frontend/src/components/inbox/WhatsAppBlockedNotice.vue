@@ -17,14 +17,14 @@ limitations under the License.
 <script setup lang="ts" name="WhatsAppBlockedNotice">
 import { computed, ref } from 'vue'
 import type { ChannelAccount } from '@/services/channels'
-import { blockedAccounts } from '@/utils/sendProblem'
+import { blockedAccounts, isTestNumberProblem } from '@/utils/sendProblem'
 import { accountNamesSummary } from '@/utils/channelAccounts'
 import BaseModal from '@/components/common/BaseModal.vue'
 import SendProblemGuide from '@/components/integrations/SendProblemGuide.vue'
 
 /**
- * One slim line above the inbox list while Meta blocks replies from a
- * WhatsApp number. Not dismissible: every reply the AI or the team sends
+ * One slim line above the inbox list while a WhatsApp number can't reach
+ * customers: Meta blocks it, or it's only a test number. Not dismissible: every reply the AI or the team sends
  * from it fails until the business fixes it in Meta, and it goes away by
  * itself once a reply is delivered.
  */
@@ -34,22 +34,30 @@ const blocked = computed(() => blockedAccounts(props.accounts))
 const guideOpen = ref(false)
 
 const accountName = (a: ChannelAccount) => a.display_name || a.external_account_id
-const names = computed(() => accountNamesSummary(
-  blocked.value.map(a => ({ ...a, display_name: accountName(a) }))))
-// The same sentence for every code: the fix is in their Meta account
-const metaSide = computed(() => blocked.value[0]?.send_problem_advice?.meta_side ?? '')
+const namesOf = (accounts: ChannelAccount[]) =>
+  accountNamesSummary(accounts.map(a => ({ ...a, display_name: accountName(a) })))
+const testNumbers = computed(() => blocked.value.filter(isTestNumberProblem))
+const metaBlocked = computed(() => blocked.value.filter(a => !isTestNumberProblem(a)))
+// The same sentence for every blocking code: the fix is in their Meta account
+const metaSide = computed(() => metaBlocked.value[0]?.send_problem_advice?.meta_side ?? '')
 </script>
 
 <template>
   <div v-if="blocked.length" class="wab" role="status" data-testid="whatsapp-blocked-strip">
     <font-awesome-icon icon="fa-brands fa-whatsapp" class="wab-icon" aria-hidden="true" />
     <p class="wab-text">
-      <strong>Meta is blocking WhatsApp replies from {{ names }}.</strong>
-      {{ metaSide }}
+      <span v-if="metaBlocked.length" class="wab-line">
+        <strong>Meta is blocking WhatsApp replies from {{ namesOf(metaBlocked) }}.</strong>
+        {{ metaSide }}
+      </span>
+      <span v-if="testNumbers.length" class="wab-line">
+        <strong>Meta test numbers can't message your customers: {{ namesOf(testNumbers) }}.</strong>
+        Connect your own WhatsApp number to reply to everyone.
+      </span>
     </p>
     <button type="button" class="wab-cta" @click="guideOpen = true">How to fix</button>
 
-    <BaseModal v-if="guideOpen" title="WhatsApp replies blocked" width="520px" @close="guideOpen = false">
+    <BaseModal v-if="guideOpen" title="Fix WhatsApp replies" width="520px" @close="guideOpen = false">
       <div class="wab-guides">
         <div v-for="account in blocked" :key="account.id" class="wab-guide">
           <h4 v-if="blocked.length > 1" class="wab-name">{{ accountName(account) }}</h4>
@@ -86,6 +94,14 @@ const metaSide = computed(() => blocked.value[0]?.send_problem_advice?.meta_side
   font-size: 13px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.wab-line {
+  display: block;
+}
+
+.wab-line + .wab-line {
+  margin-top: 4px;
 }
 
 .wab-text strong {

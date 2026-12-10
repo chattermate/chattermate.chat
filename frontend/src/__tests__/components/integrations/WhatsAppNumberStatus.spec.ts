@@ -53,7 +53,7 @@ describe('WhatsAppNumberStatus', () => {
   it('the numbers list flags a test number', () => {
     const account = { id: 'a', channel_type: 'whatsapp', external_account_id: '1', is_active: true, agent_id: 'x',
       number_status: status({ state: 'test', test_number: true }) } as ChannelAccount
-    expect(ACCOUNT_LISTS.whatsapp.problem(account)).toBe('Test number: only reaches numbers you add in Meta')
+    expect(ACCOUNT_LISTS.whatsapp.problem(account)).toBe("Test number: can't message your customers")
     expect(ACCOUNT_LISTS.whatsapp.problem({ ...account, number_status: status({}) })).toBeNull()
   })
 })

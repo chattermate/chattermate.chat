@@ -740,6 +740,14 @@ onMounted(async () => {
       connectSlack()
     }
   }
+
+  // The inbox's "Connect your number", under a reply a test number couldn't send
+  if (route.query.connect === 'whatsapp') {
+    window.history.replaceState({}, document.title, window.location.pathname)
+    const accounts = accountsFor('whatsapp')
+    if (accounts.length) accountsListChannel.value = 'whatsapp'
+    else openAccountDialog('whatsapp', null)
+  }
 })
 </script>
 

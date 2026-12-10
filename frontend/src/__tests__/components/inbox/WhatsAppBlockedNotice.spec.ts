@@ -58,6 +58,17 @@ describe('WhatsAppBlockedNotice', () => {
     expect(strip.findAll('button').map(b => b.text())).toEqual(['How to fix'])
   })
 
+  it('a test number is limited, not blocked', () => {
+    const test = number('3', { send_problem: 'not in allowed list', send_problem_advice: { ...advice, code: '131030' } })
+    const strip = (accounts: ChannelAccount[]) => mountNotice(accounts).find('[data-testid="whatsapp-blocked-strip"]').text()
+
+    expect(strip([test])).toContain("Meta test numbers can't message your customers: Shop 3.")
+    expect(strip([test])).not.toContain('Meta is blocking')
+    // Beside a blocked one, each gets its own line
+    expect(strip([blocked('2'), test])).toContain('Meta is blocking WhatsApp replies from Shop 2.')
+    expect(strip([blocked('2'), test])).toContain("Meta test numbers can't message your customers: Shop 3.")
+  })
+
   it('opens the steps for each blocked number', async () => {
     const wrapper = mountNotice([blocked('1'), blocked('2')])
 

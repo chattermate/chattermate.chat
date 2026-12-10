@@ -25,6 +25,7 @@ import type { Message } from '@/types/chat'
 import { getInitials } from '@/utils/text'
 import { renderChatMarkdown } from '@/utils/chatMarkdown'
 import { visitorFeedbackIn } from '@/utils/visitorFeedback'
+import { permissionChecks } from '@/utils/permissions'
 import { navIconSvg } from '@/components/layout/navIcons'
 import MessageStatusTicks from '@/components/conversations/MessageStatusTicks.vue'
 import QuickReplyChips from '@/components/conversations/QuickReplyChips.vue'
@@ -89,6 +90,10 @@ const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.m
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
 // Why it didn't reach the customer, and what to do
 const failure = computed(() => deliveryAdvice(props.message.attributes))
+// A fix in our own dashboard is in Settings, which not everyone can open
+const fixInDashboard = computed(() => !!failure.value?.action_url?.startsWith('/'))
+const showFixLink = computed(() => !!failure.value?.action_url
+  && (!fixInDashboard.value || permissionChecks.canManageOrganization()))
 </script>
 
 <template>
@@ -169,10 +174,11 @@ const failure = computed(() => deliveryAdvice(props.message.attributes))
       <p v-if="failure" class="delivery-note" role="note" aria-label="Why it wasn't delivered">
         <span class="delivery-reason">{{ failure.reason }}</span>
         {{ failure.fix }}
-        <span v-if="failure.action_url || failure.scope === 'number'" class="delivery-links">
+        <span v-if="showFixLink || failure.scope === 'number'" class="delivery-links">
+        <router-link v-if="showFixLink && fixInDashboard" :to="failure.action_url!" class="delivery-fix">{{ failure.action_label }}</router-link>
         <a
-          v-if="failure.action_url"
-          :href="failure.action_url"
+          v-else-if="showFixLink"
+          :href="failure.action_url!"
           target="_blank"
           rel="noopener noreferrer"
           class="delivery-fix"
@@ -183,7 +189,7 @@ const failure = computed(() => deliveryAdvice(props.message.attributes))
           target="_blank"
           rel="noopener noreferrer"
           class="delivery-fix"
-        >How to fix</a>
+        >{{ failure.help_label || 'How to fix' }}</a>
         </span>
       </p>
     </div>

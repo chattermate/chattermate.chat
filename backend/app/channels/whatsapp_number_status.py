@@ -93,8 +93,8 @@ def number_status(fields: Optional[dict]) -> Optional[NumberStatus]:
         return NumberStatus(BLOCKED, "Blocked by Meta: replies fail until it's fixed in your Meta account", details)
     if is_test_number(fields):
         return NumberStatus(TEST, "Test number: can only message up to 5 numbers you add in Meta", (
-            "Add them in your Meta app under WhatsApp, then API Setup.",
-            "Connect your own business number to reach every customer.",
+            "Connect your own WhatsApp number to reply to every customer.",
+            "Just testing? On developers.facebook.com, open your app, go to WhatsApp, then API Setup, and add numbers under To.",
         ))
     if str(fields.get("code_verification_status") or "").upper() == "EXPIRED":
         return NumberStatus(PENDING, "Number verification expired: verify it again in WhatsApp Manager", details)

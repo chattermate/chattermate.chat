@@ -313,7 +313,7 @@ async def test_a_refused_ai_reply_says_why_and_tells_open_inboxes(db, routed_acc
     advice = message.attributes["delivery_advice"]
     assert message.attributes["delivery_status"] == refused.reason
     assert advice["code"] == "131030" and advice["scope"] == "number"
-    assert "test number" in advice["reason"] and "API Setup" in advice["fix"]
+    assert "test number" in advice["reason"] and "Connect your own" in advice["fix"]
 
     statuses = [c for c in mock_sio.emit.await_args_list if c.args[0] == "message_status"]
     assert statuses, "no live message_status event for the failed AI reply"

@@ -27,6 +27,7 @@ limitations under the License.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '@/utils/apiError'
+import { isTestNumberProblem } from '@/utils/sendProblem'
 import channelsService, {
   type ChannelAccount,
   type MessengerSignupPage,
@@ -174,7 +175,9 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     })
     onConnected(account)
     const name = account.display_name || 'WhatsApp'
-    if (account.send_problem) {
+    if (isTestNumberProblem(account)) {
+      toast.warning(`Connected ${name}. It's a Meta test number, so it can't message your customers.`)
+    } else if (account.send_problem) {
       toast.warning(`Connected ${name}, but Meta is blocking replies from it. See the fix below.`)
     } else {
       toast.success(`Connected ${name}`)

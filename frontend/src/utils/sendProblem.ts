@@ -33,7 +33,10 @@ export interface DeliveryAdvice {
   scope: 'message' | 'number'
   code?: string | null
   help_url: string
+  /** The help link's text (absent on messages stored before it existed) */
+  help_label?: string
   action_label?: string | null
+  /** Outside link, or a path in the dashboard ("/settings/…") */
   action_url?: string | null
 }
 
@@ -41,6 +44,13 @@ export interface DeliveryAdvice {
  *  older message stored only the bare failure) */
 export const deliveryAdvice = (attributes?: Record<string, any> | null): DeliveryAdvice | null =>
   attributes?.delivery_status && attributes.delivery_advice?.reason ? attributes.delivery_advice : null
+
+/** Meta's code for a customer a test number isn't allowed to message */
+const TEST_NUMBER_CODE = '131030'
+
+/** The account is a Meta test number that was refused: limited, not blocked */
+export const isTestNumberProblem = (account: ChannelAccount): boolean =>
+  account.send_problem_advice?.code === TEST_NUMBER_CODE
 
 /** Accounts Meta won't let send, each with its advice. Expired access comes
  *  first elsewhere: until it is reconnected nothing else can be checked. */

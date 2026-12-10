@@ -35,9 +35,17 @@ BILLING_URL = "https://business.facebook.com/billing_hub/accounts"
 SUPPORT_HOME_URL = "https://business.facebook.com/business-support-home"
 WHATSAPP_MANAGER_URL = "https://business.facebook.com/wa/manage/home/"
 
+# Where Meta lists a developer's apps; each has its test recipients under
+# WhatsApp, then API Setup
+META_APPS_URL = "https://developers.facebook.com/apps/"
+
 # The code a "locked" receipt carries. It says nothing about why, so its
 # advice depends on whether the health check found the cause.
 ACCOUNT_LOCKED = "131031"
+
+# A reply to a customer who isn't on a test number's list. The number isn't
+# blocked: it was never able to reach them.
+TEST_NUMBER_RECIPIENT = "131030"
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,8 @@ class Advice:
     notes: Tuple[str, ...] = ()
     # The fix ends with reconnecting the number in ChatterMate
     reconnect: bool = False
+    # Whose side the fix is on
+    meta_side: str = META_SIDE
 
 
 _ADD_A_CARD = Advice(
@@ -118,14 +128,18 @@ _RESET_PIN = Advice(
 )
 
 _TEST_NUMBER = Advice(
-    title="This is Meta's test number",
+    title="This is a Meta test number, so it can't message your customers",
     steps=(
-        "A test number can only message up to 5 numbers you add in Meta.",
-        "To test: open your app on developers.facebook.com, go to WhatsApp, then API Setup, and add the number under To.",
-        "To reach real customers: connect your own business number in ChatterMate instead.",
+        "Go to Settings, Integrations, then Manage on the WhatsApp card.",
+        "Click Add number and connect your own WhatsApp number.",
     ),
-    action_label="Open Meta apps",
-    action_url="https://developers.facebook.com/apps/",
+    notes=(
+        "Just testing? On developers.facebook.com, open your app, go to WhatsApp, then API Setup, "
+        "and add the phone number under To (5 numbers at most).",
+    ),
+    action_label="Open Meta test list",
+    action_url=META_APPS_URL,
+    meta_side="This is how Meta's test numbers work, not a ChatterMate issue.",
 )
 
 _GRANT_PERMISSIONS = Advice(
@@ -180,7 +194,7 @@ ADVICE: Dict[str, Advice] = {
     ACCOUNT_LOCKED: _CHECK_CARD_THEN_REVIEW,
     "133010": _REGISTER_AGAIN,   # number not registered for Cloud API
     "133005": _RESET_PIN,        # two-step verification PIN mismatch
-    "131030": _TEST_NUMBER,      # recipient not on a test number's allowed list
+    TEST_NUMBER_RECIPIENT: _TEST_NUMBER,  # recipient not on a test number's allowed list
     "10": _GRANT_PERMISSIONS,    # permission denied
     "200": _GRANT_PERMISSIONS,
     "131005": _GRANT_PERMISSIONS,  # access denied

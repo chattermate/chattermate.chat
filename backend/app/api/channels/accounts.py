@@ -36,7 +36,7 @@ from app.core.error_handlers import ClientSafeHTTPException
 from app.database import get_db
 from app.models.channels import ChannelType
 from app.models.organization import Organization
-from app.channels.whatsapp_send_problems import HELP_URL, META_SIDE, SendProblem, advice_for
+from app.channels.whatsapp_send_problems import HELP_URL, SendProblem, advice_for
 from app.channels.whatsapp_number_status import is_test_number, number_status
 from app.models.schemas.channel import ChannelAccountOut, NumberStatusOut, SendProblemAdviceOut
 from app.services.whatsapp_number_status import refresh_number_status
@@ -121,7 +121,7 @@ def to_account_out(
 def send_problem_advice_out(problem: SendProblem) -> SendProblemAdviceOut:
     advice = advice_for(problem)
     return SendProblemAdviceOut(
-        code=problem.code, title=advice.title, meta_side=META_SIDE, meta_message=problem.error,
+        code=problem.code, title=advice.title, meta_side=advice.meta_side, meta_message=problem.error,
         steps=list(advice.steps), notes=list(advice.notes), action_label=advice.action_label,
         action_url=advice.action_url, help_url=HELP_URL, reconnect=advice.reconnect)
 

@@ -40,17 +40,20 @@ test.describe('why a reply was not delivered', () => {
     const refused = inbox.aiMessage('Your refund is on its way.')
     await expect(refused).toContainText('Not delivered', AI_REPLY)
     const note = inbox.deliveryNote(refused)
-    await expect(note).toContainText("This is Meta's test number")
-    await expect(note).toContainText('API Setup')
-    await expect(note.getByRole('link', { name: 'Open Meta apps' })).toHaveAttribute('href', 'https://developers.facebook.com/apps/')
-    await expect(note.getByRole('link', { name: 'How to fix' })).toHaveAttribute('href', /whatsapp-replies-not-delivered/)
+    await expect(note).toContainText("This is a Meta test number, so it can't message your customers.")
+    await expect(note).toContainText('Connect your own WhatsApp number')
+    await expect(note.getByRole('link', { name: 'Open Meta test list' })).toHaveAttribute('href', 'https://developers.facebook.com/apps/')
+    // An agent can't open Settings, so isn't offered the link there
+    await expect(note.getByRole('link', { name: 'Connect your number' })).toHaveCount(0)
     await restore()
     expect(await chat.replies()).not.toContain('Your refund is on its way.')
 
     // And it stays after a reload
     await inbox.goto()
+    // The strip calls it a test number, not blocked
+    await expect(inbox.whatsAppBlockedStrip()).toContainText("Meta test numbers can't message your customers")
     await inbox.openConversationWith(customer)
-    await expect(inbox.deliveryNote(inbox.aiMessage('Your refund is on its way.'))).toContainText("This is Meta's test number")
+    await expect(inbox.deliveryNote(inbox.aiMessage('Your refund is on its way.'))).toContainText('This is a Meta test number')
   })
 
   test('a reply refused for its own reason says that, and the fix is the template @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
@@ -88,11 +91,20 @@ test.describe('what a connected WhatsApp number can do', () => {
     await integrations.goto()
     await integrations.manage('WhatsApp')
     const label = number.account.display_name ?? ''
-    await expect(integrations.whatsAppNumber(label)).toContainText('Test number: only reaches numbers you add in Meta')
+    await expect(integrations.whatsAppNumber(label)).toContainText("Test number: can't message your customers")
     await integrations.manageWhatsAppNumber(label, 'Assign agent')
     await expect(integrations.numberStatus()).toContainText('Test number: can only message up to 5 numbers you add in Meta')
-    await expect(integrations.numberStatus()).toContainText('Connect your own business number')
+    await expect(integrations.numberStatus()).toContainText('Connect your own WhatsApp number')
     await restore()
+  })
+
+  test('connecting your own number is one link away @channels', async ({ adminApi, page }) => {
+    const number = await connectWhatsAppNumber(adminApi)
+    const integrations = new IntegrationsPage(page)
+    // Where the inbox's "Connect your number" goes
+    await page.goto('/settings/integrations?connect=whatsapp')
+    await expect(integrations.whatsAppNumber(number.account.display_name ?? '')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Add number' })).toBeVisible()
   })
 
   test('a live number says it is ready, with its daily limit @channels', async ({ adminApi, page }) => {

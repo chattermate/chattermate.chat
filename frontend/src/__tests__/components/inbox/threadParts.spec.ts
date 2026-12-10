@@ -31,8 +31,9 @@ import type { ChatDetail, Message } from '@/types/chat'
 
 const people = vi.hoisted(() => ({ getPerson: vi.fn() }))
 vi.mock('@/services/people', () => ({ peopleService: people }))
+const admin = vi.hoisted(() => ({ yes: true }))
 vi.mock('@/utils/permissions', () => ({
-  permissionChecks: { canViewTickets: () => false, canViewPeople: () => true },
+  permissionChecks: { canViewTickets: () => false, canViewPeople: () => true, canManageOrganization: () => admin.yes },
 }))
 vi.mock('@/services/user', () => ({ userService: { getUserId: () => 'me' } }))
 const screen = vi.hoisted(() => ({ mobile: false, touch: false }))
@@ -285,6 +286,30 @@ describe('ThreadMessage', () => {
     expect(note.text()).toContain('Add this customer in your Meta app.')
     const links = note.findAll('a').map(a => [a.text(), a.attributes('href')])
     expect(links).toEqual([['Open Meta apps', 'https://developers.facebook.com/apps/'], ['How to fix', 'https://docs.example/fix']])
+  })
+
+  it('a test number offers connecting your own, to whoever can, then the test list', () => {
+    const message = {
+      message_type: 'bot',
+      attributes: {
+        delivery_status: '(#131030) Recipient phone number not in allowed list',
+        delivery_advice: {
+          reason: "This is a Meta test number, so it can't message your customers.",
+          fix: 'Connect your own WhatsApp number to reply to everyone.',
+          scope: 'number', code: '131030',
+          action_label: 'Connect your number', action_url: '/settings/integrations?connect=whatsapp',
+          help_label: 'Open Meta test list', help_url: 'https://developers.facebook.com/apps/',
+        },
+      },
+    }
+    const own = mountMessage(message).find('.delivery-note').findComponent(RouterLinkStub)
+    expect([own.text(), own.props('to')]).toEqual(['Connect your number', '/settings/integrations?connect=whatsapp'])
+
+    // An agent without Settings access isn't sent to a page they can't open
+    admin.yes = false
+    const note = mountMessage(message).find('.delivery-note')
+    admin.yes = true
+    expect(note.findAll('a').map(a => a.text())).toEqual(['Open Meta test list'])
   })
 
   it('a reply refused for its own reason has no account fix link', () => {

@@ -76,9 +76,18 @@ def test_messenger_closed_window_is_not_a_permission_problem():
 
 def test_plain_failure_is_reason_then_fix():
     assert plain_failure("(#131030) Recipient phone number not in allowed list").startswith(
-        "This is Meta's test number")
+        "This is a Meta test number")
 
 
 def test_advice_serialises_for_the_inbox():
     data = advice_for_failure("(#131030) x").to_dict()
-    assert set(data) == {"reason", "fix", "scope", "code", "help_url", "action_label", "action_url"}
+    assert set(data) == {"reason", "fix", "scope", "code", "help_url", "help_label", "action_label", "action_url"}
+
+
+def test_a_test_number_leads_with_connecting_your_own():
+    advice = advice_for_failure("(#131030) Recipient phone number not in allowed list")
+    assert advice.fix.startswith("Connect your own WhatsApp number")
+    assert (advice.action_label, advice.action_url) == (
+        "Connect your number", "/settings/integrations?connect=whatsapp")
+    assert (advice.help_label, advice.help_url) == (
+        "Open Meta test list", "https://developers.facebook.com/apps/")

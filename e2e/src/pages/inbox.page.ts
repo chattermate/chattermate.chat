@@ -425,7 +425,7 @@ export class InboxPage {
 
   /** The strip's dialog: the steps for each blocked number */
   whatsAppBlockedFix(): Locator {
-    return this.page.getByRole('dialog', { name: 'WhatsApp replies blocked' })
+    return this.page.getByRole('dialog', { name: 'Fix WhatsApp replies' })
   }
 
   /** The agent's message bubble that carries `text`. */

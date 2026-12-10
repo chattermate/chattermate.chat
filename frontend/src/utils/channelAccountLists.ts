@@ -16,6 +16,9 @@ limitations under the License.
 
 import channelsService, { type ChannelAccount } from '@/services/channels'
 import { EMAIL_INBOX, NO_AGENT_TEXT, WHATSAPP_NUMBER, type AccountNoun } from './channelAccounts'
+import { isTestNumberProblem } from './sendProblem'
+
+const TEST_NUMBER_TEXT = "Test number: can't message your customers"
 
 /** Channels a workspace connects several accounts of, each listed in its own dialog */
 export type AccountListChannel = 'whatsapp' | 'email'
@@ -50,8 +53,9 @@ export const ACCOUNT_LISTS: Record<AccountListChannel, AccountList> = {
     rowTestid: 'whatsapp-number',
     problem: account => {
       if (account.needs_reconnect) return 'Access expired: reconnect to resume replies'
+      if (isTestNumberProblem(account)) return TEST_NUMBER_TEXT
       if (account.send_problem) return 'Meta is blocking replies: open it for the fix'
-      if (account.number_status?.state === 'test') return 'Test number: only reaches numbers you add in Meta'
+      if (account.number_status?.state === 'test') return TEST_NUMBER_TEXT
       if (!account.agent_id) return NO_AGENT_TEXT
       return null
     },

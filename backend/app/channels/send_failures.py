@@ -27,7 +27,9 @@ import re
 from dataclasses import asdict, dataclass
 from typing import Dict, Optional, Union
 
-from app.channels.whatsapp_send_problems import ADVICE as NUMBER_ADVICE, HELP_URL
+from app.channels.whatsapp_send_problems import (
+    ADVICE as NUMBER_ADVICE, HELP_URL, META_APPS_URL, TEST_NUMBER_RECIPIENT,
+)
 
 # Where a failed message keeps its advice (chat_history.attributes)
 DELIVERY_ADVICE_ATTRIBUTE = "delivery_advice"
@@ -40,7 +42,8 @@ NUMBER = "number"
 WINDOW_EXPIRED = "window_expired"
 ACCOUNT_INACTIVE = "account_inactive"
 
-API_SETUP_URL = "https://developers.facebook.com/apps/"
+# Our own page, opened at connecting a WhatsApp number
+CONNECT_NUMBER_PATH = "/settings/integrations?connect=whatsapp"
 WHATSAPP_MANAGER_URL = "https://business.facebook.com/wa/manage/home/"
 TEMPLATES_URL = "https://business.facebook.com/wa/manage/message-templates/"
 
@@ -62,6 +65,7 @@ class FailureAdvice:
     scope: str = MESSAGE        # MESSAGE or NUMBER
     code: Optional[str] = None  # the platform's code, when it gave one
     help_url: str = HELP_URL
+    help_label: str = "How to fix"
     action_label: Optional[str] = None
     action_url: Optional[str] = None
 
@@ -74,10 +78,11 @@ def _advice(reason: str, fix: str, scope: str = MESSAGE, **link: str) -> Failure
 
 
 TEST_NUMBER = _advice(
-    "This is Meta's test number, and it can only message numbers you add in Meta.",
-    "Add this customer's number in your Meta app under WhatsApp, then API Setup (up to 5), "
-    "or connect your own business number to reach every customer.",
-    NUMBER, action_label="Open Meta apps", action_url=API_SETUP_URL)
+    "This is a Meta test number, so it can't message your customers.",
+    "Connect your own WhatsApp number to reply to everyone. Just testing? "
+    "Add the customer's number to your test list in Meta (5 numbers at most).",
+    NUMBER, action_label="Connect your number", action_url=CONNECT_NUMBER_PATH,
+    help_label="Open Meta test list", help_url=META_APPS_URL)
 
 WINDOW_CLOSED_TEMPLATE = _advice(
     "More than 24 hours have passed since the customer's last message, so WhatsApp only allows a template now.",
@@ -160,7 +165,7 @@ ACCOUNT_OFF = _advice(
 # Platform code -> advice, for codes that aren't the number's own problem
 # (those come from whatsapp_send_problems.ADVICE, below)
 CODE_ADVICE: Dict[str, FailureAdvice] = {
-    "131030": TEST_NUMBER,
+    TEST_NUMBER_RECIPIENT: TEST_NUMBER,
     "131047": WINDOW_CLOSED_TEMPLATE,
     "190": TOKEN_EXPIRED,
     "102": TOKEN_EXPIRED,
