@@ -1582,6 +1582,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/webhooks/meta/deauthorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Meta Deauthorize
+         * @description Meta's deauthorize callback: a person removed our app from their
+         *     Facebook or Instagram settings. Must stay above /{account_id}.
+         */
+        post: operations["meta_deauthorize_api_v1_webhooks_meta_deauthorize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/webhooks/meta/{account_id}": {
         parameters: {
             query?: never;
@@ -6686,6 +6707,14 @@ export interface components {
              * Format: password
              */
             client_secret?: string | null;
+        };
+        /** Body_meta_deauthorize_api_v1_webhooks_meta_deauthorize_post */
+        Body_meta_deauthorize_api_v1_webhooks_meta_deauthorize_post: {
+            /**
+             * Signed Request
+             * @default
+             */
+            signed_request: string;
         };
         /** Body_start_pdf_import_api_v1_help_center_import_pdf_post */
         Body_start_pdf_import_api_v1_help_center_import_pdf_post: {
@@ -14107,6 +14136,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    meta_deauthorize_api_v1_webhooks_meta_deauthorize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_meta_deauthorize_api_v1_webhooks_meta_deauthorize_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

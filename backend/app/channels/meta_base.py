@@ -15,8 +15,10 @@ limitations under the License.
 """
 
 import asyncio
+import base64
 import hashlib
 import hmac
+import json
 from datetime import datetime, timezone
 from typing import ClassVar, Iterable, Optional
 
@@ -93,6 +95,30 @@ def signed_by_any(raw_body: bytes, signature_header: str, app_secrets: Iterable[
         if hmac.compare_digest(expected, provided):
             return True
     return False
+
+
+def parse_signed_request(signed_request: str, app_secret: Optional[str]) -> Optional[dict]:
+    """The payload of a Meta `signed_request` ("<signature>.<payload>", both
+    base64url), or None unless it was signed with this app secret
+    (HMAC-SHA256 over the payload as sent, constant-time)."""
+    signature, _, payload = signed_request.partition(".")
+    if not app_secret or not signature or not payload:
+        return None
+    expected = hmac.new(app_secret.encode(), payload.encode(), hashlib.sha256).digest()
+    try:
+        if not hmac.compare_digest(expected, _b64url_decode(signature)):
+            return None
+        data = json.loads(_b64url_decode(payload))
+    except ValueError:  # not base64, UTF-8 or JSON
+        return None
+    if not isinstance(data, dict) or str(data.get("algorithm", "")).upper() != "HMAC-SHA256":
+        return None
+    return data
+
+
+def _b64url_decode(value: str) -> bytes:
+    """Meta leaves the base64 padding off."""
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
 
 
 def verify_challenge(mode: Optional[str], token: Optional[str], challenge: Optional[str]) -> Optional[str]:

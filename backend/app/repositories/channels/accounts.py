@@ -20,12 +20,12 @@ from datetime import datetime, timezone
 from typing import Iterable, Optional, List
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from app.channels.base import SendResult
 from app.channels.whatsapp_send_problems import SendProblem
-from app.models.channels import ChannelAccount, ChannelConversation
+from app.models.channels import ChannelAccount, ChannelConversation, ChannelType
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.core.security import decrypt_credentials, encrypt_api_key
 from app.core.logger import get_logger
@@ -43,6 +43,11 @@ SEND_PROBLEM_SETTING = "send_problem"
 # settings key with what Meta last said about a WhatsApp number (test number,
 # display name review, quality, limits): its Graph fields plus "checked_at"
 NUMBER_STATUS_SETTING = "number_status"
+# settings key naming the person who connected a Meta account through our app's
+# login: {"user_id": <their id for our app>, "at": <login time, Unix seconds>}.
+# Absent when the connection isn't tied to one person (a pasted token, a
+# business's own token)
+META_LOGIN_SETTING = "meta_login"
 
 
 class ChannelAccountRepository:
@@ -116,6 +121,28 @@ class ChannelAccountRepository:
             ChannelAccount.channel_type == channel_type,
             ChannelAccount.external_account_id == external_account_id,
         ).first()
+
+    def list_connected_by(self, channel_type: str, meta_user_id: str) -> List[ChannelAccount]:
+        """Active accounts, in every organization, that this person connected
+        through our Meta app's login. The id Meta names them by is the one
+        saved at login or, for Instagram, may be the account's own."""
+        login_id = ChannelAccount.settings[(META_LOGIN_SETTING, "user_id")].as_string()
+        connected = login_id == meta_user_id
+        if channel_type == ChannelType.INSTAGRAM.value:
+            connected = or_(connected, and_(login_id.isnot(None),
+                                            ChannelAccount.external_account_id == meta_user_id))
+        return self.db.query(ChannelAccount).filter(
+            ChannelAccount.channel_type == channel_type,
+            ChannelAccount.is_active.is_(True),
+            connected,
+        ).all()
+
+    def set_meta_login(self, account: ChannelAccount, login: Optional[dict]) -> None:
+        """Remember who connected the account, or forget them (None)."""
+        if login:
+            self.update_settings(account, {META_LOGIN_SETTING: login})
+        elif meta_login(account):
+            self.update_settings(account, {}, remove=(META_LOGIN_SETTING,))
 
     def lock_org_channel(self, organization_id: UUID, channel_type: str) -> None:
         """Hold the org's accounts of one channel still until the caller
@@ -306,6 +333,11 @@ class ChannelAccountRepository:
 
 def needs_reconnect(account: ChannelAccount) -> bool:
     return bool((account.settings or {}).get(AUTH_FAILURE_SETTING))
+
+
+def meta_login(account: ChannelAccount) -> Optional[dict]:
+    """Who connected the account through our Meta app's login, if known."""
+    return (account.settings or {}).get(META_LOGIN_SETTING)
 
 
 def send_problem(account: ChannelAccount) -> Optional[str]:
