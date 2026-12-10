@@ -22,6 +22,7 @@ import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import SendProblemGuide from './SendProblemGuide.vue'
+import WhatsAppNumberStatus from './WhatsAppNumberStatus.vue'
 import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
@@ -138,6 +139,19 @@ onMounted(async () => {
       props.existingAccount?.agent_id || agents.value[0]?.id || '')
   } catch (error) {
     console.error('Error loading agents:', error)
+  }
+})
+
+// Opening a connected number reads what Meta says about it now (a name
+// approved, a card added since): best effort, the stored status shows meanwhile
+onMounted(async () => {
+  const existing = props.existingAccount
+  if (props.channel !== 'whatsapp' || !existing) return
+  try {
+    const fresh = await channelsService.refreshNumberStatus(existing.id)
+    if (account.value?.id === fresh.id) account.value = fresh
+  } catch (error) {
+    console.warn('Could not refresh the number status:', error)
   }
 })
 
@@ -290,6 +304,7 @@ const saveAgent = async () => {
         <p class="meta-intro">
           <strong>{{ account.display_name }}</strong> is connected.
         </p>
+        <WhatsAppNumberStatus v-if="account.number_status" :status="account.number_status" />
         <MetaOwnAppWebhook v-if="account.webhook_url && account.webhook_verify_token" :account="account" />
         <NoAgentNotice v-if="!account.agent_id" />
         <p class="meta-intro">Choose which AI agent answers its messages:</p>

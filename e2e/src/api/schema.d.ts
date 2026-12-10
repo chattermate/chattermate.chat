@@ -146,6 +146,28 @@ export interface paths {
         patch: operations["rename_chat_customer_api_v1_chats__session_id__customer_patch"];
         trace?: never;
     };
+    "/api/v1/channels/accounts/{account_id}/number-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Channel Number Status
+         * @description Read what Meta says about a WhatsApp number now (test number, display
+         *     name review, quality, limits, blocks). Reuses a read from the last few
+         *     minutes unless `force`.
+         */
+        post: operations["refresh_channel_number_status_api_v1_channels_accounts__account_id__number_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/limits": {
         parameters: {
             query?: never;
@@ -6801,6 +6823,7 @@ export interface components {
             /** Send Problem */
             send_problem?: string | null;
             send_problem_advice?: components["schemas"]["SendProblemAdviceOut"] | null;
+            number_status?: components["schemas"]["NumberStatusOut"] | null;
             /** Webhook Verify Token */
             webhook_verify_token?: string | null;
             /** Webhook Auto Configured */
@@ -8975,6 +8998,30 @@ export interface components {
             after_min: number;
             /** Message */
             message: string;
+        };
+        /**
+         * NumberStatusOut
+         * @description What a WhatsApp number can do, from whatsapp_number_status.
+         */
+        NumberStatusOut: {
+            /** State */
+            state: string;
+            /** Headline */
+            headline: string;
+            /** Details */
+            details: string[];
+            /** Test Number */
+            test_number: boolean;
+            /** Quality Rating */
+            quality_rating?: string | null;
+            /** Messaging Limit Tier */
+            messaging_limit_tier?: string | null;
+            /** Name Status */
+            name_status?: string | null;
+            /** Display Phone Number */
+            display_phone_number?: string | null;
+            /** Checked At */
+            checked_at?: string | null;
         };
         /** OrganizationCreate */
         OrganizationCreate: {
@@ -11513,6 +11560,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_channel_number_status_api_v1_channels_accounts__account_id__number_status_post: {
+        parameters: {
+            query?: {
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
                 };
             };
             /** @description Validation Error */

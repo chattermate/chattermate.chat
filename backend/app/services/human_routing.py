@@ -26,6 +26,7 @@ from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services.chat_notifications import WAITING_CHAT_TITLE, waiting_chat_recipients
 from app.services.visitor_payload import SYSTEM_NOTICE_KEY
+from app.services.delivery_failures import report_delivery_failure
 from app.services.message_delivery import deliver_to_customer
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
 
@@ -91,6 +92,7 @@ async def notify_customer(
         if not result.ok:
             logger.warning(
                 f"Handover notice not delivered on {session.channel}: {result.reason}")
+            await report_delivery_failure(db, stored.id, result)
     except Exception as e:
         logger.error(f"Failed sending handover notice: {str(e)}")
 

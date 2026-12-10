@@ -265,6 +265,36 @@ describe('ThreadMessage', () => {
     expect(blocked.text()).toContain('Not delivered: Meta blocked this reply')
     expect(blocked.find('a').attributes('href')).toBe('https://docs.chattermate.chat/features/channels/whatsapp-replies-not-delivered')
   })
+
+  it('a failed reply says why and what to do, with a link to the fix', () => {
+    const wrapper = mountMessage({
+      message_type: 'bot',
+      attributes: {
+        delivery_status: '(#131030) Recipient phone number not in allowed list',
+        delivery_advice: {
+          reason: "This is Meta's test number, and it can only message numbers you add in Meta.",
+          fix: 'Add this customer in your Meta app.',
+          scope: 'number', code: '131030', help_url: 'https://docs.example/fix',
+          action_label: 'Open Meta apps', action_url: 'https://developers.facebook.com/apps/',
+        },
+      },
+    })
+    expect(wrapper.find('.delivery-failed').text()).toBe('Not delivered')
+    const note = wrapper.find('.delivery-note')
+    expect(note.text()).toContain("This is Meta's test number")
+    expect(note.text()).toContain('Add this customer in your Meta app.')
+    const links = note.findAll('a').map(a => [a.text(), a.attributes('href')])
+    expect(links).toEqual([['Open Meta apps', 'https://developers.facebook.com/apps/'], ['How to fix', 'https://docs.example/fix']])
+  })
+
+  it('a reply refused for its own reason has no account fix link', () => {
+    const note = mountMessage({
+      message_type: 'agent', user_id: 'me',
+      attributes: { delivery_status: 'window_expired', delivery_advice: { reason: 'More than 24 hours have passed.', fix: 'Send a template.', scope: 'message', help_url: 'https://docs.example/fix' } },
+    }).find('.delivery-note')
+    expect(note.text()).toContain('More than 24 hours have passed. Send a template.')
+    expect(note.findAll('a')).toHaveLength(0)
+  })
   describe('editing your reply', () => {
     const mine = { message_type: 'agent', user_id: 'me', id: 5, message: 'Your refund is on its way' }
 

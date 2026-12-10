@@ -438,6 +438,11 @@ export class InboxPage {
     return this.page.locator('.message.bot').filter({ hasText: text })
   }
 
+  /** Under a message that wasn't delivered: why, and what to do */
+  deliveryNote(message: Locator): Locator {
+    return message.getByRole('note', { name: 'Why it wasn\'t delivered' })
+  }
+
   /** The download link for an attachment in the open chat. */
   attachment(filename: string): Locator {
     return this.page.locator('.attachment-link').filter({ hasText: filename })

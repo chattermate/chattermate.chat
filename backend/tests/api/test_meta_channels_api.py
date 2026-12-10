@@ -735,7 +735,7 @@ class TestEmbeddedSignupConnect:
     def enabled(self, monkeypatch):
         monkeypatch.setattr(settings, "META_CONFIG_ID", "CFG1")
         # Meta's health check after register: healthy unless a test says not
-        monkeypatch.setattr("app.api.channels.meta.whatsapp_health", AsyncMock(return_value=None))
+        monkeypatch.setattr("app.api.channels.meta.read_number_fields", AsyncMock(return_value=None))
 
     # The WABA's numbers, as Graph lists them for the exchanged token
     WABA_NUMBERS = (True, {"data": [
@@ -806,7 +806,8 @@ class TestEmbeddedSignupConnect:
         with patch("app.api.channels.meta.exchange_signup_code",
                    AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))), \
              patch("app.api.channels.meta.register_phone_number", register), \
-             patch("app.api.channels.meta.whatsapp_health", AsyncMock(return_value=health)), \
+             patch("app.api.channels.meta.read_number_fields",
+                   AsyncMock(return_value={"health_status": health} if health else None)), \
              patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             return client.post(self.ES, json=self.PAYLOAD)

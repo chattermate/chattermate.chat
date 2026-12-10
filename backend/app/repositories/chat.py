@@ -31,6 +31,7 @@ from app.repositories.channels import ChannelConversationRepository
 from app.core.logger import get_logger
 from app.channels.constants import UNMETERED_SOURCES, is_widget_channel
 from app.channels.sent_choices import SENT_CHOICES_ATTRIBUTE, decode_sent_choices
+from app.channels.send_failures import DELIVERY_ADVICE_ATTRIBUTE, advice_for_failure
 from app.models.user import User
 from app.repositories.customer import CustomerRepository
 from app.repositories.conversation_notes import ConversationNoteRepository
@@ -222,18 +223,24 @@ class ChatRepository:
             self.db.rollback()
 
     def mark_delivery_failed(self, message_id: int, reason: Optional[str],
-                             blocked: bool = False) -> None:
-        """Flag a stored message as never delivered to the customer.
+                             blocked: bool = False, code: Optional[str] = None,
+                             can_template: bool = False) -> Dict[str, Any]:
+        """Flag a stored message as never delivered to the customer, with why
+        and what to do about it. Returns the attributes written.
 
         Sole writer of delivery_status, which therefore only ever holds a
         failure reason — the inbox treats its presence as "not delivered".
         `blocked`: the platform refused it because of the sending account
         (WhatsApp: Meta blocked the number), not this message.
+        `code`: the platform's error code, when the reason text lacks it.
         """
-        attributes = {'delivery_status': reason or 'failed'}
+        advice = advice_for_failure(reason, code, can_template=can_template)
+        attributes = {'delivery_status': reason or 'failed',
+                      DELIVERY_ADVICE_ATTRIBUTE: advice.to_dict()}
         if blocked:
             attributes['delivery_blocked'] = True
         self.update_message_attributes(message_id, attributes)
+        return attributes
 
     def set_external_message_id(self, message_id: int, external_message_id: str) -> Optional[ChatHistory]:
         """Record the platform's id for a message we sent, so its delivery

@@ -29,6 +29,7 @@ from app.channels.constants import DEFAULT_TEMPLATE_LANGUAGE, MessageSource
 from app.utils.customer_names import placeholder_name
 from app.services.channel_opt_outs import is_opted_out
 from app.services.business_message import remember_business_message
+from app.services.channel_send_problems import track_send
 from app.services.channel_status import record_sent
 from app.services.chat_notifications import team_not_yet_notified
 from app.channels.meta_base import fetch_message_templates, graph_auth_refused, graph_detail
@@ -317,7 +318,7 @@ async def start_outbound_conversation(
     adapter = get_adapter("whatsapp")
     result = await adapter.send_template(account, conversation, template_name,
                                          language, components)
-    ChannelAccountRepository(db).track_send_result(account, result)
+    track_send(db, account, result)
     if not result.ok:
         if existing is None:
             # A failed send must not leave an empty thread in the inbox: drop

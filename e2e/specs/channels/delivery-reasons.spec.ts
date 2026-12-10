@@ -1,0 +1,110 @@
+import { test, expect, channels, connectWhatsAppNumber, digits, unique, FakeExternals, IntegrationsPage, AI_REPLY } from '@e2e'
+
+// Marcos Antequera, 9 Dec 2026: he connected Meta's test number, and Meta
+// refused every AI reply with 131030 because the customer wasn't on the
+// number's allowed list. The inbox only said "Not delivered", so it looked
+// like ChatterMate was broken. A refused reply now says why and what to do,
+// and the number's card says it's a test number before anything fails.
+
+const NOT_ALLOWED = { error: { message: '(#131030) Recipient phone number not in allowed list', type: 'OAuthException', code: 131030, fbtrace_id: 'e2e' } }
+
+// Meta's fields on its test number (account_mode SANDBOX, a +1 555 number)
+const testNumberFields = (phoneNumberId: string, name: string) => ({
+  id: phoneNumberId, display_phone_number: '+1 555-179-0204', verified_name: name,
+  code_verification_status: 'NOT_VERIFIED', quality_rating: 'UNKNOWN', account_mode: 'SANDBOX',
+  name_status: 'AVAILABLE_WITHOUT_REVIEW',
+  health_status: { can_send_message: 'AVAILABLE', entities: [] },
+})
+
+test.describe('why a reply was not delivered', () => {
+  test('an AI reply Meta refuses shows the reason and the fix in the open inbox @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
+    await llm.script(agent, (s) => s
+      .when(/refund/i).reply('Your refund is on its way.')
+      .otherwise().reply('Hi! How can I help?'))
+    const customer = unique('Marcos')
+    const chat = (await channels.WhatsApp({ api: adminApi, request, agentId: agent.id })).chatWith(customer)
+    await chat.send('Hello')
+    await expect.poll(() => chat.replies(), AI_REPLY).toEqual(['Hi! How can I help?'])
+
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    await expect(inbox.aiMessage('Hi! How can I help?')).toBeVisible()
+
+    // The next reply is refused the way Meta refuses a test number's unlisted recipient
+    const restore = await new FakeExternals(request).fail({
+      provider: 'graph', action: 'messages', contains: 'Your refund is on its way', status: 400, body: NOT_ALLOWED,
+    })
+    await chat.send('Where is my refund?')
+
+    // The open thread updates by itself: no reload
+    const refused = inbox.aiMessage('Your refund is on its way.')
+    await expect(refused).toContainText('Not delivered', AI_REPLY)
+    const note = inbox.deliveryNote(refused)
+    await expect(note).toContainText("This is Meta's test number")
+    await expect(note).toContainText('API Setup')
+    await expect(note.getByRole('link', { name: 'Open Meta apps' })).toHaveAttribute('href', 'https://developers.facebook.com/apps/')
+    await expect(note.getByRole('link', { name: 'How to fix' })).toHaveAttribute('href', /whatsapp-replies-not-delivered/)
+    await restore()
+    expect(await chat.replies()).not.toContain('Your refund is on its way.')
+
+    // And it stays after a reload
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    await expect(inbox.deliveryNote(inbox.aiMessage('Your refund is on its way.'))).toContainText("This is Meta's test number")
+  })
+
+  test('a reply refused for its own reason says that, and the fix is the template @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
+    await llm.script(agent, (s) => s.otherwise().reply('Thanks for waiting.'))
+    const customer = unique('Ines')
+    const chat = (await channels.WhatsApp({ api: adminApi, request, agentId: agent.id })).chatWith(customer)
+    const restore = await new FakeExternals(request).fail({
+      provider: 'graph', action: 'messages', contains: chat.waId, status: 400,
+      body: { error: { message: 'Re-engagement message', type: 'OAuthException', code: 131047, fbtrace_id: 'e2e' } },
+    })
+    await chat.send('Any news?')
+
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    const note = inbox.deliveryNote(inbox.aiMessage('Thanks for waiting.'))
+    await expect(note).toContainText('More than 24 hours have passed', AI_REPLY)
+    await expect(note).toContainText('Send an approved template')
+    // Not the number's fault: no account fix link
+    await expect(note.getByRole('link', { name: 'How to fix' })).toHaveCount(0)
+    await restore()
+  })
+})
+
+test.describe('what a connected WhatsApp number can do', () => {
+  test('Meta\'s test number says so on its card and in the numbers list @channels', async ({ adminApi, request, page }) => {
+    const phoneNumberId = digits(15)
+    const name = unique('Test Number')
+    const restore = await new FakeExternals(request).respond({
+      provider: 'graph', action: phoneNumberId, status: 200, body: testNumberFields(phoneNumberId, name),
+    })
+    const number = await connectWhatsAppNumber(adminApi, phoneNumberId)
+    expect(number.account.number_status?.state).toBe('test')
+
+    const integrations = new IntegrationsPage(page)
+    await integrations.goto()
+    await integrations.manage('WhatsApp')
+    const label = number.account.display_name ?? ''
+    await expect(integrations.whatsAppNumber(label)).toContainText('Test number: only reaches numbers you add in Meta')
+    await integrations.manageWhatsAppNumber(label, 'Assign agent')
+    await expect(integrations.numberStatus()).toContainText('Test number: can only message up to 5 numbers you add in Meta')
+    await expect(integrations.numberStatus()).toContainText('Connect your own business number')
+    await restore()
+  })
+
+  test('a live number says it is ready, with its daily limit @channels', async ({ adminApi, page }) => {
+    // The fake answers a number's status with a 1K tier, as a live number has
+    const number = await connectWhatsAppNumber(adminApi)
+    expect(number.account.number_status?.state).toBe('ready')
+
+    const integrations = new IntegrationsPage(page)
+    await integrations.goto()
+    await integrations.manage('WhatsApp')
+    await integrations.manageWhatsAppNumber(number.account.display_name ?? '', 'Assign agent')
+    await expect(integrations.numberStatus()).toContainText('Ready: can reply to customers')
+    await expect(integrations.numberStatus()).toContainText('up to 1,000 customers a day')
+  })
+})

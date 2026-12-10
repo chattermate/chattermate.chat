@@ -36,7 +36,6 @@ from app.channels.meta_base import (
     graph_list_all,
     instagram_token_payload,
     register_phone_number,
-    whatsapp_health,
     subscribe_app,
     subscribe_instagram_app,
     GRAPH_INSTAGRAM_BASE,
@@ -46,6 +45,7 @@ from app.services.channel_access import check_channel_access
 from app.services.channel_agent_defaults import assign_sole_agent
 from app.services.channel_limits import check_account_quota
 from app.services.channel_send_problems import record_send_problem
+from app.services.whatsapp_number_status import read_number_fields, refresh_number_status
 from app.services.meta_own_app import (
     APP_SECRET_KEY,
     AppCheckUnavailable,
@@ -523,6 +523,7 @@ async def connect_whatsapp(
         if not await subscribe_app(request.waba_id, request.access_token):
             logger.warning(f"WABA subscribe failed for {request.waba_id}; webhook may need manual subscription")
     await sync_own_app(db, account, own, request.access_token, previous_token)
+    await refresh_number_status(db, account, force=True)
     return to_account_out(db, account)
 
 
@@ -559,11 +560,13 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     pin = _stored_pin(db, previous) or _generate_verification_pin()
     registered, register_data = await register_phone_number(
         request.phone_number_id, access_token, pin)
+    number_fields = None
     if registered:
         # Registered is not the same as able to send: Meta also blocks numbers
-        # whose WhatsApp account or business has a problem (billing, a lock)
-        send_problem = problem_from_health(
-            await whatsapp_health(request.phone_number_id, access_token))
+        # whose WhatsApp account or business has a problem (billing, a lock).
+        # The same read says what the number can do (a test number, a name in review)
+        number_fields = await read_number_fields(request.phone_number_id, access_token)
+        send_problem = problem_from_health((number_fields or {}).get("health_status"))
     else:
         send_problem = SendProblem(error=graph_detail(register_data, "Meta did not say why"),
                                    code=graph_error_code(register_data))
@@ -593,6 +596,8 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     # Connected but unable to send: keep Meta's reason on the account so the
     # dashboard says so, instead of showing a healthy number whose replies fail
     record_send_problem(db, account, send_problem)
+    if number_fields:
+        ChannelAccountRepository(db).set_number_status(account, number_fields)
     if not await subscribe_app(request.waba_id, access_token):
         logger.warning(f"WABA subscribe failed for {request.waba_id} after Embedded Signup")
     await sync_own_app(db, account, None, access_token, previous_token)

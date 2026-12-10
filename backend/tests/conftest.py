@@ -74,7 +74,7 @@ from app.repositories.agent import AgentRepository
 from app.repositories.widget import WidgetRepository
 from app.models.schemas.widget import WidgetCreate
 from app.core.security import encrypt_api_key, get_password_hash, create_access_token, create_refresh_token, create_conversation_token
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from fastapi.testclient import TestClient
 from app.main import app
 from app.channels import app_hooks
@@ -394,6 +394,17 @@ def test_agent_shopify_config(db, test_agent, test_shopify_shop):
     yield config
     db.delete(config)
     db.commit() 
+
+@pytest.fixture(autouse=True)
+def number_status_reads_stay_offline(monkeypatch):
+    """Connecting a WhatsApp number reads its status from Meta. Tests that
+    connect one for other reasons must not reach graph.facebook.com; the
+    status's own tests (tests/services/test_whatsapp_number_status.py)
+    answer it themselves."""
+    from app.services import whatsapp_number_status
+    monkeypatch.setattr(whatsapp_number_status, "graph_get",
+                        AsyncMock(return_value=(False, {"error": {"message": "offline in tests"}})))
+
 
 @pytest.fixture(autouse=True)
 def _reset_channel_hooks():

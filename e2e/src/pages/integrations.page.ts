@@ -86,6 +86,11 @@ export class IntegrationsPage {
 
   /** The Manage dialog's explanation of why WhatsApp won't send from a number, quoting Meta. */
   /** The Manage dialog's steps for a number Meta won't let send. */
+  /** In a number's Manage view: what Meta lets the number do */
+  numberStatus(): Locator {
+    return this.page.getByRole('status', { name: 'Number status' })
+  }
+
   sendProblemGuide(): Locator {
     return this.page.getByRole('status').filter({ hasText: META_SIDE })
   }

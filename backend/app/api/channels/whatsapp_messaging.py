@@ -53,7 +53,9 @@ from app.models.schemas.channel import (
 )
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, ChannelConversationRepository
-from app.services.whatsapp_outbound import OutboundError, start_outbound_conversation
+from app.services.channel_send_problems import track_send
+from app.services.whatsapp_outbound import OutboundError, OutboundReason, start_outbound_conversation
+from app.channels.send_failures import plain_failure
 
 router = APIRouter()
 
@@ -136,7 +138,9 @@ async def start_whatsapp_conversation(
     except OutboundError as e:
         # OutboundError details are written for the operator ("Recipient not on
         # WhatsApp"), so they survive the 5xx sanitizer.
-        raise ClientSafeHTTPException(status_code=e.status_code, detail=e.detail)
+        detail = (plain_failure(e.detail, e.meta_code)
+                  if e.reason == OutboundReason.SEND_FAILED else e.detail)
+        raise ClientSafeHTTPException(status_code=e.status_code, detail=detail)
     return OutboundConversationOut(session_id=sent.session_id)
 
 
@@ -162,9 +166,10 @@ async def send_whatsapp_template(
         language=request.language,
         components=request.components,
     )
-    ChannelAccountRepository(db).track_send_result(account, result)
+    track_send(db, account, result)
     if not result.ok:
-        raise ClientSafeHTTPException(status_code=502, detail=result.error or "Template send failed")
+        raise ClientSafeHTTPException(status_code=502,
+                                      detail=plain_failure(result.error, result.error_code))
     return {"status": "sent", "external_message_id": result.external_message_id}
 
 

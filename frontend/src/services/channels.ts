@@ -124,6 +124,19 @@ export interface SendProblemAdvice {
   reconnect: boolean
 }
 
+/** What a WhatsApp number can do (backend whatsapp_number_status) */
+export interface NumberStatus {
+  state: 'ready' | 'test' | 'pending' | 'limited' | 'blocked'
+  headline: string
+  details: string[]
+  test_number: boolean
+  quality_rating?: string | null
+  messaging_limit_tier?: string | null
+  name_status?: string | null
+  display_phone_number?: string | null
+  checked_at?: string | null
+}
+
 export interface ChannelAccount {
   id: string
   channel_type: ChannelType
@@ -141,6 +154,8 @@ export interface ChannelAccount {
   send_problem?: string | null
   /** What to do about send_problem, from the backend's single mapping */
   send_problem_advice?: SendProblemAdvice | null
+  /** WhatsApp: what the number can do, from Meta (null until read) */
+  number_status?: NumberStatus | null
   /** Meta accounts from the customer's own app: the verify token Meta asks for */
   webhook_verify_token?: string
   /** WhatsApp from the customer's own app: whether Meta took our callback */
@@ -331,6 +346,12 @@ const channelsService = {
   },
 
   /** Templates on a WhatsApp number's Business Account, in every status */
+  /** Read the number's status from Meta again (reuses a read from the last few minutes) */
+  async refreshNumberStatus(accountId: string): Promise<ChannelAccount> {
+    const response = await api.post(`/channels/accounts/${accountId}/number-status`)
+    return response.data
+  },
+
   async listWhatsAppTemplates(accountId: string): Promise<WhatsAppTemplate[]> {
     const response = await api.get(`/channels/meta/whatsapp/${accountId}/templates`)
     return response.data

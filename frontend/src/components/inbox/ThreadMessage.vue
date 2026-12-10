@@ -32,7 +32,7 @@ import MessageTag from '@/components/conversations/MessageTag.vue'
 import VisitorFeedbackMark from '@/components/conversations/VisitorFeedbackMark.vue'
 import MessageEditor from './MessageEditor.vue'
 import { sentByMe } from './threadContent'
-import { BLOCKED_REPLY_TEXT, WHATSAPP_BLOCKED_HELP_URL } from '@/utils/sendProblem'
+import { BLOCKED_REPLY_TEXT, WHATSAPP_BLOCKED_HELP_URL, deliveryAdvice } from '@/utils/sendProblem'
 
 type Attachment = NonNullable<Message['attachments']>[number]
 
@@ -87,6 +87,8 @@ const threadAuthorTag = computed(() => {
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
+// Why it didn't reach the customer, and what to do
+const failure = computed(() => deliveryAdvice(props.message.attributes))
 </script>
 
 <template>
@@ -154,7 +156,8 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
         <span>{{ message.timeAgo }}</span>
         <MessageStatusTicks :status="message.channel_status" />
         <VisitorFeedbackMark v-if="feedback" :value="feedback" />
-        <span v-if="message.attributes?.delivery_blocked" class="delivery-failed delivery-blocked">
+        <span v-if="failure" class="delivery-failed">Not delivered</span>
+        <span v-else-if="message.attributes?.delivery_blocked" class="delivery-failed delivery-blocked">
           {{ BLOCKED_REPLY_TEXT }}
           <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
         </span>
@@ -163,6 +166,26 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
       </span>
+      <p v-if="failure" class="delivery-note" role="note" aria-label="Why it wasn't delivered">
+        <span class="delivery-reason">{{ failure.reason }}</span>
+        {{ failure.fix }}
+        <span v-if="failure.action_url || failure.scope === 'number'" class="delivery-links">
+        <a
+          v-if="failure.action_url"
+          :href="failure.action_url"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="delivery-fix"
+        >{{ failure.action_label }}</a>
+        <a
+          v-if="failure.scope === 'number'"
+          :href="failure.help_url"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="delivery-fix"
+        >How to fix</a>
+        </span>
+      </p>
     </div>
   </div>
 </template>
@@ -284,6 +307,39 @@ const attachments = computed<Attachment[]>(() => props.message.attachments ?? []
 /* Longer than the other meta bits: may wrap on a phone */
 .delivery-blocked {
   white-space: normal;
+}
+
+/* Under the bubble: the reason and the fix, readable on a phone */
+.delivery-note {
+  margin: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-left: 3px solid var(--c-warn);
+  border-radius: 6px;
+  background: var(--o03);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: left;
+  white-space: normal;
+}
+
+/* The links on their own line, never split mid-label */
+.delivery-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.delivery-links .delivery-fix {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+.delivery-reason {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .delivery-fix {

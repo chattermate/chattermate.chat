@@ -28,6 +28,7 @@ import { permissionChecks } from '@/utils/permissions'
 import { findMessage, newClientId } from '@/utils/messageMatch'
 import { withVisitorFeedback } from '@/utils/visitorFeedback'
 import { useOrgInboxRoom } from '@/composables/useOrgInboxRoom'
+import type { DeliveryAdvice } from '@/utils/sendProblem'
 
 // Define valid chat statuses
 type ChatStatus = 'open' | 'closed' | 'transferred'
@@ -40,6 +41,8 @@ interface DeliveryErrorEvent {
   can_template?: boolean
   client_id?: string | null
   message_id?: number
+  /** Why it wasn't delivered and the fix */
+  delivery_advice?: DeliveryAdvice | null
 }
 
 /** Tells the sender which stored row their message became. */
@@ -58,6 +61,8 @@ interface MessageStatusEvent {
   delivery_status?: string | null
   /** Meta refused it because of the sending number (blocked), not the message */
   delivery_blocked?: boolean
+  /** Why it wasn't delivered and the fix */
+  delivery_advice?: DeliveryAdvice | null
 }
 
 /** message_feedback: the visitor's thumb on an AI reply (null: taken back). */
@@ -369,7 +374,11 @@ export function useConversationChat(
     if (data?.type !== 'delivery_error' || data.session_id !== chat.value.session_id) return
     const failed = findMessage(chat.value.messages, { messageId: data.message_id, clientId: data.client_id })
     if (failed) {
-      failed.attributes = { ...failed.attributes, delivery_status: 'failed' }
+      failed.attributes = {
+        ...failed.attributes,
+        delivery_status: failed.attributes?.delivery_status || 'failed',
+        ...(data.delivery_advice ? { delivery_advice: data.delivery_advice } : {}),
+      }
     }
     if (data.can_template) templateCanReopen.value = true
     toast.error('Message not delivered', {
@@ -400,6 +409,7 @@ export function useConversationChat(
         ...message.attributes,
         delivery_status: data.delivery_status,
         ...(data.delivery_blocked ? { delivery_blocked: true } : {}),
+        ...(data.delivery_advice ? { delivery_advice: data.delivery_advice } : {}),
       }
     }
   }

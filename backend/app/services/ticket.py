@@ -49,6 +49,7 @@ from app.models.ticket_settings import (
 )
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services.delivery_failures import report_delivery_failure, report_undelivered
 from app.services.message_delivery import deliver_to_customer
 from app.repositories.ticket import (
     InvestigationRepository,
@@ -831,7 +832,7 @@ class TicketService:
                 "session_id": str(session_record.session_id),
             }, message_id=stored.id, source=MessageSource.SYSTEM)
             if not delivery.ok:
-                chat_repo.mark_delivery_failed(stored.id, delivery.reason)
+                await report_delivery_failure(self.db, stored.id, delivery)
             if ticket.first_response_at is None:
                 ticket.first_response_at = datetime.now(timezone.utc)
             if record_activity:
@@ -849,7 +850,7 @@ class TicketService:
             # Stored but the hand-over itself raised: don't let the thread
             # show it as sent
             if stored is not None and delivery is None:
-                chat_repo.mark_delivery_failed(stored.id, "send_failed")
+                await report_undelivered(self.db, stored, "send_failed")
 
         # Widget (web) sessions are delivered over Socket.IO to the browser tab
         # only, but a ticket reply almost always arrives after the visitor has

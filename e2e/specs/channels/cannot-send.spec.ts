@@ -119,7 +119,11 @@ test.describe('a WhatsApp number Meta will not let send', () => {
     await expect(inbox.whatsAppBlockedStrip()).toContainText('Meta is blocking WhatsApp replies from')
     await expect(inbox.whatsAppBlockedStrip()).toContainText('not a ChatterMate issue')
     await inbox.openConversationWith(customer)
-    await expect(inbox.aiMessage('Your order ships tomorrow.')).toContainText('Not delivered: Meta blocked this reply')
+    const blockedReply = inbox.aiMessage('Your order ships tomorrow.')
+    await expect(blockedReply).toContainText('Not delivered')
+    // The reply says why, and that the fix is the number's
+    await expect(inbox.deliveryNote(blockedReply)).toContainText('Meta has locked your WhatsApp Business account')
+    await expect(inbox.deliveryNote(blockedReply).getByRole('link', { name: 'How to fix' })).toBeVisible()
     await inbox.openWhatsAppBlockedFix()
     await expect(inbox.whatsAppBlockedFix()).toContainText('Billing and payments')
 

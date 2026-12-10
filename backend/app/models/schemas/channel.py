@@ -45,6 +45,8 @@ class ChannelAccountOut(BaseModel):
     send_problem: Optional[str] = None
     # What to do about send_problem, in plain words (None while it can send)
     send_problem_advice: Optional["SendProblemAdviceOut"] = None
+    # WhatsApp: what the number can do, from Meta's fields on it (None until read)
+    number_status: Optional["NumberStatusOut"] = None
     webhook_verify_token: Optional[str] = None
     # WhatsApp from the customer's own app: whether Meta took our per-number
     # callback (else the customer sets the URL and token by hand)
@@ -115,6 +117,19 @@ class SendProblemAdviceOut(BaseModel):
     action_url: str
     help_url: str
     reconnect: bool                # the fix ends with reconnecting in ChatterMate
+
+
+class NumberStatusOut(BaseModel):
+    """What a WhatsApp number can do, from whatsapp_number_status."""
+    state: str                     # ready | test | pending | limited | blocked
+    headline: str
+    details: List[str]
+    test_number: bool
+    quality_rating: Optional[str] = None
+    messaging_limit_tier: Optional[str] = None
+    name_status: Optional[str] = None
+    display_phone_number: Optional[str] = None
+    checked_at: Optional[datetime] = None
 
 
 ChannelAccountOut.model_rebuild()

@@ -117,6 +117,51 @@ _RESET_PIN = Advice(
     reconnect=True,
 )
 
+_TEST_NUMBER = Advice(
+    title="This is Meta's test number",
+    steps=(
+        "A test number can only message up to 5 numbers you add in Meta.",
+        "To test: open your app on developers.facebook.com, go to WhatsApp, then API Setup, and add the number under To.",
+        "To reach real customers: connect your own business number in ChatterMate instead.",
+    ),
+    action_label="Open Meta apps",
+    action_url="https://developers.facebook.com/apps/",
+)
+
+_GRANT_PERMISSIONS = Advice(
+    title="Meta says ChatterMate can't send from this number",
+    steps=(
+        "In ChatterMate, go to Settings, Integrations, then Manage on the WhatsApp card.",
+        "Click Reconnect and allow every permission Meta asks for.",
+        "If you connected your own Meta app, check its system user has full control of this WhatsApp Business account.",
+    ),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+    reconnect=True,
+)
+
+_POLICY_RESTRICTED = Advice(
+    title="Meta has restricted this number for a policy issue",
+    steps=(
+        "Open WhatsApp Manager on business.facebook.com.",
+        "Read the alert on this number or its WhatsApp Business account.",
+        "Fix what it names, or request a review from Business Support Home.",
+    ),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+)
+
+_SPAM_LIMITED = Advice(
+    title="Meta limited this number because customers blocked or reported it",
+    steps=(
+        "Open WhatsApp Manager and check the number's quality rating.",
+        "Send fewer messages people didn't ask for, and make templates clearly useful.",
+    ),
+    notes=("The limit lifts as the quality rating improves.",),
+    action_label="Open WhatsApp Manager",
+    action_url=WHATSAPP_MANAGER_URL,
+)
+
 GENERIC = Advice(
     title="Meta is blocking messages from this number",
     steps=(
@@ -135,6 +180,12 @@ ADVICE: Dict[str, Advice] = {
     ACCOUNT_LOCKED: _CHECK_CARD_THEN_REVIEW,
     "133010": _REGISTER_AGAIN,   # number not registered for Cloud API
     "133005": _RESET_PIN,        # two-step verification PIN mismatch
+    "131030": _TEST_NUMBER,      # recipient not on a test number's allowed list
+    "10": _GRANT_PERMISSIONS,    # permission denied
+    "200": _GRANT_PERMISSIONS,
+    "131005": _GRANT_PERMISSIONS,  # access denied
+    "368": _POLICY_RESTRICTED,   # temporarily blocked for policy violations
+    "131048": _SPAM_LIMITED,     # spam rate limit
 }
 
 # Codes that limit a number without blocking replies -> the note shown beside
