@@ -18,7 +18,7 @@ import hmac
 from typing import Callable, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.webhooks.common import is_duplicate_message, webhook_db
@@ -31,6 +31,7 @@ from app.models.channels import ChannelAccount, ChannelType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_chat import process_channel_message
 from app.services.channel_status import process_status_event
+from app.services.meta_deauthorize import handle_deauthorize
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -86,6 +87,16 @@ async def meta_webhook(
     account_repo = ChannelAccountRepository(db)
     _queue_events(background_tasks, channel_type, payload,
                   lambda external_id: account_repo.get_by_external_id(channel_type, external_id))
+    return {"status": "ok"}
+
+
+@router.post("/deauthorize")
+async def meta_deauthorize(signed_request: str = Form(""), db: Session = webhook_db):
+    """Meta's deauthorize callback: a person removed our app from their
+    Facebook or Instagram settings. Must stay above /{account_id}."""
+    if not handle_deauthorize(db, signed_request):
+        logger.warning(f"Meta deauthorize callback rejected: bad signed request ({len(signed_request)} characters)")
+        raise HTTPException(status_code=403, detail="Invalid signed request")
     return {"status": "ok"}
 
 

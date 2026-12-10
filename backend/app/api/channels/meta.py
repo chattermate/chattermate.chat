@@ -83,6 +83,7 @@ from app.models.schemas.channel import (
 )
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
+from app.repositories.channels.accounts import META_LOGIN_SETTING
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -249,9 +250,9 @@ GRANTED_PAGE_FETCH_CONCURRENCY = 5
 PAGE_ROLE_REFUSED_CODES = frozenset({10, 100, 200})
 
 
-def _seal_signup_pages(organization_id, pages: list[dict]) -> str:
+def _seal_signup_pages(organization_id, pages: list[dict], login: dict | None = None) -> str:
     """Carry a signup's Page tokens through the picker without the browser ever
-    holding them in the clear.
+    holding them in the clear, with who logged in (`login`).
 
     The tokens go back to the client as ciphertext only we can open, so step 2
     needs no server-side session — which matters because the two requests are
@@ -263,12 +264,13 @@ def _seal_signup_pages(organization_id, pages: list[dict]) -> str:
         "org": str(organization_id),
         "exp": int(time.time()) + SIGNUP_TOKEN_TTL_SECONDS,
         "pages": pages,
+        "login": login,
     }
     return encrypt_api_key(json.dumps(payload))
 
 
-def _open_signup_pages(signup_token: str, organization: Organization) -> list[dict]:
-    """The sealed page list, or 400 if it is forged, expired or another org's.
+def _open_signup_pages(signup_token: str, organization: Organization) -> tuple[list[dict], dict | None]:
+    """The sealed page list and login, or 400 if it is forged, expired or another org's.
 
     One generic message across every reject path, so it is not an oracle for
     which check tripped.
@@ -288,7 +290,7 @@ def _open_signup_pages(signup_token: str, organization: Organization) -> list[di
     pages = payload.get("pages")
     if not isinstance(pages, list):
         raise invalid
-    return pages
+    return pages, payload.get("login")
 
 
 async def _list_manageable_pages(user_token: str, fields: str) -> list[dict]:
@@ -303,12 +305,22 @@ async def _list_manageable_pages(user_token: str, fields: str) -> list[dict]:
     return data
 
 
-async def _granted_page_ids(user_token: str) -> list[str]:
-    """The Page ids the person ticked in Meta's login popup, in grant order."""
+async def _token_info(user_token: str) -> dict:
+    """What Meta says about a signup's token; empty when it can't be read."""
     ok, info = await debug_token(user_token)
     if not ok:
-        logger.warning(f"Could not read the signup's granted Pages: {graph_detail(info, 'no detail')}")
-        return []
+        logger.warning(f"Could not read the signup's token: {graph_detail(info, 'no detail')}")
+        return {}
+    return info
+
+
+def _meta_login(user_id, logged_in_at: int) -> dict | None:
+    """The person behind a login, as the account's META_LOGIN_SETTING."""
+    return {"user_id": str(user_id), "at": logged_in_at} if user_id else None
+
+
+def _granted_page_ids(info: dict) -> list[str]:
+    """The Page ids the person ticked in Meta's login popup, in grant order."""
     ids: list[str] = []
     for grant in info.get("granular_scopes") or []:
         if grant.get("scope") != PAGE_GRANT_SCOPE:
@@ -347,7 +359,7 @@ def _no_page_role_message(page_ids: list[str]) -> str:
             "→ Accounts → Pages, then connect again.")
 
 
-async def _signup_pages(user_token: str) -> tuple[list[dict], list[str]]:
+async def _signup_pages(user_token: str, token_info: dict) -> tuple[list[dict], list[str]]:
     """Every Page this signup granted us, each with its own Page access token,
     and the granted Page ids Meta wouldn't give a token for.
 
@@ -360,7 +372,7 @@ async def _signup_pages(user_token: str) -> tuple[list[dict], list[str]]:
     """
     pages = await _list_manageable_pages(user_token, SIGNUP_PAGE_FIELDS)
     listed = {str(p.get("id")) for p in pages}
-    missing = [i for i in await _granted_page_ids(user_token) if i not in listed]
+    missing = [i for i in _granted_page_ids(token_info) if i not in listed]
     if len(missing) > GRANTED_PAGE_FETCH_LIMIT:
         logger.warning(f"Signup granted {len(missing)} unlisted Pages; offering the first "
                        f"{GRANTED_PAGE_FETCH_LIMIT}")
@@ -395,10 +407,11 @@ async def _signup_user_token(request: MessengerSignupRequest) -> str:
 
 def _upsert_account(db: Session, organization: Organization, channel_type: str,
                     external_account_id: str, credentials: dict, display_name: str,
-                    forget: tuple = ()):
+                    forget: tuple = (), login: dict | None = None):
     """Create the account or refresh credentials on reconnect (same org only).
     `forget` names stored credentials that no longer apply (an app secret,
-    once the account is connected through ChatterMate's own app)."""
+    once the account is connected through ChatterMate's own app). `login` is
+    who connected it, when Meta's login says (see META_LOGIN_SETTING)."""
     repo = ChannelAccountRepository(db)
     existing = repo.get_by_external_id(channel_type, external_account_id)
     if existing is not None:
@@ -413,6 +426,9 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
                   **{k: v for k, v in credentials.items() if v is not None}}
         for key in forget:
             merged.pop(key, None)
+        # Before the credentials: a removal of the old login that arrives in
+        # between must already see this one is newer
+        repo.set_meta_login(existing, login)
         repo.update_credentials(existing, merged)
         account = repo.set_active(existing, True)
     else:
@@ -424,6 +440,7 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
             external_account_id=external_account_id,
             credentials=credentials,
             display_name=display_name,
+            settings={META_LOGIN_SETTING: login} if login else None,
         )
     assign_sole_agent(db, account)
     return account
@@ -685,8 +702,12 @@ async def list_messenger_signup_pages(
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
     user_token = await _signup_user_token(request)
+    logged_in_at = int(time.time())
 
-    pages, unavailable = await _signup_pages(user_token)
+    token_info = await _token_info(user_token)
+    # A business portfolio's token (a system user's) belongs to no person
+    user_id = token_info.get("user_id") if token_info.get("type") == "USER" else None
+    pages, unavailable = await _signup_pages(user_token, token_info)
     # Shared but out of reach: an answer with no Pages, so the notice and its
     # business-portfolio login can show instead of a dead end
     if not pages and not unavailable:
@@ -695,7 +716,7 @@ async def list_messenger_signup_pages(
             "again and tick the Page you want to use."))
 
     return MessengerSignupPagesOut(
-        signup_token=_seal_signup_pages(organization.id, pages),
+        signup_token=_seal_signup_pages(organization.id, pages, _meta_login(user_id, logged_in_at)),
         pages=[MessengerPageOut(id=p["id"], name=p.get("name") or p["id"]) for p in pages],
         unavailable_notice=_no_page_role_message(unavailable) if unavailable else None,
     )
@@ -717,7 +738,7 @@ async def connect_messenger_signup(
     webhooks resolve accounts by external id with no org scoping.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
-    pages = _open_signup_pages(request.signup_token, organization)
+    pages, login = _open_signup_pages(request.signup_token, organization)
 
     page = next((p for p in pages if p.get("id") == request.page_id), None)
     if page is None or not page.get("access_token"):
@@ -730,6 +751,7 @@ async def connect_messenger_signup(
         credentials={"access_token": page["access_token"]},
         display_name=request.display_name or page.get("name") or page["id"],
         forget=(APP_SECRET_KEY,),
+        login=login,
     )
     if not await subscribe_app(page["id"], page["access_token"],
                                subscribed_fields=MESSENGER_SUBSCRIBED_FIELDS):
@@ -764,6 +786,8 @@ async def connect_instagram_login(
         raise HTTPException(status_code=400, detail=graph_detail(
             data, "Could not complete Instagram login — please try connecting again"))
 
+    logged_in_at = int(time.time())
+
     # The login token lasts about an hour; without extending it the connection
     # dies silently mid-conversation. Best-effort, like the Page flow.
     ok, extended = await exchange_instagram_long_lived(access_token)
@@ -773,7 +797,7 @@ async def connect_instagram_login(
         logger.warning("Could not extend the Instagram token; it may expire within the hour")
 
     ok, profile = await graph_get("me", access_token,
-                                  params={"fields": "user_id,username"},
+                                  params={"fields": "id,user_id,username"},
                                   base=GRAPH_INSTAGRAM_BASE)
     username = profile.get("username") if ok else None
     # Webhooks route Instagram events by the professional account id, which /me
@@ -789,6 +813,8 @@ async def connect_instagram_login(
         credentials={"access_token": access_token},
         display_name=request.display_name or ("@" + (username or account_id)),
         forget=(APP_SECRET_KEY,),
+        # /me's own id is the person's id for our app
+        login=_meta_login((profile.get("id") if ok else None) or user_id, logged_in_at),
     )
     # Was it connected by hand before? It now holds an Instagram Login token
     ChannelAccountRepository(db).update_settings(account, {}, remove=(PAGE_ID_SETTING,))
