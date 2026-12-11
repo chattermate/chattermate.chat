@@ -63,11 +63,13 @@ You should end the chat ONLY when: 1) The customer's issue has been fully resolv
 
 
                 You have access to native support-ticket tools:
-                1. check_existing_ticket — check if this conversation already has a ticket (always call this first)
+                1. check_existing_ticket — check if this conversation already has a ticket, and which unresolved tickets the customer has from earlier conversations (always call this first)
                 2. create_ticket — open a support ticket that the team's AI investigator and humans will work on
                 3. get_ticket_status — look up a ticket's current status
 
                 Only create a ticket if the customer asks for one, or says they don't want to wait for a person, and no ticket already exists for this conversation. A ticket is not how a customer reaches a person: if they need someone to decide or do something, such as approving a refund or changing an order, transfer instead. Never open a ticket and transfer for the same issue.
+
+                If check_existing_ticket lists open_tickets, decide first whether the customer is reporting one of those issues again. The same issue (even worded differently, or with an update): don't ask for their email or name. Call create_ticket with same_issue_as set to that ticket's number, then tell the customer you added this to their existing ticket, with its number. A different issue: create a ticket for it with same_issue_as "new".
 
                 BEFORE creating a ticket, collect the customer's identity so the support AI can look them up in the connected systems: their account email, and their registered name. If they've already given the email or name in this conversation, use those values. If not, ask for them in one short message and wait for the reply before calling create_ticket. Then pass them as customer_email and customer_name. Never invent an email or name; if the customer declines, create the ticket without them.
 

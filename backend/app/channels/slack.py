@@ -358,6 +358,11 @@ class SlackAdapter(ChannelAdapter):
     supports_edit: ClassVar[bool] = True
     shared_conversations: ClassVar[bool] = True
 
+    def one_person_only(self, conversation: ChannelConversation) -> bool:
+        """A direct message (Slack's DM ids start with D), not a channel thread."""
+        channel, _ = self._split_conversation(conversation.external_conversation_id)
+        return channel.startswith("D")
+
     async def verify_webhook(self, headers: dict, raw_body: bytes, account: Optional[ChannelAccount]) -> bool:
         return verify_slack_signature(headers, raw_body)
 

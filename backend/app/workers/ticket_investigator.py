@@ -63,19 +63,32 @@ DEFAULT_AUTO_RESOLVE_CONFIDENCE = 0.85
 # per-connector timeouts are what make slow `npx` servers usable, but a run
 # that spends all its time connecting produces no hypotheses at all.
 CONNECT_BUDGET_SHARE = 0.25
+# How many chat messages a run is given, across the conversations it reads.
+TRANSCRIPT_MESSAGES = 15
+
+
+async def _linked_transcript(service: TicketService, ticket: Ticket) -> Optional[str]:
+    """What the customer said where they opened the ticket and, when they raised
+    it again in other chats, in the last of those."""
+    session_ids = service.repo.get_session_ids(ticket.id)
+    if len(session_ids) > 1:
+        session_ids = [session_ids[0], session_ids[-1]]
+    transcripts = [
+        await service.build_session_transcript(
+            sid, max_messages=TRANSCRIPT_MESSAGES // len(session_ids), line_chars=400
+        )
+        for sid in session_ids
+    ]
+    return "\n\nLater, in a new conversation:\n".join(t for t in transcripts if t) or None
 
 
 async def _build_triage_context(db, service: TicketService, ticket: Ticket):
-    """Transcript of the linked conversation + similar past resolved tickets."""
+    """Transcript of the linked conversations + similar past resolved tickets."""
     transcript = None
-    session_record = service._primary_session(ticket)
-    if session_record is not None:
-        try:
-            transcript = await service.build_session_transcript(
-                session_record.session_id, max_messages=15, line_chars=400
-            )
-        except Exception as e:
-            logger.error(f"Transcript build failed for {ticket.display_number}: {e}")
+    try:
+        transcript = await _linked_transcript(service, ticket)
+    except Exception as e:
+        logger.error(f"Transcript build failed for {ticket.display_number}: {e}")
 
     similar = []
     embedding = ticket.embedding

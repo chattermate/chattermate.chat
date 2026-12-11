@@ -910,11 +910,13 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 )
                 ticket_instructions = f"""
                 You have access to native support-ticket tools:
-                1. check_existing_ticket — check if this conversation already has a ticket (always call this first)
+                1. check_existing_ticket — check if this conversation already has a ticket, and which unresolved tickets the customer has from earlier conversations (always call this first)
                 2. create_ticket — open a support ticket that the team's AI investigator and humans will work on
                 3. get_ticket_status — look up a ticket's current status
 
                 {when_to_ticket}
+
+                If check_existing_ticket lists open_tickets, decide first whether the customer is reporting one of those issues again. The same issue (even worded differently, or with an update): don't ask for their email or name. Call create_ticket with same_issue_as set to that ticket's number, then tell the customer you added this to their existing ticket, with its number. A different issue: create a ticket for it with same_issue_as "new".
 
                 {identity_instruction}
 

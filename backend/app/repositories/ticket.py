@@ -38,8 +38,10 @@ from app.models.ticket import (
     TicketSession,
     TicketStatus,
 )
+from app.models.session_to_agent import SessionToAgent
 from app.models.ticket_activity import TicketActivity
 from app.models.ticket_settings import OrganizationTicketSettings
+from app.repositories.session_to_agent import visitors_other_chats
 
 logger = get_logger(__name__)
 
@@ -121,6 +123,42 @@ class TicketRepository:
             .filter(TicketSession.session_id == session_id)
             .order_by(Ticket.created_at.desc())
             .first()
+        )
+
+    def numbered_in_session(self, session_id: UUID, ticket_number: int) -> Optional[Ticket]:
+        """The ticket with this number, if it is linked to this chat session."""
+        return (
+            self.db.query(Ticket)
+            .join(TicketSession, TicketSession.ticket_id == Ticket.id)
+            .filter(TicketSession.session_id == session_id, Ticket.ticket_number == ticket_number)
+            .first()
+        )
+
+    def unresolved_from_other_chats(self, conversation: SessionToAgent, limit: int) -> List[Ticket]:
+        """The customer's unresolved tickets from their other chats, newest first."""
+        return (
+            self._from_other_chats(conversation)
+            .filter(Ticket.status.in_(OPEN_TICKET_STATUSES))
+            .order_by(Ticket.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+
+    def numbered_from_other_chats(self, conversation: SessionToAgent, ticket_number: int) -> Optional[Ticket]:
+        """The customer's ticket with this number, from their other chats."""
+        return self._from_other_chats(conversation).filter(Ticket.ticket_number == ticket_number).first()
+
+    def _from_other_chats(self, conversation: SessionToAgent):
+        """Query for the customer's tickets from their other chats."""
+        ticket_ids = (
+            self.db.query(TicketSession.ticket_id)
+            .join(SessionToAgent, SessionToAgent.session_id == TicketSession.session_id)
+            .filter(*visitors_other_chats(conversation))
+        )
+        return self.db.query(Ticket).filter(
+            Ticket.id.in_(ticket_ids),
+            Ticket.organization_id == conversation.organization_id,
+            Ticket.customer_id == conversation.customer_id,
         )
 
     def link_session(self, ticket_id: UUID, session_id: UUID) -> None:

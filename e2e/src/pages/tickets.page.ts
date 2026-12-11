@@ -27,6 +27,11 @@ export class TicketsPage {
     })
   }
 
+  /** What happened on the open ticket. CSS: the feed has no role or name. */
+  get activity(): Locator {
+    return this.page.locator('.activity-feed')
+  }
+
   get status(): Locator {
     return this.page.getByLabel('Status', { exact: true })
   }

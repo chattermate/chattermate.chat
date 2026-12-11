@@ -46,6 +46,10 @@ class EndChatReasonType(str, enum.Enum):
 ACTIVE_STATUSES = (SessionStatus.OPEN, SessionStatus.TRANSFERRED)
 
 
+# integration_type of a chat whose ticket_id is a Jira issue key
+JIRA_INTEGRATION_TYPE = "JIRA"
+
+
 class SessionToAgent(Base):
     __tablename__ = "session_to_agents"
 

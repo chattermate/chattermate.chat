@@ -734,9 +734,12 @@ export class ChatWidget {
   async startNewChat(): Promise<void> {
     await step('Customer starts a new chat', async () => {
       await this.frame.getByRole('button', { name: 'Start a new chat' }).first().click()
+      // The messages go before the old connection does: a message sent right then lands in the old chat
+      const reconnecting = this.page.waitForEvent('websocket')
       await this.frame.getByRole('button', { name: 'Start new chat' }).click()
-      // The new conversation is up once the old one's messages are gone
       await expect(this.agentMessages).toHaveCount(0)
+      await reconnecting
+      await this.expectReady()
     })
   }
 
