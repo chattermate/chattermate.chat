@@ -24,7 +24,7 @@ from sqlalchemy import and_, or_, func
 
 from app.models.user import User
 from app.models.chat_history import ChatHistory
-from app.services.conversation_token import session_key_for_scope
+from app.services.conversation_token import scope_for_session_key, session_key_for_scope
 from app.channels.constants import WIDGET_CHANNELS
 from app.utils.uuids import as_uuid
 
@@ -231,6 +231,15 @@ class SessionToAgentRepository:
         if active_only and own.status not in ACTIVE_STATUSES:
             return None
         return own
+
+    def other_chats_with_ticket(self, conversation: SessionToAgent, ticket_id: str,
+                                integration_type: str) -> List[SessionToAgent]:
+        """The visitor's other chats that raised this ticket in `integration_type`."""
+        return self.db.query(SessionToAgent).filter(
+            *visitors_other_chats(conversation),
+            SessionToAgent.ticket_id == ticket_id,
+            SessionToAgent.integration_type == integration_type,
+        ).all()
 
     def widget_sessions(self, customer_id: UUID, scope: str, agent_id: UUID, organization_id: UUID,
                         since: Optional[datetime] = None, verified_email_key: Optional[str] = None):
@@ -625,6 +634,21 @@ def in_scope(scope: str):
     if key is None:
         return SessionToAgent.conversation_key.is_(None)
     return SessionToAgent.conversation_key == key
+
+
+def visitors_other_chats(conversation: SessionToAgent) -> tuple:
+    """SQL conditions: the customer's other chats on this conversation's channel.
+
+    Only under the same token scope: a widget visitor can be bound to a customer
+    by an email they typed, so the customer alone doesn't make a chat theirs
+    (see conversation_token)."""
+    return (
+        SessionToAgent.session_id != conversation.session_id,
+        SessionToAgent.organization_id == conversation.organization_id,
+        SessionToAgent.customer_id == conversation.customer_id,
+        SessionToAgent.channel == conversation.channel,
+        in_scope(scope_for_session_key(conversation.conversation_key)),
+    )
 
 
 def _outside_scope(scope: str):

@@ -79,6 +79,10 @@ class World:
         """What the AI is told of the customer's other tickets in `chat`."""
         return json.loads(self.tools(chat).check_existing_ticket()).get("open_tickets")
 
+    def status(self, chat, number) -> dict:
+        """What the AI learns when asked about a ticket by its number in `chat`."""
+        return json.loads(self.tools(chat).get_ticket_status(number))
+
     def tickets(self) -> list:
         self.db.expire_all()
         return self.db.query(Ticket).order_by(Ticket.ticket_number).all()
@@ -281,9 +285,14 @@ class TestSomeoneElsesTickets:
 
     def _cannot_reach(self, world, chat, number):
         assert not world.open_tickets(chat)
+        self._not_told(world, chat, number)
         result = world.report(chat, same_issue_as=number)
         assert result["success"] and result["ticket_id"] != number
         assert self._untouched(world, number)
+
+    def _not_told(self, world, chat, number):
+        # The same answer as for a number no ticket has: not even that it exists
+        assert world.status(chat, number) == world.status(chat, "TKT-99999")
 
     def test_an_email_typed_in_chat(self, world):
         owner = world.customer(email="owner@acme.com")
@@ -332,6 +341,7 @@ class TestSomeoneElsesTickets:
         chat = world.chat(world.customer(email="owner@acme.com"))
 
         assert world.open_tickets(chat) == []
+        self._not_told(world, chat, theirs["ticket_id"])
         world.report(chat, same_issue_as=theirs["ticket_id"])
         [foreign] = [t for t in world.tickets() if t.organization_id == other.id]
         assert world.db.query(TicketActivity).filter(
@@ -353,6 +363,64 @@ class TestSomeoneElsesTickets:
         ticket.original_title, ticket.title = ticket.title, "VIP churn risk: auth outage"
         world.db.commit()
         assert world.open_tickets(world.chat(visitor))[0]["title"] == "Login fails"
+
+
+class TestAskingByNumber:
+    """The customer asks after a ticket by its number."""
+
+    def test_the_tickets_own_chat(self, world):
+        chat = world.chat(world.customer())
+        number = world.report(chat)["ticket_id"]
+        assert world.status(chat, number) == {"exists": True, "ticket_id": number, "status": TicketStatus.OPEN.value,
+                                              "priority": "medium", "title": "Login fails"}
+
+    def test_each_ticket_of_a_chat_the_team_opened_another_from(self, world):
+        chat = world.chat(world.customer())
+        first = world.report(chat)["ticket_id"]
+        second, _ = TicketService(world.db).create_ticket(world.org_id, "Wrong VAT", session_id=chat.session_id)
+        world.db.commit()
+        assert world.status(chat, first)["title"] == "Login fails"
+        assert world.status(chat, second.display_number)["title"] == "Wrong VAT"
+
+    def test_the_tickets_own_chat_even_when_its_visitor_only_typed_who_they_are(self, world):
+        chat = world.chat(world.customer(email="owner@acme.com"), key="browser-b")
+        number = world.report(chat)["ticket_id"]
+        assert world.status(chat, number)["exists"] is True
+
+    @pytest.mark.parametrize("status", [TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED, TicketStatus.CLOSED])
+    @pytest.mark.parametrize("written", ["TKT-1", "tkt-1", "1"])
+    def test_one_of_theirs_from_an_earlier_chat(self, world, status, written):
+        visitor = world.customer()
+        number = world.report(world.chat(visitor))["ticket_id"]
+        world.set_status(number, status)
+        found = world.status(world.chat(visitor), written)
+        assert (found["ticket_id"], found["status"]) == (number, status.value)
+
+    def test_a_chat_with_a_ticket_of_its_own_can_still_ask_after_another(self, world):
+        visitor = world.customer()
+        first = world.report(world.chat(visitor))["ticket_id"]
+        chat = world.chat(visitor)
+        world.report(chat, summary="Wrong VAT", same_issue_as=NEW_ISSUE)
+        assert world.status(chat, first)["title"] == "Login fails"
+
+    def test_no_card_for_a_ticket_from_another_chat(self, world):
+        visitor = world.customer()
+        number = world.report(world.chat(visitor))["ticket_id"]
+        tools = world.tools(world.chat(visitor))
+        tools.get_ticket_status(number)
+        assert tools.turn_events.of(TICKET_EVENT) == []
+
+    @pytest.mark.parametrize("number", ["", None, "nonsense", "TKT-", "TKT-99999"])
+    def test_a_number_no_ticket_has(self, world, number):
+        assert world.status(world.chat(world.customer()), number)["exists"] is False
+
+    def test_the_title_the_team_rewrote_is_not_shown(self, world):
+        chat = world.chat(world.customer())
+        number = world.report(chat)["ticket_id"]
+        [ticket] = world.tickets()
+        ticket.original_title, ticket.title = ticket.title, "VIP churn risk: auth outage"
+        world.db.commit()
+        assert world.status(chat, number)["title"] == "Login fails"
 
 
 class TestSignedInVisitor:
@@ -396,13 +464,16 @@ class TestChannels:
         first = world.report(self._channel_chat(world, person, channel, conversation_id))
         chat = self._channel_chat(world, person, channel, conversation_id)
         assert world.open_tickets(chat) == []
+        assert world.status(chat, first["ticket_id"])["exists"] is False
         assert world.report(chat, same_issue_as=first["ticket_id"])["updated"] is False
 
     def test_a_group_chats_ticket_stays_out_of_a_private_one(self, world):
         # Anyone in the group could have written on it
         person = world.customer(key=None)
-        world.report(self._channel_chat(world, person, "telegram", "-100200"))
-        assert world.open_tickets(self._channel_chat(world, person, "telegram", "4242")) == []
+        number = world.report(self._channel_chat(world, person, "telegram", "-100200"))["ticket_id"]
+        chat = self._channel_chat(world, person, "telegram", "4242")
+        assert world.open_tickets(chat) == []
+        assert world.status(chat, number)["exists"] is False
 
     def test_a_private_chats_ticket_stays_out_of_a_group(self, world):
         person = world.customer(key=None)

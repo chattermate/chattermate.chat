@@ -28,7 +28,7 @@ from app.models.session_to_agent import SessionToAgent
 from app.models.ticket import TICKET_NUMBER_PREFIX, Ticket, TicketPriority, TicketSource
 from app.repositories.customer import CustomerRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
-from app.services.ticket_matching import unresolved_tickets_from_other_chats
+from app.services.ticket_matching import find_own_ticket, unresolved_tickets_from_other_chats
 from app.services.widget_identity import trusts_identity_in_conversation
 from app.models.ticket_activity import TicketActivityType, TicketActorType
 
@@ -68,12 +68,16 @@ def _find_by_number(tickets: List[Ticket], ticket_number: Optional[str]) -> Opti
     return next((t for t in tickets if digits and t.ticket_number == int(digits)), None)
 
 
+def _title(ticket: Ticket) -> str:
+    """The title the customer's own chat gave the ticket, not one triage or the team rewrote."""
+    return ticket.original_title or ticket.title
+
+
 def _describe(tickets: List[Ticket]) -> List[dict]:
-    """What the AI needs to recognise an issue. The title the customer's own
-    chat gave the ticket, not one triage or the team rewrote."""
+    """What the AI needs to recognise an issue."""
     return [{
         "ticket_id": t.display_number,
-        "title": t.original_title or t.title,
+        "title": _title(t),
         "status": str(t.status),
     } for t in tickets]
 
@@ -287,8 +291,8 @@ class TicketTools(Toolkit):
 
     def get_ticket_status(self, ticket_number: Optional[str] = None) -> str:
         """
-        Get the current status of a ticket. Without a ticket number, returns
-        the status of this conversation's ticket.
+        Get the current status of one of this customer's tickets. Without a
+        ticket number, returns the status of this conversation's ticket.
 
         Args:
             ticket_number (str, optional): Ticket number like "TKT-123".
@@ -300,28 +304,24 @@ class TicketTools(Toolkit):
             from app.repositories.ticket import TicketRepository
 
             with SessionLocal() as db:
-                repo = TicketRepository(db)
-                ticket = None
+                session_uuid = UUID(str(self.session_id))
+                own = TicketRepository(db).get_by_session(session_uuid)
+                ticket = own
                 if ticket_number:
                     digits = _ticket_digits(ticket_number)
-                    if digits:
-                        ticket = repo.get_by_number(UUID(str(self.org_id)), int(digits))
-                else:
-                    ticket = repo.get_by_session(UUID(str(self.session_id)))
+                    conversation = SessionToAgentRepository(db).get_session(session_uuid)
+                    ticket = find_own_ticket(db, conversation, int(digits)) if digits else None
                 if ticket is None or str(ticket.organization_id) != str(self.org_id):
-                    return json.dumps({"exists": False, "message": "No ticket found."})
-                # A card only for this conversation's own ticket: a number alone
-                # proves nothing about whose ticket it is.
-                if self.turn_events is not None:
-                    own = ticket if not ticket_number else repo.get_by_session(UUID(str(self.session_id)))
-                    if own is not None and own.id == ticket.id:
-                        self._show_ticket(ticket.display_number, str(ticket.status))
+                    return json.dumps({"exists": False, "message": "No such ticket among this customer's own."})
+                # A card only for this conversation's ticket
+                if own is not None and own.id == ticket.id:
+                    self._show_ticket(ticket.display_number, str(ticket.status))
                 return json.dumps({
                     "exists": True,
                     "ticket_id": ticket.display_number,
                     "status": str(ticket.status),
                     "priority": str(ticket.priority),
-                    "title": ticket.title,
+                    "title": _title(ticket),
                 })
         except Exception as e:
             logger.error(f"get_ticket_status failed: {e}")

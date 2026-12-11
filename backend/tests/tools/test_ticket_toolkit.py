@@ -186,7 +186,7 @@ class TestTicketCards:
         # The ticket's words stay out of what the chat UI draws
         assert "Login fails" not in repr(event)
 
-    def test_another_conversations_ticket_is_not_recorded(self, ticket_tools_db, test_organization_id, test_agent):
+    def test_another_customers_ticket_is_not_recorded(self, ticket_tools_db, test_organization_id, test_agent):
         db = ticket_tools_db
         theirs = self._session(db, test_organization_id, test_agent.id)
         mine = self._session(db, test_organization_id, test_agent.id)
@@ -196,7 +196,7 @@ class TestTicketCards:
         number = TicketRepository(db).get_by_session(theirs.session_id).display_number
         tools = self._tools(test_organization_id, test_agent.id, mine)
         result = json.loads(tools.get_ticket_status(number))
-        assert result["exists"] is True and tools.turn_events.all() == []
+        assert result["exists"] is False and tools.turn_events.all() == []
 
     def test_asking_after_its_own_ticket_records_it(self, ticket_tools_db, test_organization_id, test_agent):
         session = self._session(ticket_tools_db, test_organization_id, test_agent.id)

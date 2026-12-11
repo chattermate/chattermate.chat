@@ -29,6 +29,8 @@ from app.api.jira import CreateJiraIssueModel
 from app.database import SessionLocal
 from app.models.organization import Organization
 from app.models.agent import Agent
+from app.models.session_to_agent import JIRA_INTEGRATION_TYPE
+from app.services.ticket_matching import is_own_jira_issue
 from uuid import UUID
 
 logger = get_logger(__name__)
@@ -418,7 +420,7 @@ class JiraTools(Toolkit):
                                 "ticket_status": "Updated" if is_update else "Created",
                             "ticket_summary": summary,
                                 "ticket_description": final_description,
-                            "integration_type": "JIRA",
+                            "integration_type": JIRA_INTEGRATION_TYPE,
                                 "ticket_priority": priority if priority_available else None,
                                 "ticket_url": ticket_url
                         }
@@ -451,7 +453,7 @@ class JiraTools(Toolkit):
     
     def get_ticket_status(self, ticket_id: Optional[str] = None) -> str:
         """
-        Get the status of a Jira ticket.
+        Get the status of one of this customer's Jira tickets.
         
         Args:
             ticket_id (str, optional): The ID of the ticket to check. If not provided, will check for a ticket associated with the current session.
@@ -466,26 +468,34 @@ class JiraTools(Toolkit):
             
             # Use context manager for database operations
             with SessionLocal() as db:
+                session_repo = SessionToAgentRepository(db)
+                try:
+                    session = session_repo.get_session(str(self.session_id))
+                except Exception as e:
+                    logger.error(f"Failed to get session: {e}")
+                    return json.dumps({
+                        "success": False,
+                        "message": f"Failed to get session: {str(e)}"
+                    })
+
                 # If no ticket ID is provided, check if there's a ticket for this session
                 if not ticket_id:
-                    session_repo = SessionToAgentRepository(db)
-                    try:
-                        session = session_repo.get_session(str(self.session_id))
-                    except Exception as e:
-                        logger.error(f"Failed to get session: {e}")
-                        return json.dumps({
-                            "success": False,
-                            "message": f"Failed to get session: {str(e)}"
-                        })
-                    
                     if not session or not session.ticket_id:
                         return json.dumps({
                             "success": False,
                             "message": "No ticket found for this session"
                         })
-                        
+
                     ticket_id = session.ticket_id
-                
+
+                # Jira holds every customer's issues and the team's own
+                ticket_id = str(ticket_id).strip().upper()
+                if not is_own_jira_issue(db, session, ticket_id):
+                    return json.dumps({
+                        "success": False,
+                        "message": "No such ticket among this customer's own"
+                    })
+
                 # Get the organization
                 try:
                     org_uuid = UUID(str(self.org_id))
