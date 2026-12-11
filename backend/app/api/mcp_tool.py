@@ -55,6 +55,9 @@ def require_stdio_enabled() -> None:
 router = APIRouter()
 logger = get_logger(__name__)
 
+# An update that does nothing but switch the connector off.
+SWITCH_OFF_ONLY = {"enabled": False}
+
 
 def check_mcp_feature_access(current_user: User, db: Session):
     """Check if user has access to MCP tools feature"""
@@ -297,10 +300,14 @@ async def update_mcp_tool(
         # transport_type is editable, and MCPToolUpdate carries none of the
         # create-time validators, so check the state the update would leave
         # behind — otherwise a connector can be saved with a transport it has
-        # no command or URL for and fails only mid-investigation.
+        # no command or URL for and fails only mid-investigation. Switching a
+        # connector off skips this: one that breaks the current rules must
+        # still be stoppable.
         transport = update_dict.get('transport_type', mcp_tool.transport_type)
         transport = getattr(transport, 'value', transport)
-        if transport == MCPTransportTypeEnum.STDIO.value:
+        if update_dict == SWITCH_OFF_ONLY:
+            pass
+        elif transport == MCPTransportTypeEnum.STDIO.value:
             require_stdio_enabled()
             if not update_dict.get('command', mcp_tool.command):
                 raise HTTPException(
@@ -522,8 +529,9 @@ async def get_agent_mcp_tools(
                 detail="Not authorized to access this agent"
             )
         
-        # Get agent's MCP tools
-        mcp_tools = mcp_tool_repo.get_agent_mcp_tools(agent_id)
+        # Switched-off connectors too, or the dashboard could never switch
+        # one back on.
+        mcp_tools = mcp_tool_repo.get_agent_mcp_tools(agent_id, enabled_only=False)
         
         return AgentMCPToolsResponse(
             id=agent.id,

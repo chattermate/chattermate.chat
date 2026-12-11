@@ -16,7 +16,7 @@ limitations under the License.
 
 import { ref, reactive } from 'vue'
 import { mcpService } from '@/services/mcp'
-import type { MCPTool, MCPToolCreate, MCPToolReferences, MCPToolTestResult, MCPTransportType } from '@/types/mcp'
+import type { MCPTool, MCPToolCreate, MCPToolReferences, MCPToolTestResult, MCPToolUpdate, MCPTransportType } from '@/types/mcp'
 import { DEFAULT_MCP_TIMEOUT, clampMCPTimeout } from '@/utils/mcp'
 import { toast } from 'vue-sonner'
 
@@ -100,7 +100,7 @@ export function useMCPTools(agentId: string) {
     isLoadingAvailable.value = true
     
     try {
-      const tools = await mcpService.getOrganizationMCPTools(true)
+      const tools = await mcpService.getOrganizationMCPTools(false)
       availableMCPTools.value = tools
     } catch (err: any) {
       console.error('Error fetching available MCP tools:', err)
@@ -139,7 +139,11 @@ export function useMCPTools(agentId: string) {
       const payload = { ...createForm, timeout: clampMCPTimeout(createForm.timeout) }
 
       if (isEditing) {
-        await mcpService.updateMCPTool(editingToolId.value as number, payload)
+        // The form has no on/off control, so its copy may be out of date:
+        // never let saving an edit undo the switch.
+        const edits: MCPToolUpdate = { ...payload }
+        delete edits.enabled
+        await mcpService.updateMCPTool(editingToolId.value as number, edits)
       } else {
         const newTool = await mcpService.createMCPTool(payload)
         // Add to agent immediately
@@ -217,6 +221,24 @@ export function useMCPTools(agentId: string) {
       testResults.value = { ...testResults.value, [toolId]: { success: false, functions: [], error: errorMessage } }
     } finally {
       testingToolId.value = null
+    }
+  }
+
+  // The tool whose on/off switch is being saved.
+  const switchingToolId = ref<number | null>(null)
+
+  // Switch a connector on or off. This is the connector itself, not the link,
+  // so it applies to every agent using it.
+  const setMCPToolEnabled = async (toolId: number, enabled: boolean) => {
+    switchingToolId.value = toolId
+    try {
+      const updated = await mcpService.updateMCPTool(toolId, { enabled })
+      agentMCPTools.value = agentMCPTools.value.map(tool => tool.id === toolId ? updated : tool)
+      toast.success(`${updated.name} turned ${enabled ? 'on' : 'off'} for every agent using it`)
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || `Failed to turn the MCP tool ${enabled ? 'on' : 'off'}`)
+    } finally {
+      switchingToolId.value = null
     }
   }
 
@@ -365,6 +387,8 @@ export function useMCPTools(agentId: string) {
     testMCPTool,
     testResults,
     testingToolId,
+    setMCPToolEnabled,
+    switchingToolId,
     applyPreset,
     resetCreateForm,
     confirmDelete,

@@ -24,6 +24,7 @@ import {
   CONNECTOR_GUIDANCE_LABEL,
 } from '@/utils/mcp'
 import GuidanceTextarea from '@/components/common/GuidanceTextarea.vue'
+import ToggleSwitch from '@/components/common/ToggleSwitch.vue'
 
 const props = defineProps<{
   agentId: string
@@ -53,6 +54,8 @@ const {
   testMCPTool,
   testResults,
   testingToolId,
+  setMCPToolEnabled,
+  switchingToolId,
   applyPreset,
   resetCreateForm,
   confirmDelete,
@@ -187,7 +190,7 @@ onMounted(() => {
 
       <!-- Tools List -->
       <div v-else class="tools-list">
-        <div v-for="tool in agentMCPTools" :key="tool.id" class="tool-card">
+        <div v-for="tool in agentMCPTools" :key="tool.id" class="tool-card" role="group" :aria-label="tool.name">
           <div class="tool-card-row">
             <div class="tool-card-main">
               <div class="tool-badge">
@@ -205,9 +208,16 @@ onMounted(() => {
               </div>
             </div>
             <div class="tool-card-actions">
-              <span class="tool-status">
-                <span class="status-dot"></span>{{ tool.enabled ? 'connected' : 'disabled' }}
+              <span class="tool-status" :class="{ off: !tool.enabled }">
+                <span class="status-dot"></span>{{ tool.enabled ? 'on' : 'off' }}
               </span>
+              <ToggleSwitch
+                :model-value="tool.enabled"
+                :label="`Turn ${tool.name} ${tool.enabled ? 'off' : 'on'}`"
+                :disabled="switchingToolId !== null"
+                title="Applies to every agent using this connector"
+                @update:model-value="setMCPToolEnabled(tool.id, $event)"
+              />
               <button
                 class="test-button"
                 :disabled="testingToolId !== null"
@@ -533,7 +543,7 @@ onMounted(() => {
             <div v-for="tool in availableMCPTools" :key="tool.id" class="tool-row">
               <div class="cell name-cell">
                 <div class="tool-name">
-                  <h5>{{ tool.name }}</h5>
+                  <h5>{{ tool.name }} <span v-if="!tool.enabled" class="off-tag">off</span></h5>
                   <p v-if="tool.description">{{ tool.description }}</p>
                 </div>
               </div>
@@ -888,6 +898,22 @@ onMounted(() => {
   height: 7px;
   border-radius: 50%;
   background: var(--c-lime);
+}
+
+.tool-status.off {
+  color: var(--muted);
+}
+
+.tool-status.off .status-dot {
+  background: var(--muted);
+}
+
+.off-tag {
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .remove-button {
@@ -1540,7 +1566,8 @@ onMounted(() => {
 
   .tool-card-actions {
     width: 100%;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
   }
 
   .form-grid {

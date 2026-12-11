@@ -41,6 +41,7 @@ from app.models.investigation import (
 from app.models.ticket import ResolutionOutcome, Ticket, TicketStatus
 from app.models.ticket_activity import TicketActivityType, TicketActorType
 from app.repositories.ai_config import AIConfigRepository
+from app.repositories.mcp_tool import MCPToolRepository
 from app.repositories.ticket import InvestigationRepository, TicketRepository
 from app.services.ticket import TicketService, embed_ticket_text
 from app.services.ticket_events import emit_ticket_update
@@ -343,9 +344,10 @@ async def _apply_autonomy(
 
 def _has_investigation_sources(db, ticket: Ticket, settings_row) -> bool:
     """Whether the org has anything for an investigation to gather evidence
-    from — MCP connectors OR a guardrailed DB connector. Auto-chaining on MCP
-    alone would silently skip DB-connector-only orgs."""
-    if settings_row.investigation_mcp_tool_ids or []:
+    from — MCP connectors that are switched on OR a guardrailed DB connector.
+    Auto-chaining on MCP alone would silently skip DB-connector-only orgs."""
+    selected = settings_row.investigation_mcp_tool_ids or []
+    if MCPToolRepository(db).get_by_ids(ticket.organization_id, selected):
         return True
     from app.models.ticket_db_connector import TicketDBConnector
     return (

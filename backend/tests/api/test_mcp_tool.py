@@ -522,6 +522,39 @@ STDIO_PAYLOAD = {
 }
 
 
+def test_a_switched_off_connector_stays_listed_and_switches_back_on(client: TestClient, db):
+    mcp_api.HAS_ENTERPRISE = False
+    agent = _create_agent(db, db.query(User).first().organization_id)
+    tool_id = client.post("/api/mcp", json={
+        "name": "Switch", "transport_type": MCPTransportType.HTTP.value,
+        "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer s"},
+    }).json()["id"]
+    client.post("/api/mcp/agent-association", json={"mcp_tool_id": tool_id, "agent_id": str(agent.id)})
+
+    def listed():
+        return [(t["id"], t["enabled"]) for t in client.get(f"/api/mcp/agent/{agent.id}").json()["mcp_tools"]]
+
+    assert client.put(f"/api/mcp/{tool_id}", json={"enabled": False}).json()["enabled"] is False
+    assert listed() == [(tool_id, False)]
+
+    assert client.put(f"/api/mcp/{tool_id}", json={"enabled": True}).json()["enabled"] is True
+    assert listed() == [(tool_id, True)]
+    assert MCPToolRepository(db).get_mcp_tool(tool_id).headers == {"Authorization": "Bearer s"}
+
+
+def test_a_connector_that_is_no_longer_allowed_can_still_be_switched_off(client: TestClient, db, monkeypatch):
+    mcp_api.HAS_ENTERPRISE = False
+    tool_id = client.post("/api/mcp", json={
+        "name": "OldStdio", "transport_type": MCPTransportType.STDIO.value, "command": "uvx",
+    }).json()["id"]
+    monkeypatch.setattr(settings, "MCP_STDIO_ENABLED", False)
+
+    assert client.put(f"/api/mcp/{tool_id}", json={"enabled": False}).status_code == 200
+    # Back on, or off with anything else in the same save, is still refused.
+    assert client.put(f"/api/mcp/{tool_id}", json={"enabled": True}).status_code == 400
+    assert client.put(f"/api/mcp/{tool_id}", json={"enabled": False, "command": "npx"}).status_code == 400
+
+
 def test_stdio_connectors_are_refused_when_disabled(client: TestClient, db, monkeypatch):
     """A shared deployment turns STDIO off: no admin-typed command may be saved…"""
     mcp_api.HAS_ENTERPRISE = False

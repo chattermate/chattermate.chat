@@ -17,10 +17,14 @@ limitations under the License.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useMCPTools } from '@/composables/useMCPTools'
 import { mcpService } from '@/services/mcp'
+import { toast } from 'vue-sonner'
 
 vi.mock('@/services/mcp', () => ({
   mcpService: {
     testMCPTool: vi.fn(),
+    updateMCPTool: vi.fn(),
+    getAgentMCPTools: vi.fn(),
+    getOrganizationMCPTools: vi.fn(),
   },
 }))
 vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
@@ -121,5 +125,58 @@ describe('useMCPTools guidance', () => {
     } as any)
 
     expect(createForm.usage_guidance).toBe('')
+  })
+})
+
+describe('useMCPTools on/off switch', () => {
+  const connector = (id: number, enabled: boolean) => ({ id, name: `Tool ${id}`, enabled }) as any
+
+  beforeEach(() => vi.clearAllMocks())
+
+  it('saves only the switch and updates that connector in place', async () => {
+    vi.mocked(mcpService.updateMCPTool).mockResolvedValue(connector(2, false))
+    const { agentMCPTools, setMCPToolEnabled, switchingToolId } = useMCPTools('agent-1')
+    agentMCPTools.value = [connector(1, true), connector(2, true)]
+
+    const saving = setMCPToolEnabled(2, false)
+    expect(switchingToolId.value).toBe(2)
+    await saving
+
+    expect(mcpService.updateMCPTool).toHaveBeenCalledWith(2, { enabled: false })
+    expect(agentMCPTools.value.map((t) => t.enabled)).toEqual([true, false])
+    expect(switchingToolId.value).toBeNull()
+  })
+
+  it('leaves the switch where it was when the save fails, and can be tried again', async () => {
+    vi.mocked(mcpService.updateMCPTool).mockRejectedValue({ response: { data: { detail: 'Not allowed' } } })
+    const { agentMCPTools, setMCPToolEnabled, switchingToolId } = useMCPTools('agent-1')
+    agentMCPTools.value = [connector(1, false)]
+
+    await setMCPToolEnabled(1, true)
+
+    expect(agentMCPTools.value[0].enabled).toBe(false)
+    expect(toast.error).toHaveBeenCalledWith('Not allowed')
+    expect(switchingToolId.value).toBeNull()
+  })
+
+  it('saving an edit never touches the switch', async () => {
+    vi.mocked(mcpService.updateMCPTool).mockResolvedValue(connector(1, false))
+    vi.mocked(mcpService.getAgentMCPTools).mockResolvedValue({ id: 'agent-1', name: 'A', mcp_tools: [] })
+    const { startEdit, saveMCPTool } = useMCPTools('agent-1')
+
+    startEdit({ ...connector(1, true), transport_type: 'http', url: 'https://x.test/mcp' })
+    await saveMCPTool()
+
+    expect(vi.mocked(mcpService.updateMCPTool).mock.calls[0][1]).not.toHaveProperty('enabled')
+  })
+
+  it('offers switched-off connectors for linking too', async () => {
+    vi.mocked(mcpService.getOrganizationMCPTools).mockResolvedValue([connector(1, false)])
+    const { fetchAvailableMCPTools, availableMCPTools } = useMCPTools('agent-1')
+
+    await fetchAvailableMCPTools()
+
+    expect(mcpService.getOrganizationMCPTools).toHaveBeenCalledWith(false)
+    expect(availableMCPTools.value).toHaveLength(1)
   })
 })
