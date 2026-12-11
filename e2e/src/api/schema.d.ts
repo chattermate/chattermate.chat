@@ -1573,7 +1573,7 @@ export interface paths {
          *
          *     Verifies the app-level signature, routes on the `object` field, resolves
          *     the connected account per message, acks immediately, and processes in the
-         *     background.
+         *     background. An installed extension sees the webhook first.
          */
         post: operations["meta_webhook_api_v1_webhooks_meta_post"];
         delete?: never;
@@ -4597,7 +4597,8 @@ export interface paths {
          *
          *     The person who took it over (or anyone who may manage it) is done, and the
          *     AI answers the customer's next message. The customer is told in the thread,
-         *     on every channel including the widget.
+         *     on every channel including the widget — unless the AI was only paused
+         *     (ai_pause.py): they were never told a person had joined.
          */
         post: operations["release_chat_to_ai_api_v1_sessions__session_id__release_post"];
         delete?: never;
@@ -6853,6 +6854,11 @@ export interface components {
             send_problem?: string | null;
             send_problem_advice?: components["schemas"]["SendProblemAdviceOut"] | null;
             number_status?: components["schemas"]["NumberStatusOut"] | null;
+            /**
+             * Phone App
+             * @default false
+             */
+            phone_app: boolean;
             /** Webhook Verify Token */
             webhook_verify_token?: string | null;
             /** Webhook Auto Configured */
@@ -6900,6 +6906,10 @@ export interface components {
             title?: string | null;
             /** Snoozed Until */
             snoozed_until?: string | null;
+            /** Ai Paused Until */
+            ai_paused_until?: string | null;
+            /** Imported At */
+            imported_at?: string | null;
             /** Message Edit Minutes */
             message_edit_minutes?: number | null;
             /**
@@ -6951,6 +6961,10 @@ export interface components {
             sentiment_label?: string | null;
             /** Snoozed Until */
             snoozed_until?: string | null;
+            /** Ai Paused Until */
+            ai_paused_until?: string | null;
+            /** Imported At */
+            imported_at?: string | null;
             /**
              * Session Id
              * Format: uuid

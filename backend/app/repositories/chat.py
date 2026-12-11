@@ -421,6 +421,24 @@ class ChatRepository:
             .all()
         )
 
+    def get_recent_rows(self, session_id: str | UUID, limit: int) -> List[ChatHistory]:
+        """The newest rows of a conversation, newest first."""
+        return (
+            self.db.query(ChatHistory)
+            .filter(ChatHistory.session_id == UUID(str(session_id)))
+            .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+            .limit(limit)
+            .all()
+        )
+
+    def delete_message(self, message_id: int) -> None:
+        try:
+            self.db.query(ChatHistory).filter(ChatHistory.id == message_id).delete()
+            self.db.commit()
+        except Exception as e:
+            logger.error(f"Error deleting message {message_id}: {str(e)}")
+            self.db.rollback()
+
     async def get_session_history(self, session_id: str | UUID) -> List[ChatHistory]:
         """Get chat history for a session with joined relationships"""
         if isinstance(session_id, str):
@@ -570,10 +588,10 @@ class ChatRepository:
         open_ = inbox_views.active(now)
         counted = {
             'open': open_,
-            'waiting_for_human': and_(open_, inbox_views.waiting_for_human()),
+            'waiting_for_human': and_(open_, inbox_views.waiting_for_human(now)),
             'assigned_to_me': and_(open_, inbox_views.mine(current_user_id)),
             'mentions': and_(open_, inbox_views.mentions(current_user_id)),
-            'ai_handling': and_(open_, inbox_views.ai_handling()),
+            'ai_handling': and_(open_, inbox_views.ai_handling(now)),
             'negative': and_(open_, inbox_views.negative_sentiment()),
             'resolved_by_ai_today': resolved,
             'snoozed': and_(inbox_views.not_closed(), inbox_views.snoozed(now)),
@@ -674,6 +692,8 @@ class ChatRepository:
             SessionToAgent.title.label('title'),
             SessionToAgent.sentiment_label.label('sentiment_label'),
             SessionToAgent.snoozed_until.label('snoozed_until'),
+            SessionToAgent.ai_paused_until.label('ai_paused_until'),
+            SessionToAgent.imported_at.label('imported_at'),
             func.max(ChatHistory.created_at).label('updated_at'),
             func.count(ChatHistory.id).label('message_count'),
             SessionToAgent.session_id.label('session_id')
@@ -782,6 +802,8 @@ class ChatRepository:
             'title': r.title,
             'sentiment_label': r.sentiment_label,
             'snoozed_until': r.snoozed_until,
+            'ai_paused_until': r.ai_paused_until,
+            'imported_at': r.imported_at,
             'session_id': r.session_id
         } for r in results]
 
@@ -863,6 +885,8 @@ class ChatRepository:
                 SessionToAgent.sentiment_label.label('sentiment_label'),
                 SessionToAgent.title.label('title'),
                 SessionToAgent.snoozed_until.label('snoozed_until'),
+                SessionToAgent.ai_paused_until.label('ai_paused_until'),
+                SessionToAgent.imported_at.label('imported_at'),
                 func.min(ChatHistory.created_at).label('created_at'),
                 func.max(ChatHistory.created_at).label('updated_at')
             )
@@ -966,6 +990,8 @@ class ChatRepository:
             'sentiment_label': result.sentiment_label,
             'title': result.title,
             'snoozed_until': result.snoozed_until,
+            'ai_paused_until': result.ai_paused_until,
+            'imported_at': result.imported_at,
             # Minutes a person's sent reply stays editable here; None: never
             'message_edit_minutes': edit_window_minutes(result.channel),
             # The team's notes: never in `messages`, which is what the customer saw

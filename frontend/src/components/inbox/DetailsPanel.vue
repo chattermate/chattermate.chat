@@ -119,7 +119,7 @@ const customerFacts = computed(() => {
   return facts
 })
 
-const STATUS_LABELS: Record<string, string> = { ai: 'AI answering', waiting: 'Waiting for a human', human: 'With a person', closed: 'Closed' }
+const STATUS_LABELS: Record<string, string> = { ai: 'AI answering', waiting: 'Waiting for a human', human: 'With a person', closed: 'Closed', paused: 'AI paused' }
 
 const conversationFacts = computed(() => {
   const handler = chatHandler(props.chat, currentUserId)
@@ -137,6 +137,8 @@ const conversationFacts = computed(() => {
   }
   const started = formatShortDate(props.chat.created_at)
   if (started) facts.push({ label: 'Started', value: started })
+  const imported = formatShortDate(props.chat.imported_at)
+  if (imported) facts.push({ label: 'Imported', value: imported })
   return facts
 })
 

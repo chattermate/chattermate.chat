@@ -42,7 +42,9 @@ from app.models.schemas.channel import ChannelAccountOut, NumberStatusOut, SendP
 from app.services.whatsapp_number_status import refresh_number_status
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, AgentChannelConfigRepository
-from app.repositories.channels.accounts import needs_reconnect, number_status_fields, send_problem_record
+from app.repositories.channels.accounts import (
+    is_on_phone_app, needs_reconnect, number_status_fields, send_problem_record,
+)
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -106,6 +108,7 @@ def to_account_out(
     out.send_problem = problem.error if problem else None
     out.send_problem_advice = send_problem_advice_out(problem) if problem else None
     out.number_status = number_status_out(account)
+    out.phone_app = is_on_phone_app(account)
     # Meta asks for this token when the customer points their app at us
     if include_webhook_url and is_own_app(account):
         out.webhook_verify_token = account.webhook_secret

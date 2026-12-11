@@ -37,8 +37,9 @@ from app.core.config import settings
 from app.database import get_db
 from app.api.channels.meta import _seal_signup_pages
 from app.channels.base import SendResult
+from app.channels import app_hooks
 from app.repositories.channels import ChannelAccountRepository
-from app.repositories.channels.accounts import needs_reconnect
+from app.repositories.channels.accounts import PHONE_APP_ENDED, PHONE_APP_SETTING, needs_reconnect
 from app.services import channel_access, channel_limits
 
 BASE = "/api/v1/channels/meta"
@@ -138,6 +139,44 @@ class TestMetaWebhook:
         account_id, inbound = process.await_args.args
         assert account_id == whatsapp_account.id
         assert inbound.text == "hi"
+
+    def test_an_extension_sees_the_webhook_first(self, client, whatsapp_account, webhook_handlers):
+        seen = AsyncMock()
+        webhook_handlers["whatsapp"] = seen
+        body, headers = signed(self.WA_PAYLOAD)
+        with patch("app.api.webhooks.meta.process_channel_message", AsyncMock()) as process:
+            r = client.post(WEBHOOK, content=body, headers=headers)
+        assert r.status_code == 200
+        seen.assert_awaited_once_with(self.WA_PAYLOAD)
+        process.assert_awaited_once()
+
+    def test_its_failure_fails_the_webhook_before_anything_is_claimed(
+            self, client, whatsapp_account, webhook_handlers):
+        """So Meta sends it again and the message in it isn't taken for a repeat."""
+        webhook_handlers["whatsapp"] = AsyncMock(side_effect=RuntimeError("down"))
+        body, headers = signed(self.WA_PAYLOAD)
+        with patch("app.api.webhooks.meta.is_duplicate_message", AsyncMock()) as claimed, \
+                pytest.raises(RuntimeError):
+            client.post(WEBHOOK, content=body, headers=headers)
+        claimed.assert_not_called()
+
+    def test_it_never_sees_an_unsigned_webhook(self, client, webhook_handlers):
+        webhook_handlers["whatsapp"] = AsyncMock()
+        client.post(WEBHOOK, content=json.dumps(self.WA_PAYLOAD), headers={"X-Hub-Signature-256": "sha256=bad"})
+        webhook_handlers["whatsapp"].assert_not_awaited()
+
+    def test_nor_another_channels(self, client, whatsapp_account, webhook_handlers):
+        webhook_handlers["messenger"] = AsyncMock()
+        body, headers = signed(self.WA_PAYLOAD)
+        with patch("app.api.webhooks.meta.process_channel_message", AsyncMock()):
+            client.post(WEBHOOK, content=body, headers=headers)
+        webhook_handlers["messenger"].assert_not_awaited()
+
+    @pytest.fixture
+    def webhook_handlers(self, monkeypatch):
+        handlers = {}
+        monkeypatch.setattr(app_hooks, "_webhook_handlers", handlers)
+        return handlers
 
     def test_post_unknown_account_acked_not_processed(self, client):
         body, headers = signed(self.WA_PAYLOAD)  # PN123 not connected
@@ -741,6 +780,43 @@ class TestEmbeddedSignupConnect:
     WABA_NUMBERS = (True, {"data": [
         {"id": "PN555", "display_phone_number": "1555", "verified_name": "Acme"},
     ]})
+
+    def test_a_number_on_the_owners_phone_is_never_registered(self, client, db, test_organization):
+        """Registering it would sign their app out."""
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="whatsapp", external_account_id="PN555",
+            credentials={"access_token": "old"}, display_name="Acme", settings={PHONE_APP_SETTING: {"a": 1}})
+        register = AsyncMock()
+        with patch("app.api.channels.meta.exchange_signup_code", AsyncMock(return_value=(True, {"access_token": "new"}))), \
+             patch("app.api.channels.meta.register_phone_number", register), \
+             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
+            r = client.post(self.ES, json=self.PAYLOAD)
+
+        assert r.status_code == 200 and r.json()["phone_app"] is True
+        register.assert_not_awaited()
+        db.refresh(account)
+        assert account.settings[PHONE_APP_SETTING] == {"a": 1}
+        assert ChannelAccountRepository(db).get_credentials(account)["access_token"] == "new"
+
+    @pytest.mark.parametrize("registers", [True, False])
+    def test_a_number_that_left_the_phone_is_registered(self, client, db, test_organization, registers):
+        """It is only ours from then, and stays marked while Meta refuses."""
+        account = ChannelAccountRepository(db).create_account(
+            organization_id=test_organization.id, channel_type="whatsapp", external_account_id="PN555",
+            credentials={"access_token": "old"}, display_name="Acme",
+            settings={PHONE_APP_SETTING: {PHONE_APP_ENDED: "2026-12-11T00:00:00+00:00"}, "kept": 1})
+        register = AsyncMock(return_value=(registers, {}))
+        with patch("app.api.channels.meta.exchange_signup_code", AsyncMock(return_value=(True, {"access_token": "new"}))), \
+             patch("app.api.channels.meta.register_phone_number", register), \
+             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
+            r = client.post(self.ES, json=self.PAYLOAD)
+
+        assert r.status_code == 200 and r.json()["phone_app"] is not registers
+        register.assert_awaited_once()
+        db.refresh(account)
+        assert account.settings["kept"] == 1
 
     def test_exchanges_code_and_connects_number(self, client, db, monkeypatch):
         exchange = AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))

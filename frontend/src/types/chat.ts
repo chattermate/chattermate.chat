@@ -141,6 +141,10 @@ export interface Conversation {
   sentiment_label?: SentimentLabel | null
   /** Out of the views until then (or until the customer writes) */
   snoozed_until?: string | null
+  /** The AI stays quiet until then: the team is answering in the channel's own app */
+  ai_paused_until?: string | null
+  /** Brought in from elsewhere then (a phone's old chats) */
+  imported_at?: string | null
   attributes?: {
     message_type?: string
     shopify_output?: {
@@ -184,6 +188,10 @@ export interface ChatDetail {
   sentiment_label?: SentimentLabel | null
   title?: string | null
   snoozed_until?: string | null
+  /** The AI stays quiet until then: the team is answering in the channel's own app */
+  ai_paused_until?: string | null
+  /** Brought in from elsewhere then (a phone's old chats) */
+  imported_at?: string | null
   /** Minutes your sent reply stays editable here; null: the channel can't change a sent message */
   message_edit_minutes?: number | null
   /** The team's notes, apart from `messages` (what the customer saw) */

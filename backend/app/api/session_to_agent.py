@@ -28,6 +28,7 @@ from app.models.session_to_agent import SessionStatus
 from app.core.auth import CHAT_MANAGE_PERMISSIONS, get_current_user, has_any_permission
 from app.database import get_db
 from app.models.chat_history import ChatHistory
+from app.services import ai_pause
 from app.services.agent_rooms import emit_to_org_inbox
 from app.services.message_edits import EditRefused, edit_sent_reply
 from app.services.chat_access import can_see_session, may_change_hands
@@ -220,7 +221,8 @@ async def release_chat_to_ai(
 
     The person who took it over (or anyone who may manage it) is done, and the
     AI answers the customer's next message. The customer is told in the thread,
-    on every channel including the widget.
+    on every channel including the widget — unless the AI was only paused
+    (ai_pause.py): they were never told a person had joined.
     """
     try:
         session = await _load_manageable_session(db, session_id, current_user)
@@ -235,8 +237,8 @@ async def release_chat_to_ai(
                 status_code=400,
                 detail=("This agent is offline" if session.agent.is_active is False
                         else "This agent doesn't answer with AI"))
-        if (session.user_id is None and session.group_id is None
-                and session.status == SessionStatus.OPEN):
+        with_ai = session.user_id is None and session.group_id is None and session.status == SessionStatus.OPEN
+        if with_ai and not ai_pause.is_paused(session):
             raise HTTPException(
                 status_code=400, detail="The AI is already handling this chat")
 
@@ -244,7 +246,14 @@ async def release_chat_to_ai(
         if not SessionToAgentRepository(db).release_to_ai(session_id):
             raise HTTPException(status_code=400, detail="Failed to hand the chat back to the AI")
 
-        await notify_customer(db, session, BACK_TO_AI_NOTICE, channels_only=False)
+        ai_pause.resume(db, session)
+
+        if with_ai:
+            # The other inboxes' views and counts move with it
+            await emit_to_org_inbox('room_event', {'type': 'ai_resumed', 'session_id': session_id},
+                                    session.organization_id)
+        else:
+            await notify_customer(db, session, BACK_TO_AI_NOTICE, channels_only=False)
 
         if previous_user_id and previous_user_id != current_user.id:
             # Their inbox drops it without waiting for the next refresh

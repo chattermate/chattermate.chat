@@ -156,6 +156,8 @@ export interface ChannelAccount {
   send_problem_advice?: SendProblemAdvice | null
   /** WhatsApp: what the number can do, from Meta (null until read) */
   number_status?: NumberStatus | null
+  /** WhatsApp: the owner also answers on this number in the WhatsApp Business app */
+  phone_app?: boolean
   /** Meta accounts from the customer's own app: the verify token Meta asks for */
   webhook_verify_token?: string
   /** WhatsApp from the customer's own app: whether Meta took our callback */

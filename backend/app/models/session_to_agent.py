@@ -76,6 +76,12 @@ class SessionToAgent(Base):
     closed_at = Column(DateTime(timezone=True), nullable=True)
     # Out of the inbox's views until then, or until the customer writes again
     snoozed_until = Column(DateTime(timezone=True), nullable=True)
+    # The AI stays quiet until then: the team is answering outside ChatterMate
+    # (services/ai_pause.py)
+    ai_paused_until = Column(DateTime(timezone=True), nullable=True)
+    # Brought in from elsewhere then (a phone's old chats): it didn't happen
+    # here, so reports leave it out
+    imported_at = Column(DateTime(timezone=True), nullable=True)
     transfer_reason = Column(String, nullable=True)
     # The free-text fields below are AI-written summaries of the conversation, so
     # they are encrypted at rest alongside the messages themselves.

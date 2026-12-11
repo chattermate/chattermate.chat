@@ -27,6 +27,8 @@ import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
 import MetaOwnAppWebhook from './MetaOwnAppWebhook.vue'
+import type { SignupVariant } from '@/utils/metaSdk'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useMetaSignup } from '@/composables/useMetaSignup'
 import { apiErrorMessage } from '@/utils/apiError'
 
@@ -99,6 +101,10 @@ const values = ref<Record<string, string>>({})
 const connecting = ref(false)
 const account = ref<ChannelAccount | null>(props.existingAccount ?? null)
 
+const { enterpriseComponent, hasEnterpriseModule, moduleImports } = useEnterpriseFeatures()
+const WhatsAppPhoneAppSignup = enterpriseComponent(moduleImports.whatsappPhoneAppSignup)
+const WhatsAppPhoneAppSettings = enterpriseComponent(moduleImports.whatsappPhoneAppSettings)
+
 // Expired access comes first: until it's reconnected nothing else can be
 // checked. Otherwise a number Meta won't let send shows how to fix that.
 const accessExpired = computed(() => !!account.value?.needs_reconnect)
@@ -120,6 +126,7 @@ const {
   signupPages,
   signupNotice,
   signupError,
+  signupVariant,
   connectingPage,
   copy: signupCopy,
   startSignup,
@@ -190,6 +197,14 @@ const reconnect = () => {
   void checkSignup()
 }
 
+// A number on the owner's phone is reconnected another way than the ordinary
+// one, so the button waits to hear which
+const variantPending = ref(hasEnterpriseModule && !!props.existingAccount?.phone_app)
+const chooseVariant = (variant: SignupVariant | null) => {
+  signupVariant.value = variant
+  variantPending.value = false
+}
+
 const saveAgent = async () => {
   if (!account.value || !selectedAgentId.value) return
   try {
@@ -242,12 +257,19 @@ const saveAgent = async () => {
              stays available for anyone who already has their own credentials. -->
         <div v-else-if="signupEnabled && !showManualForm" class="meta-signup">
           <p class="meta-intro">{{ signupCopy.intro }}</p>
+          <component
+            :is="WhatsAppPhoneAppSignup"
+            v-if="channel === 'whatsapp'"
+            :account="existingAccount ?? null"
+            :busy="signingUp"
+            @variant="chooseVariant"
+          />
           <p v-if="signupError" class="meta-signup-error" role="alert">{{ signupError }}</p>
           <!-- The notice's business login is the way forward, so this steps back -->
           <button
             class="meta-btn meta-signup-btn"
             :class="{ 'meta-btn-primary': !(signupNotice && canUseBusinessLogin) }"
-            :disabled="signingUp"
+            :disabled="signingUp || variantPending"
             @click="startSignup"
           >
             <font-awesome-icon v-if="signingUp" icon="fa-solid fa-spinner" spin />
@@ -305,6 +327,7 @@ const saveAgent = async () => {
           <strong>{{ account.display_name }}</strong> is connected.
         </p>
         <WhatsAppNumberStatus v-if="account.number_status" :status="account.number_status" />
+        <component :is="WhatsAppPhoneAppSettings" v-if="account.phone_app" :account="account" />
         <MetaOwnAppWebhook v-if="account.webhook_url && account.webhook_verify_token" :account="account" />
         <NoAgentNotice v-if="!account.agent_id" />
         <p class="meta-intro">Choose which AI agent answers its messages:</p>

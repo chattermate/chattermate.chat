@@ -152,6 +152,31 @@ describe('ThreadBanner', () => {
     expect(wrapper.emitted('release')).toHaveLength(1)
   })
 
+  describe('paused: the team answers from the phone', () => {
+    const paused = (until: string, fields = {}) =>
+      mountBanner({ status: 'open', ai_paused_until: until, ...fields })
+
+    it('says until when, and hands it back or takes it over', async () => {
+      const wrapper = paused(new Date(Date.now() + 3 * 3600_000).toISOString())
+      expect(wrapper.text()).toContain('Your team is answering from WhatsApp. Shop assistant is paused until')
+      await wrapper.findAll('button')[0].trigger('click')
+      await wrapper.findAll('button')[1].trigger('click')
+      expect(wrapper.findAll('button').map(b => b.text())).toEqual(['Hand back to AI', 'Take over chat'])
+      expect(wrapper.emitted('release')).toHaveLength(1)
+      expect(wrapper.emitted('take-over')).toHaveLength(1)
+    })
+
+    it('without an end says who ends it', () => {
+      expect(paused('9999-12-31T00:00:00Z').text()).toContain('is paused until you hand it back')
+    })
+
+    it('with no AI to go back to only offers taking it over', () => {
+      const wrapper = paused('9999-12-31T00:00:00Z', { agent: { ...chat().agent, ai_replies_enabled: false } })
+      expect(wrapper.findAll('button').map(b => b.text())).toEqual(['Take over chat'])
+      expect(wrapper.text()).not.toContain('paused')
+    })
+  })
+
   it("the AI's: take it over or hand it to the team; nothing to do on someone else's or a closed one", async () => {
     const ai = mountBanner({ status: 'open', handed_over_at: null })
     const [handToTeam, takeOver] = ai.findAll('button')
@@ -242,6 +267,12 @@ describe('ThreadMessage', () => {
     expect(mountMessage({ message_type: 'agent', client_id: 'c-1' }).find('.team-who').text()).toBe('You')
     expect(mountMessage({ message_type: 'agent', user_id: 'asha', user_name: 'Asha' }).find('.team-who').text()).toBe('Asha')
     expect(mountMessage({ message_type: 'agent', user_id: 'asha' }).find('.team-who').text()).toBe('Teammate')
+  })
+
+  it('a reply sent from the phone: the team\'s, and says where it was sent', () => {
+    const wrapper = mountMessage({ message_type: 'agent', user_id: null, user_name: null, attributes: { source: 'phone' } })
+    expect(wrapper.text()).toContain('Your team')
+    expect(wrapper.html()).toContain('Sent from the WhatsApp app')
   })
 
   it('someone else in a shared thread: their name and initials, not the customer\'s', () => {
@@ -489,6 +520,12 @@ describe('DetailsPanel', () => {
     expect(people.getPerson).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('Previous conversations')
     expect(wrapper.text()).not.toContain('Shopify orders')
+  })
+
+  it('says when the AI is paused, and when a chat was brought in from the phone', () => {
+    const wrapper = mountPanel({ status: 'open', ai_paused_until: '9999-12-31T00:00:00Z', imported_at: NOW.toISOString() })
+    expect(wrapper.text()).toContain('AI paused')
+    expect(wrapper.text()).toContain('Imported')
   })
 
   it('has a close button only as a drawer', async () => {

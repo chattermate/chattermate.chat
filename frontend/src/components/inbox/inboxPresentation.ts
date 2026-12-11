@@ -31,7 +31,7 @@ export interface DetailsFact {
   tone?: string
 }
 
-export type RowChipKind = 'ai' | 'person' | 'waiting' | 'closed' | 'negative' | 'snoozed'
+export type RowChipKind = 'ai' | 'person' | 'waiting' | 'closed' | 'negative' | 'snoozed' | 'paused' | 'imported'
 
 export interface RowChip {
   kind: RowChipKind
@@ -45,6 +45,7 @@ export interface RowCandidate extends HandlerCandidate {
   handed_over_at?: string | null
   updated_at?: string
   sentiment_label?: string | null
+  imported_at?: string | null
   snoozed_until?: string | null
 }
 
@@ -54,7 +55,7 @@ export interface RowCandidate extends HandlerCandidate {
  * bad mood is neutral with a face.
  */
 export function rowChips(conv: RowCandidate, currentUserId: string | null, now: Date = new Date()): RowChip[] {
-  const handler = chatHandler(conv, currentUserId)
+  const handler = chatHandler(conv, currentUserId, now)
   const chips: RowChip[] = []
   if (handler.kind === 'ai') {
     chips.push({ kind: 'ai', text: `AI · ${conv.agent?.display_name || conv.agent?.name || 'Agent'}` })
@@ -66,9 +67,12 @@ export function rowChips(conv: RowCandidate, currentUserId: string | null, now: 
     const late = minutes >= WAITING_LATE_MINUTES
     const waited = since ? elapsedLabel(since, now) : ''
     chips.push({ kind: 'waiting', late, text: [`Waiting ${waited}`.trim(), late ? 'late' : ''].filter(Boolean).join(' · ') })
+  } else if (handler.kind === 'paused') {
+    chips.push({ kind: 'paused', text: handler.label })
   } else {
     chips.push({ kind: 'closed', text: 'Closed' })
   }
+  if (conv.imported_at) chips.push({ kind: 'imported', text: 'Imported' })
   if (conv.sentiment_label === 'negative') chips.push({ kind: 'negative', text: 'Negative' })
   if (conv.snoozed_until && new Date(conv.snoozed_until) > now) {
     const until = new Date(conv.snoozed_until)

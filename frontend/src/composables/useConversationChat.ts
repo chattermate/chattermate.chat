@@ -126,6 +126,8 @@ export function useConversationChat(
         // Deliberately not "the AI handed this over": with AI switched off on
         // the agent there was never an AI in the conversation to hand it on.
         return 'This chat is waiting for someone to pick it up'
+      case 'paused':
+        return 'Your team is answering this chat from WhatsApp'
       case 'closed':
         return 'This chat has been closed'
       default:

@@ -45,7 +45,7 @@ from app.repositories.channels import (
 )
 from app.repositories.channels.conversations import external_ids
 from app.repositories.session_to_agent import SessionToAgentRepository
-from app.services import customer_memory
+from app.services import ai_pause, customer_memory
 from app.services.app_first_routing import announce_inbound, app_claims, button_reply, text_reply
 from app.services.channel_opt_outs import opt_out_reply
 from app.services.delivery_failures import report_delivery_failure
@@ -63,6 +63,7 @@ from app.services.business_message import business_message_context
 from app.services.thread_context import thread_context
 from app.services.channel_replies import inbound_attributes, reply_text
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
+from app.services.missed_messages import UNSEEN_BY_AI, missed_context, remember_unsent_reply
 from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
@@ -166,13 +167,25 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             reply = await button_reply(db, account, session_record, customer_id, inbound, received_at)
         if reply is None:
             reply = await text_reply(db, account, session_record, customer_id, inbound, received_at)
+        # The team is answering from the channel's own app, so nothing here does
+        paused = ai_pause.is_paused_now(db, session_id)
         handled_by_app = (reply is not None
-                          or await app_claims(db, account, session_record, customer_id, inbound, received_at))
+                          or not paused
+                          and await app_claims(db, account, session_record, customer_id, inbound, received_at))
         if handled_by_app:
             await _keep_app_handled(db, adapter, account, session_record, inbound, agent_id,
                                     customer_id, org_id, received_at)
             if reply:
                 await notify_customer(db, session_record, reply, channels_only=True)
+            return
+
+        # Said to the team where they are already answering: only kept here
+        if paused and session_record.user_id is None:
+            stored = _store_customer_message(db, inbound, session_record, agent_id,
+                                             customer_id, org_id, account, unseen_by_ai=True)
+            await relay_stored_message(session_record, stored, USER_MESSAGE)
+            await announce_inbound(account, session_record, customer_id, inbound,
+                                   HandledBy.HUMAN, received_at)
             return
 
         # From here the team (AI or inbox) is answering
@@ -230,6 +243,8 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         if response is None:
             # The agent hard-failed. Still send a reply so a typing indicator /
             # placeholder (Slack, LINE) resolves instead of dangling.
+            if ai_pause.is_paused_now(db, session_id):
+                return
             await _deliver(db, session_record, {
                 'message': "Sorry, I hit an error handling that — please try again.",
                 'type': 'chat_response',
@@ -247,6 +262,11 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             scope=VERIFIED_SCOPE,
         )
 
+        # The team may have answered from the channel's own app meanwhile
+        if ai_pause.is_paused_now(db, session_id):
+            _drop_draft(db, conversation, bot_message_id, response.message)
+            return
+
         delivery = await _deliver(db, session_record, {
             'message': response.message,
             'type': 'chat_response',
@@ -262,6 +282,15 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         logger.error(f"Error processing channel message: {e}", exc_info=True)
     finally:
         close_session(db)
+
+
+def _drop_draft(db: Session, conversation, message_id: Optional[int], text: str) -> None:
+    """The AI's reply won't be sent: the inbox must not show it, nor the plan
+    count it, but the AI remembers writing it, so it is told it wasn't sent."""
+    logger.info(f"Dropping the AI's reply in session {conversation.session_id}: the team answered meanwhile")
+    if message_id is not None:
+        ChatRepository(db).delete_message(message_id)
+    remember_unsent_reply(db, conversation, text)
 
 
 async def _send_channel_prompts(db, adapter, account, conversation, response) -> None:
@@ -540,7 +569,8 @@ async def _thread_author(adapter, account: ChannelAccount, inbound: InboundMessa
 
 def _store_customer_message(db: Session, inbound: InboundMessage, session_record,
                             agent_id, customer_id: str, org_id: str,
-                            account: ChannelAccount, created_at: Optional[datetime] = None):
+                            account: ChannelAccount, created_at: Optional[datetime] = None,
+                            unseen_by_ai: bool = False):
     """Persist a customer message on the paths the AI doesn't answer (the AI
     path persists inside ChatAgent.get_response). Returns the stored row for
     the relay."""
@@ -555,6 +585,8 @@ def _store_customer_message(db: Session, inbound: InboundMessage, session_record
     }
     if created_at is not None:
         message["created_at"] = created_at
+    if unseen_by_ai:
+        message["attributes"][UNSEEN_BY_AI] = True
     return ChatRepository(db).create_message(message)
 
 
@@ -576,7 +608,8 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
         organization_id=str(org_id), agent_id=str(agent_id), customer_id=str(customer_id),
         session_id=str(session_id), channel=channel))
     extra_context = "\n\n".join(
-        p for p in (memory, business_message_context(conversation), thread_context(db, session_id)) if p) or None
+        p for p in (memory, business_message_context(conversation), thread_context(db, session_id),
+                    missed_context(db, session_id, conversation)) if p) or None
     model = dict(
         api_key=decrypt_api_key(ai_config.encrypted_api_key),
         model_name=ai_config.model_name,

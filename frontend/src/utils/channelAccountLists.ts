@@ -38,6 +38,10 @@ export interface AccountList {
   rowTestid: string
   /** Why the account can't answer yet, or null when it can */
   problem: (account: ChannelAccount) => string | null
+  /** What else the row says of an account that answers */
+  detail: (account: ChannelAccount) => string | null
+  /** What is left to do elsewhere once it is disconnected */
+  afterDisconnect: (account: ChannelAccount) => string | null
   /** The row's button, naming the fix its problem needs */
   actionLabel: (account: ChannelAccount) => string
   disconnect: (accountId: string) => Promise<void>
@@ -64,6 +68,10 @@ export const ACCOUNT_LISTS: Record<AccountListChannel, AccountList> = {
       if (!account.send_problem && !account.agent_id) return 'Assign agent'
       return 'Manage'
     },
+    detail: account => account.phone_app ? 'Also in the WhatsApp Business app' : null,
+    afterDisconnect: account => account.phone_app
+      ? 'To finish, open WhatsApp Business > Settings > Account > Business Platform and disconnect ChatterMate.'
+      : null,
     disconnect: accountId => channelsService.disconnectMeta(accountId),
   },
   email: {
@@ -88,6 +96,8 @@ export const ACCOUNT_LISTS: Record<AccountListChannel, AccountList> = {
       if (!account.agent_id) return 'Assign agent'
       return 'Manage'
     },
+    detail: () => null,
+    afterDisconnect: () => null,
     disconnect: accountId => channelsService.disconnectEmail(accountId),
   },
 }

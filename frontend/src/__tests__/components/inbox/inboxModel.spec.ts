@@ -24,7 +24,7 @@ import {
   selectionId,
 } from '@/components/inbox/inboxViews'
 import { avatarTone, customerName, rowChips, transferReasonLabel } from '@/components/inbox/inboxPresentation'
-import { elapsedLabel, minutesSince, waitDuration, WAITING_LATE_MINUTES } from '@/components/inbox/inboxTime'
+import { elapsedLabel, minutesSince, pausedUntilLabel, waitDuration, WAITING_LATE_MINUTES } from '@/components/inbox/inboxTime'
 import { buildTimeline, canEditReply, dayLabel, faqEditorLink, handoverIndex, knowledgeDraft, sentByMe } from '@/components/inbox/threadContent'
 import { matchMentionables, mentionedIds, mentionParts, mentionQuery } from '@/components/inbox/mentions'
 import { channelGlyph, channelLabel } from '@/utils/channelGlyphs'
@@ -122,6 +122,12 @@ describe('row chips', () => {
     expect(chip).toEqual({ kind: 'waiting', late: false, text: 'Waiting 3m' })
   })
 
+  it('says when the AI is paused, and what was brought in from the phone', () => {
+    expect(rowChips({ status: 'open', ai_paused_until: '9999-12-31T00:00:00Z' }, 'me', NOW)).toEqual([{ kind: 'paused', text: 'AI paused' }])
+    expect(rowChips({ status: 'closed', imported_at: minutesAgo(1) }, 'me', NOW))
+      .toEqual([{ kind: 'closed', text: 'Closed' }, { kind: 'imported', text: 'Imported' }])
+  })
+
   it('marks an unhappy customer, and a closed chat', () => {
     expect(rowChips({ ...base, sentiment_label: 'negative' }, 'me', NOW).map((c) => c.kind)).toEqual(['ai', 'negative'])
     expect(rowChips({ ...base, status: 'closed' }, 'me', NOW)).toEqual([{ kind: 'closed', text: 'Closed' }])
@@ -161,6 +167,17 @@ describe('time', () => {
     expect(elapsedLabel(minutesAgo(125), NOW)).toBe('2h')
     expect(elapsedLabel(minutesAgo(3 * 24 * 60), NOW)).toBe('3d')
     expect(elapsedLabel(minutesAgo(10 * 24 * 60), NOW)).not.toMatch(/d$/)
+  })
+
+  it('says when a pause ends: the time, and the day when it is not today', () => {
+    const now = new Date(2026, 11, 11, 22, 0)
+    const time = (date: Date) => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    const tonight = new Date(2026, 11, 11, 23, 30), tomorrow = new Date(2026, 11, 12, 22, 0), later = new Date(2026, 11, 18, 22, 0)
+    expect(pausedUntilLabel(tonight, now)).toBe(time(tonight))
+    expect(pausedUntilLabel(tomorrow, now)).toBe(`${time(tomorrow)} tomorrow`)
+    expect(pausedUntilLabel(later, now)).toContain(`${time(later)} on `)
+    // The last day of a month
+    expect(pausedUntilLabel(new Date(2027, 0, 1, 9, 0), new Date(2026, 11, 31, 9, 0))).toContain('tomorrow')
   })
 
   it('says a wait in words', () => {

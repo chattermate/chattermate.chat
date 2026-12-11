@@ -47,3 +47,13 @@ export function waitDuration(minutes: number): string {
   const rest = minutes % 60
   return rest ? `${plural(hours, 'hour')} ${plural(rest, 'minute')}` : plural(hours, 'hour')
 }
+
+/** "14:30", "14:30 tomorrow", "14:30 on Mon 15 Dec": when a pause ends. */
+export function pausedUntilLabel(until: Date, now: Date = new Date()): string {
+  const time = until.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  if (until.toDateString() === now.toDateString()) return time
+  const tomorrow = new Date(now)
+  tomorrow.setDate(now.getDate() + 1)
+  if (until.toDateString() === tomorrow.toDateString()) return `${time} tomorrow`
+  return `${time} on ${until.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`
+}

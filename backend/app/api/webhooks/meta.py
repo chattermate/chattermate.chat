@@ -23,10 +23,11 @@ from sqlalchemy.orm import Session
 
 from app.api.webhooks.common import is_duplicate_message, webhook_db
 from app.channels import get_adapter
+from app.channels.app_hooks import webhook_handler
 from app.channels.meta_base import signed_by_any, verify_meta_signature, verify_challenge
 from app.services.meta_own_app import is_own_app, own_app_secret, same_app_accounts
 from app.core.logger import get_logger
-from app.database import get_db
+from app.database import get_db, release_connection
 from app.models.channels import ChannelAccount, ChannelType
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_chat import process_channel_message
@@ -69,7 +70,7 @@ async def meta_webhook(
 
     Verifies the app-level signature, routes on the `object` field, resolves
     the connected account per message, acks immediately, and processes in the
-    background.
+    background. An installed extension sees the webhook first.
     """
     raw_body = await request.body()
     if not verify_meta_signature(raw_body, request.headers.get("x-hub-signature-256", "")):
@@ -83,6 +84,12 @@ async def meta_webhook(
     if channel_type is None:
         # Unknown product subscription — ack so Meta doesn't retry forever
         return {"status": "ignored"}
+
+    # Before anything is queued: if it fails, the whole webhook is sent again
+    handler = webhook_handler(channel_type)
+    if handler is not None:
+        release_connection(db)  # it takes its own
+        await handler(payload)
 
     account_repo = ChannelAccountRepository(db)
     _queue_events(background_tasks, channel_type, payload,

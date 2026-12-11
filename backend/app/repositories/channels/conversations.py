@@ -149,6 +149,13 @@ class ChannelConversationRepository:
     # inbound yet, so no 24h delivery window is open — so it can't be the default.
     _INBOUND_NOW = object()
 
+    def _ongoing_pause(self, channel_account_id: UUID, channel_type: str,
+                       external_conversation_id: str) -> Optional[datetime]:
+        """Until when the AI is paused with this contact (services/ai_pause.py):
+        a pause is about the people talking, so it outlives the session."""
+        latest = self.get_latest(channel_account_id, external_ids(channel_type, external_conversation_id))
+        return latest.session.ai_paused_until if latest is not None and latest.session is not None else None
+
     def create(
         self,
         channel_account_id: UUID,
@@ -177,7 +184,11 @@ class ChannelConversationRepository:
                 last_inbound_at=last_inbound_at,
                 extra=extra or {},
             )
+            paused_until = self._ongoing_pause(channel_account_id, channel_type, external_conversation_id)
             self.db.add(conversation)
+            if paused_until is not None:
+                self.db.query(SessionToAgent).filter(SessionToAgent.session_id == session_id) \
+                    .update({SessionToAgent.ai_paused_until: paused_until})
             self.db.commit()
             self.db.refresh(conversation)
             return conversation

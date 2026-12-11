@@ -17,6 +17,7 @@ limitations under the License.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   parseSignupMessage,
+  readSignupMessage,
   signupLoginOptions,
   runInstagramLogin,
   runBusinessLogin,
@@ -71,7 +72,27 @@ describe('parseSignupMessage', () => {
   })
 })
 
+describe('readSignupMessage', () => {
+  it('reads how a signup went, whatever it is', () => {
+    expect(readSignupMessage(message({ type: 'WA_EMBEDDED_SIGNUP', event: 'CANCEL', data: { current_step: 'X' } })))
+      .toEqual({ event: 'CANCEL', data: { current_step: 'X' } })
+    expect(readSignupMessage(message({ type: 'WA_EMBEDDED_SIGNUP', event: 'ERROR' }))).toEqual({ event: 'ERROR', data: {} })
+  })
+
+  it('never reads a page that is not Meta, or a message that is not about signup', () => {
+    expect(readSignupMessage(message(FINISH, 'https://evil-facebook.com'))).toBeNull()
+    for (const data of [null, 'x', { type: 'OTHER', event: 'ERROR' }, { type: 'WA_EMBEDDED_SIGNUP', event: 5 }]) {
+      expect(readSignupMessage(message(data))).toBeNull()
+    }
+  })
+})
+
 describe('signupLoginOptions', () => {
+  it('takes what a signup variant also asks for', () => {
+    expect(signupLoginOptions('CFG1', 'whatsapp', { featureType: 'x' }).extras).toEqual({ setup: {}, featureType: 'x' })
+    expect(signupLoginOptions('CFG1', 'messenger', { featureType: 'x' })).not.toHaveProperty('extras')
+  })
+
   it('asks for a code rather than the default token response', () => {
     expect(signupLoginOptions('CFG1')).toEqual({
       config_id: 'CFG1',

@@ -48,7 +48,7 @@ const unreadHint = computed(() =>
   props.unread ? `, ${props.unread} unread` : ''
 )
 
-const CHIP_ICONS: Record<string, string> = { waiting: 'clock', negative: 'frown', snoozed: 'clock' }
+const CHIP_ICONS: Record<string, string> = { waiting: 'clock', negative: 'frown', snoozed: 'clock', paused: 'pause' }
 </script>
 
 <template>
@@ -273,6 +273,8 @@ const CHIP_ICONS: Record<string, string> = { waiting: 'clock', negative: 'frown'
 }
 
 .chip-closed,
+.chip-paused,
+.chip-imported,
 .chip-snoozed {
   color: var(--muted);
 }

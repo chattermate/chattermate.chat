@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest'
-import { canTakeOverChat, chatAssignee, chatHandler } from '@/utils/chatState'
+import { aiPause, canTakeOverChat, chatAssignee, chatHandler } from '@/utils/chatState'
 
 describe('canTakeOverChat', () => {
   it('offers the claim only for an open, unclaimed chat', () => {
@@ -107,5 +107,30 @@ describe('chatHandler', () => {
   it('defaults a missing chat to AI rather than throwing', () => {
     expect(chatHandler(null).kind).toBe('ai')
     expect(chatHandler(undefined).kind).toBe('ai')
+  })
+})
+
+describe('the AI paused: the team answers in the channel\'s own app', () => {
+  const NOW = new Date('2026-12-11T10:00:00Z')
+  const LATER = '2099-01-01T10:00:00Z'
+
+  it('is paused until then, or until handed back, or not at all', () => {
+    expect(aiPause({ status: 'open', ai_paused_until: '2026-12-11T12:00:00Z' }, NOW)).toEqual(new Date('2026-12-11T12:00:00Z'))
+    expect(aiPause({ status: 'open', ai_paused_until: '9999-12-31T00:00:00Z' }, NOW)).toBe('handed-back')
+    expect(aiPause({ status: 'open', ai_paused_until: '2026-12-11T09:59:00Z' }, NOW)).toBeNull()
+    expect(aiPause({ status: 'open', ai_paused_until: null }, NOW)).toBeNull()
+    expect(aiPause(null, NOW)).toBeNull()
+  })
+
+  it('says so instead of the AI or a wait, unless someone here has it or it is closed', () => {
+    expect(chatHandler({ status: 'open', ai_paused_until: LATER }).kind).toBe('paused')
+    expect(chatHandler({ status: 'transferred', ai_paused_until: LATER }).kind).toBe('paused')
+    expect(chatHandler({ status: 'open', user_id: 'me', user_name: 'Me', ai_paused_until: LATER }).kind).toBe('human')
+    expect(chatHandler({ status: 'closed', ai_paused_until: LATER }).kind).toBe('closed')
+    expect(chatHandler({ status: 'open', ai_paused_until: '2020-01-01T00:00:00Z' }).kind).toBe('ai')
+  })
+
+  it('can still be taken over', () => {
+    expect(canTakeOverChat({ status: 'open', user_id: null })).toBe(true)
   })
 })

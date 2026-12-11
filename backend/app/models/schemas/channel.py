@@ -47,6 +47,8 @@ class ChannelAccountOut(BaseModel):
     send_problem_advice: Optional["SendProblemAdviceOut"] = None
     # WhatsApp: what the number can do, from Meta's fields on it (None until read)
     number_status: Optional["NumberStatusOut"] = None
+    # WhatsApp: the owner also answers on this number in the WhatsApp Business app
+    phone_app: bool = False
     webhook_verify_token: Optional[str] = None
     # WhatsApp from the customer's own app: whether Meta took our per-number
     # callback (else the customer sets the URL and token by hand)

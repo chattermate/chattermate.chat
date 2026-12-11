@@ -66,14 +66,14 @@ const nameOf = (account: ChannelAccount) => account.display_name || account.exte
 // Only reached for an account with an agent: the list's problem() covers one without
 const agentLabel = (account: ChannelAccount) => {
   const name = agentNames.value[String(account.agent_id)]
-  return name ? `Answered by ${name}` : 'Agent assigned'
+  return [name ? `Answered by ${name}` : 'Agent assigned', list.value.detail(account)].filter(Boolean).join(' · ')
 }
 
 const disconnect = async (account: ChannelAccount) => {
   disconnectingId.value = account.id
   try {
     await list.value.disconnect(account.id)
-    toast.success(`${nameOf(account)} disconnected`)
+    toast.success(`${nameOf(account)} disconnected`, { description: list.value.afterDisconnect(account) ?? undefined })
     emit('disconnected', account)
   } catch (error) {
     toast.error(apiErrorMessage(error, `Could not disconnect the ${list.value.noun.one}`))

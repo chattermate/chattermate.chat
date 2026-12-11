@@ -24,7 +24,7 @@ limitations under the License.
  * manual credentials form.
  */
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '@/utils/apiError'
 import { isTestNumberProblem } from '@/utils/sendProblem'
@@ -35,12 +35,15 @@ import channelsService, {
 import {
   loadMetaSdk,
   parseSignupMessage,
+  readSignupMessage,
   runBusinessLogin,
   runInstagramLogin,
   signupLoginOptions,
   META_OAUTH_CALLBACK_PATH,
   type SignupChannel,
+  type SignupOutcome,
   type SignupSession,
+  type SignupVariant,
 } from '@/utils/metaSdk'
 
 /** Copy for the one-click pane, per channel. */
@@ -87,6 +90,9 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
 
   /** WhatsApp only: its two halves arrive separately and are joined once both land. */
   const signupSession = ref<SignupSession | null>(null)
+  /** Another way through it, when the customer chose one */
+  const signupVariant = shallowRef<SignupVariant | null>(null)
+  const variantOutcome = shallowRef<SignupOutcome | null>(null)
 
   // Facebook Login for Business can grant several Pages; the customer picks one.
   const signupPages = ref<MessengerSignupPage[]>([])
@@ -106,6 +112,11 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const reconnectName = () => reconnecting?.display_name || reconnecting?.external_account_id || 'this account'
 
   const handleSignupMessage = (event: MessageEvent) => {
+    if (signupVariant.value) {
+      const message = readSignupMessage(event)
+      variantOutcome.value = (message && signupVariant.value.read(message)) ?? variantOutcome.value
+      return
+    }
     const session = parseSignupMessage(event)
     if (session) signupSession.value = session
   }
@@ -155,12 +166,23 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
 
   onBeforeUnmount(() => window.removeEventListener('message', handleSignupMessage))
 
+  // Signed in, but Meta never reported which number was set up, so there is
+  // nothing to connect. Say so rather than appearing to do nothing.
+  const NO_NUMBER = 'WhatsApp signup did not complete: no number was set up. Try again, or enter credentials manually.'
+
+  const finishVariantSignup = async (variant: SignupVariant, code: string) => {
+    const outcome = variantOutcome.value
+    if (!outcome || 'error' in outcome) {
+      signupError.value = outcome?.error ?? NO_NUMBER
+      return
+    }
+    whatsAppConnected(await variant.connect(code, outcome.session))
+  }
+
   const finishWhatsAppSignup = async (code: string) => {
     const session = signupSession.value
     if (!session) {
-      // Signed in, but Meta never reported which number was set up, so there
-      // is nothing to connect. Say so rather than appearing to do nothing.
-      signupError.value = 'WhatsApp signup did not complete: no number was set up. Try again, or enter credentials manually.'
+      signupError.value = NO_NUMBER
       return
     }
     // Reconnecting: only the same number puts that account back to work
@@ -173,6 +195,10 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
       waba_id: session.waba_id,
       phone_number_id: session.phone_number_id,
     })
+    whatsAppConnected(account)
+  }
+
+  const whatsAppConnected = (account: ChannelAccount) => {
     onConnected(account)
     const name = account.display_name || 'WhatsApp'
     if (isTestNumberProblem(account)) {
@@ -231,15 +257,23 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   // WhatsApp: the JS SDK's login callback.
-  const completeWhatsAppSignup = async (response: { authResponse?: { code?: string } }) => {
+  const completeWhatsAppSignup = async (
+    response: { authResponse?: { code?: string } },
+    variant: SignupVariant | null,
+  ) => {
     const code = response.authResponse?.code
     if (!code) {
-      // The popup was dismissed — not an error worth a toast.
+      // The popup was dismissed — not an error worth a toast. Unless Meta said
+      // why it couldn't go on, which its popup may have closed over.
+      if (variant && variantOutcome.value && 'error' in variantOutcome.value) {
+        signupError.value = variantOutcome.value.error
+      }
       signingUp.value = false
       return
     }
     try {
-      await finishWhatsAppSignup(code)
+      if (variant) await finishVariantSignup(variant, code)
+      else await finishWhatsAppSignup(code)
     } catch (error: any) {
       signupError.value = apiErrorMessage(error, 'Could not finish connecting')
     } finally {
@@ -305,13 +339,15 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
 
     if (!window.FB) return
     signupSession.value = null
+    variantOutcome.value = null
     signingUp.value = true
+    const variant = signupVariant.value
     // The SDK type-checks its callback and rejects an AsyncFunction outright
     // ("Expression is of type asyncfunction, not function"), so hand the async
     // work off from a plain function rather than passing `async` here.
     window.FB.login(
-      (response) => { void completeWhatsAppSignup(response) },
-      signupLoginOptions(configId.value, channel),
+      (response) => { void completeWhatsAppSignup(response, variant) },
+      signupLoginOptions(configId.value, channel, variant?.extras),
     )
   }
 
@@ -334,6 +370,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     signupNotice,
     connectingPage,
     signupError,
+    signupVariant,
     copy,
     startSignup,
     startBusinessSignup,

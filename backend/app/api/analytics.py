@@ -25,6 +25,7 @@ from app.models.customer import Customer
 from app.models.rating import Rating
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.models.chat_history import ChatHistory
+from app.repositories.inbox_views import answered_from_phone
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, and_, or_, desc, distinct, case
 from typing import Optional, List
@@ -197,6 +198,7 @@ async def get_analytics(
             func.date_trunc(interval, SessionToAgent.assigned_at).label('period')
         ).filter(
             SessionToAgent.organization_id == org_id,
+            SessionToAgent.imported_at.is_(None),
             SessionToAgent.assigned_at.between(start_date, end_date)
         ).group_by('period').order_by('period')
 
@@ -206,6 +208,7 @@ async def get_analytics(
         prev_start = start_date - (end_date - start_date)
         prev_total = db.query(func.count(SessionToAgent.session_id)).filter(
             SessionToAgent.organization_id == org_id,
+            SessionToAgent.imported_at.is_(None),
             SessionToAgent.assigned_at.between(prev_start, start_date)
         ).scalar() or 0
 
@@ -220,6 +223,8 @@ async def get_analytics(
             SessionToAgent.organization_id == org_id,
             SessionToAgent.updated_at.between(start_date, end_date),
             SessionToAgent.status == SessionStatus.CLOSED,
+            SessionToAgent.imported_at.is_(None),
+            ~answered_from_phone(),
             SessionToAgent.user_id == None  # AI closures have no user_id
         ).group_by('period').order_by('period')
 
@@ -230,6 +235,8 @@ async def get_analytics(
             SessionToAgent.organization_id == org_id,
             SessionToAgent.updated_at.between(prev_start, start_date),
             SessionToAgent.status == SessionStatus.CLOSED,
+            SessionToAgent.imported_at.is_(None),
+            ~answered_from_phone(),
             SessionToAgent.user_id == None
         ).scalar() or 0
 

@@ -36,7 +36,7 @@ export function canTakeOverChat(chat?: TakeoverCandidate | null): boolean {
 }
 
 /** Who is currently answering the customer. */
-export type ChatHandlerKind = 'ai' | 'waiting' | 'human' | 'closed'
+export type ChatHandlerKind = 'ai' | 'waiting' | 'human' | 'closed' | 'paused'
 
 export interface ChatHandler {
   kind: ChatHandlerKind
@@ -46,6 +46,7 @@ export interface ChatHandler {
 export interface HandlerCandidate extends TakeoverCandidate {
   user_name?: string | null
   group_id?: string | null
+  ai_paused_until?: string | null
   agent?: { ai_replies_enabled?: boolean } | null
 }
 
@@ -54,9 +55,25 @@ const HANDLER_LABELS = {
   ai: 'AI',
   waiting: 'Waiting for human',
   closed: 'Closed',
+  paused: 'AI paused',
   you: 'You',
   someone: 'Another agent',
 } as const
+
+/** A pause that lasts until someone hands the chat back (the backend's
+ *  services/ai_pause.py NO_END): there is no time to show for it. */
+const PAUSE_WITHOUT_END_YEAR = 9999
+
+/**
+ * Until when the AI is paused in this chat, because the team is answering in
+ * the channel's own app; null when it isn't, 'handed-back' when only handing
+ * the chat back ends it.
+ */
+export function aiPause(chat?: HandlerCandidate | null, now: Date = new Date()): Date | 'handed-back' | null {
+  const until = chat?.ai_paused_until ? new Date(chat.ai_paused_until) : null
+  if (!until || until <= now) return null
+  return until.getUTCFullYear() >= PAUSE_WITHOUT_END_YEAR ? 'handed-back' : until
+}
 
 /**
  * The human holding the chat, named for display, or null while the AI has it.
@@ -87,7 +104,8 @@ export function chatAssignee(
  */
 export function chatHandler(
   chat?: HandlerCandidate | null,
-  currentUserId?: string | null
+  currentUserId?: string | null,
+  now: Date = new Date()
 ): ChatHandler {
   if (chat?.status === 'closed') {
     return { kind: 'closed', label: HANDLER_LABELS.closed }
@@ -95,6 +113,9 @@ export function chatHandler(
 
   const assignee = chatAssignee(chat, currentUserId)
   if (assignee) return { kind: 'human', label: assignee }
+
+  // Nobody here holds it, but the team is answering in the channel's own app
+  if (aiPause(chat, now)) return { kind: 'paused', label: HANDLER_LABELS.paused }
 
   // Queued for people: the AI handed it over, it sits in a group's queue, or
   // the agent never answers with AI at all. Nobody has claimed it yet, so no
