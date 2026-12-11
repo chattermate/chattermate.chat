@@ -86,8 +86,10 @@ const csat = computed(() => {
 })
 
 function openConversation() {
-  if (props.linkedSessionIds.length) {
-    router.push({ path: '/conversations', query: { session: props.linkedSessionIds[0] } })
+  // Linked oldest first: the last is where the customer is now
+  const latest = props.linkedSessionIds[props.linkedSessionIds.length - 1]
+  if (latest) {
+    router.push({ path: '/conversations', query: { session: latest } })
   }
 }
 

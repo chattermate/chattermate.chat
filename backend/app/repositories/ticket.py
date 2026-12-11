@@ -38,8 +38,11 @@ from app.models.ticket import (
     TicketSession,
     TicketStatus,
 )
+from app.models.session_to_agent import SessionToAgent
 from app.models.ticket_activity import TicketActivity
 from app.models.ticket_settings import OrganizationTicketSettings
+from app.repositories.session_to_agent import in_scope
+from app.services.conversation_token import scope_for_session_key
 
 logger = get_logger(__name__)
 
@@ -121,6 +124,37 @@ class TicketRepository:
             .filter(TicketSession.session_id == session_id)
             .order_by(Ticket.created_at.desc())
             .first()
+        )
+
+    def unresolved_from_other_chats(self, conversation: SessionToAgent, limit: int) -> List[Ticket]:
+        """The customer's unresolved tickets opened in their other chats on this
+        channel, newest first.
+
+        Only chats under the same token scope: a widget visitor can be bound to
+        a customer by an email they typed, so the customer alone doesn't make a
+        chat theirs (see conversation_token)."""
+        from_other_chats = (
+            self.db.query(TicketSession.ticket_id)
+            .join(SessionToAgent, SessionToAgent.session_id == TicketSession.session_id)
+            .filter(
+                SessionToAgent.session_id != conversation.session_id,
+                SessionToAgent.organization_id == conversation.organization_id,
+                SessionToAgent.customer_id == conversation.customer_id,
+                SessionToAgent.channel == conversation.channel,
+                in_scope(scope_for_session_key(conversation.conversation_key)),
+            )
+        )
+        return (
+            self.db.query(Ticket)
+            .filter(
+                Ticket.id.in_(from_other_chats),
+                Ticket.organization_id == conversation.organization_id,
+                Ticket.customer_id == conversation.customer_id,
+                Ticket.status.in_(OPEN_TICKET_STATUSES),
+            )
+            .order_by(Ticket.created_at.desc())
+            .limit(limit)
+            .all()
         )
 
     def link_session(self, ticket_id: UUID, session_id: UUID) -> None:

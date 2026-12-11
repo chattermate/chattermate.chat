@@ -313,6 +313,10 @@ class EmailAdapter(ChannelAdapter):
 
     channel_type: ClassVar[str] = ChannelType.EMAIL.value
 
+    def one_person_only(self, conversation: ChannelConversation) -> bool:
+        """Never: the From address is only what the sender wrote."""
+        return False
+
     async def verify_webhook(self, headers: dict, raw_body: bytes, account: Optional[ChannelAccount]) -> bool:
         # The per-account secret rides on the URL (?token=), checked in the
         # route because generic parse providers can't sign requests.

@@ -17,7 +17,8 @@ limitations under the License.
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const push = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/composables/useUsers', () => ({
   useUsers: () => ({ users: { value: [] }, fetchUsers: vi.fn().mockResolvedValue([]) }),
 }))
@@ -91,5 +92,13 @@ describe('TicketSidePanel CSAT card', () => {
   it('explains why a ticket with no conversation is never asked', () => {
     const card = csatCard(createWrapper({}, []))
     expect(card.text()).toContain('No linked conversation to rate')
+  })
+})
+
+describe('TicketSidePanel linked conversation', () => {
+  it('opens the chat the customer raised the ticket in last', async () => {
+    const wrapper = createWrapper({}, ['first', 'latest'])
+    await wrapper.find('.open-conversation').trigger('click')
+    expect(push).toHaveBeenCalledWith({ path: '/conversations', query: { session: 'latest' } })
   })
 })

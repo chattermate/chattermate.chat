@@ -224,6 +224,26 @@ class TicketService:
 
         return ticket, possible_duplicates
 
+    def continue_in_session(self, ticket: Ticket, session: SessionToAgent, details: str) -> None:
+        """The customer brought this ticket's issue up again in another chat: add
+        what they said, and link the chat so it hears the ticket's updates."""
+        self.repo.link_session(ticket.id, session.session_id)
+        self._add_activity(
+            ticket,
+            TicketActivityType.CUSTOMER_REPLIED,
+            actor_type=TicketActorType.AI,
+            body=f"Reported again in a new conversation:\n{details}",
+            metadata={"session_id": str(session.session_id)},
+        )
+        if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
+            # Left as it was, the ticket would close itself with this unread
+            self.reopen(
+                ticket,
+                reason="Customer reported the issue again before confirming the resolution",
+                actor_type=TicketActorType.CUSTOMER,
+            )
+        self._mirror_session_columns(session, ticket)
+
     def _mirror_session_columns(self, session_record: SessionToAgent, ticket: Ticket) -> None:
         """Keep the deprecated session_to_agents.ticket_* columns in sync so
         existing session/widget consumers keep working. Never clobbers an
@@ -959,10 +979,11 @@ class TicketService:
         return activity
 
     def _primary_session(self, ticket: Ticket) -> Optional[SessionToAgent]:
+        """The chat to reach the customer in: the last one they raised it in."""
         session_ids = self.repo.get_session_ids(ticket.id)
         if not session_ids:
             return None
-        return SessionToAgentRepository(self.db).get_session(session_ids[0])
+        return SessionToAgentRepository(self.db).get_session(session_ids[-1])
 
     def _customer_name(self, ticket: Ticket) -> Optional[str]:
         try:

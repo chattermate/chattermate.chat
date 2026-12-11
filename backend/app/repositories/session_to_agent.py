@@ -190,7 +190,7 @@ class SessionToAgentRepository:
             ).filter(
                 SessionToAgent.customer_id == as_uuid(customer_id)
             )
-            query = query.filter(SessionToAgent.status == status, _in_scope(scope))
+            query = query.filter(SessionToAgent.status == status, in_scope(scope))
 
             return query.order_by(SessionToAgent.assigned_at.desc()).all()
         except Exception as e:
@@ -209,7 +209,7 @@ class SessionToAgentRepository:
                 SessionToAgent.customer_id == as_uuid(customer_id),
                 SessionToAgent.agent_id == as_uuid(agent_id),
                 SessionToAgent.status.in_(ACTIVE_STATUSES),
-                _in_scope(scope),
+                in_scope(scope),
             ).order_by(SessionToAgent.assigned_at.desc()).first()
         except Exception as e:
             logger.error(f"Error getting active widget session: {str(e)}")
@@ -239,7 +239,7 @@ class SessionToAgentRepository:
         widget channels (the visitor's history, visitor_history.py). `scope` is
         required. With `verified_email_key`, also the conversations where the same
         email was proved with a code, from any browser."""
-        own = and_(SessionToAgent.customer_id == customer_id, _in_scope(scope))
+        own = and_(SessionToAgent.customer_id == customer_id, in_scope(scope))
         if since is not None:
             own = and_(own, SessionToAgent.assigned_at >= since)
         visible = or_(own, SessionToAgent.verified_email_key == verified_email_key) if verified_email_key else own
@@ -304,7 +304,7 @@ class SessionToAgentRepository:
             )
             if agent_id:
                 query = query.filter(SessionToAgent.agent_id == agent_id)
-            query = query.filter(_in_scope(scope))
+            query = query.filter(in_scope(scope))
             
             return query.order_by(SessionToAgent.assigned_at.desc()).first()
         except Exception as e:
@@ -619,7 +619,7 @@ class SessionToAgentRepository:
             return 0
 
 
-def _in_scope(scope: str):
+def in_scope(scope: str):
     """SQL condition: the session was created under this token scope."""
     key = session_key_for_scope(scope)
     if key is None:
@@ -630,7 +630,7 @@ def _in_scope(scope: str):
 def _outside_scope(scope: str):
     """SQL condition: the session was NOT created under this token scope.
 
-    Spelled out rather than ~_in_scope: NOT (key = 'x') is NULL, not true, for a
+    Spelled out rather than ~in_scope: NOT (key = 'x') is NULL, not true, for a
     keyless session, which would hide every vouched-for conversation.
     """
     key = session_key_for_scope(scope)
@@ -640,7 +640,7 @@ def _outside_scope(scope: str):
 
 
 def session_in_scope(session: SessionToAgent, scope: Optional[str]) -> bool:
-    """Python twin of _in_scope for a session already loaded. No scope, no access."""
+    """Python twin of in_scope for a session already loaded. No scope, no access."""
     if not scope:
         return False
     return session.conversation_key == session_key_for_scope(scope)

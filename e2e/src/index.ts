@@ -8,6 +8,7 @@ export { orgDomain, orgName, setAlwaysClosed, setAlwaysOpen, setOrgDomain } from
 export { chatMessages, chatsWithAgent, reassignChat, type ChatMessage, type ChatOverview } from './api/chats'
 export { notificationsFor, type AppNotification } from './api/notifications'
 export { findPerson, type Person } from './api/people'
+export { findTickets } from './api/tickets'
 export { customizeAgent, uploadLauncherLogo } from './api/customization'
 export { connectCrm, disconnectCrm, syncPersonToCrm, type CrmProvider } from './api/crm'
 export {

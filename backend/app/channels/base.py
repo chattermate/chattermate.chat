@@ -221,6 +221,12 @@ class ChannelAdapter(ABC):
     def supports_interactive(self) -> bool:
         return self.interactive_limits is not None
 
+    def one_person_only(self, conversation: ChannelConversation) -> bool:
+        """Whether everything said in this conversation is from the customer it
+        belongs to, as vouched for by the platform. Where it isn't, what we know
+        from their other chats stays out of this one."""
+        return not self.shared_conversations
+
     def choice_limits_for(self, conversation: ChannelConversation) -> Optional[InteractiveLimits]:
         """What choices can be offered in this conversation; None where a tap
         couldn't come back to us. Default: the channel's limits."""

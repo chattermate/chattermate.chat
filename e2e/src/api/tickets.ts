@@ -1,4 +1,10 @@
 import type { ApiClient } from './client'
+import type { Schemas } from './types'
+
+/** The tickets whose title has `search` in it. */
+export async function findTickets(api: ApiClient, search: string): Promise<Schemas['TicketListItem'][]> {
+  return (await api.get<Schemas['TicketListResponse']>('/tickets', { params: { search } })).tickets
+}
 
 /**
  * New tickets are queued for the AI investigator by default; the e2e stack runs no

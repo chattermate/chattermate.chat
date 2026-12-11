@@ -202,10 +202,12 @@ class TelegramAdapter(ChannelAdapter):
 
     def choice_limits_for(self, conversation: ChannelConversation) -> Optional[InteractiveLimits]:
         """Buttons only in a private chat with the bot: in a group anyone could
-        tap them, so taps there are ignored (Telegram's group ids are negative)."""
-        if str(conversation.external_conversation_id).startswith("-"):
-            return None
-        return self.interactive_limits
+        tap them, so taps there are ignored."""
+        return self.interactive_limits if self.one_person_only(conversation) else None
+
+    def one_person_only(self, conversation: ChannelConversation) -> bool:
+        """A private chat with the bot (Telegram's group ids are negative)."""
+        return not str(conversation.external_conversation_id).startswith("-")
 
     async def send_interactive(self, account: ChannelAccount, conversation: ChannelConversation,
                                message: InteractiveMessage) -> SendResult:
