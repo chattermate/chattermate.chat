@@ -91,7 +91,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | AI config | Rejected key is reported (exact message) and agents keep working; the saved key is the one used | `specs/settings/ai-config.org.spec.ts` | P1 | ✅ |
 | Tickets | AI opens a ticket → listed → agent changes status | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |
 | Tickets | Resolving tells the customer in their chat | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |
-| Tickets | A new chat about an issue with an open ticket adds to that ticket and gets its updates; a different issue gets its own | `specs/tickets/duplicate-tickets.spec.ts` | P1 | ✅ |
+| Tickets | A new chat about an issue with an open ticket adds to that ticket and gets its updates; a different issue gets its own; a customer the site signed in is matched from another browser, someone else signed in isn't | `specs/tickets/duplicate-tickets.spec.ts` | P1 | ✅ |
 | Tickets | Asking about a ticket by its number answers the customer it belongs to, and no one else | `specs/tickets/ticket-privacy.spec.ts` | P1 | ✅ |
 | Tickets | Confirmation window runs out → closed → customer rates → CSAT kept, and the ask is in the thread (worker, `@redis`) | `specs/tickets/ai-ticket.spec.ts` | P2 | ✅ |
 | Lead capture | Visitor shares details → appears as a Lead in People with their name and company; the ask for details comes only after a reply that helped, never after "couldn't find it" | `specs/leads/lead-capture.spec.ts` | P1 | ✅ |

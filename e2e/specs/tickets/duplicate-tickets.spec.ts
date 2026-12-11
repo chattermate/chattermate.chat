@@ -1,4 +1,4 @@
-import { test, expect, customizeAgent, findTickets, unique, AI_REPLY } from '@e2e'
+import { test, expect, createWidgetApp, customizeAgent, findTickets, issueConversationToken, unique, AI_REPLY } from '@e2e'
 
 // The visitor ends their chat and starts another, then writes about the same thing.
 test.describe('a new chat about something already reported', () => {
@@ -52,5 +52,45 @@ test.describe('a new chat about something already reported', () => {
 
     await ticketsPage.goto()
     await expect(ticketsPage.row(id)).toHaveCount(2)
+  })
+
+  test('a customer the site signed in adds to their ticket from another browser; someone else signed in does not @tickets', async ({ agent, widget, makeVisitor, llm, adminApi, ticketsPage }) => {
+    const { apiKey } = await createWidgetApp(adminApi, unique('acme-site'))
+    const signIn = async (visitor: typeof widget) => {
+      await visitor.embed({ token: await issueConversationToken(adminApi, apiKey, widget.widgetId, visitor.customer) })
+      await visitor.open()
+    }
+    const summary = `Export never finishes ${unique('T')}`
+    await llm.script(agent, (s) => s.otherwise().createTicket('I have logged this for our team.', summary))
+    await signIn(widget)
+    await widget.send('My export never finishes')
+    await expect(widget.lastAgentMessage()).toHaveText('I have logged this for our team.', AI_REPLY)
+    const [{ display_number: number }] = await findTickets(adminApi, summary)
+
+    const report = { summary, description: 'It now stops at 80 percent.' }
+    await llm.script(agent, (s) => s.otherwise().callTools([
+      { name: 'create_ticket', arguments: report },
+      { name: 'create_ticket', arguments: { ...report, same_issue_as: number } },
+    ]).thenReply('I added this to your existing ticket.'))
+    const otherBrowser = await makeVisitor(widget.customer)
+    await signIn(otherBrowser)
+    await expect(otherBrowser.lastAgentMessage()).toHaveText('I have logged this for our team.', AI_REPLY)
+    await otherBrowser.startNewChat()
+    await otherBrowser.send('The export still fails, it now stops at 80 percent')
+    await expect(otherBrowser.lastAgentMessage()).toHaveText('I added this to your existing ticket.', AI_REPLY)
+
+    await ticketsPage.goto()
+    await expect(ticketsPage.row(summary)).toHaveCount(1)
+    await ticketsPage.open(summary)
+    await expect(ticketsPage.activity).toContainText('It now stops at 80 percent.')
+
+    // Nothing to ask someone else about: their first try opens a ticket of their own
+    await llm.script(agent, (s) => s.otherwise().callTool('create_ticket', report).thenReply('I opened a ticket for you.'))
+    const someoneElse = await makeVisitor()
+    await signIn(someoneElse)
+    await someoneElse.send('My export never finishes')
+    await expect(someoneElse.lastAgentMessage()).toHaveText('I opened a ticket for you.', AI_REPLY)
+    await ticketsPage.goto()
+    await expect(ticketsPage.row(summary)).toHaveCount(2)
   })
 })
