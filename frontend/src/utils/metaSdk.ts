@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import type { ChannelAccount } from '@/services/channels'
+
 const SDK_SRC = 'https://connect.facebook.net/en_US/sdk.js'
 const SDK_SCRIPT_ID = 'facebook-jssdk'
 
@@ -124,18 +126,46 @@ export const loadMetaSdk = (appId: string, graphVersion: string): Promise<Facebo
  * enough — so this is not part of that flow.
  */
 export const parseSignupMessage = (event: MessageEvent): SignupSession | null => {
+  const message = readSignupMessage(event)
+  if (message?.event !== 'FINISH') return null
+  const { waba_id: wabaId, phone_number_id: phoneNumberId } = message.data
+  if (!wabaId || !phoneNumberId) return null
+  return { waba_id: String(wabaId), phone_number_id: String(phoneNumberId) }
+}
+
+/** What Embedded Signup says about itself: how it went, and Meta's details. */
+export interface SignupMessage {
+  event: string
+  data: Record<string, unknown>
+}
+
+/** Any of Embedded Signup's messages (FINISH, CANCEL, ERROR...), or null if it isn't one. */
+export const readSignupMessage = (event: MessageEvent): SignupMessage | null => {
   if (!TRUSTED_ORIGINS.includes(event.origin)) return null
   if (typeof event.data !== 'string') return null
   try {
     const payload = JSON.parse(event.data)
-    if (payload?.type !== 'WA_EMBEDDED_SIGNUP' || payload.event !== 'FINISH') return null
-    const { waba_id: wabaId, phone_number_id: phoneNumberId } = payload.data ?? {}
-    if (!wabaId || !phoneNumberId) return null
-    return { waba_id: String(wabaId), phone_number_id: String(phoneNumberId) }
+    if (payload?.type !== 'WA_EMBEDDED_SIGNUP' || typeof payload.event !== 'string') return null
+    return { event: payload.event, data: payload.data && typeof payload.data === 'object' ? payload.data : {} }
   } catch {
     // Facebook posts unrelated non-JSON messages on these origins too.
     return null
   }
+}
+
+/** How a signup went, as a SignupVariant reads it from Meta's messages. */
+export type SignupOutcome = { session: unknown } | { error: string }
+
+/**
+ * Another way through WhatsApp's Embedded Signup, from an extension: what else
+ * to ask Meta's popup for, how its result reads, and how it is connected.
+ */
+export interface SignupVariant {
+  /** Beside the popup's usual `extras` */
+  extras: Record<string, unknown>
+  /** How the signup went, or null when this message doesn't say */
+  read: (message: SignupMessage) => SignupOutcome | null
+  connect: (code: string, session: unknown) => Promise<ChannelAccount>
 }
 
 /**
@@ -145,11 +175,15 @@ export const parseSignupMessage = (event: MessageEvent): SignupSession | null =>
  * for Business is a plain permissions grant and takes none, so passing it would
  * open the wrong flow.
  */
-export const signupLoginOptions = (configId: string, channel: SignupChannel = 'whatsapp') => ({
+export const signupLoginOptions = (
+  configId: string,
+  channel: SignupChannel = 'whatsapp',
+  extras: Record<string, unknown> = {},
+) => ({
   config_id: configId,
   response_type: 'code',
   override_default_response_type: true,
-  ...(channel === 'whatsapp' ? { extras: { setup: {} } } : {}),
+  ...(channel === 'whatsapp' ? { extras: { setup: {}, ...extras } } : {}),
 })
 
 export interface BusinessLoginConfig {

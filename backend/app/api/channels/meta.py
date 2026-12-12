@@ -83,7 +83,7 @@ from app.models.schemas.channel import (
 )
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
-from app.repositories.channels.accounts import META_LOGIN_SETTING
+from app.repositories.channels.accounts import META_LOGIN_SETTING, PHONE_APP_SETTING, is_on_phone_app, is_signed_in_on_phone
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -121,6 +121,15 @@ async def _verify_signup_assets(waba_id: str, phone_number_id: str, access_token
     would land in the attacker's inbox. Listing the WABA's numbers with the
     token checks both ids at once.
     """
+    for number in await signup_numbers(waba_id, access_token):
+        if str(number.get("id")) == phone_number_id:
+            return number
+    raise HTTPException(status_code=400,
+                        detail="That number is not on this WhatsApp Business Account")
+
+
+async def signup_numbers(waba_id: str, access_token: str) -> list[dict]:
+    """The numbers on a WhatsApp Business Account, as its signup's token sees them."""
     ok, data = await graph_get(f"{waba_id}/phone_numbers", access_token,
                                params={"fields": "id,display_phone_number,verified_name"})
     if not ok:
@@ -131,12 +140,7 @@ async def _verify_signup_assets(waba_id: str, phone_number_id: str, access_token
     numbers = data.get("data")
     if not isinstance(numbers, list):
         raise HTTPException(status_code=400, detail="Unexpected response from Meta")
-
-    for number in numbers:
-        if str(number.get("id")) == phone_number_id:
-            return number
-    raise HTTPException(status_code=400,
-                        detail="That number is not on this WhatsApp Business Account")
+    return numbers
 
 
 def _generate_verification_pin() -> str:
@@ -407,11 +411,12 @@ async def _signup_user_token(request: MessengerSignupRequest) -> str:
 
 def _upsert_account(db: Session, organization: Organization, channel_type: str,
                     external_account_id: str, credentials: dict, display_name: str,
-                    forget: tuple = (), login: dict | None = None):
+                    forget: tuple = (), login: dict | None = None, default_agent: bool = True):
     """Create the account or refresh credentials on reconnect (same org only).
     `forget` names stored credentials that no longer apply (an app secret,
     once the account is connected through ChatterMate's own app). `login` is
-    who connected it, when Meta's login says (see META_LOGIN_SETTING)."""
+    who connected it, when Meta's login says (see META_LOGIN_SETTING).
+    `default_agent`: the organization's only agent answers it straight away."""
     repo = ChannelAccountRepository(db)
     existing = repo.get_by_external_id(channel_type, external_account_id)
     if existing is not None:
@@ -442,7 +447,8 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
             display_name=display_name,
             settings={META_LOGIN_SETTING: login} if login else None,
         )
-    assign_sole_agent(db, account)
+    if default_agent:
+        assign_sole_agent(db, account)
     return account
 
 
@@ -552,13 +558,50 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     Shopify app); who may do it is the caller's check. Raises HTTPException
     with the customer's reason.
     """
-    previous = _previous_account(db, organization, ChannelType.WHATSAPP.value, request.phone_number_id)
-    # Before the number is registered with Meta below, which can't be undone
+    previous = check_number_may_connect(db, organization, request.phone_number_id)
+    access_token = await signup_access_token(request.code)
+    profile = await _verify_signup_assets(
+        request.waba_id, request.phone_number_id, access_token)
+
+    # A number that is also on the owner's phone stays registered there:
+    # registering it here would sign their app out
+    if previous is not None and is_signed_in_on_phone(previous):
+        return await connect_signup_number(db, organization, access_token, request.waba_id, profile,
+                                           display_name=request.display_name)
+
+    # A number from Embedded Signup is attached to the WABA but cannot send
+    # until it is registered for Cloud API use. A number we registered before
+    # already has our PIN, and Meta refuses any other one.
+    pin = _stored_pin(db, previous) or _generate_verification_pin()
+    registered, register_data = await register_phone_number(
+        request.phone_number_id, access_token, pin)
+    refused = None if registered else SendProblem(
+        error=graph_detail(register_data, "Meta did not say why"), code=graph_error_code(register_data))
+    # Only keep the PIN we actually set on the number. Storing one from a failed
+    # register would overwrite a working PIN with a value Meta never accepted —
+    # and Meta cannot read it back, so the real one would be unrecoverable.
+    account = await connect_signup_number(
+        db, organization, access_token, request.waba_id, profile, display_name=request.display_name,
+        pin=pin if registered else None, refused=refused)
+    if registered and is_on_phone_app(account):
+        # It left the phone, and is only ours now
+        ChannelAccountRepository(db).update_settings(account, {}, remove=(PHONE_APP_SETTING,))
+    return account
+
+
+def check_number_may_connect(db: Session, organization: Organization, phone_number_id: str) -> ChannelAccount | None:
+    """Refuse a number this organization can't connect, before anything that
+    can't be undone is asked of Meta. Returns its earlier connection, if any."""
+    previous = _previous_account(db, organization, ChannelType.WHATSAPP.value, phone_number_id)
     if previous is None:
         check_channel_access(db, organization.id)
         check_account_quota(db, organization.id, ChannelType.WHATSAPP.value)
+    return previous
 
-    ok, data = await exchange_signup_code(request.code)
+
+async def signup_access_token(code: str) -> str:
+    """The customer's business token, from the code Meta's signup gave them."""
+    ok, data = await exchange_signup_code(code)
     access_token = data.get("access_token") if ok else None
     if not access_token:
         # The code is short-lived (~10 minutes) and single-use, so a stale or
@@ -568,35 +611,32 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
             detail=graph_detail(data, "Could not complete signup — please try connecting again"),
         )
 
-    profile = await _verify_signup_assets(
-        request.waba_id, request.phone_number_id, access_token)
+    return access_token
 
-    # A number from Embedded Signup is attached to the WABA but cannot send
-    # until it is registered for Cloud API use. A number we registered before
-    # already has our PIN, and Meta refuses any other one.
-    pin = _stored_pin(db, previous) or _generate_verification_pin()
-    registered, register_data = await register_phone_number(
-        request.phone_number_id, access_token, pin)
-    number_fields = None
-    if registered:
+
+async def connect_signup_number(db: Session, organization: Organization, access_token: str, waba_id: str,
+                                number: dict, *, display_name: str | None = None, pin: str | None = None,
+                                refused: SendProblem | None = None,
+                                default_agent: bool = True) -> ChannelAccount:
+    """Connect a number its signup's token was shown to own. `number` is its
+    Graph profile, `pin` the one it was just registered with, and `refused`
+    why Meta wouldn't register it."""
+    phone_number_id = str(number["id"])
+    previous = _previous_account(db, organization, ChannelType.WHATSAPP.value, phone_number_id)
+    number_fields, send_problem = None, refused
+    if refused is None:
         # Registered is not the same as able to send: Meta also blocks numbers
         # whose WhatsApp account or business has a problem (billing, a lock).
         # The same read says what the number can do (a test number, a name in review)
-        number_fields = await read_number_fields(request.phone_number_id, access_token)
+        number_fields = await read_number_fields(phone_number_id, access_token)
         send_problem = problem_from_health((number_fields or {}).get("health_status"))
-    else:
-        send_problem = SendProblem(error=graph_detail(register_data, "Meta did not say why"),
-                                   code=graph_error_code(register_data))
     if send_problem:
         logger.warning(
-            f"Phone {request.phone_number_id} cannot send after signup: "
+            f"Phone {phone_number_id} cannot send after signup: "
             f"{send_problem.code} {send_problem.error}")
 
-    credentials = {"access_token": access_token, "waba_id": request.waba_id}
-    # Only keep the PIN we actually set on the number. Storing one from a failed
-    # register would overwrite a working PIN with a value Meta never accepted —
-    # and Meta cannot read it back, so the real one would be unrecoverable.
-    if registered:
+    credentials = {"access_token": access_token, "waba_id": waba_id}
+    if pin:
         credentials["verification_pin"] = pin
 
     # Connected from the customer's own app before: its token is the one that
@@ -604,19 +644,20 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     previous_token = own_app_token(previous)
     account = _upsert_account(
         db, organization, ChannelType.WHATSAPP.value,
-        external_account_id=request.phone_number_id,
+        external_account_id=phone_number_id,
         credentials=credentials,
-        display_name=request.display_name or _whatsapp_display_name(
-            profile, request.phone_number_id),
+        display_name=display_name or _whatsapp_display_name(
+            number, phone_number_id),
         forget=(APP_SECRET_KEY,),
+        default_agent=default_agent,
     )
     # Connected but unable to send: keep Meta's reason on the account so the
     # dashboard says so, instead of showing a healthy number whose replies fail
     record_send_problem(db, account, send_problem)
     if number_fields:
         ChannelAccountRepository(db).set_number_status(account, number_fields)
-    if not await subscribe_app(request.waba_id, access_token):
-        logger.warning(f"WABA subscribe failed for {request.waba_id} after Embedded Signup")
+    if not await subscribe_app(waba_id, access_token):
+        logger.warning(f"WABA subscribe failed for {waba_id} after Embedded Signup")
     await sync_own_app(db, account, None, access_token, previous_token)
     return account
 

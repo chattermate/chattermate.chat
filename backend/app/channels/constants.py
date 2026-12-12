@@ -43,6 +43,7 @@ class MessageSource(str, enum.Enum):
     APP = "app"         # an external app, through a channel extension
     HOST = "host"       # the embedding page, through ChatterMate.prompt()
     JOURNEY = "journey" # a journey step's opening message
+    PHONE = "phone"     # the team, from the channel's own app on their phone
 
 
 # Messages that cost no AI, so they never count toward the plan's message limit.

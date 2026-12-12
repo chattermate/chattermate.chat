@@ -17,6 +17,7 @@ limitations under the License.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
+import { toast } from 'vue-sonner'
 import ChannelAccountsModal from '../../../components/integrations/ChannelAccountsModal.vue'
 import type { ChannelAccount } from '../../../services/channels'
 
@@ -62,6 +63,22 @@ describe('ChannelAccountsModal: WhatsApp numbers', () => {
     expect(wrapper.find('[data-testid="whatsapp-number-PN-1"]').text()).toContain('Answered by Support Bot')
     expect(wrapper.find('[data-testid="whatsapp-number-PN-2"]').text()).toContain('Answered by sales')
     expect(wrapper.find('[data-testid="whatsapp-number-PN-3"]').text()).toContain("No agent: messages wait in your inbox.")
+  })
+
+  it('says which numbers are also on the owner\'s phone, and what is left to do there once disconnected', async () => {
+    disconnectMeta.mockResolvedValue(undefined)
+    const wrapper = await mountModal([number('1', { phone_app: true }), number('2')], 5)
+    expect(wrapper.find('[data-testid="whatsapp-number-PN-1"]').text()).toContain('Answered by Support Bot · Also in the WhatsApp Business app')
+    expect(wrapper.find('[data-testid="whatsapp-number-PN-2"]').text()).not.toContain('WhatsApp Business app')
+
+    for (const name of ['Number 1', 'Number 2']) {
+      await wrapper.find(`button[aria-label="Disconnect ${name}"]`).trigger('click')
+      await wrapper.find('.ca-btn-danger').trigger('click')
+      await flushPromises()
+    }
+    const [first, second] = vi.mocked(toast.success).mock.calls.slice(-2)
+    expect((first[1] as { description: string }).description).toContain('WhatsApp Business > Settings > Account > Business Platform')
+    expect((second[1] as { description?: string }).description).toBeUndefined()
   })
 
   it('leads a number without an agent to its agent picker', async () => {

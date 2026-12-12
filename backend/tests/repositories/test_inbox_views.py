@@ -61,9 +61,22 @@ def every_kind(db, sessions, make_session, agent_user):
     ai_closed.status = SessionStatus.CLOSED
     person_closed = make_session(user_id=agent_user.id)
     person_closed.status = SessionStatus.CLOSED
+    # Answered from the channel's own app, by the team (last) and by the customer
+    paused, paused_waiting, paused_mine, pause_over = (
+        make_session(channel="whatsapp"), make_session(channel="whatsapp"),
+        make_session(channel="whatsapp", user_id=agent_user.id), make_session(channel="whatsapp"))
+    now = datetime.now(timezone.utc)
+    for session in (paused, paused_waiting, paused_mine):
+        session.ai_paused_until = now + timedelta(hours=2)
+    pause_over.ai_paused_until = now - timedelta(hours=2)
+    for session, wrote in ((paused, "agent"), (paused_waiting, "user")):
+        db.add(ChatHistory(message="hi", message_type=wrote, session_id=session.session_id,
+                           organization_id=session.organization_id, created_at=now + timedelta(seconds=1)))
     db.commit()
     return {**sessions, "handed_over": handed_over, "unhappy": unhappy,
-            "ai_closed": ai_closed, "person_closed": person_closed}
+            "ai_closed": ai_closed, "person_closed": person_closed,
+            "paused": paused, "paused_waiting": paused_waiting, "paused_mine": paused_mine,
+            "pause_over": pause_over}
 
 
 @pytest.mark.parametrize("view", list(COUNT_KEY))
@@ -100,9 +113,9 @@ def test_views_sort_each_chat_where_it_belongs(db, test_organization_id, agent_u
     def ids(*names):
         return {str(every_kind[name].session_id) for name in names}
 
-    assert listed(InboxView.MINE) == ids("mine")
-    assert listed(InboxView.WAITING) == ids("my_group", "handed_over")
-    assert listed(InboxView.AI) == ids("unassigned", "unhappy")
+    assert listed(InboxView.MINE) == ids("mine", "paused_mine")
+    assert listed(InboxView.WAITING) == ids("my_group", "handed_over", "paused_waiting")
+    assert listed(InboxView.AI) == ids("unassigned", "unhappy", "pause_over")
     assert listed(InboxView.NEGATIVE) == ids("unhappy")
     assert listed(InboxView.RESOLVED_BY_AI) == ids("ai_closed")
     assert listed(InboxView.CLOSED) == ids("ai_closed", "person_closed")
@@ -111,14 +124,15 @@ def test_views_sort_each_chat_where_it_belongs(db, test_organization_id, agent_u
 def test_counts_split_open_chats_by_channel(db, test_organization_id, every_kind):
     counts = ChatRepository(db).get_inbox_counts(organization_id=test_organization_id)
 
-    assert counts["channels"] == {"web": 5, "whatsapp": 1}
+    assert counts["channels"] == {"web": 5, "whatsapp": 5}
 
 
 def test_a_channel_filter_lists_only_that_channel(db, test_organization_id, every_kind):
     rows = ChatRepository(db).get_recent_chats(
         organization_id=test_organization_id, view=InboxView.OPEN, channel="whatsapp")
 
-    assert _ids(rows) == {str(every_kind["handed_over"].session_id)}
+    assert _ids(rows) == {str(every_kind[name].session_id) for name in (
+        "handed_over", "paused", "paused_waiting", "paused_mine", "pause_over")}
 
 
 def test_resolved_today_starts_at_the_callers_midnight(db, test_organization_id, every_kind):

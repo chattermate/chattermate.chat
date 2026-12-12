@@ -451,6 +451,7 @@ defineExpose({ requestClose })
       :assignees="assignees"
       :busy="busy || isLoading"
       @take-over="takeOver"
+      @release="releaseToAi"
       @route-to-team="routeToTeam"
       @assign="assign"
       @reopen="reopen"

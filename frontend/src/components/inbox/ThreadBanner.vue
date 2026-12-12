@@ -17,16 +17,18 @@ limitations under the License.
 <script setup lang="ts">
 /**
  * Who is answering, and the action that changes it. Yours: the AI is paused,
- * hand it back. Waiting: for how long, assign or take it over. The AI's: take
+ * hand it back. Paused: the team answers in the channel's own app, until when,
+ * hand it back or take it over here. Waiting: for how long, assign or take it over. The AI's: take
  * it over or hand it to the team. Someone else's: just whose. Closed: reopen it.
  */
 import { computed } from 'vue'
 import type { ChatDetail } from '@/types/chat'
-import { chatHandler } from '@/utils/chatState'
+import { channelLabel } from '@/utils/channelGlyphs'
+import { aiPause, chatHandler } from '@/utils/chatState'
 import { navIconSvg } from '@/components/layout/navIcons'
 import ActionMenu, { type ActionMenuItem } from '@/components/common/ActionMenu.vue'
 import { customerName } from './inboxPresentation'
-import { WAITING_LATE_MINUTES, minutesSince, waitDuration } from './inboxTime'
+import { WAITING_LATE_MINUTES, minutesSince, pausedUntilLabel, waitDuration } from './inboxTime'
 
 const props = defineProps<{
   chat: ChatDetail
@@ -47,7 +49,7 @@ const emit = defineEmits<{
   (e: 'reopen'): void
 }>()
 
-const handler = computed(() => chatHandler(props.chat, props.currentUserId))
+const handler = computed(() => chatHandler(props.chat, props.currentUserId, props.now))
 const agentName = computed(() => props.chat.agent.display_name || props.chat.agent.name || 'The AI')
 const aiCapable = computed(() => props.chat.agent.ai_replies_enabled !== false)
 const isMine = computed(() => handler.value.kind === 'human' && props.chat.user_id === props.currentUserId)
@@ -57,6 +59,12 @@ const waitedMinutes = computed(() => {
   return since ? minutesSince(since, props.now) : 0
 })
 const late = computed(() => waitedMinutes.value >= WAITING_LATE_MINUTES)
+
+const pausedUntil = computed(() => {
+  const until = aiPause(props.chat, props.now)
+  if (until === 'handed-back') return ' until you hand it back'
+  return until ? ` until ${pausedUntilLabel(until, props.now)}` : ''
+})
 
 const variant = computed(() => {
   if (handler.value.kind === 'closed') return 'closed'
@@ -74,6 +82,21 @@ const variant = computed(() => {
     <button v-if="aiCapable && canManage" type="button" class="btn" :disabled="busy" @click="emit('release')">
       Hand back to AI
     </button>
+  </div>
+
+  <div v-else-if="variant === 'paused'" class="banner paused" role="status">
+    <span class="icon" aria-hidden="true" v-html="navIconSvg('pause', 14)"></span>
+    <span class="text">
+      Your team is answering from {{ channelLabel(chat.channel) }}.{{ aiCapable ? ` ${agentName} is paused${pausedUntil}.` : '' }}
+    </span>
+    <span class="actions">
+      <button v-if="aiCapable && canManage" type="button" class="btn" :disabled="busy" @click="emit('release')">
+        Hand back to AI
+      </button>
+      <button v-if="canManage" type="button" class="btn primary" :disabled="busy" @click="emit('take-over')">
+        Take over chat
+      </button>
+    </span>
   </div>
 
   <div v-else-if="variant === 'waiting'" class="banner waiting" :class="{ late }" role="status">
@@ -169,6 +192,17 @@ const variant = computed(() => {
 .text {
   flex: 1 1 160px;
   min-width: 0;
+}
+
+/* Its sentence is long: where the buttons don't fit beside it they go under it, together */
+.banner.paused .text {
+  flex-basis: 260px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .banner.mine .text {

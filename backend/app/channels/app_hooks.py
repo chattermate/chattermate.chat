@@ -111,6 +111,9 @@ EventListener = Callable[[ChannelEvent], Awaitable[None]]
 TextHandler = Callable[[InboundContext], Awaitable[Optional[str]]]
 ButtonHandler = Callable[[InboundContext], Awaitable[Optional[str]]]
 
+# A platform's verified webhook payload
+WebhookHandler = Callable[[dict], Awaitable[None]]
+
 # A button payload's owner is the text before its first ':' ("cod:confirm:<token>")
 BUTTON_PREFIX_SEPARATOR = ":"
 
@@ -118,6 +121,7 @@ _inbound_handler: Optional[InboundHandler] = None
 _event_listeners: List[EventListener] = []
 _text_handlers: List[TextHandler] = []
 _button_handlers: Dict[str, ButtonHandler] = {}
+_webhook_handlers: Dict[str, WebhookHandler] = {}
 _extensions_loaded = False
 
 
@@ -151,6 +155,21 @@ def register_text_handler(handler: TextHandler) -> None:
 
 def text_handlers() -> List[TextHandler]:
     return list(_text_handlers)
+
+
+def register_webhook_handler(channel_type: str, handler: WebhookHandler) -> None:
+    """See each webhook of a channel before its messages are queued: what the
+    channel's adapter doesn't read (an event about the account itself). One
+    handler per channel, and only for webhooks our own app signed.
+
+    It runs inside the webhook request, so it must be quick. What it raises
+    fails the request and the platform sends the webhook again, messages
+    included: it must cope with seeing one twice."""
+    _webhook_handlers[channel_type] = handler
+
+
+def webhook_handler(channel_type: str) -> Optional[WebhookHandler]:
+    return _webhook_handlers.get(channel_type)
 
 
 def register_button_handler(prefix: str, handler: ButtonHandler) -> None:
@@ -222,6 +241,7 @@ def reset() -> None:
     _inbound_handler = None
     _text_handlers.clear()
     _button_handlers.clear()
+    _webhook_handlers.clear()
     _event_listeners.clear()
     _extensions_loaded = False
 

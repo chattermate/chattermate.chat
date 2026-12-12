@@ -29,11 +29,12 @@ from uuid import UUID, uuid4
 from app.api import session_to_agent as session_to_agent_router
 from app.core.auth import get_current_user, require_permissions
 from typing import Generator
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models.schemas.chat import ChatDetailResponse, CustomerInfo, AgentInfo, Message
 from tests.conftest import engine, TestingSessionLocal, create_tables, Base
 from app.models.organization import Organization
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services import ai_pause
 from unittest.mock import patch
 
 # Create a test FastAPI app
@@ -936,6 +937,60 @@ def test_release_takes_a_chat_out_of_the_queue(
     assert response.status_code == status.HTTP_200_OK
     db.refresh(session)
     assert session.status == SessionStatus.OPEN
+
+
+def test_release_lets_a_paused_ai_answer_again_without_telling_the_customer(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
+):
+    """They were never told that a person had joined."""
+    from unittest.mock import AsyncMock
+
+    session = create_chat_session()
+    session.ai_paused_until = ai_pause.NO_END
+    db.commit()
+
+    with patch('app.services.human_routing.deliver_to_customer', new=AsyncMock()) as mock_deliver, \
+         patch('app.api.session_to_agent.emit_to_org_inbox', new=AsyncMock()) as emitted:
+        response = _release(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_200_OK
+    db.refresh(session)
+    assert session.ai_paused_until is None
+    assert not mock_deliver.called
+    assert emitted.await_args.args[1] == {'type': 'ai_resumed', 'session_id': str(session.session_id)}
+
+
+def test_release_ends_the_pause_of_a_chat_someone_holds(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
+):
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+
+    session = _assigned_session(db, create_chat_session, user_with_manage_chats_permission)
+    session.ai_paused_until = ai_pause.NO_END
+    db.commit()
+
+    with patch('app.services.human_routing.deliver_to_customer',
+               new=AsyncMock(return_value=DeliveryResult(ok=True))) as mock_deliver:
+        response = _release(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_200_OK
+    db.refresh(session)
+    assert session.ai_paused_until is None and session.user_id is None
+    assert mock_deliver.called
+
+
+def test_release_of_a_pause_that_has_ended_has_nothing_to_hand_back(
+    client_with_error_mock, db, user_with_manage_chats_permission, create_chat_session
+):
+    session = create_chat_session()
+    session.ai_paused_until = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    db.commit()
+
+    response = _release(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["detail"] == "The AI is already handling this chat"
 
 
 @pytest.mark.parametrize("state, detail", [

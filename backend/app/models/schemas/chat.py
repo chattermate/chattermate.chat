@@ -232,6 +232,10 @@ class ChatOverviewResponse(BaseModel):
     title: Optional[str] = None
     sentiment_label: Optional[str] = None
     snoozed_until: Optional[datetime] = None
+    # The AI stays quiet until then: the team is answering outside ChatterMate
+    ai_paused_until: Optional[datetime] = None
+    # Brought in from elsewhere then (a phone's old chats)
+    imported_at: Optional[datetime] = None
     session_id: UUID
 
 
@@ -293,6 +297,10 @@ class ChatDetailResponse(BaseModel):
     sentiment_label: Optional[str] = None
     title: Optional[str] = None
     snoozed_until: Optional[datetime] = None
+    # The AI stays quiet until then: the team is answering outside ChatterMate
+    ai_paused_until: Optional[datetime] = None
+    # Brought in from elsewhere then (a phone's old chats)
+    imported_at: Optional[datetime] = None
     # Minutes a person's sent reply stays editable on this channel; None: the
     # channel can't change a sent message
     message_edit_minutes: Optional[int] = None

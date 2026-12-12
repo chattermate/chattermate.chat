@@ -22,6 +22,7 @@ from uuid import UUID
 from sqlalchemy import String, and_, cast, false, not_, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.channels.constants import MessageSource
 from app.models.agent import Agent
 from app.models.chat_history import ChatHistory
 from app.models.conversation_note import ConversationNote, ConversationNoteMention
@@ -77,32 +78,65 @@ def mentions(user_id: Optional[UUID]) -> ColumnElement:
     )
 
 
-def waiting_for_human() -> ColumnElement:
+def ai_paused(now: datetime) -> ColumnElement:
+    """The team is answering it outside ChatterMate (services/ai_pause.py)."""
+    return SessionToAgent.ai_paused_until > now
+
+
+def not_ai_paused(now: datetime) -> ColumnElement:
+    return or_(SessionToAgent.ai_paused_until.is_(None), SessionToAgent.ai_paused_until <= now)
+
+
+def customer_wrote_last() -> ColumnElement:
+    last_type = select(ChatHistory.message_type).where(
+        ChatHistory.session_id == SessionToAgent.session_id,
+    ).order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc()).limit(1).correlate(SessionToAgent)
+    return last_type.scalar_subquery() == 'user'
+
+
+def waiting_for_human(now: datetime) -> ColumnElement:
     """Nobody holds it and no AI reply is coming: handed over, queued for a
     group, the agent doesn't answer with AI (Offline or AI replies off), or
     there is no agent (the joined row is missing). Mirrors chatHandler() in
-    the frontend's utils/chatState.ts."""
+    the frontend's utils/chatState.ts. A chat the team answers outside
+    ChatterMate waits only once the customer has written back."""
     return and_(
         SessionToAgent.user_id.is_(None),
         or_(
-            SessionToAgent.status == SessionStatus.TRANSFERRED,
-            SessionToAgent.group_id.isnot(None),
-            not_(Agent.answers_with_ai),
-            Agent.id.is_(None),
+            and_(
+                not_ai_paused(now),
+                or_(
+                    SessionToAgent.status == SessionStatus.TRANSFERRED,
+                    SessionToAgent.group_id.isnot(None),
+                    not_(Agent.answers_with_ai),
+                    Agent.id.is_(None),
+                ),
+            ),
+            and_(ai_paused(now), customer_wrote_last()),
         ),
     )
 
 
-def ai_handling() -> ColumnElement:
-    """The exact complement of waiting_for_human among unheld chats: the AI is
-    answering."""
+def ai_handling(now: datetime) -> ColumnElement:
+    """The AI is answering: the exact complement of waiting_for_human among
+    unheld chats where it isn't paused."""
     return and_(
         SessionToAgent.user_id.is_(None),
+        not_ai_paused(now),
         SessionToAgent.status == SessionStatus.OPEN,
         SessionToAgent.group_id.is_(None),
         Agent.id.isnot(None),
         Agent.answers_with_ai,
     )
+
+
+def answered_from_phone() -> ColumnElement:
+    """The team answered it from the channel's own app: not the AI's work."""
+    return select(ChatHistory.id).where(
+        ChatHistory.session_id == SessionToAgent.session_id,
+        ChatHistory.message_type == 'agent',
+        ChatHistory.attributes['source'].as_string() == MessageSource.PHONE.value,
+    ).correlate(SessionToAgent).exists()
 
 
 def resolved_by_ai(since: datetime) -> ColumnElement:
@@ -145,11 +179,11 @@ def view_clause(
     if view == InboxView.MENTIONS:
         return and_(active(now), mentions(current_user_id))
     if view == InboxView.WAITING:
-        return and_(active(now), waiting_for_human())
+        return and_(active(now), waiting_for_human(now))
     if view == InboxView.OPEN:
         return active(now)
     if view == InboxView.AI:
-        return and_(active(now), ai_handling())
+        return and_(active(now), ai_handling(now))
     if view == InboxView.RESOLVED_BY_AI:
         return resolved_by_ai(today_start)
     if view == InboxView.CLOSED:

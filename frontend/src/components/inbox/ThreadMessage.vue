@@ -74,6 +74,8 @@ const legacyClass = computed(() => ({ customer: 'user', ai: 'bot', team: 'agent'
 
 const teamLabel = computed(() => {
   if (sentByMe(props.message, props.currentUserId)) return 'You'
+  // Sent in the channel's own app, which doesn't say who on the team it was
+  if (props.message.attributes?.source === 'phone') return 'Your team'
   return props.message.user_name || 'Teammate'
 })
 
@@ -138,6 +140,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
             icon="fa-solid fa-plug"
             :label="`Sent by ${message.attributes?.app_name || 'an app'}`"
           />
+          <MessageTag v-if="message.attributes?.source === 'phone'" icon="fa-solid fa-mobile-screen" label="Sent from the WhatsApp app" />
           <MessageTag v-if="message.attributes?.source === 'journey'" icon="fa-solid fa-route" label="Journey step" />
           <MessageTag v-if="message.attributes?.source === 'host'" icon="fa-solid fa-window-maximize" label="Shown by the site" />
           <div class="markdown" v-html="renderChatMarkdown(message.message || '')"></div>

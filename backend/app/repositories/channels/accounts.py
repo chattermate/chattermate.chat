@@ -48,6 +48,11 @@ NUMBER_STATUS_SETTING = "number_status"
 # Absent when the connection isn't tied to one person (a pasted token, a
 # business's own token)
 META_LOGIN_SETTING = "meta_login"
+# settings key on a WhatsApp number whose owner also keeps it in the WhatsApp
+# Business app. It is signed in there, so we never register it ourselves...
+PHONE_APP_SETTING = "phone_app"
+# ...until WhatsApp ended that link, then
+PHONE_APP_ENDED = "ended_at"
 
 
 class ChannelAccountRepository:
@@ -333,6 +338,16 @@ class ChannelAccountRepository:
 
 def needs_reconnect(account: ChannelAccount) -> bool:
     return bool((account.settings or {}).get(AUTH_FAILURE_SETTING))
+
+
+def is_on_phone_app(account: ChannelAccount) -> bool:
+    return PHONE_APP_SETTING in (account.settings or {})
+
+
+def is_signed_in_on_phone(account: ChannelAccount) -> bool:
+    """Whether registering the number would sign the owner's app out."""
+    setting = (account.settings or {}).get(PHONE_APP_SETTING)
+    return setting is not None and not setting.get(PHONE_APP_ENDED)
 
 
 def meta_login(account: ChannelAccount) -> Optional[dict]:
