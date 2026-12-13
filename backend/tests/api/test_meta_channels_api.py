@@ -638,6 +638,63 @@ class TestSignupAllowlist:
         # Refused before the code is spent, so a retry once allowed still works.
         exchange.assert_not_awaited()
 
+
+class TestInstagramSignupAllowlist:
+    """Instagram Login can stay limited while its permissions are in App Review
+    without hiding WhatsApp and Messenger one-click, which already work for
+    everyone. Accounts left out are shown the manual credentials form."""
+
+    @pytest.fixture(autouse=True)
+    def enabled(self, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_APP_ID", "IGAPP")
+        monkeypatch.setattr(settings, "INSTAGRAM_APP_SECRET", "IGSECRET")
+        monkeypatch.setattr(settings, "META_CONFIG_ID", "CFG1")
+        monkeypatch.setattr(settings, "SIGNUP_ALLOWED_EMAILS", "")
+
+    def _enabled(self, client, channel):
+        return client.get(f"{BASE}/embedded-signup-config?channel={channel}").json()
+
+    def test_instagram_hidden_for_an_account_not_on_its_list(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS", "reviewer@example.com")
+        body = self._enabled(client, "instagram")
+
+        assert body["enabled"] is False
+        assert body["app_id"] is None
+
+    def test_other_channels_keep_one_click(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS", "reviewer@example.com")
+        assert self._enabled(client, "whatsapp")["enabled"] is True
+
+    def test_instagram_shown_for_an_account_on_its_list(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS",
+                            "reviewer@example.com, Test.User@Example.com ")
+        body = self._enabled(client, "instagram")
+
+        assert body["enabled"] is True
+        assert body["app_id"] == "IGAPP"
+
+    def test_shared_list_decides_when_instagram_list_is_empty(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS", " ")
+        monkeypatch.setattr(settings, "SIGNUP_ALLOWED_EMAILS", "someone.else@example.com")
+        assert self._enabled(client, "instagram")["enabled"] is False
+
+    def test_instagram_list_wins_over_the_shared_one(self, client, monkeypatch):
+        """Reviewers and our own team can be on the Instagram list without
+        being on a shared list that gates the other channels."""
+        monkeypatch.setattr(settings, "SIGNUP_ALLOWED_EMAILS", "someone.else@example.com")
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS", "test.user@example.com")
+        assert self._enabled(client, "instagram")["enabled"] is True
+
+    def test_instagram_connect_refused_for_an_account_not_on_its_list(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "INSTAGRAM_SIGNUP_ALLOWED_EMAILS", "reviewer@example.com")
+        exchange = AsyncMock(return_value=(True, {"access_token": "IGShort", "user_id": "1"}))
+        with patch("app.api.channels.meta.exchange_instagram_code", exchange):
+            r = client.post(f"{BASE}/instagram/login/connect", json={
+                "code": "IG-code", "redirect_uri": "https://app.test/meta-oauth-callback.html"})
+
+        assert r.status_code == 403
+        exchange.assert_not_awaited()
+
     def test_messenger_signup_is_refused_for_an_account_not_on_the_list(
             self, client, monkeypatch):
         monkeypatch.setattr(settings, "META_MESSENGER_CONFIG_ID", "MCFG")

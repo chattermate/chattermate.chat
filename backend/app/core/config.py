@@ -189,6 +189,10 @@ class Settings(BaseSettings):
     # in production while the Meta app is still in App Review, since until it is
     # approved the login only works for people with a role on the app anyway.
     SIGNUP_ALLOWED_EMAILS: str = os.getenv("SIGNUP_ALLOWED_EMAILS", "")
+    # The same, for Instagram Login only, so it can stay limited while its
+    # permissions are in App Review without also hiding WhatsApp and Messenger
+    # one-click. Empty means the shared list above decides.
+    INSTAGRAM_SIGNUP_ALLOWED_EMAILS: str = os.getenv("INSTAGRAM_SIGNUP_ALLOWED_EMAILS", "")
 
     VERIFY_SSL_CERTIFICATES: bool = os.getenv("VERIFY_SSL_CERTIFICATES", "true").lower() == "true"
     # Which addresses the AI base URL, MCP server URLs and ticket databases may
