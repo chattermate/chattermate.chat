@@ -205,8 +205,16 @@ def _signup_available(channel: str) -> bool:
     return bool(_signup_config_id(channel))
 
 
-def _signup_allowed_for(user: User) -> bool:
-    """Whether this account may use one-click signup.
+def _allowlist_for(channel: str) -> str:
+    """The email allowlist that gates one-click signup for this channel: its
+    own list when one is set, else the shared one."""
+    if channel == ChannelType.INSTAGRAM.value and settings.INSTAGRAM_SIGNUP_ALLOWED_EMAILS.strip():
+        return settings.INSTAGRAM_SIGNUP_ALLOWED_EMAILS
+    return settings.SIGNUP_ALLOWED_EMAILS
+
+
+def _signup_allowed_for(user: User, channel: str) -> bool:
+    """Whether this account may use one-click signup for this channel.
 
     An empty allowlist means everyone, which is the end state. While the Meta
     app is in App Review the login only succeeds for people with a role on that
@@ -214,7 +222,7 @@ def _signup_allowed_for(user: User) -> bool:
     Read at call time so the list can be changed without a code deploy.
     """
     allowed = {email.strip().lower()
-               for email in settings.SIGNUP_ALLOWED_EMAILS.split(",")
+               for email in _allowlist_for(channel).split(",")
                if email.strip()}
     return not allowed or (user.email or "").strip().lower() in allowed
 
@@ -228,7 +236,7 @@ def check_signup_access(channel: str, user: User) -> None:
         )
     # Separate from the deployment gate so the reason is honest: the flow exists
     # here, this account just isn't one of the ones it is open to yet.
-    if not _signup_allowed_for(user):
+    if not _signup_allowed_for(user, channel):
         raise HTTPException(
             status_code=403,
             detail="One-click connect is limited to selected accounts on this "
@@ -501,7 +509,7 @@ async def get_embedded_signup_config(
     # Both halves of the same gate the connect endpoints enforce, so an account
     # outside the allowlist is shown the manual form rather than a button that
     # would 403 on click.
-    enabled = _signup_available(channel) and _signup_allowed_for(current_user)
+    enabled = _signup_available(channel) and _signup_allowed_for(current_user, channel)
     return EmbeddedSignupConfigOut(
         enabled=enabled,
         # Instagram Login has no configuration id, only an app id.
