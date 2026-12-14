@@ -37,6 +37,7 @@ from app.models.schemas.help_center import (
 from app.models.user import User
 from app.repositories.faq import FAQRepository
 from app.repositories.help_center import HelpCenterRepository
+from app.services import help_center_gate
 from app.services.file_storage import resolve_public_url, store_upload
 from app.services.help_center_access import check_help_center_access, help_center_allowed
 from app.services.help_center_settings import get_or_create_settings, live_url
@@ -121,6 +122,7 @@ async def settings_response(
         for agent in agents
     ]
     response.domain = domain_status_response(row)
+    response.private = help_center_gate.is_private(db, row)
     return response
 
 

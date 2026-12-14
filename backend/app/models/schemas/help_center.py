@@ -127,6 +127,9 @@ class HelpCenterSettingsResponse(BaseModel):
     plan_allowed: bool = True
     agents: List[HelpCenterAgentOption] = []
     domain: Optional[DomainStatusResponse] = None
+    # Closed to the public by an installed access gate (help_center_gate):
+    # the dashboard opens it through POST /open-link instead of the bare URL.
+    private: bool = False
 
     @field_validator("header_links", mode="before")
     @classmethod
@@ -149,3 +152,8 @@ class DomainRequest(BaseModel):
         if not _HOSTNAME_RE.match(v):
             raise ValueError("domain is not a valid hostname")
         return v
+
+
+class HelpCenterOpenLink(BaseModel):
+    """The URL the dashboard opens for this staff member."""
+    url: str
