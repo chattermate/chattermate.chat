@@ -2512,6 +2512,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/help-center/open-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Link */
+        post: operations["open_link_api_v1_help_center_open_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/knowledge/upload/pdf": {
         parameters: {
             query?: never;
@@ -8035,6 +8052,14 @@ export interface components {
             /** Has Widget */
             has_widget: boolean;
         };
+        /**
+         * HelpCenterOpenLink
+         * @description The URL the dashboard opens for this staff member.
+         */
+        HelpCenterOpenLink: {
+            /** Url */
+            url: string;
+        };
         /** HelpCenterSettingsResponse */
         HelpCenterSettingsResponse: {
             /** Enabled */
@@ -8088,6 +8113,11 @@ export interface components {
              */
             agents: components["schemas"]["HelpCenterAgentOption"][];
             domain?: components["schemas"]["DomainStatusResponse"] | null;
+            /**
+             * Private
+             * @default false
+             */
+            private: boolean;
         };
         /** HelpCenterSettingsUpdate */
         HelpCenterSettingsUpdate: {
@@ -16015,6 +16045,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_link_api_v1_help_center_open_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HelpCenterOpenLink"];
                 };
             };
             /** @description Validation Error */
