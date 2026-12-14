@@ -21,6 +21,7 @@ appears in the list and 404s when opened is the bug this pins down.
 """
 
 import pytest
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from app.models.chat_history import ChatHistory
@@ -272,3 +273,44 @@ def test_an_open_chat_of_a_deleted_agent_waits_for_a_person(
 
     assert after["waiting_for_human"] == before["waiting_for_human"] + 1
     assert after["ai_handling"] == before["ai_handling"]
+
+
+@pytest.mark.parametrize("scope", [
+    {"user_id": None, "user_groups": None, "include_unassigned": False},
+    {"user_id": "agent", "user_groups": ["group"], "include_unassigned": False},
+    {"user_id": "agent", "user_groups": ["group"], "include_unassigned": True},
+    {"user_id": None, "user_groups": None, "include_unassigned": True},
+])
+def test_session_ids_hold_exactly_what_the_list_shows(db, test_organization_id, agent_user, group, sessions, scope):
+    """inbox_session_ids (the enterprise export's set) and the list never disagree."""
+    resolved = {
+        "user_id": agent_user.id if scope["user_id"] else None,
+        "user_groups": [str(group.id)] if scope["user_groups"] else None,
+        "include_unassigned": scope["include_unassigned"],
+    }
+    repo = ChatRepository(db)
+
+    listed = _ids(repo.get_recent_chats(organization_id=test_organization_id, **resolved))
+    picked = {str(s) for s in repo.inbox_session_ids(100, test_organization_id, **resolved)}
+
+    assert picked == listed
+
+
+def test_session_ids_are_oldest_first_capped_and_narrowed_by_id(db, test_organization_id, sessions):
+    repo = ChatRepository(db)
+    by_age = [sessions[k].session_id for k in ("other_agents", "unassigned", "mine", "my_group")]
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for hours, session_id in enumerate(by_age):
+        db.query(ChatHistory).filter(ChatHistory.session_id == session_id).update(
+            {ChatHistory.created_at: start + timedelta(hours=hours)})
+    db.commit()
+
+    everything = repo.inbox_session_ids(100, test_organization_id)
+    first_two = repo.inbox_session_ids(2, test_organization_id)
+    picked = repo.inbox_session_ids(100, test_organization_id, session_ids=[by_age[2], uuid4()])
+    elsewhere = repo.inbox_session_ids(100, uuid4())
+
+    assert everything == by_age
+    assert first_two == everything[:2]
+    assert picked == [by_age[2]]
+    assert elsewhere == []

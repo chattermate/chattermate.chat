@@ -153,6 +153,14 @@ export const FEATURE_GATES = {
     description: 'AI in the inbox is on the Starter plan and up: improve a reply and refresh the summary. Each answer counts as one AI message.',
     bullets: ['Improve a reply', 'Refresh the summary'],
   },
+  'inbox-export': {
+    feature: 'chat_export',
+    newFlag: true,
+    name: 'Export conversations',
+    title: 'Unlock Export',
+    description: 'Exporting conversations is on the paid plans: every message, as CSV or JSON.',
+    bullets: ['A row per message for a spreadsheet', 'Whole conversations as JSON'],
+  },
   'inbox-ai-knowledge': {
     feature: 'help_center',
     name: 'AI help articles',

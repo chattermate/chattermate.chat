@@ -132,6 +132,8 @@ defineExpose({ focusSearch })
           </select>
           <span class="sort-chevron" aria-hidden="true" v-html="navIconSvg('chevronDown', 12)"></span>
         </label>
+        <!-- Tools for the list as a whole (the enterprise Export) -->
+        <slot name="head-actions" />
       </div>
       <div v-if="showViewPicker" class="picker-row">
       <button

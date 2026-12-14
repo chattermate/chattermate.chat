@@ -142,6 +142,8 @@ const moduleImports = {
   inboxSavedViews: '/src/modules/enterprise/components/inbox/InboxSavedViews.ts',
   inboxSavedViewMenu: '/src/modules/enterprise/components/inbox/InboxSavedViewMenu.vue',
   inboxNewView: '/src/modules/enterprise/components/inbox/InboxNewView.vue',
+  // Export in the inbox list's header (nothing in open source)
+  inboxExport: '/src/modules/enterprise/components/inbox/InboxExport.vue',
   // The team's saved replies (settings page)
   savedRepliesView: '/src/modules/enterprise/views/SavedRepliesView.vue',
   // WordPress connect: teach the agent the site through the plugin (nothing in open source)

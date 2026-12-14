@@ -65,6 +65,8 @@ export const permissionChecks = {
   canTakeOverChats: () => hasAnyPermission(CHAT_MANAGE_PERMISSIONS),
   // Release, reassign or snooze a chat a teammate holds (the server's may_change_hands)
   canManageAllChats: () => hasAnyPermission(['manage_all_chats']),
+  // Download conversations as a file: a copy that leaves the product
+  canExportChats: () => hasAnyPermission(['export_chats']),
   canManageKnowledge: () => hasAnyPermission(['manage_knowledge']),
   canViewKnowledge: () => hasAnyPermission(KNOWLEDGE_PERMISSIONS),
   canViewAnalytics: () => hasAnyPermission(['view_analytics']),

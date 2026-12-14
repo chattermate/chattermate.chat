@@ -60,6 +60,7 @@ const PromoInboxCard = enterpriseComponent(moduleImports.promoUsageCard)
 const InboxSavedViews = enterpriseComponent(moduleImports.inboxSavedViews)
 const InboxSavedViewMenu = enterpriseComponent(moduleImports.inboxSavedViewMenu)
 const InboxNewView = enterpriseComponent(moduleImports.inboxNewView)
+const InboxExport = enterpriseComponent(moduleImports.inboxExport)
 
 const currentUserId = userService.getUserId()
 // Tablet widths hide the sidebar behind the header's menu button; the inbox has no header
@@ -345,6 +346,13 @@ useInboxShortcuts({
             inline
           />
           <InboxNewView :state="list.state.value" compact @saved="list.markPreset" />
+        </template>
+        <template v-if="hasEnterpriseModule" #head-actions>
+          <InboxExport
+            :view-title="list.currentView.value.title"
+            :list-filters="list.filterParams()"
+            :open-session-id="thread.selectedId.value"
+          />
         </template>
       </InboxList>
     </div>
