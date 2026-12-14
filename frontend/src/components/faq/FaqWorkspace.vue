@@ -471,6 +471,7 @@ onUnmounted(stopPolling)
             @set-domain="setDomain"
             @verify-domain="verifyDomain"
             @remove-domain="removeDomain"
+            @private-changed="settings.private = $event"
           />
         </template>
         <div v-else class="loading">Loading settings…</div>

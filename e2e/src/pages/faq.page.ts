@@ -32,6 +32,21 @@ export class FaqPage {
     })
   }
 
+  /** Opens the site settings tab (branding, publishing, domain). */
+  async openCustomization(): Promise<void> {
+    await this.page.getByRole('tab', { name: 'Customization' }).click()
+    await expect(this.page.getByRole('heading', { name: 'Public help center' })).toBeVisible()
+  }
+
+  /** Clicks "View public help center"; returns the tab it opens. */
+  async openPublicSite(): Promise<Page> {
+    return step('Admin opens the public help center from the dashboard', async () => {
+      const [tab] = await Promise.all([this.page.context().waitForEvent('page'), this.viewPublicSite.click()])
+      await tab.waitForLoadState()
+      return tab
+    })
+  }
+
   /** The question field of the FAQ being written */
   get question(): Locator {
     return this.page.getByPlaceholder('Question', { exact: true })

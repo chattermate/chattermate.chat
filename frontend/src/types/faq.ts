@@ -148,6 +148,8 @@ export interface HelpCenterSettings {
   plan_allowed: boolean
   agents: HelpCenterAgentOption[]
   domain: HelpCenterDomain | null
+  /** Closed to the public: the dashboard opens it through getOpenLink(). */
+  private: boolean
 }
 
 export type HelpCenterSettingsUpdate = Partial<
