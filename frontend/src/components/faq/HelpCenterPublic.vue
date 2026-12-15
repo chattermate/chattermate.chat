@@ -104,7 +104,7 @@ function onAgentChange(event: Event) {
 
       <!-- who can view -->
       <div v-if="hasEnterpriseModule" class="block">
-        <HelpCenterAccess :settings="settings" @private-changed="emit('private-changed', $event)" />
+        <HelpCenterAccess @private-changed="emit('private-changed', $event)" />
       </div>
 
       <!-- custom domain -->
