@@ -124,10 +124,19 @@ async def handle(request: Request, db: Session, row: HelpCenterSettings, path: s
     """The extension's response for /access/{path}, or None for a 404."""
     if _gate is None:
         return None
-    return await _gate.handle(request, db, row, path)
+    try:
+        return await _gate.handle(request, db, row, path)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return _unavailable().response
 
 
-def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str) -> str:
+def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str) -> Optional[str]:
+    """The URL staff open, or None when the gate failed to make one."""
     if _gate is None or not is_private(db, row):
         return f"{site_url}/"
-    return _gate.staff_link(db, row, user, site_url)
+    try:
+        return _gate.staff_link(db, row, user, site_url)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return None

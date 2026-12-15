@@ -32,15 +32,19 @@ export function openHelpCenter(event: MouseEvent, settings: HelpCenterSettings |
   event.preventDefault()
   // Opened now, inside the click, or the browser blocks it as a popup.
   const tab = window.open('', '_blank')
-  if (tab) tab.opener = null
+  if (!tab) {
+    // Never navigate this tab away: there may be unsaved edits on it.
+    toast.error('Your browser blocked the new tab. Allow pop-ups for this site and try again.')
+    return
+  }
+  tab.opener = null
   faqService
     .getOpenLink()
     .then((url) => {
-      if (tab) tab.location.href = url
-      else window.location.href = url
+      tab.location.href = url
     })
     .catch((error: Error) => {
-      tab?.close()
+      tab.close()
       toast.error(error.message)
     })
 }

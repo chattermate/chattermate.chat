@@ -40,4 +40,7 @@ async def open_link(
     if not row.enabled:
         raise HTTPException(status_code=400, detail="Publish the help center first.")
     site = live_url(row).rstrip("/")
-    return HelpCenterOpenLink(url=help_center_gate.staff_link(db, row, current_user, site))
+    url = help_center_gate.staff_link(db, row, current_user, site)
+    if url is None:
+        raise HTTPException(status_code=503, detail="The help center is unavailable right now. Please try again shortly.")
+    return HelpCenterOpenLink(url=url)

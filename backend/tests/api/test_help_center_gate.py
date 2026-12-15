@@ -75,6 +75,12 @@ class BrokenGate(FakeGate):
     def is_private(self, db, row):
         raise RuntimeError("boom")
 
+    async def handle(self, request, db, row, path):
+        raise RuntimeError("boom")
+
+    def staff_link(self, db, row, user, site_url):
+        raise RuntimeError("boom")
+
 
 @pytest.fixture(autouse=True)
 def _plans_open_and_no_gate():
@@ -211,6 +217,9 @@ def test_a_failing_gate_keeps_the_site_shut(client, site):
     assert "Use the link" not in page.text
     assert page.headers["cache-control"] == "private, no-store"
     assert _get(client, "/sitemap.xml").status_code == 404
+    access = _get(client, "/access/jwt")
+    assert access.status_code == 503
+    assert access.headers["cache-control"] == "private, no-store"
 
 
 def test_path_mode_goes_through_the_gate(db, site, monkeypatch):
@@ -277,3 +286,8 @@ def test_open_link_needs_a_published_site(admin, db, site):
     site.enabled = False
     db.commit()
     assert admin.post(f"{BASE}/open-link").status_code == 400
+
+
+def test_open_link_is_unavailable_when_the_gate_fails(admin, site):
+    help_center_gate.register(BrokenGate())
+    assert admin.post(f"{BASE}/open-link").status_code == 503

@@ -57,6 +57,20 @@ describe('openHelpCenter', () => {
     expect(faqService.getOpenLink).toHaveBeenCalled()
   })
 
+  it('stays on the dashboard when the browser blocks the new tab', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const { toast } = await import('vue-sonner')
+    vi.mocked(toast.error).mockClear()
+    vi.mocked(faqService.getOpenLink).mockClear()
+    const href = window.location.href
+    const event = click('click')
+    openHelpCenter(event, settings('private'))
+    expect(event.defaultPrevented).toBe(true)
+    expect(toast.error).toHaveBeenCalled()
+    expect(faqService.getOpenLink).not.toHaveBeenCalled()
+    expect(window.location.href).toBe(href)
+  })
+
   it('ignores a right-click', () => {
     const open = vi.spyOn(window, 'open')
     const event = click('auxclick', 2)
