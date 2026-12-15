@@ -280,6 +280,17 @@ export const faqService = {
     }
   },
 
+  /** The URL "open help center" should go to for this staff member: the
+   * site itself, or a sign-in link when the site is private. */
+  async getOpenLink(): Promise<string> {
+    try {
+      const response = await api.post('/help-center/open-link')
+      return response.data.url
+    } catch (error: any) {
+      throw errorMessage(error, 'Failed to open the help center')
+    }
+  },
+
   async getDomainStatus(): Promise<HelpCenterDomain> {
     try {
       const response = await api.get('/help-center/domain/status')

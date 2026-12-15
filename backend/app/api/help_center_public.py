@@ -39,6 +39,7 @@ from app.models.faq import FAQ
 from app.models.help_center import HelpCenterSettings
 from app.repositories.ai_config import AIConfigRepository
 from app.repositories.faq import FAQRepository
+from app.services import help_center_gate
 from app.services.ai_access import plan_allows_ai
 from app.services.file_storage import resolve_public_url
 from app.services.help_center_content import (
@@ -101,6 +102,11 @@ templates = Jinja2Templates(directory="app/templates")
 templates.env.globals["brand_colors"] = BRAND_COLORS
 
 PAGE_CACHE_CONTROL = "public, max-age=60"
+# Every response of a help center that is not public (see help_center_gate): no
+# shared cache may keep a page one visitor was let in to, and no search engine
+# lists it.
+PRIVATE_CACHE_CONTROL = "private, no-store"
+PRIVATE_ROBOTS_TAG = "noindex, nofollow"
 ASK_LIMIT_PER_MINUTE = 10
 ASK_LIMIT_PER_DAY = 100
 ASK_AI_PAUSED = "AI answers are paused right now. Please contact the team, or browse the articles here."
@@ -126,7 +132,16 @@ class FeedbackRequest(BaseModel):
     helpful: bool
 
 
-def _resolve_or_404(request: Request, db: Session):
+class AccessDenied(Exception):
+    """The access gate answered this request itself (help_center_gate)."""
+
+    def __init__(self, response: Response):
+        self.response = response
+
+
+def _resolve_site(request: Request, db: Session) -> HelpCenterSettings:
+    """The help center this request is for, or 404. Does NOT ask the access
+    gate: only robots.txt, sitemap.xml and /access/* use it directly."""
     hc = request.scope.get("help_center")
     if hc:  # path dispatch (/help/{slug}) — org from the path slug, not Host
         row = resolve_help_center(db, slug=hc["slug"])
@@ -135,6 +150,40 @@ def _resolve_or_404(request: Request, db: Session):
     if not row:
         raise HTTPException(status_code=404, detail="Help center not found")
     return row
+
+
+def _mark_private(request: Request) -> None:
+    request.state.hc_private = True
+
+
+def _resolve_or_404(request: Request, db: Session):
+    """The gate every content route goes through: the help center, or 404, or
+    whatever the access gate sends instead of the page."""
+    row = _resolve_site(request, db)
+    decision = help_center_gate.check(request, db, row)
+    if decision.private:
+        _mark_private(request)
+    if decision.response is not None:
+        raise AccessDenied(decision.response)
+    return row
+
+
+async def _access_denied(request: Request, exc: AccessDenied):
+    return exc.response
+
+
+public_app.add_exception_handler(AccessDenied, _access_denied)
+
+
+@public_app.middleware("http")
+async def _private_site_headers(request: Request, call_next):
+    """Overrides the public caching/indexing headers on every response of a
+    help center that is not public, whichever route (or error) produced it."""
+    response = await call_next(request)
+    if getattr(request.state, "hc_private", False):
+        response.headers["Cache-Control"] = PRIVATE_CACHE_CONTROL
+        response.headers["X-Robots-Tag"] = PRIVATE_ROBOTS_TAG
+    return response
 
 
 def _base_path(request: Request) -> str:
@@ -370,7 +419,10 @@ async def article_feedback(
 
 @public_app.get("/sitemap.xml")
 async def sitemap(request: Request, db: Session = Depends(get_db)):
-    row = _resolve_or_404(request, db)
+    row = _resolve_site(request, db)
+    if help_center_gate.is_private(db, row):  # nothing to list for crawlers
+        _mark_private(request)
+        raise HTTPException(status_code=404, detail="Not found")
     base = site_url(row)
     groups = published_faq_groups(db, row)
     urls = [f"  <url><loc>{base}/</loc></url>"]
@@ -389,12 +441,28 @@ async def sitemap(request: Request, db: Session = Depends(get_db)):
 
 @public_app.get("/robots.txt", response_class=PlainTextResponse)
 async def robots(request: Request, db: Session = Depends(get_db)):
-    row = _resolve_or_404(request, db)
+    row = _resolve_site(request, db)
     base_path = _base_path(request)
+    if help_center_gate.is_private(db, row):
+        _mark_private(request)
+        return PlainTextResponse(f"User-agent: *\nDisallow: {base_path or '/'}\n")
     lines = ["User-agent: *", "Allow: /"]
     lines += [f"Disallow: {base_path}{path}" for path in CRAWLER_DISALLOWED_PATHS]
     lines.append(f"Sitemap: {site_url(row)}/sitemap.xml")
     return PlainTextResponse("\n".join(lines) + "\n")
+
+
+@public_app.api_route("/access/{path:path}", methods=["GET", "POST"])
+async def access(path: str, request: Request, db: Session = Depends(get_db)):
+    """Sign-in hand-offs for a help center that is not public, served by the
+    installed access gate. Without one there is nothing here."""
+    row = _resolve_site(request, db)
+    if help_center_gate.is_private(db, row):
+        _mark_private(request)
+    response = await help_center_gate.handle(request, db, row, path)
+    if response is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    return response
 
 
 @public_app.get("/healthz")

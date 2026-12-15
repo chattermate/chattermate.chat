@@ -15,8 +15,10 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import type { HelpCenterSettings } from '@/types/faq'
 import HelpCenterDomainPanel from './HelpCenterDomainPanel.vue'
+import { openHelpCenter } from './openHelpCenter'
 
 defineProps<{
   settings: HelpCenterSettings
@@ -29,7 +31,12 @@ const emit = defineEmits<{
   'set-domain': [domain: string]
   'verify-domain': []
   'remove-domain': []
+  'private-changed': [isPrivate: boolean]
 }>()
+
+// Who may read the site, beyond "anyone" (nothing in open source)
+const { enterpriseComponent, hasEnterpriseModule, moduleImports } = useEnterpriseFeatures()
+const HelpCenterAccess = enterpriseComponent(moduleImports.helpCenterAccess)
 
 function onAgentChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
@@ -55,13 +62,13 @@ function onAgentChange(event: Event) {
           </span>
           <template v-if="settings.enabled">
             <span class="publish-row__text">{{ settings.published_count }} published FAQs live at</span>
-            <a v-if="settings.live_url" class="publish-row__url" :href="settings.live_url" target="_blank" rel="noopener">{{ settings.live_url }}</a>
+            <a v-if="settings.live_url" class="publish-row__url" :href="settings.live_url" target="_blank" rel="noopener" @click="openHelpCenter($event, settings)" @auxclick="openHelpCenter($event, settings)">{{ settings.live_url }}</a>
           </template>
           <span v-else class="publish-row__text">
             Not public yet. Publish to put it live<template v-if="settings.live_url"> at <span class="publish-row__url publish-row__url--pending">{{ settings.live_url }}</span></template>.
           </span>
         </div>
-        <a v-if="settings.enabled && settings.live_url" class="btn-ghost" :href="settings.live_url" target="_blank" rel="noopener">Open help center →</a>
+        <a v-if="settings.enabled && settings.live_url" class="btn-ghost" :href="settings.live_url" target="_blank" rel="noopener" @click="openHelpCenter($event, settings)" @auxclick="openHelpCenter($event, settings)">Open help center →</a>
         <button v-else-if="!settings.enabled" class="btn-ghost" type="button" @click="emit('toggle-enabled', true)">Publish help center</button>
       </div>
 
@@ -93,6 +100,11 @@ function onAgentChange(event: Event) {
           </label>
         </div>
         <p class="hint">Both surfaces use the agent above — pick one, both, or neither.</p>
+      </div>
+
+      <!-- who can view -->
+      <div v-if="hasEnterpriseModule" class="block">
+        <HelpCenterAccess @private-changed="emit('private-changed', $event)" />
       </div>
 
       <!-- custom domain -->

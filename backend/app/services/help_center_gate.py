@@ -1,0 +1,142 @@
+"""
+Copyright 2024-2026 ChatterMate
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Extension point: who may read a public help center.
+
+Every help center is public on its own. An installed extension may register an
+access gate (from its hooks module, see app.channels.app_hooks.load_extensions)
+that makes some of them private: the public site asks it on every request,
+hands it the /access/* routes, and asks it for the link staff open from the
+dashboard. Without one, every help center is public and /access/* is a 404.
+
+A gate that fails keeps the site shut, never open. So does an installed
+extension that should have registered one and did not.
+"""
+
+import importlib.util
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Optional, Protocol
+
+from fastapi import Request
+from fastapi.responses import PlainTextResponse, Response
+from sqlalchemy.orm import Session
+
+from app.core.logger import get_logger
+from app.models.help_center import HelpCenterSettings
+from app.models.user import User
+
+logger = get_logger(__name__)
+
+# The extension module that registers the gate, when one is installed.
+EXTENSION_GATE_MODULE = "app.enterprise.help_center_access"
+UNAVAILABLE = "This help center is unavailable right now. Please try again shortly."
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The gate's answer for one request. `private`: the site is not public,
+    so no shared cache may keep it and no search engine may list it.
+    `response`: send this instead of the page (a sign-in redirect, an error)."""
+    private: bool = False
+    response: Optional[Response] = None
+
+
+PUBLIC = Decision()
+
+
+class AccessGate(Protocol):
+    def check(self, request: Request, db: Session, row: HelpCenterSettings) -> Decision:
+        """Called before every page, Ask AI and feedback request."""
+
+    def is_private(self, db: Session, row: HelpCenterSettings) -> bool:
+        """Whether the site is closed to the public (robots, sitemap, dashboard)."""
+
+    async def handle(self, request: Request, db: Session, row: HelpCenterSettings, path: str) -> Response:
+        """Serves /access/{path} on the public site (sign-in hand-offs)."""
+
+    def staff_link(self, db: Session, row: HelpCenterSettings, user: User, site_url: str) -> str:
+        """The URL a staff member opens from the dashboard for a private site."""
+
+
+_gate: Optional[AccessGate] = None
+
+
+def register(gate: AccessGate) -> None:
+    global _gate
+    _gate = gate
+
+
+def reset() -> None:
+    """Forget the registration (tests)."""
+    global _gate
+    _gate = None
+
+
+@lru_cache(maxsize=1)
+def _extension_installed() -> bool:
+    try:
+        return importlib.util.find_spec(EXTENSION_GATE_MODULE) is not None
+    except ModuleNotFoundError:  # parent package absent, or blocked by NO_ENTERPRISE=1
+        return False
+
+
+def _unavailable() -> Decision:
+    return Decision(private=True, response=PlainTextResponse(UNAVAILABLE, status_code=503))
+
+
+def check(request: Request, db: Session, row: HelpCenterSettings) -> Decision:
+    if _gate is None:
+        if _extension_installed():
+            logger.error("Help center access gate is installed but not registered; serving nothing")
+            return _unavailable()
+        return PUBLIC
+    try:
+        return _gate.check(request, db, row)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return _unavailable()
+
+
+def is_private(db: Session, row: HelpCenterSettings) -> bool:
+    if _gate is None:
+        return _extension_installed()
+    try:
+        return _gate.is_private(db, row)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return True
+
+
+async def handle(request: Request, db: Session, row: HelpCenterSettings, path: str) -> Optional[Response]:
+    """The extension's response for /access/{path}, or None for a 404."""
+    if _gate is None:
+        return None
+    try:
+        return await _gate.handle(request, db, row, path)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return _unavailable().response
+
+
+def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str) -> Optional[str]:
+    """The URL staff open, or None when the gate failed to make one."""
+    if _gate is None or not is_private(db, row):
+        return f"{site_url}/"
+    try:
+        return _gate.staff_link(db, row, user, site_url)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return None
