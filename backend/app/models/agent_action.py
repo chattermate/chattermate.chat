@@ -51,6 +51,8 @@ class ActionCallStatus(str, enum.Enum):
     ERROR = "error"
     DECLINED = "declined"
     TIMEOUT = "timeout"
+    # The widget gave up on a card nobody answered: it never ran
+    UNANSWERED = "unanswered"
     SKIPPED = "skipped"
     ABANDONED = "abandoned"
 

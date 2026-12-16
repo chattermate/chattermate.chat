@@ -50,6 +50,8 @@ export function describeOutcome(outcome: ActionOutcome): ActionReceipt {
       return { text: before ? `Kept ${before}` : `${outcome.label}: not done`, tone: 'skipped' }
     case 'timeout':
       return { text: `${outcome.label}: the page didn't respond`, tone: 'failed' }
+    case 'unanswered':
+      return { text: `${outcome.label}: not done, no answer`, tone: 'skipped' }
     default:
       return { text: `${outcome.label}: ${outcome.error || "it didn't work"}`, tone: 'failed' }
   }

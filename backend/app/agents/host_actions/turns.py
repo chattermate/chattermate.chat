@@ -37,9 +37,10 @@ RESULT_LABEL = "APP ACTION RESULT"
 OUTCOME_TEXT = {
     ActionCallStatus.DECLINED: "The user declined this action. It did not run.",
     ActionCallStatus.TIMEOUT: "The app did not answer in time. The action may not have run.",
+    ActionCallStatus.UNANSWERED: "The user did not answer the confirm card in time. It did not run.",
     ActionCallStatus.SKIPPED: "Not run, because an earlier action in this step did not succeed.",
     ActionCallStatus.ERROR: "The action failed in the app.",
-    ActionCallStatus.ABANDONED: "The app went away before the action finished.",
+    ActionCallStatus.ABANDONED: "No answer came back from the app in time. The action may not have run.",
 }
 
 

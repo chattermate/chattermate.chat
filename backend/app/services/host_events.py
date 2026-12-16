@@ -50,7 +50,9 @@ from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import reply_limits
 from app.services.ai_access import plan_allows_ai
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
-from app.services.host_action_runtime import offered_actions, start_paused_turn, waiting_on_page
+from app.services.host_action_runtime import (
+    finish_expired_turn, offered_actions, start_paused_turn, waiting_on_page,
+)
 from app.services.journey_runtime import step_actions_hint
 from app.services.reply_turns import reply_under_way, writing_reply
 from app.services.widget_reply import (
@@ -308,6 +310,8 @@ async def answer_app_events(sid: str, events: Dict[str, Optional[dict]]) -> None
     try:
         if not _ai_may_answer(db, session) or await _over_reply_limit(session):
             return
+        # An earlier reply whose action got no answer in time is finished first
+        await finish_expired_turn(sid, session, db)
         with writing_reply(session_id):
             host_actions = offered_actions(db, session)
             agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions))

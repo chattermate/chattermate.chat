@@ -1,4 +1,4 @@
-import { test, expect, declareAction, env, setAllowedDomains, AI_REPLY } from '@e2e'
+import { test, expect, declareAction, env, setAllowedDomains, sql, uuid, AI_REPLY } from '@e2e'
 
 // The customer site's app code registers open_page, send_invoice, set_currency,
 // slow_open and fail_task; each test declares the ones it uses on its own agent.
@@ -197,6 +197,80 @@ test.describe('In-app actions', () => {
     await expect(widget.appCurrency).toHaveText('EUR')
     await expect(widget.appStatus).toHaveText('Opened /invoices/new')
     await expect(widget.appActionRuns).toHaveText('2')
+  })
+
+  test('an always-ask action then an asks-if-overwriting one: each gets its card, and both run @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice')
+    await declareAction(adminApi, agent.id, 'set_currency')
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTools([
+        { name: 'send_invoice', arguments: { to: 'ada@example.com' } },
+        { name: 'set_currency', arguments: { code: 'GBP' } },
+      ]).thenReply('Invoice sent, and your currency is now GBP.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada and switch to pounds')
+    await widget.approveAction('Send an invoice')
+    await widget.approveAction('Set default currency')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Invoice sent, and your currency is now GBP.', AI_REPLY)
+    await expect(widget.appCurrency).toHaveText('GBP')
+    await expect(widget.appActionRuns).toHaveText('2')
+  })
+
+  test('declining the first card still asks about the second, and the agent hears both @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice')
+    await declareAction(adminApi, agent.id, 'set_currency')
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTools([
+        { name: 'send_invoice', arguments: { to: 'ada@example.com' } },
+        { name: 'set_currency', arguments: { code: 'GBP' } },
+      ]).thenReply('No invoice sent; your currency is now GBP.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada and switch to pounds')
+    await widget.declineAction('Send an invoice')
+    await widget.approveAction('Set default currency')
+
+    await expect(widget.lastAgentMessage()).toHaveText('No invoice sent; your currency is now GBP.', AI_REPLY)
+    await expect(widget.appActionRuns).toHaveText('1')
+    const told = (await llm.requests(agent)).at(-1)!.toolResults.join('\n')
+    expect(told).toContain('The user declined this action')
+    expect(told).toContain('"currency": "GBP"')
+  })
+
+  test('a second card nobody answers is not dropped: the visitor is told once they come back @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice')
+    await declareAction(adminApi, agent.id, 'set_currency')
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTools([
+        { name: 'send_invoice', arguments: { to: 'ada@example.com' } },
+        { name: 'set_currency', arguments: { code: 'GBP' } },
+      ]).thenReply('Invoice sent. I did not change your currency, since I got no answer.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada and switch to pounds')
+    await widget.approveAction('Send an invoice')
+    await expect(widget.actionConfirm('Set default currency')).toBeVisible()
+    await expect(widget.appActionRuns).toHaveText('1')
+
+    // The visitor leaves the card; by the time they come back its time is up.
+    sql(`UPDATE agent_action_calls SET created_at = now() - interval '1 hour'
+         WHERE agent_id = '${uuid(agent.id)}' AND status = 'pending'`)
+    await widget.page.reload()
+    await widget.open()
+
+    await expect(widget.lastAgentMessage()).toHaveText('Invoice sent. I did not change your currency, since I got no answer.', AI_REPLY)
+    // Not asked again, and nothing ran on the page after the reload
+    await expect(widget.actionConfirm('Set default currency')).toHaveCount(0)
+    await expect(widget.appActionRuns).toHaveText('0')
+    expect((await llm.requests(agent)).at(-1)!.toolResults.join('\n')).toContain('No answer came back from the app in time')
   })
 
   test('a failing action is reported to the agent @actions', async ({ agent, widget, llm, adminApi }) => {
