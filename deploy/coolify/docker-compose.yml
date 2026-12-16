@@ -1,0 +1,150 @@
+# ChatterMate on Coolify (Docker Compose build pack).
+# Setup steps: deploy/coolify/README.md
+#
+# In Coolify: + New -> Docker Compose Empty, paste this file, then set one variable
+# in the Environment Variables tab:
+#   ENCRYPTION_KEY  generate with
+#   python3 -c "import base64,os;print(base64.b64encode(base64.urlsafe_b64encode(os.urandom(32))).decode())"
+#   Back it up: without it, stored keys and chats can't be read.
+# Coolify generates the database password, the secret keys and the two service
+# URLs. Put your own domains on the frontend and backend services and redeploy.
+#
+# Differences from docker-compose.prod.yml:
+#  - no host ports; Coolify's proxy routes the two domains, Postgres and Redis stay private
+#  - db uses the pgvector/pgvector:pg16 image instead of building Dockerfile.postgres
+#  - no env_file; settings are in the environment blocks below
+#  - no ./config bind mount (only used for Firebase push credentials)
+
+x-backend-env: &backend-env
+  ENVIRONMENT: production
+  DATABASE_URL: postgresql+psycopg://postgres:${SERVICE_PASSWORD_POSTGRES}@db:5432/chattermate
+  REDIS_ENABLED: "true"
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET_KEY: ${SERVICE_HEX_64_JWT}
+  CONVERSATION_SECRET_KEY: ${SERVICE_HEX_64_CONVERSATION}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?}
+  FRONTEND_URL: ${SERVICE_URL_FRONTEND}
+  BACKEND_URL: ${SERVICE_URL_BACKEND}
+  VITE_WIDGET_URL: ${SERVICE_URL_BACKEND}
+  HELP_CENTER_PUBLIC_MODE: path
+  LOG_LEVEL: info
+  PYTHONUNBUFFERED: "1"
+  HF_HOME: /app/.cache/huggingface
+  HF_HUB_CACHE: /app/.cache/huggingface/hub
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  EMBEDDING_MAX_WORKERS: "2"
+  KB_MAX_WORKERS: "2"
+  EMBEDDING_SINGLE_THREADED: "true"
+  EMBEDDING_SEQUENTIAL_FALLBACK: "true"
+
+services:
+  frontend:
+    image: chattermate/frontend:latest
+    environment:
+      SERVICE_URL_FRONTEND_80: ""
+      VITE_API_URL: ${SERVICE_URL_BACKEND}/api/v1
+      VITE_WS_URL: ${SERVICE_URL_BACKEND}
+      VITE_WIDGET_URL: ${SERVICE_URL_BACKEND}
+      NODE_ENV: production
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  backend:
+    image: chattermate/backend:latest
+    environment:
+      <<: *backend-env
+      SERVICE_URL_BACKEND_8000: ""
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - backend_data:/app/uploads
+      - temp_data:/app/temp
+      - huggingface_cache:/app/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+
+  knowledge_processor:
+    image: chattermate/backend:latest
+    command: python -m app.workers.knowledge_processor
+    environment:
+      <<: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    volumes:
+      - backend_data:/app/uploads
+      - temp_data:/app/temp
+      - huggingface_cache:/app/.cache/huggingface
+
+  ticket_investigator:
+    image: chattermate/backend:latest
+    command: python -m app.workers.ticket_investigator
+    environment:
+      <<: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: always
+    volumes:
+      - huggingface_cache:/app/.cache/huggingface
+
+  crm_sync:
+    image: chattermate/backend:latest
+    command: python -m app.workers.crm_sync
+    environment:
+      <<: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+
+  db:
+    image: pgvector/pgvector:pg16
+    command: postgres -c max_connections=200
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+      POSTGRES_DB: chattermate
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_data:
+  temp_data:
+  huggingface_cache:
