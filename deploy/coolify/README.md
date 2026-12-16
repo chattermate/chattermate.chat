@@ -41,7 +41,7 @@ Optional settings such as SMTP for outgoing email can be added to the `x-backend
 ## Running it
 
 - **Backups:** turn on Coolify's scheduled backups for the `db` service, and keep `ENCRYPTION_KEY` with them.
-- **Updates:** the file uses the `latest` images. Use **Pull latest images and restart** in Coolify to update. To stay on one release, change both `chattermate/backend:latest` and `chattermate/frontend:latest` to a version tag such as `1.0.43`.
+- **Updates:** the file uses the `latest` images. Use **Pull latest images and restart** in Coolify to update. To stay on one release, replace `latest` with a version tag such as `1.0.43` on all five images: the four `chattermate/backend` services and `chattermate/frontend`. Keep them on the same version.
 - **Logs:** each service's logs are in Coolify. If the dashboard can't reach the API, check that `SERVICE_URL_BACKEND` matches the backend domain and redeploy.
 
 More on self-hosting: [docs.chattermate.chat/deployment/docker](https://docs.chattermate.chat/deployment/docker).
