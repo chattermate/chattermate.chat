@@ -371,7 +371,6 @@ class WorkflowExecutionService:
             logger.debug(f"Org ID: {org_id}")
             logger.debug(f"Agent ID: {agent_id}")
             logger.debug(f"Customer ID: {customer_id}")
-            logger.debug(f"API key: {api_key}")
             # Get current session state
             session = self.session_repo.get_session(session_id)
             if not session:
