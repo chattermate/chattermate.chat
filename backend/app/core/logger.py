@@ -22,6 +22,14 @@ import os
 # Dictionary to store loggers by name
 _loggers = {}
 
+DEFAULT_LOG_LEVEL = logging.INFO
+
+
+def _level_from_env():
+    """The level LOG_LEVEL names (debug, info, warning...); INFO when unset or unknown."""
+    level = logging.getLevelName(os.getenv('LOG_LEVEL', '').strip().upper())
+    return level if isinstance(level, int) else DEFAULT_LOG_LEVEL
+
 
 def get_logger(name=None):
     """
@@ -43,7 +51,7 @@ def get_logger(name=None):
 
     # Only set up handlers if they haven't been set up already
     if not logger.handlers:
-        logger.setLevel(logging.DEBUG)
+        logger.setLevel(_level_from_env())
 
         # Create formatters and handlers
         formatter = logging.Formatter(

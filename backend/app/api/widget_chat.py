@@ -465,7 +465,6 @@ async def widget_connect(sid, environ, auth):
         else:
             logger.debug(f"Rate limiting disabled for agent {agent.name}")
 
-        logger.debug(f"Session data: {session_data['ai_config'].encrypted_api_key}")
         await sio.save_session(sid, session_data, namespace='/widget')
         logger.info(f"Widget client connected: {sid} joined room: {session_id}")
 
