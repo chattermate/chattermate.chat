@@ -203,9 +203,9 @@ def test_article_json_ld_is_techarticle_with_breadcrumbs(
 ):
     """A single help article is a TechArticle, not a FAQPage: Google retired FAQ
     rich results, while BreadcrumbList still renders in search."""
-    faq = _publish_faq(db, test_organization.id, answer="Click **Settings**.")
-    faq.slug = "how-do-i-sign-up"
-    db.commit()
+    # Slug set at creation: editing it afterwards would stamp updated_at.
+    faq = _publish_faq(db, test_organization.id, answer="Click **Settings**.",
+                       slug="how-do-i-sign-up")
     r = client.get(f"/a/{faq.slug}", headers={"host": HOST})
     assert r.status_code == 200
 
