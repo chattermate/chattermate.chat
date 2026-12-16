@@ -35,6 +35,7 @@ export const createPermissionMocks = (defaultValue = true) => ({
   canManagePeople: vi.fn(() => defaultValue),
   canTakeOverChats: vi.fn(() => defaultValue),
   canManageAllChats: vi.fn(() => defaultValue),
+  canExportChats: vi.fn(() => defaultValue),
   canManageKnowledge: vi.fn(() => defaultValue),
   canViewKnowledge: vi.fn(() => defaultValue),
   canViewAnalytics: vi.fn(() => defaultValue),

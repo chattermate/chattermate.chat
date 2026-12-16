@@ -102,7 +102,8 @@ export function useInboxList() {
   // answer for the view you just left can't overwrite the one you're on.
   let latestLoad = 0
 
-  function listParams(skip: number) {
+  /** What narrows the list: its view, search and filters (an export uses them too) */
+  function filterParams() {
     const query = search.value.trim()
     return {
       view: selection.value.view,
@@ -110,11 +111,12 @@ export function useInboxList() {
       q: query || undefined,
       agent_id: filters.value.agentId || undefined,
       user_id: filters.value.assigneeId || undefined,
-      sort: sort.value,
       today_start: localDayStart(),
-      skip,
-      limit: INBOX_PAGE_SIZE,
     }
+  }
+
+  function listParams(skip: number) {
+    return { ...filterParams(), sort: sort.value, skip, limit: INBOX_PAGE_SIZE }
   }
 
   /** The first page again. `quiet` keeps the rows on screen while it loads. */
@@ -293,6 +295,7 @@ export function useInboxList() {
     applyPreset,
     markPreset,
     setPresets,
+    filterParams,
     load,
     loadMore,
     refresh,

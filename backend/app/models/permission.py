@@ -74,6 +74,9 @@ class Permission(Base):
             ("view_ai_config", "Can view AI configuration"),
             ("view_all_chats", "Can view all chat history"),
             ("manage_all_chats", "Can manage all chat sessions"),
+            # Downloading conversations in bulk (CSV/JSON): a copy that leaves
+            # the product, so not implied by being able to read them here
+            ("export_chats", "Can export conversations"),
             # The people directory, decoupled from chat visibility: an agent can
             # look up who they are talking to without being able to read every
             # other agent's conversations.

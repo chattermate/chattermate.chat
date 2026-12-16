@@ -44,7 +44,10 @@ _CREDENTIALS_HEADER = "access-control-allow-credentials"
 ACCESS_TOKEN_EXPIRES_IN_HEADER = "X-Access-Token-Expires-In"
 
 # Response headers the dashboard's cross-origin scripts may read.
-EXPOSED_HEADERS = [ACCESS_TOKEN_EXPIRES_IN_HEADER]
+# How many conversations a conversations download holds (the enterprise
+# export), for the dashboard to say so
+CONVERSATION_COUNT_HEADER = "X-Conversation-Count"
+EXPOSED_HEADERS = [ACCESS_TOKEN_EXPIRES_IN_HEADER, CONVERSATION_COUNT_HEADER]
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 

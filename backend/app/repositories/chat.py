@@ -635,6 +635,120 @@ class ChatRepository:
             last_activity.desc(),
         )
 
+    @staticmethod
+    def _inbox_joins(query):
+        """The tables the inbox list reads, from its messages: a session is
+        listed once it has a message from a customer who still exists."""
+        return query.outerjoin(
+            # Optional: a deleted agent's past chats stay in the inbox
+            Agent, ChatHistory.agent_id == Agent.id
+        ).join(
+            Customer, ChatHistory.customer_id == Customer.id
+        ).join(
+            SessionToAgent, ChatHistory.session_id == SessionToAgent.session_id
+        ).outerjoin(
+            User, SessionToAgent.user_id == User.id
+        )
+
+    def _inbox_filters(
+        self,
+        query,
+        organization_id: Optional[UUID] = None,
+        agent_id: Optional[str | UUID] = None,
+        status: Optional[str] = None,
+        view: Optional[inbox_views.InboxView] = None,
+        channel: Optional[str] = None,
+        search: Optional[str] = None,
+        user_name: Optional[str] = None,
+        filter_user_id: Optional[str | UUID] = None,
+        customer_email: Optional[str] = None,
+        date_from: Optional[datetime] = None,
+        date_to: Optional[datetime] = None,
+        user_id: Optional[UUID] = None,
+        user_groups: Optional[List[UUID]] = None,
+        include_unassigned: bool = False,
+        current_user_id: Optional[UUID] = None,
+        today_start: Optional[datetime] = None,
+        session_ids: Optional[List[UUID]] = None,
+    ):
+        """The list's filters and the caller's visibility, on a query over
+        _inbox_joins. The list and inbox_session_ids both narrow through here,
+        so a set of ids holds exactly the conversations the inbox shows."""
+        if agent_id:
+            query = query.filter(Agent.id == (UUID(agent_id) if isinstance(agent_id, str) else agent_id))
+
+        # Filter by status if provided
+        if status and status != 'all':
+            # Handle comma-separated status values
+            if ',' in status:
+                status_values = [s.strip() for s in status.split(',')]
+                query = query.filter(SessionToAgent.status.in_(status_values))
+            else:
+                query = query.filter(SessionToAgent.status == status)
+
+        if view:
+            query = query.filter(inbox_views.view_clause(
+                view, current_user_id, today_start or _utc_midnight(), datetime.now(timezone.utc)))
+        if channel:
+            query = query.filter(SessionToAgent.channel == channel)
+        if search:
+            text_matches = sessions_mentioning(self.db, organization_id, search) if organization_id else set()
+            query = query.filter(inbox_views.search_clause(search, text_matches))
+        if session_ids is not None:
+            query = query.filter(SessionToAgent.session_id.in_(session_ids))
+
+        # Filter by organization
+        if organization_id:
+            query = query.filter(SessionToAgent.organization_id == organization_id)
+
+        # Filter by user name
+        if user_name:
+            query = query.filter(User.full_name.ilike(f'%{user_name}%'))
+
+        # Filter by specific user ID (for agent dropdown)
+        if filter_user_id:
+            if isinstance(filter_user_id, str):
+                filter_user_id = UUID(filter_user_id)
+            query = query.filter(SessionToAgent.user_id == filter_user_id)
+
+        # Filter by customer email
+        if customer_email:
+            query = query.filter(Customer.email.ilike(f'%{customer_email}%'))
+
+        # Filter by date range
+        if date_from:
+            query = query.filter(ChatHistory.created_at >= date_from)
+        if date_to:
+            query = query.filter(ChatHistory.created_at <= date_to)
+
+        visibility = self._visibility_clause(user_id, user_groups, include_unassigned)
+        if visibility is not None:
+            query = query.filter(visibility)
+        return query
+
+    def inbox_session_ids(self, limit: int, organization_id: str | UUID, **filters) -> List[UUID]:
+        """The ids of the conversations the inbox list would show for these
+        filters and this caller's visibility (see _inbox_filters), oldest first,
+        at most `limit` of them: for working on the list's conversations as a
+        set (the enterprise export)."""
+        for key in ('user_id', 'current_user_id'):
+            if filters.get(key):
+                filters[key] = UUID(str(filters[key]))
+        if filters.get('user_groups'):
+            filters['user_groups'] = [UUID(str(g)) for g in filters['user_groups']]
+        query = self._inbox_filters(
+            self._inbox_joins(self.db.query(SessionToAgent.session_id).select_from(ChatHistory)),
+            organization_id=UUID(str(organization_id)),
+            **filters,
+        )
+        rows = (
+            query.group_by(SessionToAgent.session_id)
+            .order_by(func.min(ChatHistory.created_at).asc(), SessionToAgent.session_id)
+            .limit(limit)
+            .all()
+        )
+        return [row.session_id for row in rows]
+
     def get_recent_chats(
         self,
         skip: int = 0,
@@ -697,66 +811,26 @@ class ChatRepository:
             func.max(ChatHistory.created_at).label('updated_at'),
             func.count(ChatHistory.id).label('message_count'),
             SessionToAgent.session_id.label('session_id')
-        ).outerjoin(
-            # Optional: a deleted agent's past chats stay in the inbox
-            Agent, ChatHistory.agent_id == Agent.id
-        ).join(
-            Customer, ChatHistory.customer_id == Customer.id
-        ).join(
-            SessionToAgent, ChatHistory.session_id == SessionToAgent.session_id
-        ).outerjoin(
-            User, SessionToAgent.user_id == User.id
+        ).select_from(ChatHistory)
+        query = self._inbox_filters(
+            self._inbox_joins(query),
+            organization_id=organization_id,
+            agent_id=agent_id,
+            status=status,
+            view=view,
+            channel=channel,
+            search=search,
+            user_name=user_name,
+            filter_user_id=filter_user_id,
+            customer_email=customer_email,
+            date_from=date_from,
+            date_to=date_to,
+            user_id=user_id,
+            user_groups=user_groups,
+            include_unassigned=include_unassigned,
+            current_user_id=current_user_id,
+            today_start=today_start,
         )
-
-        # Filter conditions
-        if agent_id:
-            query = query.filter(Agent.id == agent_id)
-        
-        # Filter by status if provided
-        if status and status != 'all':
-            # Handle comma-separated status values
-            if ',' in status:
-                status_values = [s.strip() for s in status.split(',')]
-                query = query.filter(SessionToAgent.status.in_(status_values))
-            else:
-                query = query.filter(SessionToAgent.status == status)
-
-        if view:
-            query = query.filter(inbox_views.view_clause(
-                view, current_user_id, today_start or _utc_midnight(), datetime.now(timezone.utc)))
-        if channel:
-            query = query.filter(SessionToAgent.channel == channel)
-        if search:
-            text_matches = sessions_mentioning(self.db, organization_id, search) if organization_id else set()
-            query = query.filter(inbox_views.search_clause(search, text_matches))
-        
-        # Filter by organization
-        if organization_id:
-            query = query.filter(SessionToAgent.organization_id == organization_id)
-        
-        # Filter by user name
-        if user_name:
-            query = query.filter(User.full_name.ilike(f'%{user_name}%'))
-        
-        # Filter by specific user ID (for agent dropdown)
-        if filter_user_id:
-            if isinstance(filter_user_id, str):
-                filter_user_id = UUID(filter_user_id)
-            query = query.filter(SessionToAgent.user_id == filter_user_id)
-        
-        # Filter by customer email
-        if customer_email:
-            query = query.filter(Customer.email.ilike(f'%{customer_email}%'))
-        
-        # Filter by date range
-        if date_from:
-            query = query.filter(ChatHistory.created_at >= date_from)
-        if date_to:
-            query = query.filter(ChatHistory.created_at <= date_to)
-        
-        visibility = self._visibility_clause(user_id, user_groups, include_unassigned)
-        if visibility is not None:
-            query = query.filter(visibility)
 
         # Group by and order
         query = query.group_by(
