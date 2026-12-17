@@ -23,6 +23,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
 import { ssoService, type SsoProvider } from '@/services/sso'
+import { firstQueryValue } from '@/utils/routeQuery'
 import { isInternalPath } from '@/utils/validators'
 
 // The return leg's markers: read once, then dropped so a reload neither
@@ -39,13 +40,9 @@ const SAVED_REDIRECT_MS = 30 * 60 * 1000
 // The markers of a return from the provider (login, and the signup page's)
 const RETURN_MARKERS = ['sso', 'sso_error', 'sso_signup']
 
-function first(value: LocationQuery[string]): string | undefined {
-  return (Array.isArray(value) ? value[0] : value) ?? undefined
-}
-
 /** Keep the page's ?redirect= for the round trip; a page without one clears it. */
 function saveRedirect(query: LocationQuery): void {
-  const redirect = first(query.redirect)
+  const redirect = firstQueryValue(query.redirect)
   try {
     if (isInternalPath(redirect)) sessionStorage.setItem(SAVED_REDIRECT_KEY, JSON.stringify({ redirect, at: Date.now() }))
     else sessionStorage.removeItem(SAVED_REDIRECT_KEY)
@@ -72,10 +69,10 @@ export function forgetSsoRedirect(): void {
 export function withSsoRedirect(query: LocationQuery): LocationQuery {
   const returning = RETURN_MARKERS.some((name) => query[name] !== undefined)
   if (!returning) {
-    if (!first(query.redirect)) forgetSsoRedirect()
+    if (!firstQueryValue(query.redirect)) forgetSsoRedirect()
     return query
   }
-  if (first(query.redirect)) return query
+  if (firstQueryValue(query.redirect)) return query
   try {
     const saved = JSON.parse(sessionStorage.getItem(SAVED_REDIRECT_KEY) || 'null')
     if (saved && isInternalPath(saved.redirect) && Date.now() - Number(saved.at) <= SAVED_REDIRECT_MS) {

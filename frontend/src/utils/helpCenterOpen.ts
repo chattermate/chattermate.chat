@@ -14,14 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import type { LocationQuery } from 'vue-router'
 import type { HelpCenterOpenTarget } from '@/types/faq'
+import { firstQueryValue } from '@/utils/routeQuery'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-function single(value: unknown): string | null {
-  const first = Array.isArray(value) ? value[0] : value
-  return typeof first === 'string' ? first : null
-}
 
 /**
  * The help center and page in a /help-center/open link, which a help center
@@ -29,10 +26,10 @@ function single(value: unknown): string | null {
  * link names no help center. A return path that isn't a path on the site is
  * dropped (the server checks it again), so the member lands on its home page.
  */
-export function parseHelpCenterOpenTarget(query: Record<string, unknown>): HelpCenterOpenTarget | null {
-  const helpCenterId = single(query.hc)
+export function parseHelpCenterOpenTarget(query: LocationQuery): HelpCenterOpenTarget | null {
+  const helpCenterId = firstQueryValue(query.hc)
   if (!helpCenterId || !UUID.test(helpCenterId)) return null
-  const returnTo = single(query.return_to)
+  const returnTo = firstQueryValue(query.return_to)
   const onTheSite = !!returnTo && returnTo.startsWith('/') && !returnTo.startsWith('//') && !returnTo.includes('\\')
   return { helpCenterId, returnTo: onTheSite ? returnTo : null }
 }

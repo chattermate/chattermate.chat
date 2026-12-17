@@ -29,7 +29,7 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.models.agent import Agent
 from app.models.faq import FAQ, FAQ_SLUG_MAX_LENGTH, FAQ_URL_PATH_MAX_LENGTH
-from app.models.help_center import HelpCenterSettings
+from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.models.knowledge_to_agent import KnowledgeToAgent
 from app.repositories.faq import FAQRepository
 from app.repositories.help_center import HelpCenterRepository
@@ -248,6 +248,15 @@ def live_url(row: HelpCenterSettings) -> str:
     if row.domain_verified:
         return f"https://{row.custom_domain}"
     return slug_url(row)
+
+
+def reachable_url(row: HelpCenterSettings) -> str:
+    """live_url, except a custom domain whose certificate isn't issued yet:
+    browsers would hit a TLS error there, so it is the help center's own
+    address (served in every mode) until it is. Never trailing-slashed."""
+    if row.domain_verified and row.ssl_status != SSLStatus.ACTIVE:
+        return slug_url(row).rstrip("/")
+    return live_url(row).rstrip("/")
 
 
 def slug_url(row: HelpCenterSettings) -> str:

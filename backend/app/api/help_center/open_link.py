@@ -32,7 +32,7 @@ from app.models.schemas.help_center import HelpCenterOpenLink, HelpCenterOpenLin
 from app.models.user import User
 from app.repositories.help_center import HelpCenterRepository
 from app.services import help_center_gate
-from app.services.help_center_settings import live_url
+from app.services.help_center_settings import reachable_url
 
 router = APIRouter()
 
@@ -53,7 +53,8 @@ async def open_link(
         raise HTTPException(status_code=403, detail=OTHER_WORKSPACE)
     if row is None or not row.enabled:
         raise HTTPException(status_code=400, detail=NOT_PUBLISHED)
-    site = live_url(row).rstrip("/")
+    # Not a custom domain still waiting for its certificate: the link would fail
+    site = reachable_url(row)
     url = help_center_gate.staff_link(db, row, current_user, site, request.return_to)
     if url is None:
         raise HTTPException(status_code=503, detail=UNAVAILABLE)

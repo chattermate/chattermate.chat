@@ -21,12 +21,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.repositories.help_center import HelpCenterRepository
 from app.services import help_center_gate
 from app.services.help_center_access import help_center_allowed
-from app.services.help_center_seo import site_url
-from app.services.help_center_settings import slug_url
+from app.services.help_center_settings import reachable_url
 
 
 def help_center_url(db: Session, organization_id: UUID) -> Optional[str]:
@@ -42,13 +40,4 @@ def help_center_url(db: Session, organization_id: UUID) -> Optional[str]:
         return None
     if not help_center_gate.listed_for_visitors(db, row):
         return None
-    return _reachable_url(row)
-
-
-def _reachable_url(row: HelpCenterSettings) -> str:
-    """The public URL, except a custom domain whose certificate isn't issued yet:
-    visitors would hit a TLS error there, so they get the help center's own
-    address (served in every mode) until it is."""
-    if row.domain_verified and row.ssl_status != SSLStatus.ACTIVE:
-        return slug_url(row).rstrip("/")
-    return site_url(row)
+    return reachable_url(row)

@@ -25,7 +25,7 @@ import { parseHelpCenterOpenTarget } from '@/utils/helpCenterOpen'
 // here. The router's sign-in comes first; this page then swaps the session for
 // a one-time link back to the page they asked for.
 const route = useRoute()
-const target = computed(() => parseHelpCenterOpenTarget(route.query as Record<string, unknown>))
+const target = computed(() => parseHelpCenterOpenTarget(route.query))
 const error = ref('')
 const opening = ref(false)
 

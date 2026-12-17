@@ -34,7 +34,7 @@ from app.core.config import settings
 from app.core.help_center_host import HelpCenterHostMiddleware
 from app.database import get_db
 from app.models.faq import FAQ, FAQStatus
-from app.models.help_center import HelpCenterSettings
+from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.repositories.faq import FAQRepository
 from app.services import help_center_gate
 from app.services.help_center_gate import Decision
@@ -88,6 +88,23 @@ class BrokenGate(FakeGate):
 
     def staff_link(self, db, row, user, site_url, return_to=None):
         raise RuntimeError("boom")
+
+
+class OlderGate:
+    """A gate from before team-only sites and return_to (an extension deployed
+    behind this code): no listed_for_visitors, and staff_link without return_to."""
+
+    def check(self, request, db, row):
+        return Decision(private=True)
+
+    def is_private(self, db, row):
+        return True
+
+    async def handle(self, request, db, row, path):
+        return None
+
+    def staff_link(self, db, row, user, site_url):
+        return f"{site_url}/access/staff?for={user.email}"
 
 
 @pytest.fixture(autouse=True)
@@ -325,6 +342,36 @@ def test_open_link_lands_on_the_page_of_a_public_site(admin, site, monkeypatch, 
     monkeypatch.setattr(settings, "BACKEND_URL", "https://api.example.com")
     return_to = "/a/reset-password" if mode == "subdomain" else "/help/test-org/a/reset-password"
     assert admin.post(f"{BASE}/open-link", json={"return_to": return_to}).json()["url"] == expected
+
+
+def test_open_link_stays_on_the_site_in_path_mode(admin, site, monkeypatch):
+    # A path on the API's origin that isn't the help center's lands on its home page
+    monkeypatch.setattr(settings, "HELP_CENTER_PUBLIC_MODE", "path")
+    monkeypatch.setattr(settings, "BACKEND_URL", "https://api.example.com")
+    url = admin.post(f"{BASE}/open-link", json={"return_to": "/api/v1/users/me"}).json()["url"]
+    assert url == "https://api.example.com/help/test-org/"
+
+
+def test_open_link_skips_a_custom_domain_until_its_certificate_is_issued(admin, db, site, monkeypatch):
+    monkeypatch.setattr(settings, "HELP_CENTER_PUBLIC_MODE", "subdomain")
+    monkeypatch.setattr(settings, "HELP_CENTER_BASE_DOMAIN", "chattermate.help")
+    site.custom_domain, site.ssl_status = "docs.acme.com", SSLStatus.PENDING
+    site.txt_record_verified = site.cname_record_verified = True
+    db.commit()
+    assert admin.post(f"{BASE}/open-link").json()["url"] == "https://test-org.chattermate.help/"
+    site.ssl_status = SSLStatus.ACTIVE
+    db.commit()
+    assert admin.post(f"{BASE}/open-link").json()["url"] == "https://docs.acme.com/"
+
+
+def test_a_gate_from_before_team_sites_still_works(admin, db, site, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "HELP_CENTER_PUBLIC_MODE", "subdomain")
+    monkeypatch.setattr(settings, "HELP_CENTER_BASE_DOMAIN", "chattermate.help")
+    help_center_gate.register(OlderGate())
+    # every site it guards is still offered to visitors
+    assert help_center_gate.listed_for_visitors(db, site) is True
+    url = admin.post(f"{BASE}/open-link").json()["url"]
+    assert url == f"https://test-org.chattermate.help/access/staff?for={test_user.email}"
 
 
 def test_open_link_comes_from_the_gate_when_private(admin, site, test_user, monkeypatch):

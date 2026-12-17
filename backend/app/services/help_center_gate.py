@@ -28,10 +28,11 @@ extension that should have registered one and did not.
 """
 
 import importlib.util
+import posixpath
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional, Protocol
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from fastapi import Request
 from fastapi.responses import PlainTextResponse, Response
@@ -151,8 +152,12 @@ def listed_for_visitors(db: Session, row: HelpCenterSettings) -> bool:
     team-only site offered to customers."""
     if _gate is None:
         return not _extension_installed()
+    listed = getattr(_gate, "listed_for_visitors", None)
+    if listed is None:
+        # A gate from before team-only sites: everything it guards is for visitors
+        return True
     try:
-        return _gate.listed_for_visitors(db, row)
+        return listed(db, row)
     except Exception:
         logger.exception(f"Help center access gate failed for {row.id}")
         return False
@@ -166,6 +171,9 @@ def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str,
     if _gate is None or not is_private(db, row):
         return _public_page(site_url, return_to)
     try:
+        if return_to is None:
+            # The dashboard's own button; also all a gate from before return_to takes
+            return _gate.staff_link(db, row, user, site_url)
         return _gate.staff_link(db, row, user, site_url, return_to)
     except Exception:
         logger.exception(f"Help center access gate failed for {row.id}")
@@ -173,10 +181,34 @@ def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str,
 
 
 def _public_page(site_url: str, return_to: Optional[str]) -> str:
-    """`return_to` on a public site. In path mode it already carries the
-    site's own /help/{slug} prefix (it came from the site), so it is joined to
-    the origin; anywhere else the site is the origin."""
-    if not return_to:
-        return f"{site_url}/"
+    """`return_to` on a public site. In path mode it carries the site's own
+    /help/{slug} prefix (it came from the site), so it is joined to the origin;
+    anywhere else the site is the origin."""
     parts = urlsplit(site_url)
-    return urlunsplit((parts.scheme, parts.netloc, "", "", "")) + return_to
+    origin = urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    return origin + safe_return_path(return_to, parts.path.rstrip("/"))
+
+
+def safe_return_path(raw: Optional[str], base_path: str) -> str:
+    """The same-site path to send someone to after sign-in.
+
+    Only a relative path is accepted, and in path mode only one under this help
+    center's own /help/{slug} prefix. Anything else (absolute and
+    protocol-relative URLs, backslashes, control characters) falls back to the
+    help center's home page, so no sign-in can redirect off the site."""
+    home = f"{base_path}/"
+    if not raw or len(raw) > RETURN_TO_MAX_CHARS:
+        return home
+    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
+        return home
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return home
+    parts = urlsplit(raw)
+    if parts.scheme or parts.netloc:
+        return home
+    # Judge the path the browser will actually request: /help/acme/../other/
+    # resolves outside this help center's prefix.
+    path = posixpath.normpath(unquote(parts.path))
+    if base_path and path != base_path and not path.startswith(f"{base_path}/"):
+        return home
+    return raw
