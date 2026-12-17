@@ -1,7 +1,10 @@
 import {
-  test, expect, accessExpired, connectWhatsAppNumber, cutOffMetaLogin, digits, isTouchScreen, listChannelAccounts,
-  pickInMeta, IntegrationsPage, LoginPage, MetaLoginWindow, ON_A_PHONE, type ApiClient, type ChannelAccount, type Member,
+  test, expect, accessExpired, backFromAnotherApp, connectWhatsAppNumber, cutOffMetaLogin, digits, expectUnchanged, isTouchScreen, listChannelAccounts,
+  pickInMeta, IntegrationsPage, LoginPage, MetaLoginWindow, ON_A_PHONE, swipeAway, type ApiClient, type ChannelAccount, type Member,
 } from '@e2e'
+
+/** How often the dashboard asks the server about a login (SERVER_POLL_MS in useSignupHandoff.ts). */
+const DASHBOARD_POLL_MS = 3_000
 
 // One-click WhatsApp connect, through Meta's window (here the fake Facebook
 // dialog in fake-externals). On a phone that window often can't get back to
@@ -103,6 +106,29 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     await lifecycle.send('Page.setWebLifecycleState', { state: 'active' })
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
     expect(reloaded).toBe(false)
+  })
+
+  test('offers the way back to finish again once the app is back, after it was swiped away @channels', async ({ adminApi, page }) => {
+    // The server can't take this login on, so this browser must finish it
+    await page.route('**/channels/meta/signups/*', (route) =>
+      route.request().method() === 'POST' ? route.fulfill({ status: 503, body: '{}' }) : route.fallback())
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    await page.goto('/conversations')
+    await meta.continue()
+    const offer = integrations.toast('Finish connecting WhatsApp')
+    await expect(offer).toBeVisible()
+
+    // Swiped away, it stays away while the person is here
+    await swipeAway(page, offer)
+    await expect(offer).toHaveCount(0)
+    await expectUnchanged('the offer put away', () => offer.count(), DASHBOARD_POLL_MS * 2)
+
+    // The phone was in another app and brings the dashboard back: offered again
+    await backFromAnotherApp(page)
+    await expect(offer).toBeVisible()
+    await offer.getByRole('button', { name: 'Continue' }).click()
+    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
   })
 
   test('says it connected on whichever dashboard page the person went to meanwhile @channels', async ({ adminApi, page }) => {

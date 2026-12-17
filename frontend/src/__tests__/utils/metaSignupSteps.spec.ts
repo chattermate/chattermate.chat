@@ -16,7 +16,8 @@ limitations under the License.
 
 // What to tap in Meta's window, worded for where it opens.
 import { describe, it, expect } from 'vitest'
-import { FINISH_STEP, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+import { finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+import type { SignupVariant } from '@/utils/metaSdk'
 
 describe('signupSteps', () => {
   it('on a phone, says to press Back on WhatsApp\'s last page instead of its buttons', () => {
@@ -24,7 +25,7 @@ describe('signupSteps', () => {
     expect(steps).toHaveLength(4)
     expect(steps[1]).toContain('tap Continue')
     expect(steps[2]).toMatch(/"Your account is connected", press Back instead of "Add payment method" or "Continue to feature setup"/)
-    expect(steps[FINISH_STEP]).toBe('ChatterMate finishes the connection by itself.')
+    expect(steps[finishStep(steps)]).toBe('ChatterMate finishes the connection by itself.')
   })
 
   it('in Meta\'s SDK window on a computer, says to close it', () => {
@@ -50,6 +51,18 @@ describe('signupSteps', () => {
     expect(steps).toHaveLength(4)
     expect(steps[2]).toContain('press Back')
     expect(steps.join(' ')).not.toContain('WhatsApp')
+  })
+
+  it('a variant\'s own steps replace the channel\'s up to Meta\'s last page', () => {
+    const variant = { steps: (press: string) => ['Own first.', `Own second, ${press} Next.`, 'Own third.'] } as unknown as SignupVariant
+    const steps = signupSteps('whatsapp', 'phone', variant)
+    expect(steps).toEqual([
+      'Own first.', 'Own second, tap Next.', 'Own third.',
+      signupSteps('whatsapp', 'phone')[2], 'ChatterMate finishes the connection by itself.',
+    ])
+    expect(finishStep(steps)).toBe(4)
+    // A variant with nothing of its own keeps the channel's
+    expect(signupSteps('whatsapp', 'sdk', {} as SignupVariant)).toEqual(signupSteps('whatsapp', 'sdk'))
   })
 
   it('keeps each step to one sentence', () => {

@@ -34,7 +34,7 @@ export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from
 export { Sidebar } from './components/sidebar'
 export { SingleSignOn } from './components/single-sign-on'
 export { MetaLoginWindow, cutOffMetaLogin, pickInMeta } from './pages/meta-login.page'
-export { isTouchScreen, ON_A_PHONE } from './support/devices'
+export { backFromAnotherApp, isTouchScreen, ON_A_PHONE, swipeAway } from './support/devices'
 export { env, seedOrg, seedUsers } from './env'
 export { FakeLlm, Script, scenarioMarker, type ScriptedAgent } from './fakes/llm'
 export { Mailbox, type Email } from './fakes/mailbox'

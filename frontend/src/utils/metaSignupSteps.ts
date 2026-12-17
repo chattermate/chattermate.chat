@@ -20,10 +20,10 @@ limitations under the License.
  * a phone: pressing Back does, and its buttons lead elsewhere.
  */
 
-import type { SignupChannel } from '@/utils/metaSdk'
+import type { SignupChannel, SignupVariant } from '@/utils/metaSdk'
 
-/** The step ChatterMate takes itself, once Meta's window is done. */
-export const FINISH_STEP = 3
+/** The step ChatterMate takes itself, once Meta's window is done: the last one. */
+export const finishStep = (steps: string[]): number => steps.length - 1
 
 /** Where Meta's window runs: a phone's tab, Meta's SDK window, or our own window on a computer. */
 export type SignupWindow = 'phone' | 'sdk' | 'computer'
@@ -51,8 +51,9 @@ const LAST: Record<SignupChannel, Record<SignupWindow, string>> = {
 export const whatsAppSignupWindow = (touch: boolean, sdkLoaded: boolean): SignupWindow =>
   touch ? 'phone' : sdkLoaded ? 'sdk' : 'computer'
 
-/** The four steps, worded for where Meta's window runs (tap and Back on a phone). */
-export function signupSteps(channel: SignupChannel, where: SignupWindow): string[] {
+/** The steps, worded for where Meta's window runs (tap and Back on a phone):
+ *  the channel's (or a variant's own) up to Meta's last page, that page, then ChatterMate's. */
+export function signupSteps(channel: SignupChannel, where: SignupWindow, variant?: SignupVariant | null): string[] {
   const press = where === 'phone' ? 'tap' : 'click'
   const first: Record<SignupChannel, string[]> = {
     whatsapp: [
@@ -68,5 +69,6 @@ export function signupSteps(channel: SignupChannel, where: SignupWindow): string
       `Choose your account and allow ChatterMate, then ${press} Continue to the end.`,
     ],
   }
-  return [...first[channel], LAST[channel][where], 'ChatterMate finishes the connection by itself.']
+  const before = variant?.steps?.(press) ?? first[channel]
+  return [...before, LAST[channel][where], 'ChatterMate finishes the connection by itself.']
 }

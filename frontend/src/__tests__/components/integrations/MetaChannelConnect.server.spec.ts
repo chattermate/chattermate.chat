@@ -28,6 +28,7 @@ const VARIANT: SignupVariant = {
   read: () => null,
   connect: vi.fn(),
   saved: () => ({ imports: { chats: true, contacts: false } }),
+  steps: (press) => ['Link the special app.', `Then ${press} Next.`],
 }
 
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -186,6 +187,16 @@ describe('One-click connect our server finishes', () => {
     }))
     await flushPromises()
     expect(channelsService.tellMetaSignup).toHaveBeenCalledWith(state(), { waba_id: '11', phone_number_id: '22', ordinary: true })
+  })
+
+  it('shows the extension\'s own steps once its way is chosen', async () => {
+    const wrapper = await open()
+    expect(wrapper.find('.signup-steps').text()).toContain('Pick or add your WhatsApp number')
+    await wrapper.find('.choose').trigger('click')
+    const steps = wrapper.findAll('.signup-steps li').map((step) => step.text())
+    expect(steps[0]).toContain('Link the special app.')
+    expect(steps).toHaveLength(4)
+    expect(steps.at(-1)).toContain('ChatterMate finishes the connection by itself.')
   })
 
   it('registers the extension\'s way with what was chosen for it', async () => {

@@ -28,7 +28,7 @@ import { answerLogin } from '../stubs/metaLoginPopup'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
+  toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }))
@@ -96,6 +96,38 @@ describe('a one-click login that ends while the person is elsewhere', () => {
     expect(mocks.push).toHaveBeenCalledWith(pending.returnTo)
     // Kept: the dialog finishes it
     expect(pendingSignup()?.state).toBe(pending.state)
+  })
+
+  it('offers it again once the app is back in front after it was put away, not on every look', async () => {
+    vi.useFakeTimers()
+    const pending = startedOnServer('messenger')
+    anotherPage(fakeServer({ status: 'pick_page' }))
+    await vi.advanceTimersByTimeAsync(0)
+    const [, options] = mocks.toast.mock.calls[0] as [string, { id: string; closeButton: boolean; onDismiss: () => void }]
+    expect(options).toMatchObject({ id: `meta-signup-${pending.state}`, closeButton: true })
+
+    // Swiped or closed: it stays away while the person is here
+    options.onDismiss()
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS * 3)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+
+    // The phone was elsewhere and the app is in front again: offered again, as the same one
+    document.dispatchEvent(new Event('resume'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast).toHaveBeenCalledTimes(2)
+    expect(mocks.toast.mock.calls[1][1]).toMatchObject({ id: `meta-signup-${pending.state}` })
+  })
+
+  it('withdraws the offer once the login ends some other way', async () => {
+    vi.useFakeTimers()
+    const pending = startedOnServer('messenger')
+    anotherPage(fakeServer({ status: 'pick_page' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    // Its dialog, in another tab, saw it through
+    clearPendingSignup()
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith(`meta-signup-${pending.state}`)
   })
 
   it('offers the way to its dialog for a login the server doesn\'t have, which this browser must finish', async () => {

@@ -194,7 +194,13 @@ export interface SignupVariant {
   connect: (code: string, session: unknown | null, redirectUri?: string) => Promise<ChannelAccount>
   /** What was chosen for it, kept so a reloaded page can finish the signup */
   saved: () => Record<string, unknown>
+  /** Its own steps in Meta's window up to Meta's last page, when they differ
+   *  from the channel's (utils/metaSignupSteps); `press` is tap or click */
+  steps?: (press: SignupPress) => string[]
 }
+
+/** How the person presses a button: tapping on a phone, clicking on a computer. */
+export type SignupPress = 'tap' | 'click'
 
 /** Embedded Signup's `extras`, with a SignupVariant's beside its own `setup`. */
 const whatsAppExtras = (extras: Record<string, unknown> = {}) => ({ setup: {}, ...extras })

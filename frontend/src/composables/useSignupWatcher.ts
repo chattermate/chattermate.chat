@@ -19,7 +19,9 @@ limitations under the License.
  * background (a phone hands Facebook the screen). Asks the server now and
  * then while a login is pending, and as soon as the app is in front again,
  * then says how it ended. A login that needs the person (Messenger's Page to
- * pick, or one this browser must finish itself) offers the way to its dialog.
+ * pick, or one this browser must finish itself) offers the way to its dialog,
+ * until it ends. Put away, that offer comes back once the app is in front
+ * again (or on the next page), not on every look.
  *
  * The page the dialogs open from follows its logins itself
  * (useResumedSignupDialog), so this waits while it is mounted.
@@ -48,12 +50,31 @@ export function useSignupWatcher(server: SignupWatchServer) {
   let timer: number | undefined
   // Logins already told about, or that the server doesn't keep
   const settled = new Set<string>()
+  // The login whose way to its dialog is offered now, and ones the person put away
+  let offered: string | null = null
+  const putAway = new Set<string>()
+
+  /** One offer per login (the same id replaces it, here or from the next page's watcher). */
+  const offerId = (state: string) => `meta-signup-${state}`
+
+  const withdraw = () => {
+    const state = offered
+    offered = null
+    if (state) toast.dismiss(offerId(state))
+  }
 
   const finishInDialog = (pending: PendingSignup, message: string) => {
-    settled.add(pending.state)
+    offered = pending.state
     toast(message, {
+      id: offerId(pending.state),
       action: { label: 'Continue', onClick: () => void router.push(pending.returnTo) },
       duration: Infinity,
+      closeButton: true,
+      onDismiss: () => {
+        if (offered !== pending.state) return
+        offered = null
+        putAway.add(pending.state)
+      },
     })
   }
 
@@ -66,7 +87,9 @@ export function useSignupWatcher(server: SignupWatchServer) {
   const check = async () => {
     if (asking || signupsFollowedOnPage() || document.visibilityState !== 'visible') return
     const pending = pendingSignup()
-    if (!pending || settled.has(pending.state)) return
+    // Ended, or another login took its place: nothing to offer for it any more
+    if (offered && offered !== pending?.state) withdraw()
+    if (!pending || settled.has(pending.state) || offered === pending.state || putAway.has(pending.state)) return
     const label = channelLabel(pending.channel)
     // The server first, even for a login not marked as its: the page may have
     // left before it heard the server took it on
@@ -86,9 +109,11 @@ export function useSignupWatcher(server: SignupWatchServer) {
       if (signupResultFor(pending.state)) finishInDialog(pending, `Finish connecting ${label}`)
       else settled.add(pending.state)
     } else if (found.status === 'connected') {
+      withdraw()
       ended(pending)
       toast.success(`${label} connected`)
     } else if (found.status === 'failed') {
+      withdraw()
       ended(pending)
       toast.error(`${label} wasn't connected`, { description: found.error })
     } else if (found.status === 'pick_page') {
@@ -99,7 +124,11 @@ export function useSignupWatcher(server: SignupWatchServer) {
   let stopReturns = () => {}
   onMounted(() => {
     timer = window.setInterval(() => void check(), SERVER_POLL_MS)
-    stopReturns = onPageReturn(() => void check())
+    // Back in front: an offer put away is made again
+    stopReturns = onPageReturn(() => {
+      putAway.clear()
+      void check()
+    })
     void check()
   })
   onBeforeUnmount(() => {

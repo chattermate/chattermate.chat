@@ -62,7 +62,7 @@ import {
   type SignupResult,
 } from '@/utils/metaSignupHandoff'
 import { dashboardSignupServer } from '@/utils/metaSignupServer'
-import { FINISH_STEP, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+import { finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -459,13 +459,15 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   /** Meta's window is done and the login is being connected */
   const finishingConnection = computed(() => connectingHere.value || handoff.finishing.value)
   /** What to do in Meta's window, and the step it's on when that can be told */
-  const steps = computed(() => signupSteps(channel, channel === 'whatsapp'
-    ? whatsAppSignupWindow(isTouchDevice(), sdkReady.value)
-    : isTouchDevice() ? 'phone' : 'computer'))
+  // In the chosen variant's own words when it has them (the phone-app signup)
+  const steps = computed(() => channel === 'whatsapp'
+    ? signupSteps(channel, whatsAppSignupWindow(isTouchDevice(), sdkReady.value), signupVariant.value)
+    : signupSteps(channel, isTouchDevice() ? 'phone' : 'computer'))
   const currentStep = computed((): number | null => {
-    if (finishingConnection.value) return FINISH_STEP
+    const finish = finishStep(steps.value)
+    if (finishingConnection.value) return finish
     // Meta's window said which number it set up: only its last page is left
-    if (signingUp.value && signupSession.value) return FINISH_STEP - 1
+    if (signingUp.value && signupSession.value) return finish - 1
     return null
   })
 
