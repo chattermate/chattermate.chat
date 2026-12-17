@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -60,7 +61,10 @@ class TestAssignDefaultAgent:
         assert AgentChannelConfigRepository(db).get_active_agent_id(account.id) == default.id
 
     def test_several_agents_with_no_default_route_to_the_oldest(self, db, account, test_agent, test_organization):
-        _add_agent(db, test_organization, "Sales")
+        newer = _add_agent(db, test_organization, "Sales")
+        # now() is the same for every row of one transaction: say which is newer
+        newer.created_at = test_agent.created_at + timedelta(minutes=1)
+        db.commit()
 
         assert assign_default_agent(db, account) is not None
         assert AgentChannelConfigRepository(db).get_active_agent_id(account.id) == test_agent.id
