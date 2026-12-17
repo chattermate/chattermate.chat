@@ -24,7 +24,16 @@ import type { AxiosAdapter, AxiosRequestConfig } from 'axios'
 // are exactly the parts an axios upgrade can move, so they are pinned here.
 
 const push = vi.fn()
-vi.mock('@/router', () => ({ default: { push } }))
+// The page the session runs out on; none unless a test sets one
+const route: { current: unknown } = { current: undefined }
+vi.mock('@/router', () => ({
+  default: {
+    push,
+    get currentRoute() {
+      return route.current ? { value: route.current } : undefined
+    },
+  },
+}))
 
 const isAuthenticated = vi.fn()
 const clearCurrentUser = vi.fn()
@@ -157,6 +166,19 @@ describe('api client', () => {
 
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(seen).toHaveLength(2)
+  })
+
+  it('comes back to the page the session ran out on after login', async () => {
+    route.current = { fullPath: '/help-center/open?hc=x&return_to=%2Fa%2Fy', meta: { requiresAuth: true } }
+    try {
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+      await expect(api.get('/help-center/open-link', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+      expect(push).toHaveBeenCalledWith({ path: '/login', query: { redirect: '/help-center/open?hc=x&return_to=%2Fa%2Fy' } })
+    } finally {
+      route.current = undefined
+    }
   })
 
   it('signs the user out when the refresh says the session is over', async () => {

@@ -152,6 +152,13 @@ export interface HelpCenterSettings {
   private: boolean
 }
 
+/** A page on a help center that sent a team member to the dashboard to sign in. */
+export interface HelpCenterOpenTarget {
+  helpCenterId: string
+  /** A path on the site; the server drops anything else. */
+  returnTo: string | null
+}
+
 export type HelpCenterSettingsUpdate = Partial<
   Pick<
     HelpCenterSettings,

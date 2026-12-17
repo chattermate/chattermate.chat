@@ -65,6 +65,8 @@ export const ROUTE_PERMISSIONS: Record<string, readonly string[]> = {
   '/settings/user': [],
   // Each user manages only their own tokens
   '/settings/access-tokens': [],
+  // A team-only help center sends any member here to be let in
+  '/help-center/open': [],
   '/403': [],
 }
 

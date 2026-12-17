@@ -58,6 +58,11 @@ class TestHelpCenterUrl:
         with patch.object(widget_help_center, "help_center_allowed", return_value=False):
             assert help_center_url(db, test_organization_id) is None
 
+    def test_a_help_center_for_the_team_only(self, db, test_organization_id, allowed):
+        _site(db, test_organization_id, enabled=True, slug="acme")
+        with patch.object(widget_help_center.help_center_gate, "listed_for_visitors", return_value=False):
+            assert help_center_url(db, test_organization_id) is None
+
     def test_path_mode(self, db, test_organization_id, allowed):
         _site(db, test_organization_id, enabled=True, slug="acme")
         with _mode("path"):

@@ -19,7 +19,9 @@ Every help center is public on its own. An installed extension may register an
 access gate (from its hooks module, see app.channels.app_hooks.load_extensions)
 that makes some of them private: the public site asks it on every request,
 hands it the /access/* routes, and asks it for the link staff open from the
-dashboard. Without one, every help center is public and /access/* is a 404.
+dashboard. It also says whether a site is for the org's visitors at all, which
+decides whether the chat widget offers it. Without one, every help center is
+public and /access/* is a 404.
 
 A gate that fails keeps the site shut, never open. So does an installed
 extension that should have registered one and did not.
@@ -29,6 +31,7 @@ import importlib.util
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Optional, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import Request
 from fastapi.responses import PlainTextResponse, Response
@@ -42,6 +45,11 @@ logger = get_logger(__name__)
 
 # The extension module that registers the gate, when one is installed.
 EXTENSION_GATE_MODULE = "app.enterprise.help_center_access"
+# The dashboard page (frontend router) that signs a member in and opens the
+# site through staff_link: where a gate sends a team-only site's visitors.
+DASHBOARD_OPEN_PAGE = "/help-center/open"
+# The longest page path a sign-in may return to
+RETURN_TO_MAX_CHARS = 2048
 UNAVAILABLE = "This help center is unavailable right now. Please try again shortly."
 
 
@@ -67,8 +75,14 @@ class AccessGate(Protocol):
     async def handle(self, request: Request, db: Session, row: HelpCenterSettings, path: str) -> Response:
         """Serves /access/{path} on the public site (sign-in hand-offs)."""
 
-    def staff_link(self, db: Session, row: HelpCenterSettings, user: User, site_url: str) -> str:
-        """The URL a staff member opens from the dashboard for a private site."""
+    def listed_for_visitors(self, db: Session, row: HelpCenterSettings) -> bool:
+        """Whether the chat widget may point visitors at the site and suggest
+        its articles. False for a site only the org's own team may read."""
+
+    def staff_link(self, db: Session, row: HelpCenterSettings, user: User, site_url: str,
+                   return_to: Optional[str] = None) -> str:
+        """The URL a staff member opens from the dashboard for a private site,
+        landing on `return_to` (a path on the site) when given."""
 
 
 _gate: Optional[AccessGate] = None
@@ -131,12 +145,38 @@ async def handle(request: Request, db: Session, row: HelpCenterSettings, path: s
         return _unavailable().response
 
 
-def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str) -> Optional[str]:
-    """The URL staff open, or None when the gate failed to make one."""
-    if _gate is None or not is_private(db, row):
-        return f"{site_url}/"
+def listed_for_visitors(db: Session, row: HelpCenterSettings) -> bool:
+    """Whether visitors may be pointed at the site. A gate that fails, or one
+    installed but never registered, hides it: better a missing link than a
+    team-only site offered to customers."""
+    if _gate is None:
+        return not _extension_installed()
     try:
-        return _gate.staff_link(db, row, user, site_url)
+        return _gate.listed_for_visitors(db, row)
+    except Exception:
+        logger.exception(f"Help center access gate failed for {row.id}")
+        return False
+
+
+def staff_link(db: Session, row: HelpCenterSettings, user: User, site_url: str,
+               return_to: Optional[str] = None) -> Optional[str]:
+    """The URL staff open, or None when the gate failed to make one. A public
+    site opens at `return_to` (a path on it, checked by the caller) or its home
+    page; the gate checks `return_to` for a private one."""
+    if _gate is None or not is_private(db, row):
+        return _public_page(site_url, return_to)
+    try:
+        return _gate.staff_link(db, row, user, site_url, return_to)
     except Exception:
         logger.exception(f"Help center access gate failed for {row.id}")
         return None
+
+
+def _public_page(site_url: str, return_to: Optional[str]) -> str:
+    """`return_to` on a public site. In path mode it already carries the
+    site's own /help/{slug} prefix (it came from the site), so it is joined to
+    the origin; anywhere else the site is the origin."""
+    if not return_to:
+        return f"{site_url}/"
+    parts = urlsplit(site_url)
+    return urlunsplit((parts.scheme, parts.netloc, "", "", "")) + return_to

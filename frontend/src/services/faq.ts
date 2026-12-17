@@ -24,6 +24,7 @@ import type {
   FaqStatus,
   GenerateEstimate,
   HelpCenterDomain,
+  HelpCenterOpenTarget,
   HelpCenterSettings,
   HelpCenterSettingsUpdate,
 } from '@/types/faq'
@@ -281,10 +282,12 @@ export const faqService = {
   },
 
   /** The URL "open help center" should go to for this staff member: the
-   * site itself, or a sign-in link when the site is private. */
-  async getOpenLink(): Promise<string> {
+   * site itself, or a sign-in link when the site is private. `target` names
+   * the help center and page a team-only site sent the member here from. */
+  async getOpenLink(target?: HelpCenterOpenTarget): Promise<string> {
     try {
-      const response = await api.post('/help-center/open-link')
+      const body = target ? { help_center_id: target.helpCenterId, return_to: target.returnTo } : undefined
+      const response = await api.post('/help-center/open-link', body)
       return response.data.url
     } catch (error: any) {
       throw errorMessage(error, 'Failed to open the help center')

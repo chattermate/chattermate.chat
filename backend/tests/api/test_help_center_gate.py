@@ -20,6 +20,7 @@ gate that fails, or one installed but never registered, keeps the site shut.
 """
 
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from fastapi.responses import PlainTextResponse, RedirectResponse
@@ -46,8 +47,9 @@ BASE = "/api/v1/help-center"
 class FakeGate:
     """Private unless the request carries `?let=me-in`."""
 
-    def __init__(self, private=True):
+    def __init__(self, private=True, listed=True):
         self.private = private
+        self.listed = listed
         self.handled = []
 
     def check(self, request, db, row):
@@ -64,8 +66,11 @@ class FakeGate:
         self.handled.append((request.method, path))
         return PlainTextResponse(f"gate:{path}")
 
-    def staff_link(self, db, row, user, site_url):
-        return f"{site_url}/access/staff?for={user.email}"
+    def listed_for_visitors(self, db, row):
+        return self.listed
+
+    def staff_link(self, db, row, user, site_url, return_to=None):
+        return f"{site_url}/access/staff?for={user.email}" + (f"&to={return_to}" if return_to else "")
 
 
 class BrokenGate(FakeGate):
@@ -78,7 +83,10 @@ class BrokenGate(FakeGate):
     async def handle(self, request, db, row, path):
         raise RuntimeError("boom")
 
-    def staff_link(self, db, row, user, site_url):
+    def listed_for_visitors(self, db, row):
+        raise RuntimeError("boom")
+
+    def staff_link(self, db, row, user, site_url, return_to=None):
         raise RuntimeError("boom")
 
 
@@ -147,6 +155,28 @@ def test_an_installed_gate_that_never_registered_serves_nothing(client, site):
         assert "Use the link" not in page.text
         assert _get(client, "/sitemap.xml").status_code == 404
         assert "Disallow: /" in _get(client, "/robots.txt").text
+
+
+# ---------- offered to visitors (the chat widget) ----------
+
+def test_without_a_gate_every_site_is_listed(db, site):
+    assert help_center_gate.listed_for_visitors(db, site) is True
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_gate_says_whether_a_site_is_listed(db, site, listed):
+    help_center_gate.register(FakeGate(listed=listed))
+    assert help_center_gate.listed_for_visitors(db, site) is listed
+
+
+def test_a_failing_gate_hides_the_site_from_visitors(db, site):
+    help_center_gate.register(BrokenGate())
+    assert help_center_gate.listed_for_visitors(db, site) is False
+
+
+def test_an_installed_gate_that_never_registered_hides_the_site(db, site):
+    with patch.object(help_center_gate, "_extension_installed", return_value=True):
+        assert help_center_gate.listed_for_visitors(db, site) is False
 
 
 # ---------- a private site ----------
@@ -241,6 +271,18 @@ def test_path_mode_goes_through_the_gate(db, site, monkeypatch):
 
 # ---------- dashboard ----------
 
+def _signed_in_as(db, user):
+    async def override_user():
+        return user
+
+    def override_db():
+        yield db
+
+    main_app.dependency_overrides[get_current_user] = override_user
+    main_app.dependency_overrides[get_db] = override_db
+    return TestClient(main_app)
+
+
 @pytest.fixture
 def admin(db, test_user):
     from app.models.permission import Permission
@@ -248,16 +290,14 @@ def admin(db, test_user):
     db.add(perm)
     test_user.role.permissions.append(perm)
     db.commit()
+    yield _signed_in_as(db, test_user)
+    main_app.dependency_overrides.clear()
 
-    async def override_user():
-        return test_user
 
-    def override_db():
-        yield db
-
-    main_app.dependency_overrides[get_current_user] = override_user
-    main_app.dependency_overrides[get_db] = override_db
-    yield TestClient(main_app)
+@pytest.fixture
+def agent(db, test_user):
+    """A member with no knowledge permissions at all (the default Agent role)."""
+    yield _signed_in_as(db, test_user)
     main_app.dependency_overrides.clear()
 
 
@@ -272,6 +312,19 @@ def test_open_link_is_the_site_when_public(admin, site, monkeypatch):
     monkeypatch.setattr(settings, "HELP_CENTER_BASE_DOMAIN", "chattermate.help")
     url = admin.post(f"{BASE}/open-link").json()["url"]
     assert url.endswith("test-org.chattermate.help/")
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("subdomain", "https://test-org.chattermate.help/a/reset-password"),
+    # in path mode the page path already carries the site's prefix
+    ("path", "https://api.example.com/help/test-org/a/reset-password"),
+])
+def test_open_link_lands_on_the_page_of_a_public_site(admin, site, monkeypatch, mode, expected):
+    monkeypatch.setattr(settings, "HELP_CENTER_PUBLIC_MODE", mode)
+    monkeypatch.setattr(settings, "HELP_CENTER_BASE_DOMAIN", "chattermate.help")
+    monkeypatch.setattr(settings, "BACKEND_URL", "https://api.example.com")
+    return_to = "/a/reset-password" if mode == "subdomain" else "/help/test-org/a/reset-password"
+    assert admin.post(f"{BASE}/open-link", json={"return_to": return_to}).json()["url"] == expected
 
 
 def test_open_link_comes_from_the_gate_when_private(admin, site, test_user, monkeypatch):
@@ -291,3 +344,38 @@ def test_open_link_needs_a_published_site(admin, db, site):
 def test_open_link_is_unavailable_when_the_gate_fails(admin, site):
     help_center_gate.register(BrokenGate())
     assert admin.post(f"{BASE}/open-link").status_code == 503
+
+
+def test_any_member_may_open_a_private_site(agent, site, test_user, monkeypatch):
+    monkeypatch.setattr(settings, "HELP_CENTER_PUBLIC_MODE", "subdomain")
+    monkeypatch.setattr(settings, "HELP_CENTER_BASE_DOMAIN", "chattermate.help")
+    help_center_gate.register(FakeGate())
+    r = agent.post(f"{BASE}/open-link", json={"help_center_id": str(site.id), "return_to": "/a/reset-password"})
+    assert r.status_code == 200
+    assert r.json()["url"].endswith(f"/access/staff?for={test_user.email}&to=/a/reset-password")
+
+
+@pytest.mark.parametrize("return_to", ["https://evil.example/", "//evil.example/x", "a/b", "/\\evil.example", ""])
+def test_open_link_drops_anything_but_a_path_on_the_site(admin, site, return_to):
+    help_center_gate.register(FakeGate())
+    url = admin.post(f"{BASE}/open-link", json={"return_to": return_to}).json()["url"]
+    assert "&to=" not in url
+
+
+def test_open_link_refuses_a_path_too_long(admin, site):
+    assert admin.post(f"{BASE}/open-link", json={"return_to": "/" + "a" * 2048}).status_code == 422
+
+
+def test_open_link_for_another_workspaces_help_center(admin, site):
+    r = admin.post(f"{BASE}/open-link", json={"help_center_id": str(uuid4())})
+    assert r.status_code == 403
+    assert "another workspace" in r.json()["detail"]
+
+
+def test_open_link_for_another_workspace_when_ours_has_none(admin, db, test_organization):
+    r = admin.post(f"{BASE}/open-link", json={"help_center_id": str(uuid4())})
+    assert r.status_code == 403
+
+
+def test_open_link_without_a_help_center(admin):
+    assert admin.post(f"{BASE}/open-link").status_code == 400

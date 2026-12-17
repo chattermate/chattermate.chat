@@ -16,31 +16,45 @@ limitations under the License.
 "Open help center" from the dashboard. A public site opens at its own URL. A
 site an installed access gate keeps private opens through a link the gate
 makes for this staff member, so staff need no account wherever visitors sign in.
+
+Any member of the org may ask: a site limited to the org's own team sends its
+visitors here (through the dashboard's sign-in) to be let in.
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.auth import require_permissions
+from app.core.auth import get_current_user
 from app.database import get_db
-from app.models.schemas.help_center import HelpCenterOpenLink
+from app.models.schemas.help_center import HelpCenterOpenLink, HelpCenterOpenLinkRequest
 from app.models.user import User
+from app.repositories.help_center import HelpCenterRepository
 from app.services import help_center_gate
-from app.services.help_center_settings import get_or_create_settings, live_url
+from app.services.help_center_settings import live_url
 
 router = APIRouter()
+
+NOT_PUBLISHED = "Publish the help center first."
+OTHER_WORKSPACE = "This help center belongs to another workspace. Sign in with an account from that workspace."
+UNAVAILABLE = "The help center is unavailable right now. Please try again shortly."
 
 
 @router.post("/open-link", response_model=HelpCenterOpenLink)
 async def open_link(
-    current_user: User = Depends(require_permissions("manage_knowledge")),
+    payload: Optional[HelpCenterOpenLinkRequest] = Body(default=None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    row = get_or_create_settings(db, current_user.organization)
-    if not row.enabled:
-        raise HTTPException(status_code=400, detail="Publish the help center first.")
+    request = payload or HelpCenterOpenLinkRequest()
+    row = HelpCenterRepository(db).get_by_org(current_user.organization_id)
+    if request.help_center_id and (row is None or row.id != request.help_center_id):
+        raise HTTPException(status_code=403, detail=OTHER_WORKSPACE)
+    if row is None or not row.enabled:
+        raise HTTPException(status_code=400, detail=NOT_PUBLISHED)
     site = live_url(row).rstrip("/")
-    url = help_center_gate.staff_link(db, row, current_user, site)
+    url = help_center_gate.staff_link(db, row, current_user, site, request.return_to)
     if url is None:
-        raise HTTPException(status_code=503, detail="The help center is unavailable right now. Please try again shortly.")
+        raise HTTPException(status_code=503, detail=UNAVAILABLE)
     return HelpCenterOpenLink(url=url)

@@ -120,7 +120,18 @@ function signOut() {
   try {
     userService.clearCurrentUser()
   } catch {}
-  router.push('/login')
+  router.push(loginRoute())
+}
+
+/**
+ * The login page, coming back afterwards to the page the session ran out on
+ * when that page needs a session: a link into the dashboard (a team help
+ * center's sign-in, say) must not be lost to an expired session.
+ */
+function loginRoute() {
+  const current = router.currentRoute?.value
+  if (!current?.meta?.requiresAuth) return '/login'
+  return { path: '/login', query: { redirect: current.fullPath } }
 }
 
 /**

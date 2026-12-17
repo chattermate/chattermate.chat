@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.repositories.help_center import HelpCenterRepository
+from app.services import help_center_gate
 from app.services.help_center_access import help_center_allowed
 from app.services.help_center_seo import site_url
 from app.services.help_center_settings import slug_url
@@ -30,12 +31,16 @@ from app.services.help_center_settings import slug_url
 
 def help_center_url(db: Session, organization_id: UUID) -> Optional[str]:
     """The org's public help center URL when the site is actually live (enabled,
-    has a slug, and the plan still includes it), else None. The same conditions
-    the public site uses before it serves a page, so the link never 404s."""
+    has a slug, and the plan still includes it) and meant for visitors, else
+    None. The same conditions the public site uses before it serves a page, so
+    the link never 404s; a site only the org's own team may read is never
+    offered to visitors."""
     row = HelpCenterRepository(db).get_by_org(organization_id)
     if not row or not row.enabled or not row.slug:
         return None
     if not help_center_allowed(db, organization_id):
+        return None
+    if not help_center_gate.listed_for_visitors(db, row):
         return None
     return _reachable_url(row)
 

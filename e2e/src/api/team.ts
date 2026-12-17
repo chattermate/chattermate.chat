@@ -84,6 +84,11 @@ export async function deleteGroup(api: ApiClient, groupId: string): Promise<void
   await api.delete(`/groups/${groupId}`)
 }
 
+/** Removes a teammate from the org, as the Team page's delete does. */
+export async function removeUser(api: ApiClient, userId: string): Promise<void> {
+  await api.delete(`/users/${userId}`)
+}
+
 /** Creates the user unless one with that email exists — setup reruns against a reused DB. */
 export async function ensureUser(
   api: ApiClient,

@@ -22,6 +22,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.help_center import DomainStatus, SSLStatus
+from app.services.help_center_gate import RETURN_TO_MAX_CHARS
 from app.utils.urls import normalize_url
 
 MAX_HEADER_LINKS = 6
@@ -151,6 +152,22 @@ class DomainRequest(BaseModel):
             raise ValueError("domain is not a valid hostname") from exc
         if not _HOSTNAME_RE.match(v):
             raise ValueError("domain is not a valid hostname")
+        return v
+
+
+class HelpCenterOpenLinkRequest(BaseModel):
+    """Where on the site to land. `help_center_id` names the site the member
+    was sent from, so a member of another workspace is told so instead of
+    being taken to their own help center."""
+    help_center_id: Optional[UUID] = None
+    return_to: Optional[str] = Field(default=None, max_length=RETURN_TO_MAX_CHARS)
+
+    @field_validator("return_to")
+    @classmethod
+    def _site_path(cls, v: Optional[str]) -> Optional[str]:
+        # Only a path on the site itself; anything else lands on its home page
+        if not v or not v.startswith("/") or v.startswith("//") or "\\" in v:
+            return None
         return v
 
 

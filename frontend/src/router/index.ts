@@ -180,6 +180,16 @@ const baseRoutes = [
     },
   },
   {
+    // A help center open only to the org's team sends signed-out visitors
+    // here: sign in, then back to the page they asked for. Any member may.
+    path: '/help-center/open',
+    name: 'help-center-open',
+    component: () => import('@/views/HelpCenterOpenView.vue'),
+    meta: {
+      requiresAuth: true,
+    },
+  },
+  {
     // The WordPress plugin's one-click connect: pick an agent, back to wp-admin.
     path: '/connect/wordpress',
     name: 'connect-wordpress',

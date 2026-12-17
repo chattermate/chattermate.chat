@@ -19,11 +19,13 @@ every-page quick actions; at most three, no repeats, icons by source.
 """
 
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from app.models.faq import FAQ
+from app.models.help_center import HelpCenterSettings
 from app.services.page_suggestions import _matches, every_page_labels, keyword_icon, normalise_url, suggestions_for
 
 
@@ -90,6 +92,17 @@ class TestSuggestions:
         assert [i["label"] for i in result["items"]] == ["Do you ship to Canada?", "How long is delivery?"]
         assert result["items"][1]["icon"] == "shipping" and result["items"][0]["icon"] == "article"
         assert result["heading"] == "page"
+
+    @pytest.mark.parametrize("listed", [True, False])
+    def test_a_team_only_help_centers_faqs_never_show(self, db, test_organization_id, listed):
+        page = "https://shop.example/pages/shipping"
+        db.add(HelpCenterSettings(organization_id=test_organization_id, slug="acme", enabled=True))
+        db.commit()
+        _faq(db, test_organization_id, "Do you ship to Canada?", page)
+        with patch("app.services.page_suggestions.help_center_gate.listed_for_visitors", return_value=listed):
+            items = suggestions_for(db, test_organization_id, _agent(["Track my order"]), page)["items"]
+        expected = ["Do you ship to Canada?", "Track my order"] if listed else ["Track my order"]
+        assert [i["label"] for i in items] == expected
 
     def test_another_orgs_faqs_never_show(self, db, test_organization_id):
         page = "https://shop.example/pages/shipping"

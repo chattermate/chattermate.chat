@@ -17,7 +17,8 @@ limitations under the License.
 first sources first, without repeats, at most three:
 1. the agent's own rules: a quick action with `match` (a URL path pattern);
 2. the page's type on a store (a product, the cart or checkout, the orders page);
-3. the org's published FAQs generated from this page (FAQ.source_url);
+3. the org's published FAQs generated from this page (FAQ.source_url), unless
+   its help center is for the org's own team only;
 4. the agent's quick actions for every page (today's behaviour).
 Sources 1-3 need the plan's page_suggestions flag (Growth and up), and the agent's
 own rows (1 and 4) its quick_actions flag (Starter and up); see widget_plan.py.
@@ -33,6 +34,8 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.models.faq import FAQ
+from app.repositories.help_center import HelpCenterRepository
+from app.services import help_center_gate
 
 MAX_ROWS = 3
 PILL_MAX = 24
@@ -155,7 +158,17 @@ def _faq_rows(db: Session, org_id: Any, page: Optional[str]) -> List[Dict[str, s
             category = str(faq.category or '').strip().lower()
             rows.append({'label': faq.question.strip(), 'icon': _FAQ_CATEGORY_ICONS.get(category, 'article'),
                          'source': 'faq'})
+    # Asked only when there is something to show, so most pages cost no query
+    if rows and not _faqs_listed(db, org_id):
+        return []
     return rows
+
+
+def _faqs_listed(db: Session, org_id: Any) -> bool:
+    """Whether the org's articles may be suggested to visitors: not when its
+    help center is for the org's own team only."""
+    row = HelpCenterRepository(db).get_by_org(org_id)
+    return row is None or help_center_gate.listed_for_visitors(db, row)
 
 
 def _page_rows(db: Session, org_id: Any, rules: List[Dict[str, str]], page: Optional[str],

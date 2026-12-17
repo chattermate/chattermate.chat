@@ -15,7 +15,12 @@ export class LoginPage {
   async goto(query: Record<string, string> = {}): Promise<void> {
     const search = new URLSearchParams(query).toString()
     await this.page.goto(search ? `/login?${search}` : '/login')
-    await expect(this.page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+    await expect(this.heading).toBeVisible()
+  }
+
+  /** The login form's heading: the page is showing. */
+  get heading(): Locator {
+    return this.page.getByRole('heading', { name: 'Welcome back' })
   }
 
   async signIn(email: string, password: string): Promise<void> {
