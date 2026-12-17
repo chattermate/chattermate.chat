@@ -42,8 +42,17 @@ const emit = defineEmits<{
 const { articles, search, settled, loading, error, siteUrl, load, start } = useArticleSearch()
 const searchBox = ref<HTMLInputElement | null>(null)
 const highlighted = ref(0)
+/** Enter was pressed while a search was on its way: pick its top result when it lands */
+const pickWhenSettled = ref(false)
 
 watch(articles, () => { highlighted.value = 0 })
+watch(settled, (isSettled) => {
+  if (!isSettled || !pickWhenSettled.value) return
+  pickWhenSettled.value = false
+  pickHighlighted()
+})
+// A failed search has nothing to pick
+watch(error, (message) => { if (message) pickWhenSettled.value = false })
 
 const hint = computed(() => {
   if (siteUrl.value === undefined) return ''
@@ -55,15 +64,21 @@ function move(step: number) {
   if (count) highlighted.value = (highlighted.value + step + count) % count
 }
 
+function pickHighlighted() {
+  const article = articles.value[highlighted.value]
+  if (article) emit('pick', article)
+}
+
 function onSearchKeydown(event: KeyboardEvent) {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
+    pickWhenSettled.value = false
     move(event.key === 'ArrowDown' ? 1 : -1)
   } else if (event.key === 'Enter') {
     event.preventDefault()
-    // The list still answers an earlier search: its highlighted article is not what was asked for
-    const article = settled.value ? articles.value[highlighted.value] : undefined
-    if (article) emit('pick', article)
+    // The list still answers an earlier search: wait for the one typed
+    if (settled.value) pickHighlighted()
+    else pickWhenSettled.value = true
   }
 }
 

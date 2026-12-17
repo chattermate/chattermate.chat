@@ -115,7 +115,7 @@ describe('ArticlePicker', () => {
     expect(options(wrapper)).toHaveLength(1)
   })
 
-  it('ignores Enter until the list answers what was typed', async () => {
+  it('on Enter during a search, picks the top result of that search once it lands', async () => {
     vi.useFakeTimers()
     const wrapper = mountPicker()
     await flushPromises()
@@ -123,15 +123,27 @@ describe('ArticlePicker', () => {
     service.getHome.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
     const search = wrapper.find('input')
     await search.setValue('invoice')
-    // Still the full list: Enter would add "How do I reset my password?"
+    // The full list is still showing: Enter must not add "How do I reset my password?"
     await search.trigger('keydown', { key: 'Enter' })
     await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
-    await search.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('pick')).toBeUndefined()
     answer({ can_ask: false, topics: [HOME.topics[1]] })
     await flushPromises()
-    await search.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('pick')).toHaveLength(1)
     expect(wrapper.emitted('pick')![0][0]).toMatchObject({ slug: 'invoices' })
+  })
+
+  it('drops a waiting Enter once an arrow key moves the highlight', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountPicker()
+    await flushPromises()
+    const search = wrapper.find('input')
+    await search.setValue('a')
+    await search.trigger('keydown', { key: 'Enter' })
+    await search.trigger('keydown', { key: 'ArrowDown' })
+    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
+    await flushPromises()
+    expect(wrapper.emitted('pick')).toBeUndefined()
   })
 
   it('says when nothing matches, and when there is nothing yet', async () => {
