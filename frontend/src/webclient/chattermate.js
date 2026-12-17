@@ -1932,10 +1932,12 @@ import {
       iframe.className = 'chattermate-iframe'
       // Screen readers announce a frame by its title.
       iframe.title = 'Chat'
-      // A srcdoc frame inherited this from the page; a real frame must be granted it.
+      // A srcdoc frame inherited these from the page; a real frame must be granted them.
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
-      iframe.setAttribute('allow', 'clipboard-write *')
+      // Clipboard for Copy; screen and microphone only when the visitor shares
+      // them (the browser asks them each time).
+      iframe.setAttribute('allow', 'clipboard-write *; display-capture *; microphone *')
       watchForPolicyRefusal(src, generation)
       iframe.src = src
       iframe.addEventListener('load', function () {
