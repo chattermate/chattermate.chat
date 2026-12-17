@@ -1,4 +1,4 @@
-import { test, expect, askForAPerson } from '@e2e'
+import { test, expect, unique, askForAPerson } from '@e2e'
 
 // A reply counts as sent only once the server has stored it (#614): one sent
 // while the dashboard's live connection was down used to sit in the thread
@@ -64,5 +64,28 @@ test.describe('replying to a customer', () => {
     await expect(widget.agentMessages.filter({ hasText: REPLY })).toHaveCount(1)
     await inbox.page.reload()
     await expect(inbox.agentMessage(REPLY)).toHaveCount(1)
+  })
+
+  test('a file sent with a reply whose answer is lost reaches the customer once @inbox', async ({ agent, widget, inbox, llm }) => {
+    const REPLY = 'Here is your invoice.'
+    const file = { name: 'invoice.txt', mimeType: 'text/plain', content: `Invoice ${unique('INV')}` }
+    await askForAPerson(agent, widget, llm)
+    await inbox.goto('/conversations?view=waiting')
+    await inbox.openConversationWith(widget.customer.name)
+    await inbox.takeOver()
+    await inbox.loseNextReplyAnswer()
+
+    await inbox.replyWithFile(file, REPLY)
+
+    await expect(inbox.notSent(REPLY)).toBeVisible()
+    await expect(widget.attachment(file.name)).toHaveCount(1)
+
+    await inbox.retryReply(REPLY)
+
+    // Retry found the stored reply: the file was not uploaded or sent again
+    await expect(inbox.attachment(file.name)).toHaveCount(1)
+    await expect(widget.attachment(file.name)).toHaveCount(1)
+    await inbox.page.reload()
+    await expect(inbox.attachment(file.name)).toHaveCount(1)
   })
 })

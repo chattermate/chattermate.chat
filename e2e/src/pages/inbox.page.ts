@@ -406,6 +406,18 @@ export class InboxPage {
     })
   }
 
+  /** Attaches a file and sends it with `text`, as the agent picking it from their device */
+  async replyWithFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
+    await step(`Agent replies "${text}" with ${file.name}`, async () => {
+      // The composer's picker is a hidden <input type="file"> behind its + button
+      await this.page.locator('.composer-wrap input[type="file"]')
+        .setInputFiles({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.content) })
+      await this.messageInput.fill(text)
+      await this.page.getByRole('button', { name: 'Send', exact: true }).click()
+      await expect(this.agentMessage(text)).toBeVisible()
+    })
+  }
+
   /** Types into the reply box as on a keyboard, pressing Enter between the lines */
   async typeReplyLines(lines: string[]): Promise<void> {
     await step(`Agent types ${lines.length} lines, pressing Enter between them`, async () => {

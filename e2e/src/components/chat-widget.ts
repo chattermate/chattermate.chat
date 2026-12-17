@@ -688,6 +688,11 @@ export class ChatWidget {
     return this.messageLog.locator('.message.agent-message .message-bubble')
   }
 
+  /** A file a reply carried, as its download link in the chat */
+  attachment(filename: string): Locator {
+    return this.messageLog.getByRole('link', { name: filename })
+  }
+
   // Product cards, the product sheet, the cart bar, status cards and the email check
   // are the chat UI layer's: only a build with it (the enterprise suite) has them.
 

@@ -30,7 +30,6 @@ import { useOrgInboxRoom } from '@/composables/useOrgInboxRoom'
 import { useReplySender, type ReplyDraft } from '@/composables/useReplySender'
 import type { DeliveryAdvice } from '@/utils/sendProblem'
 
-
 /** A channel's delivery receipt for a stored message (sent → delivered → read). */
 interface MessageStatusEvent {
   session_id?: string
