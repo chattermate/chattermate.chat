@@ -23,6 +23,7 @@ import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import SendProblemGuide from './SendProblemGuide.vue'
 import WhatsAppNumberStatus from './WhatsAppNumberStatus.vue'
 import MessengerPagePicker from './MessengerPagePicker.vue'
+import WhatsAppNumberPicker from './WhatsAppNumberPicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
 import MetaOwnAppWebhook from './MetaOwnAppWebhook.vue'
 import SignupSteps from './SignupSteps.vue'
@@ -134,6 +135,9 @@ const {
   resumingVariant,
   chooseVariant: chooseSignupVariant,
   connectingPage,
+  numberChoice,
+  connectingNumber,
+  onNumberSelected,
   copy: signupCopy,
   startSignup,
   canGoBack,
@@ -245,6 +249,12 @@ const saveAgent = async () => {
           :pages="signupPages"
           :connecting="connectingPage"
           @select="onPageSelected"
+        />
+        <WhatsAppNumberPicker
+          v-else-if="numberChoice"
+          :numbers="numberChoice.numbers"
+          :connecting="connectingNumber"
+          @select="onNumberSelected"
         />
 
         <!-- Until we know whether one-click is offered, neither form: showing

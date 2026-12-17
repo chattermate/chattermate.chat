@@ -129,6 +129,8 @@ export function useSignupWatcher(server: SignupWatchServer) {
       toast.error(`${label} wasn't connected`, { description: found.error })
     } else if (found.status === 'pick_page') {
       offer(pending, `Choose your Page to finish connecting ${label}`)
+    } else if (found.status === 'pick_number') {
+      offer(pending, `Choose your number to finish connecting ${label}`)
     }
   }
 

@@ -236,3 +236,36 @@ def calls_into(seen):
         seen.append(login)
         return {"status": relay.CONNECTED}
     return finish
+
+
+async def test_a_failure_is_logged_for_the_operator_with_its_reason(state, db, monkeypatch):
+    monkeypatch.setattr(finishing, "_finishers", {})
+    alerts = []
+
+    async def alert(organization_id, channel, path, reason):
+        alerts.append((organization_id, channel, path, reason))
+    monkeypatch.setattr(finishing, "signup_failed", alert)
+
+    async def refuse(db, login):
+        raise HTTPException(status_code=400, detail="Meta didn't give us a number.")
+    finishing.register_finisher("test", refuse, channel="whatsapp")
+    register(state)
+    relay.deliver(state, "CODE", None)
+    await finishing.finish(state)
+    assert alerts == [(ORG_ID, "whatsapp", "server:test", "Meta didn't give us a number.")]
+
+
+async def test_a_signup_for_several_numbers_ends_on_the_choice(state, db, monkeypatch):
+    from app.services.whatsapp_number_pick import NumberChoice, PICK_NUMBER, _STATE
+    monkeypatch.setattr(finishing, "_finishers", {})
+    numbers = [{"id": "11", "number": "+1 555", "name": "A", "account": "", "status": "ready", "name_in_review": False}]
+
+    async def several(db, login):
+        raise NumberChoice("pick-1", numbers)
+    finishing.register_finisher("test", several, channel="whatsapp")
+    register(state)
+    relay.deliver(state, "CODE", None)
+    await finishing.finish(state)
+    assert relay.status(state, "org:1") == {"status": PICK_NUMBER, "pick_id": "pick-1", "numbers": numbers}
+    # Choosing ends this login (meta_signup_relay.settle_choice)
+    assert oauth_state.peek_state(_STATE, "pick-1") == state

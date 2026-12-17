@@ -113,6 +113,15 @@ describe('a one-click login that ends while the person is elsewhere', () => {
     expect(pendingSignup()?.state).toBe(pending.state)
   })
 
+  it('offers the way to its dialog when a WhatsApp number is to be chosen', async () => {
+    vi.useFakeTimers()
+    const pending = startedOnServer('whatsapp')
+    anotherPage(fakeServer({ status: 'pick_number', pick_id: 'p', numbers: [] }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast.mock.calls[0][0]).toBe('Choose your number to finish connecting WhatsApp')
+    expect(pendingSignup()?.state).toBe(pending.state)
+  })
+
   it('offers it again once the app is back in front after it was put away, not on every look', async () => {
     vi.useFakeTimers()
     const pending = startedOnServer('messenger')

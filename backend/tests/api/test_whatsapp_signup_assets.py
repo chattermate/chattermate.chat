@@ -24,7 +24,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.channels.whatsapp_signup_assets import (
-    NO_ACCOUNT, NO_NUMBER, NOT_ON_ACCOUNT, WABA_GRANT_SCOPE, WHICH_NUMBER, pick_signup_number,
+    NO_ACCOUNT, NO_NUMBER, NOT_ON_ACCOUNT, WABA_GRANT_SCOPE, SeveralNumbers, pick_signup_number,
 )
 from app.channels.meta_base import granted_target_ids
 from app.core.config import settings
@@ -36,8 +36,9 @@ CALLBACK = "https://app.example.com/meta-oauth-callback.html"
 ASSETS = "app.api.channels.whatsapp_signup_assets"
 
 
-def number(number_id: str, digits: str = "1555") -> dict:
-    return {"id": number_id, "display_phone_number": digits, "verified_name": "Acme"}
+def number(number_id: str, digits: str = "1555", verified: str = "VERIFIED") -> dict:
+    return {"id": number_id, "display_phone_number": digits, "verified_name": "Acme",
+            "code_verification_status": verified}
 
 
 def token_info(*waba_ids: str) -> dict:
@@ -85,9 +86,23 @@ class TestPickNumber:
         assert picked == ("W2", number("NEW"))
 
     def test_several_new_numbers_are_never_guessed_between(self):
-        with pytest.raises(HTTPException) as refused:
-            pick_signup_number([("W1", number("P1")), ("W1", number("P2"))], None, self.never)
-        assert refused.value.detail == WHICH_NUMBER
+        found = [("W1", number("P1")), ("W2", number("P2"))]
+        with pytest.raises(SeveralNumbers) as several:
+            pick_signup_number(found, None, self.never)
+        assert several.value.found == found
+
+    def test_a_number_meta_never_verified_is_left_over_not_the_new_one(self):
+        found = [("W1", number("STALE", verified="NOT_VERIFIED")), ("W1", number("NEW"))]
+        assert pick_signup_number(found, None, self.never) == ("W1", number("NEW"))
+
+    def test_an_old_verification_still_counts(self):
+        found = [("W1", number("OLD")), ("W1", number("NEW", verified="EXPIRED"))]
+        assert pick_signup_number(found, None, lambda n: n["id"] == "OLD")[1]["id"] == "NEW"
+
+    def test_every_number_already_connected_is_a_reconnect_to_choose(self):
+        found = [("W1", number("P1")), ("W1", number("P2"))]
+        with pytest.raises(SeveralNumbers):
+            pick_signup_number(found, None, lambda _n: True)
 
 
 class TestSignupWithoutTheBrowsersIds:
@@ -130,8 +145,21 @@ class TestSignupWithoutTheBrowsersIds:
         assert response.status_code == 400
         assert response.json()["detail"] == NO_ACCOUNT
 
-    def test_several_new_numbers_are_not_guessed_between(self, client):
-        response, _, _ = self._signup(
-            client, {"code": "AQD"}, info=token_info("WABA9"), numbers=[number("P1"), number("P2")])
+    def test_several_new_numbers_are_offered_to_choose_from(self, client):
+        with patch("app.services.whatsapp_number_pick.graph_get", AsyncMock(return_value=(True, {"name": "Acme Ltd"}))):
+            response, _, _ = self._signup(
+                client, {"code": "AQD"}, info=token_info("WABA9"), numbers=[number("P1"), number("P2")])
+        assert response.status_code == 409
+        offered = response.json()["detail"]["pick_number"]
+        assert [n["id"] for n in offered["numbers"]] == ["P1", "P2"]
+        assert offered["numbers"][0] == {"id": "P1", "number": "1555", "name": "Acme", "account": "Acme Ltd",
+                                         "status": "ready", "name_in_review": False}
+        # Nothing secret reaches the page
+        assert "EAAG-business" not in response.text
+
+    def test_a_refused_code_says_to_run_the_setup_again(self, client):
+        exchange = AsyncMock(return_value=(False, {"error": {"message": "This authorization code has been used."}}))
+        with patch("app.api.channels.meta.exchange_signup_code", exchange):
+            response = client.post(ES, json={"code": "AQD"})
         assert response.status_code == 400
-        assert response.json()["detail"] == WHICH_NUMBER
+        assert response.json()["detail"] == "That sign-in expired or was already used. Run the setup again."

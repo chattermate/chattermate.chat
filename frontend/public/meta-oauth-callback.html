@@ -121,6 +121,8 @@
             show(name + " wasn't connected", found.error || 'Please try again from ChatterMate.')
           } else if (found.status === 'pick_page') {
             show('Almost done', 'Go back to ChatterMate to choose your Page.')
+          } else if (found.status === 'pick_number') {
+            show('Almost done', 'Go back to ChatterMate to choose your number.')
           } else {
             show('Finishing the connection…', 'ChatterMate finishes it by itself. You can go back now.')
             return false

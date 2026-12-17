@@ -33,19 +33,35 @@ from app.channels.meta_base import debug_token, granted_target_ids, graph_detail
 # The grant that names the WhatsApp Business Accounts a signup shared with us
 WABA_GRANT_SCOPE = "whatsapp_business_management"
 
-NO_ACCOUNT = "Meta didn't share a WhatsApp Business Account with us. Run the setup again and finish every step."
+NO_ACCOUNT = ("Meta didn't share a WhatsApp Business Account with us. Run the setup again, keep your "
+              "WhatsApp Business Account ticked and finish every step.")
 NO_NUMBER = "Meta didn't give us a number. Run the setup again and press Finish on the last screen."
-# Several new numbers, none named: true wherever the person is, phone or computer
-WHICH_NUMBER = "We found more than one number. Contact support and we'll connect the one you want."
 NOT_ON_ACCOUNT = "That number is not on this WhatsApp Business Account"
+# What the picker shows of each number, and whether Meta has verified it
+NUMBER_FIELDS = "id,display_phone_number,verified_name,code_verification_status,name_status"
+# A number Meta never verified can't be registered: it is left over, not the one just set up
+UNVERIFIED = "NOT_VERIFIED"
 
 AccountNumber = tuple[str, dict]
+
+
+class SeveralNumbers(Exception):
+    """The signup can be for more than one number: the person chooses (services/whatsapp_number_pick)."""
+
+    def __init__(self, found: list[AccountNumber]):
+        super().__init__(f"{len(found)} numbers to choose from")
+        self.found = found
+
+
+def verified(number: dict) -> bool:
+    """Whether Meta verified the number (an old verification shows as EXPIRED, and still counts)."""
+    return str(number.get("code_verification_status") or "").upper() != UNVERIFIED
 
 
 async def signup_numbers(waba_id: str, access_token: str) -> list[dict]:
     """The numbers on a WhatsApp Business Account, as its signup's token sees them."""
     ok, data = await graph_get(f"{waba_id}/phone_numbers", access_token,
-                               params={"fields": "id,display_phone_number,verified_name"})
+                               params={"fields": NUMBER_FIELDS})
     if not ok:
         raise HTTPException(
             status_code=400,
@@ -83,8 +99,10 @@ async def signup_account_numbers(access_token: str, waba_id: Optional[str]) -> l
 def pick_signup_number(found: list[AccountNumber], phone_number_id: Optional[str],
                        connected: Callable[[dict], bool]) -> AccountNumber:
     """The one number this signup is for. A named number must be among them.
-    Otherwise numbers already `connected` are set aside, and with several left
-    nothing is guessed, or the AI could answer on the wrong one."""
+    Otherwise the one number not yet `connected` (to any workspace) and verified is it. With no
+    such single number nothing is guessed, or the AI could answer on the wrong
+    one: SeveralNumbers lets the person choose (every number already connected
+    is a reconnect, and theirs to choose too)."""
     if phone_number_id:
         named = [pair for pair in found if str(pair[1].get("id")) == phone_number_id]
         if not named:
@@ -92,8 +110,9 @@ def pick_signup_number(found: list[AccountNumber], phone_number_id: Optional[str
         return named[0]
     if not found:
         raise HTTPException(status_code=400, detail=NO_NUMBER)
-    if len(found) > 1:
-        found = [pair for pair in found if not connected(pair[1])]
-    if len(found) != 1:
-        raise HTTPException(status_code=400, detail=WHICH_NUMBER)
-    return found[0]
+    if len(found) == 1:
+        return found[0]
+    new = [pair for pair in found if verified(pair[1]) and not connected(pair[1])]
+    if len(new) == 1:
+        return new[0]
+    raise SeveralNumbers(found)

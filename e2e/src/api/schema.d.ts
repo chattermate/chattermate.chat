@@ -319,6 +319,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/meta/whatsapp/signup/number": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Picked Whatsapp Number
+         * @description Connect the number the person chose from their signup's numbers (see
+         *     services/whatsapp_number_pick). The id is a selector into the list the
+         *     server read itself, so no number outside the signup can be connected.
+         */
+        post: operations["connect_picked_whatsapp_number_api_v1_channels_meta_whatsapp_signup_number_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/meta/messenger": {
         parameters: {
             query?: never;
@@ -8745,6 +8767,10 @@ export interface components {
             signup_token?: string | null;
             /** Unavailable Notice */
             unavailable_notice?: string | null;
+            /** Pick Id */
+            pick_id?: string | null;
+            /** Numbers */
+            numbers?: components["schemas"]["WhatsAppNumberOption"][] | null;
             /** State */
             state: string;
             /** Channel */
@@ -10209,7 +10235,8 @@ export interface components {
         /**
          * SignupStatusOut
          * @description waiting (Meta's window is open), finishing, connected (with the account),
-         *     failed (with why), or pick_page (Messenger: the Pages to choose from).
+         *     failed (with why), pick_page (Messenger: the Pages to choose from) or
+         *     pick_number (WhatsApp: the numbers to choose from, by pick_id).
          */
         SignupStatusOut: {
             /** Status */
@@ -10223,6 +10250,10 @@ export interface components {
             signup_token?: string | null;
             /** Unavailable Notice */
             unavailable_notice?: string | null;
+            /** Pick Id */
+            pick_id?: string | null;
+            /** Numbers */
+            numbers?: components["schemas"]["WhatsAppNumberOption"][] | null;
         };
         /**
          * SlackSettingsRequest
@@ -11143,6 +11174,37 @@ export interface components {
             waba_id?: string | null;
             /** Display Name */
             display_name?: string | null;
+        };
+        /**
+         * WhatsAppNumberOption
+         * @description A number a signup can be for, as the picker shows it (services/whatsapp_number_pick).
+         */
+        WhatsAppNumberOption: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: string;
+            /** Name */
+            name: string;
+            /** Account */
+            account: string;
+            /** Status */
+            status: string;
+            /**
+             * Name In Review
+             * @default false
+             */
+            name_in_review: boolean;
+        };
+        /**
+         * WhatsAppNumberPickRequest
+         * @description The number the person chose from a signup's (services/whatsapp_number_pick).
+         */
+        WhatsAppNumberPickRequest: {
+            /** Pick Id */
+            pick_id: string;
+            /** Phone Number Id */
+            phone_number_id: string;
         };
         /**
          * WidgetAppCreate
@@ -12201,6 +12263,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["EmbeddedSignupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connect_picked_whatsapp_number_api_v1_channels_meta_whatsapp_signup_number_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppNumberPickRequest"];
             };
         };
         responses: {
