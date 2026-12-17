@@ -49,6 +49,10 @@
 //                           With the cookie e2e_meta_cut_off=1 the page comes with
 //                           Cross-Origin-Opener-Policy: same-origin, which cuts the
 //                           popup off from the dashboard, as on some phones
+//   Meta POST /<business>/system_user_access_tokens  (fetch_only, signed with
+//                           appsecret_proof of ChatterMate's app) the business's own
+//                           token. A business `biz.<number>.<waba>` (metaBusiness in
+//                           src/channels/meta.ts) owns that number and account
 //   Meta GET me/accounts    the token's owned nodes as Pages, each with a Page token
 //   Meta GET /<waba>/phone_numbers  the token's other owned nodes, as the WABA's numbers
 //   Meta GET /<number>?fields=is_on_biz_app,…  on the WhatsApp Business app only for a
@@ -295,6 +299,16 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
     const inspected = ownedNodes(input)
     const granularScopes = inspected ? [{ scope: 'whatsapp_business_management', target_ids: [inspected.at(-1)] }] : []
     return ok({ data: { is_valid: Boolean(inspected), type: 'PAGE', profile_id: inspected?.[0] ?? '', granular_scopes: granularScopes } })
+  }
+  if (action === 'system_user_access_tokens' && method === 'POST') {
+    const token = bearer(headers)
+    if (body?.appsecret_proof !== createHmac('sha256', CHATTERMATE_APP.secret).update(token).digest('hex')) {
+      return graphError('Invalid appsecret_proof provided in the API argument')
+    }
+    const business = url.pathname.split('/').filter(Boolean)[2] ?? ''
+    const owns = /^biz\.(\d+)\.(\d+)$/.exec(business)
+    if (!owns || body?.fetch_only !== true) return graphError('(#33) This object does not exist or does not support this action', 33)
+    return ok({ access_token: `owns:${owns[1]},${owns[2]}:business` })
   }
   // `/<provider>/v21.0/<node>[/<edge>]`. A token can't reach a page, number or IG
   // account another token owns; anything unclaimed (a customer's PSID, `me`) is fine.

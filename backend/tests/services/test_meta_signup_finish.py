@@ -269,3 +269,49 @@ async def test_a_signup_for_several_numbers_ends_on_the_choice(state, db, monkey
     assert relay.status(state, "org:1") == {"status": PICK_NUMBER, "pick_id": "pick-1", "numbers": numbers}
     # Choosing ends this login (meta_signup_relay.settle_choice)
     assert oauth_state.peek_state(_STATE, "pick-1") == state
+
+
+async def test_a_token_got_without_the_code_finishes_the_login(state, db, calls):
+    from app.api.channels.meta import signup_access_token
+    register(state)
+    assert await finishing.finish_with_token(state, "BUSINESS_TOKEN")
+    [login] = calls
+    assert login.code.startswith(relay.HELD_PREFIX)
+    # Every finisher redeems it as it would a code
+    assert await signup_access_token(login.code, login.redirect_uri) == "BUSINESS_TOKEN"
+    assert relay.status(state, "org:1") == {"status": relay.CONNECTED, "account": {"id": "acc"}}
+
+
+async def test_a_login_that_heard_back_is_left_to_its_code(state, db, calls):
+    register(state)
+    relay.deliver(state, "CODE", None)
+    assert not await finishing.finish_with_token(state, "BUSINESS_TOKEN")
+    assert calls == []
+
+
+async def test_a_login_that_ended_is_not_finished_again(state, db, calls):
+    register(state)
+    relay.save_outcome(state, {"status": relay.FAILED, "error": "x"})
+    assert not await finishing.finish_with_token(state, "BUSINESS_TOKEN")
+    assert calls == []
+
+
+async def test_nothing_runs_when_the_token_cannot_be_held(state, db, calls, monkeypatch):
+    register(state)
+    monkeypatch.setattr(relay, "hold_token", lambda token: None)
+    assert not await finishing.finish_with_token(state, "BUSINESS_TOKEN")
+    assert calls == [] and relay.result_for(state) is None
+
+
+async def test_its_window_coming_back_meanwhile_wins(state, db, calls, monkeypatch):
+    register(state)
+    held = relay.hold_token
+
+    def code_lands_first(token):
+        relay.deliver(state, "CODE", None)
+        return held(token)
+    monkeypatch.setattr(relay, "hold_token", code_lands_first)
+    assert not await finishing.finish_with_token(state, "BUSINESS_TOKEN")
+    assert calls == []
+    # The token isn't left behind
+    assert not [key for key in oauth_state._fallback if key[0] == relay._HELD]

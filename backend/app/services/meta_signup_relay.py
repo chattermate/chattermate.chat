@@ -29,11 +29,21 @@ outcome is bound to whoever registered it; the callback page, which knows the
 state from Meta's redirect, may read how far it got (progress), and nothing
 else about it. A callback replayed (a link scanner fetching its URL) changes
 nothing: the first result stands, and a finished login is not finished again.
+
+Meta can also tell the server that a business finished a signup, with no word
+of which login it was (an extension's webhook): for that the relay lists the
+logins started lately (recent), and can hold a token the server got some other
+way in place of a code (hold_token), so a login is finished as if its window
+had come back.
 """
 
 import json
-from typing import Any, Optional
+import secrets
+import time
+from typing import Any, List, Optional, Tuple
 
+from app.core import oauth_state
+from app.core.encryption import decrypt_value, encrypt_value
 from app.core.logger import get_logger
 from app.core.oauth_state import peek_state, pop_state, store_state
 
@@ -65,6 +75,15 @@ _SESSION = "meta_signup_session"
 _CLAIM = "meta_signup_claim"
 _OUTCOME = "meta_signup_outcome"
 _LATEST = "meta_signup_latest"
+_HELD = "meta_signup_held"
+# Every login registered lately, by when: a sorted set, as each login's own keys expire
+_RECENT_KEY = "meta_signup_recent"
+# A held token stands in for a code; nothing Meta sends starts so
+HELD_PREFIX = "held:"
+HELD_TTL_SECONDS = 10 * 60
+
+# Without Redis (as the state store): state -> when it was registered
+_recent_fallback: dict = {}
 
 
 def register(state: str, owner: str, *, finisher: str, organization_id: str,
@@ -79,6 +98,7 @@ def register(state: str, owner: str, *, finisher: str, organization_id: str,
     try:
         if not _store(_LOGIN, state, login):
             return (login_for(state) or {}).get("owner") == owner
+        _note_recent(state)
         if person:
             store_state(_LATEST, person, state, ttl_seconds=RELAY_TTL_SECONDS)
         return True
@@ -217,6 +237,71 @@ def status(state: str, owner: str) -> Optional[dict]:
     except Exception as e:
         logger.warning(f"Could not read a Meta signup's progress: {e}")
         return None
+
+
+def recent() -> List[Tuple[str, dict]]:
+    """The logins registered in the last RELAY_TTL_SECONDS that are still kept,
+    oldest first, with when each was registered (`registered_at`)."""
+    try:
+        since = time.time() - RELAY_TTL_SECONDS
+        redis_client = oauth_state.get_redis()
+        if redis_client is not None:
+            found = redis_client.zrangebyscore(_RECENT_KEY, since, "+inf", withscores=True)
+        else:
+            found = sorted(((s, at) for s, at in _recent_fallback.items() if at >= since), key=lambda e: e[1])
+        logins = []
+        for raw, at in found:
+            state = raw.decode() if isinstance(raw, bytes) else raw
+            login = login_for(state)
+            if login:
+                logins.append((state, {**login, "registered_at": at}))
+        return logins
+    except Exception as e:
+        logger.warning(f"Could not list recent Meta signups: {e}")
+        return []
+
+
+def hold_token(token: str) -> Optional[str]:
+    """Keep a token got without a code (encrypted, for a few minutes), and
+    return what stands in for the code: a finisher redeems it as one
+    (held_token). None when it can't be kept."""
+    code = HELD_PREFIX + secrets.token_urlsafe(32)
+    try:
+        if store_state(_HELD, code, encrypt_value(token), only_new=True, ttl_seconds=HELD_TTL_SECONDS):
+            return code
+    except Exception as e:
+        logger.error(f"Could not hold a Meta signup's token: {e}")
+    return None
+
+
+def held_token(code: Optional[str]) -> Optional[str]:
+    """The token a held code stands for, taken once; None for any other code."""
+    if not code or not code.startswith(HELD_PREFIX):
+        return None
+    try:
+        return decrypt_value(pop_state(_HELD, code))
+    except Exception as e:
+        logger.error(f"Could not read a Meta signup's held token: {e}")
+        return None
+
+
+def _note_recent(state: str) -> None:
+    """Listed for recent(); the login stands without it."""
+    now = time.time()
+    try:
+        redis_client = oauth_state.get_redis()
+        if redis_client is None:
+            for old in [s for s, at in _recent_fallback.items() if at < now - RELAY_TTL_SECONDS]:
+                _recent_fallback.pop(old, None)
+            _recent_fallback[state] = now
+            return
+        pipe = redis_client.pipeline()
+        pipe.zadd(_RECENT_KEY, {state: now})
+        pipe.zremrangebyscore(_RECENT_KEY, "-inf", now - RELAY_TTL_SECONDS)
+        pipe.expire(_RECENT_KEY, RELAY_TTL_SECONDS)
+        pipe.execute()
+    except Exception as e:
+        logger.warning(f"Could not list a Meta signup as recent: {e}")
 
 
 def _store(kind: str, state: str, value: Any) -> bool:

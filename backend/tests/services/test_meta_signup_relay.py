@@ -165,3 +165,110 @@ def test_someone_else_s_state_never_becomes_their_latest(state):
     register(state, "org:2")
     assert not register(state, person="org:1:user:1")
     assert relay.latest("org:1:user:1", "org:1") is None
+
+
+@pytest.fixture
+def no_recent(monkeypatch):
+    monkeypatch.setattr(relay, "_recent_fallback", {})
+
+
+def test_recent_lists_logins_kept_from_the_last_half_hour(no_recent, monkeypatch):
+    first, second, old = (str(uuid.uuid4()) for _ in range(3))
+    now = [1000.0]
+    monkeypatch.setattr(relay.time, "time", lambda: now[0])
+    register(first)
+    now[0] = 1100.0
+    register(second)
+    relay._recent_fallback[old] = 1100.0 - relay.RELAY_TTL_SECONDS - 1  # long gone
+    now[0] = 1200.0
+    assert [(s, login["registered_at"]) for s, login in relay.recent()] == [(first, 1000.0), (second, 1100.0)]
+
+
+def test_recent_leaves_out_a_login_no_longer_kept(no_recent, state):
+    register(state)
+    oauth_state._fallback.clear()
+    assert relay.recent() == []
+
+
+def test_a_refused_registration_is_not_recent(no_recent, state):
+    register(state)
+    assert not register(state, owner="org:2")
+    assert [s for s, _ in relay.recent()] == [state]
+
+
+def test_recent_logins_on_redis(monkeypatch, state):
+    """As the Redis store keeps them: a sorted set by when, trimmed and expiring."""
+    redis = FakeRedis()
+    monkeypatch.setattr(oauth_state, "get_redis", lambda: redis)
+    register(state)
+    assert [s for s, _ in relay.recent()] == [state]
+    assert redis.expiry[relay._RECENT_KEY] == relay.RELAY_TTL_SECONDS
+
+
+def test_listing_a_login_failing_still_registers_it(monkeypatch, state):
+    monkeypatch.setattr(relay, "_recent_fallback", BrokenDict())
+    assert register(state)
+    assert relay.recent() == []
+
+
+def test_a_held_token_is_redeemed_once_by_its_code():
+    code = relay.hold_token("TOKEN")
+    assert code.startswith(relay.HELD_PREFIX)
+    # Kept encrypted
+    assert "TOKEN" not in str(oauth_state._fallback)
+    assert relay.held_token(code) == "TOKEN"
+    assert relay.held_token(code) is None
+
+
+def test_other_codes_are_not_held_tokens():
+    assert relay.held_token("AQDx-meta-code") is None
+    assert relay.held_token(relay.HELD_PREFIX + "made-up") is None
+    assert relay.held_token(None) is None
+
+
+class BrokenDict(dict):
+    def items(self):
+        raise RuntimeError("down")
+
+
+class FakeRedis:
+    """The sorted-set calls the relay makes, and plain get/set for the state store."""
+
+    def __init__(self):
+        self.values, self.sets, self.expiry = {}, {}, {}
+
+    def set(self, key, value, ex=None, nx=False):
+        if nx and key in self.values:
+            return False
+        self.values[key] = value
+        return True
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def pipeline(self):
+        return FakePipe(self)
+
+    def zrangebyscore(self, key, low, high, withscores=False):
+        members = sorted(self.sets.get(key, {}).items(), key=lambda e: e[1])
+        return [(m.encode(), at) for m, at in members if at >= low]
+
+
+class FakePipe:
+    def __init__(self, redis):
+        self.redis, self.calls = redis, []
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: self.calls.append((name, args))
+
+    def execute(self):
+        for name, args in self.calls:
+            if name == "zadd":
+                self.redis.sets.setdefault(args[0], {}).update(args[1])
+            elif name == "zremrangebyscore":
+                kept = self.redis.sets.get(args[0], {})
+                for member in [m for m, at in kept.items() if at <= args[2]]:
+                    kept.pop(member)
+            elif name == "expire":
+                self.redis.expiry[args[0]] = args[1]
+        return []

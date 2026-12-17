@@ -20,7 +20,7 @@ export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workf
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, unpublishHelpCenter, type Article, type HelpCenterChat,
 } from './api/help-center'
-export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
+export { connectEmail, emailStatus, listChannelAccounts, openWhatsAppSignup, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'
 export { createAgent, enableLeadCapture, type LeadField, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
 export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
@@ -49,8 +49,8 @@ export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {
-  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
-  signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
+  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaBusiness, metaSaysAccountShared, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
+  signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaBusiness, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
 export {
   installSlackWorkspace, slackPerson, slackSignature, threadedSlackWorkspace, SlackChannelThread, SlackThreadedDm,
