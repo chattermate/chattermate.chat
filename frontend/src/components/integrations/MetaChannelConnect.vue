@@ -286,7 +286,7 @@ const saveAgent = async () => {
               :busy="signingUp"
               @variant="chooseVariant"
             />
-            <!-- Read before Meta's window takes the screen (a phone's last page needs Back) -->
+            <!-- Read before Meta's window takes the screen (WhatsApp's last page needs its button) -->
             <SignupSteps :steps="signupSteps" :current="signupStep" title="How it works" />
             <p v-if="signupError" class="meta-signup-error" role="alert">{{ signupError }}</p>
             <!-- The notice's business login is the way forward, so this steps back -->

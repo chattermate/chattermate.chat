@@ -47,10 +47,29 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     // The dashboard must take this for a phone, or these tests prove nothing about phones
     expect(await isTouchScreen(page)).toBe(true)
     const integrations = await connectFormFor(adminApi, page)
-    // Read before Meta's window takes the screen: its last page needs Back on a phone
-    await expect(integrations.signupSteps()).toContainText('press Back instead of "Add payment method"')
+    // Read before Meta's window takes the screen: only its last page's button sends it back
+    await expect(integrations.signupSteps()).toContainText('tap "Continue to feature setup", not Back')
+    await expect(integrations.signupSteps()).toContainText('Facebook opens WhatsApp Manager: come back to ChatterMate')
     const meta = await integrations.signUpWithMeta()
     await meta.continue()
+    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
+    const { name, names } = await connectedNumber(integrations, adminApi)
+    expect(names).toContain(name)
+  })
+
+  test('says to run it again when Meta\'s window closed with nothing sent back, and connects the second time @channels', async ({ adminApi, page }) => {
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    await meta.closeWithoutContinuing()
+    await page.bringToFront()
+    await expect(integrations.signupError()).toHaveText(
+      'Facebook didn\'t send the connection back. Run it again and tap "Continue to feature setup" at the end.')
+    // Nothing connected: the form is back at its start (other tests share the org's numbers)
+    await expect(integrations.connectedWhatsAppNumber()).toHaveCount(0)
+
+    const again = await integrations.signUpWithMeta()
+    await expect(integrations.signupError()).toHaveCount(0)
+    await again.continue()
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
     const { name, names } = await connectedNumber(integrations, adminApi)
     expect(names).toContain(name)

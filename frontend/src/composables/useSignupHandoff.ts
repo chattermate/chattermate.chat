@@ -97,6 +97,10 @@ export interface SignupHandoffOptions<S extends ServerSignupStatus> {
   server?: SignupServer<S>
   /** The server's word on how a login ended */
   settled?: (pending: PendingSignup, outcome: S) => void | Promise<void>
+  /** The popup closed and this page is in front again with nothing back from
+   *  it (Back on Meta's last page closes a phone's tab before it sends any).
+   *  Whatever comes back later is still finished. */
+  nothingBack?: () => void
 }
 
 /** A login the server took on for this page, once it says so. */
@@ -108,7 +112,7 @@ interface ServerLogin {
 export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStatus>(
   channel: SignupChannel,
   finish: (pending: PendingSignup, result: SignupResult) => Promise<void>,
-  { ready = () => true, accountId = null, server, settled }: SignupHandoffOptions<S> = {},
+  { ready = () => true, accountId = null, server, settled, nothingBack }: SignupHandoffOptions<S> = {},
 ) {
   /** Our popup is open and nothing has come back from it yet */
   const waiting = ref(false)
@@ -120,6 +124,8 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
   let serverTimer: number | undefined
   // A question to the server is in flight
   let asking = false
+  // The last question to the server went unanswered: it may have heard what this page hasn't
+  let unanswered = false
   // The last login finished, so a late answer for it is never finished again
   let finishedState: string | null = null
   // The login this page started, for when its result can't be read here and
@@ -165,8 +171,10 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     let found: S | null
     try {
       found = await server.status(login.pending.state)
+      unanswered = false
     } catch {
       // Unreachable for now: the next look asks again
+      unanswered = true
       return
     } finally {
       asking = false
@@ -260,7 +268,9 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     let known: S | null = null
     try {
       known = await server!.status(pending.state)
+      unanswered = false
     } catch {
+      unanswered = true
       return false
     }
     if (known) {
@@ -310,8 +320,15 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     return { pending: started, result: { state: message.state, code: message.code ?? null, error: message.error ?? null } }
   }
 
-  /** Stop waiting, unless a result has come back meanwhile. */
-  const giveUp = () => void resume().finally(() => { waiting.value = false })
+  /** Stop waiting, unless a result has come back meanwhile; say so when none has. */
+  const giveUp = () => {
+    unanswered = false
+    void resume().finally(() => {
+      // Still waiting: neither this page nor the server (when it answered) has heard from it
+      if (waiting.value && !unanswered) nothingBack?.()
+      waiting.value = false
+    })
+  }
 
   /** The person went back in the dialog: it no longer waits on Meta's window.
    *  The login goes on: what comes back from it is still finished, and the

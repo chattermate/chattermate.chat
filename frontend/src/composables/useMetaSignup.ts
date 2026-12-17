@@ -64,7 +64,7 @@ import {
   type SignupResult,
 } from '@/utils/metaSignupHandoff'
 import { dashboardSignupServer } from '@/utils/metaSignupServer'
-import { finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+import { finishStep, signupSteps, whatsAppNothingBack, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -365,6 +365,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
 
   /** Run a login's finishing step, keeping its failure on screen. */
   const finishing = async (step: () => Promise<void>) => {
+    signupError.value = ''
     busy.value = true
     connectingHere.value = true
     try {
@@ -401,8 +402,13 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
 
   /** How the server says our own popup's login ended. */
   const settleOnServer = (_pending: PendingSignup, outcome: MetaSignupStatus) => {
-    if (outcome.status === 'failed') signupError.value = outcome.error
-    else if (outcome.status === 'pick_page') offerPages(outcome)
+    if (outcome.status === 'failed') {
+      signupError.value = outcome.error
+      return
+    }
+    // It came back after all
+    signupError.value = ''
+    if (outcome.status === 'pick_page') offerPages(outcome)
     else if (outcome.status === 'pick_number') numberChoice.value = { pick_id: outcome.pick_id, numbers: outcome.numbers }
     else if (outcome.status === 'connected') connectedOnServer(outcome.account)
   }
@@ -413,12 +419,18 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     else whatsAppConnected(account)
   }
 
+  // WhatsApp's last page sends it back only through its button, which is easily missed
+  const whatsAppNothingBackHere = () => {
+    if (channel === 'whatsapp') signupError.value = whatsAppNothingBack(isTouchDevice() ? 'phone' : 'computer')
+  }
+
   // A resumed signup finished here that went the extension's way waits until it is restored
   const handoff = useSignupHandoff(channel, finishPopupSignup, {
     ready: () => !resumingVariant || variantChosen.value,
     accountId: reconnecting?.id ?? null,
     server: dashboardSignupServer(channel, () => signupVariant.value),
     settled: settleOnServer,
+    nothingBack: whatsAppNothingBackHere,
   })
 
   /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */

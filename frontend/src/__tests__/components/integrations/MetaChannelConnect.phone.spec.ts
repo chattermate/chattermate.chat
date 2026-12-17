@@ -23,6 +23,9 @@ import { defineComponent, h } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { SignupVariant } from '@/utils/metaSdk'
 
+/** What the dialog says when Meta's window closed with nothing sent back */
+const NOTHING_BACK = 'Facebook didn\'t send the connection back. Run it again and tap "Continue to feature setup" at the end.'
+
 const variantConnect = vi.hoisted(() => vi.fn())
 const VARIANT: SignupVariant = {
   extras: { featureType: 'special' },
@@ -139,7 +142,7 @@ describe('One-click connect on a phone', () => {
     expect(wrapper.text()).toContain('Shop is connected')
   })
 
-  it('stops waiting when the window reads as closed, and still finishes a late result', async () => {
+  it('stops waiting when the window reads as closed, says nothing came back, and still finishes a late result', async () => {
     vi.useFakeTimers()
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     try {
@@ -150,12 +153,14 @@ describe('One-click connect on a phone', () => {
       login.popup.closed = true
       await vi.advanceTimersByTimeAsync(600)
       expect(wrapper.find('.meta-signup-btn').attributes('disabled')).toBeUndefined()
-      expect(wrapper.find('.meta-signup-error').exists()).toBe(false)
+      // Back on Meta's last page closes the tab before it sends anything
+      expect(wrapper.find('.meta-signup-error').text()).toBe(NOTHING_BACK)
 
       answerLogin(login.urls[0].searchParams.get('state'), { code: 'CODE', reaches: 'nothing' })
       document.dispatchEvent(new Event('visibilitychange'))
       await flushPromises()
       expect(channelsService.connectWhatsAppEmbeddedSignup).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('.meta-signup-error').exists()).toBe(false)
     } finally {
       vi.useRealTimers()
       vi.mocked(document.hasFocus).mockRestore()
@@ -173,12 +178,14 @@ describe('One-click connect on a phone', () => {
       login.popup.closed = true
       await vi.advanceTimersByTimeAsync(600)
       expect(wrapper.find('.meta-signup-btn').attributes('disabled')).toBeDefined()
+      expect(wrapper.find('.meta-signup-error').exists()).toBe(false)
 
       // The person closes it without finishing and is back on the page
       inFront.mockReturnValue(true)
       window.dispatchEvent(new Event('focus'))
       await flushPromises()
       expect(wrapper.find('.meta-signup-btn').attributes('disabled')).toBeUndefined()
+      expect(wrapper.find('.meta-signup-error').text()).toBe(NOTHING_BACK)
       expect(channelsService.connectWhatsAppEmbeddedSignup).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
