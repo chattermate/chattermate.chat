@@ -20,24 +20,26 @@ import { finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignu
 import type { SignupVariant } from '@/utils/metaSdk'
 
 describe('signupSteps', () => {
-  it('on a phone, says to press Back on WhatsApp\'s last page instead of its buttons', () => {
+  it('on a phone, says to tap Continue to feature setup on WhatsApp\'s last page, not Back (Back closes the tab)', () => {
     const steps = signupSteps('whatsapp', 'phone')
     expect(steps).toHaveLength(4)
     expect(steps[1]).toContain('tap Continue')
-    expect(steps[2]).toMatch(/"Your account is connected", press Back instead of "Add payment method" or "Continue to feature setup"/)
-    expect(steps[finishStep(steps)]).toBe('ChatterMate finishes the connection by itself.')
+    expect(steps[2]).toBe('When Facebook says "Your account is connected", tap "Continue to feature setup", not Back.')
+    expect(steps[finishStep(steps)]).toBe('Come back to ChatterMate from WhatsApp Manager, and it finishes the connection by itself.')
   })
 
-  it('in Meta\'s SDK window on a computer, says to close it', () => {
+  it('in Meta\'s SDK window on a computer, says to close it: the SDK has the login already', () => {
     const steps = signupSteps('whatsapp', 'sdk')
     expect(steps[1]).toContain('click Continue')
     expect(steps[2]).toContain('close its window')
+    expect(steps[finishStep(steps)]).toBe('ChatterMate finishes the connection by itself.')
   })
 
-  it('in our own window on a computer, never says to close it: its code comes back only by going on', () => {
+  it('in our own window on a computer, says to click Continue to feature setup: its code comes back only by going on', () => {
     const steps = signupSteps('whatsapp', 'computer')
-    expect(steps[2]).toContain('go back a page')
+    expect(steps[2]).toContain('click "Continue to feature setup"')
     expect(steps[2]).not.toContain('close')
+    expect(steps[finishStep(steps)]).toContain('Come back to ChatterMate from WhatsApp Manager')
   })
 
   it.each([
@@ -58,7 +60,7 @@ describe('signupSteps', () => {
     const steps = signupSteps('whatsapp', 'phone', variant)
     expect(steps).toEqual([
       'Own first.', 'Own second, tap Next.', 'Own third.',
-      signupSteps('whatsapp', 'phone')[2], 'ChatterMate finishes the connection by itself.',
+      signupSteps('whatsapp', 'phone')[2], signupSteps('whatsapp', 'phone')[3],
     ])
     expect(finishStep(steps)).toBe(4)
     // A variant with nothing of its own keeps the channel's

@@ -63,16 +63,18 @@ const fakeServer = () => {
 const page = (server?: SignupServer<Outcome>, channel: 'whatsapp' | 'messenger' = 'whatsapp') => {
   const finish = vi.fn(async () => undefined)
   const settled = vi.fn()
+  const nothingBack = vi.fn()
   let handoff: ReturnType<typeof useSignupHandoff<Outcome>> | null = null
   const wrapper = mount(defineComponent({
     setup: () => {
-      handoff = useSignupHandoff<Outcome>(channel, finish, { server, settled })
+      handoff = useSignupHandoff<Outcome>(channel, finish, { server, settled, nothingBack })
       return () => h('div')
     },
   }))
   return {
     finish,
     settled,
+    nothingBack,
     wrapper,
     start: (details: { variant?: Record<string, unknown> } = {}) =>
       handoff!.start((state) => `https://facebook.test/dialog?state=${state}`, { accountId: null, variant: details.variant ?? null }),
@@ -253,6 +255,38 @@ describe('a Meta login the server finishes', () => {
     ended(stateOf(meta))
     await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
     expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing came back when Meta\'s window closed without its login, and still hears the server after', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const meta = fakeMetaLogin({ hold: true })
+    const { server, ended } = fakeServer()
+    const { nothingBack, settled, start, waiting } = page(server)
+    start()
+    // Back on Facebook's last page closed its tab: nothing reached us or the server
+    meta.popup.closed = true
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(nothingBack).toHaveBeenCalledTimes(1)
+    expect(waiting()).toBe(false)
+    // It finished there after all: the server's word still lands
+    ended(stateOf(meta))
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing when the login came back before Meta\'s window closed', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const meta = fakeMetaLogin({ hold: true })
+    const { server, delivered } = fakeServer()
+    const { nothingBack, start, finishing } = page(server)
+    start()
+    delivered(stateOf(meta))
+    meta.popup.closed = true
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(finishing()).toBe(true)
+    expect(nothingBack).not.toHaveBeenCalled()
   })
 
   it('stops asking, and showing it finishing, once the login\'s code has run out', async () => {

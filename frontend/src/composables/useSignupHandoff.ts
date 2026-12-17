@@ -97,6 +97,8 @@ export interface SignupHandoffOptions<S extends ServerSignupStatus> {
   server?: SignupServer<S>
   /** The server's word on how a login ended */
   settled?: (pending: PendingSignup, outcome: S) => void | Promise<void>
+  /** Meta's window closed and nothing came back from it (the server may still hear later) */
+  nothingBack?: () => void
 }
 
 /** A login the server took on for this page, once it says so. */
@@ -108,7 +110,7 @@ interface ServerLogin {
 export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStatus>(
   channel: SignupChannel,
   finish: (pending: PendingSignup, result: SignupResult) => Promise<void>,
-  { ready = () => true, accountId = null, server, settled }: SignupHandoffOptions<S> = {},
+  { ready = () => true, accountId = null, server, settled, nothingBack }: SignupHandoffOptions<S> = {},
 ) {
   /** Our popup is open and nothing has come back from it yet */
   const waiting = ref(false)
@@ -310,8 +312,15 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     return { pending: started, result: { state: message.state, code: message.code ?? null, error: message.error ?? null } }
   }
 
-  /** Stop waiting, unless a result has come back meanwhile. */
-  const giveUp = () => void resume().finally(() => { waiting.value = false })
+  /** Stop waiting, unless a result has come back meanwhile; say so when none did. */
+  const giveUp = () => {
+    const state = started?.state ?? onServer?.pending.state ?? null
+    void resume().finally(() => {
+      const ended = state === null || state === finishedState
+      if (waiting.value && !finishing.value && !ended) nothingBack?.()
+      waiting.value = false
+    })
+  }
 
   /** The person went back in the dialog: it no longer waits on Meta's window.
    *  The login goes on: what comes back from it is still finished, and the

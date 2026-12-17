@@ -139,7 +139,7 @@ describe('One-click connect on a phone', () => {
     expect(wrapper.text()).toContain('Shop is connected')
   })
 
-  it('stops waiting when the window reads as closed, and still finishes a late result', async () => {
+  it('stops waiting when the window reads as closed, says nothing came back, and still finishes a late result', async () => {
     vi.useFakeTimers()
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
     try {
@@ -150,12 +150,13 @@ describe('One-click connect on a phone', () => {
       login.popup.closed = true
       await vi.advanceTimersByTimeAsync(600)
       expect(wrapper.find('.meta-signup-btn').attributes('disabled')).toBeUndefined()
-      expect(wrapper.find('.meta-signup-error').exists()).toBe(false)
+      expect(wrapper.find('.meta-signup-error').text()).toContain('tap "Continue to feature setup" at the end')
 
       answerLogin(login.urls[0].searchParams.get('state'), { code: 'CODE', reaches: 'nothing' })
       document.dispatchEvent(new Event('visibilitychange'))
       await flushPromises()
       expect(channelsService.connectWhatsAppEmbeddedSignup).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('.meta-signup-error').exists()).toBe(false)
     } finally {
       vi.useRealTimers()
       vi.mocked(document.hasFocus).mockRestore()

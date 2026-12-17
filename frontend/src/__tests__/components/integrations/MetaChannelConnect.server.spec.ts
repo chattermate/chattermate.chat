@@ -195,7 +195,7 @@ describe('One-click connect our server finishes', () => {
     await signUp(wrapper)
     vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'finishing' })
     await backInView()
-    expect(wrapper.find('[aria-current="step"]').text()).toContain('ChatterMate finishes the connection by itself.')
+    expect(wrapper.find('[aria-current="step"]').text()).toContain('finishes the connection by itself.')
   })
 
   it('passes on a code that reaches the page instead of redeeming it', async () => {
@@ -235,7 +235,7 @@ describe('One-click connect our server finishes', () => {
     const steps = wrapper.findAll('.signup-steps li').map((step) => step.text())
     expect(steps[0]).toContain('Link the special app.')
     expect(steps).toHaveLength(4)
-    expect(steps.at(-1)).toContain('ChatterMate finishes the connection by itself.')
+    expect(steps.at(-1)).toContain('finishes the connection by itself.')
   })
 
   it('registers the extension\'s way with what was chosen for it', async () => {

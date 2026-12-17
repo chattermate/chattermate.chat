@@ -38,6 +38,12 @@ def test_meta_test_number_is_named_as_such():
     ({"display_phone_number": "+27 76 000 0000", "name_status": "DECLINED"}, LIMITED, "rejected"),
     ({"display_phone_number": "+27 76 000 0000", "quality_rating": "RED"}, LIMITED, "Low quality"),
     ({"display_phone_number": "+27 76 000 0000", "code_verification_status": "EXPIRED"}, PENDING, "verification expired"),
+    ({"display_phone_number": "+27 76 000 0000", "code_verification_status": "EXPIRED",
+      "health_status": {"can_send_message": "LIMITED"}}, PENDING, "verification expired"),
+    # Expired long ago, and Meta says it sends: nothing to fix
+    ({"display_phone_number": "+91 74830 91307", "account_mode": "LIVE", "name_status": "APPROVED",
+      "quality_rating": "GREEN", "code_verification_status": "EXPIRED",
+      "health_status": {"can_send_message": "AVAILABLE"}}, READY, "Ready"),
     ({"display_phone_number": "+1 555 000 0000", "health_status": {"can_send_message": "BLOCKED"}}, BLOCKED, "Blocked"),
 ])
 def test_status_line(fields, state, words):

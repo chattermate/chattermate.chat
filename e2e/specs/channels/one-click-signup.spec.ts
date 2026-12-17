@@ -47,8 +47,8 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     // The dashboard must take this for a phone, or these tests prove nothing about phones
     expect(await isTouchScreen(page)).toBe(true)
     const integrations = await connectFormFor(adminApi, page)
-    // Read before Meta's window takes the screen: its last page needs Back on a phone
-    await expect(integrations.signupSteps()).toContainText('press Back instead of "Add payment method"')
+    // Read before Meta's window takes the screen: its last page needs Continue to feature setup on a phone
+    await expect(integrations.signupSteps()).toContainText('tap "Continue to feature setup", not Back')
     const meta = await integrations.signUpWithMeta()
     await meta.continue()
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()

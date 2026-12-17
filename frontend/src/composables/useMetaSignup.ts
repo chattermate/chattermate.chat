@@ -62,7 +62,7 @@ import {
   type SignupResult,
 } from '@/utils/metaSignupHandoff'
 import { dashboardSignupServer } from '@/utils/metaSignupServer'
-import { finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+import { NOTHING_BACK, finishStep, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -236,6 +236,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   const whatsAppConnected = (account: ChannelAccount) => {
+    // A login whose window closed early can still finish on the server
+    signupError.value = ''
     onConnected(account)
     const name = account.display_name || 'WhatsApp'
     if (isTestNumberProblem(account)) {
@@ -375,6 +377,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     accountId: reconnecting?.id ?? null,
     server: dashboardSignupServer(channel, () => signupVariant.value),
     settled: settleOnServer,
+    // Closing Messenger's or Instagram's window is the customer's own choice
+    nothingBack: channel === 'whatsapp' ? () => { signupError.value = NOTHING_BACK } : undefined,
   })
 
   /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */

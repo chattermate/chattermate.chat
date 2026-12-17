@@ -96,7 +96,10 @@ def number_status(fields: Optional[dict]) -> Optional[NumberStatus]:
             "Connect your own WhatsApp number to reply to every customer.",
             "Just testing? On developers.facebook.com, open your app, go to WhatsApp, then API Setup, and add numbers under To.",
         ))
-    if str(fields.get("code_verification_status") or "").upper() == "EXPIRED":
+    # Meta marks long-verified numbers EXPIRED too: it matters only while Meta
+    # doesn't also say the number can send (CoachIQ's, 17 Dec 2026, could)
+    if (str(fields.get("code_verification_status") or "").upper() == "EXPIRED"
+            and health.get("can_send_message") != "AVAILABLE"):
         return NumberStatus(PENDING, "Number verification expired: verify it again in WhatsApp Manager", details)
     if name_status == "DECLINED":
         return NumberStatus(LIMITED, "Display name rejected: change it in WhatsApp Manager", details)

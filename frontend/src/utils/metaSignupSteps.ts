@@ -15,9 +15,12 @@ limitations under the License.
 */
 /**
  * What to tap in Meta's window, for the steps shown while a one-click connect
- * runs (the dashboard's dialog and the Shopify app). Meta's last WhatsApp
- * page ("Your account is connected") doesn't always send the window back on
- * a phone: pressing Back does, and its buttons lead elsewhere.
+ * runs (the dashboard's dialog and the Shopify app). On a phone, and in our
+ * own window on a computer, Meta's last WhatsApp page ("Your account is
+ * connected") hands the login back only when "Continue to feature setup" is
+ * tapped: Meta then opens WhatsApp Manager in a new tab. Back closes the tab
+ * (it has no history), and the login never comes back (seen on Android
+ * Chrome, 2026-12-17).
  */
 
 import type { SignupChannel, SignupVariant } from '@/utils/metaSdk'
@@ -28,12 +31,18 @@ export const finishStep = (steps: string[]): number => steps.length - 1
 /** Where Meta's window runs: a phone's tab, Meta's SDK window, or our own window on a computer. */
 export type SignupWindow = 'phone' | 'sdk' | 'computer'
 
+/** Meta's button on its last WhatsApp page that hands the login back. */
+export const CONTINUE = 'Continue to feature setup'
+
+/** Said when Meta's WhatsApp window closed and its login never came back. */
+export const NOTHING_BACK = `Facebook didn't send the connection back. Start again and tap "${CONTINUE}" at the end.`
+
 const LAST: Record<SignupChannel, Record<SignupWindow, string>> = {
   whatsapp: {
-    phone: 'When Facebook says "Your account is connected", press Back instead of "Add payment method" or "Continue to feature setup".',
+    phone: `When Facebook says "Your account is connected", tap "${CONTINUE}", not Back.`,
     // The SDK has the code already; our own window only hands it over by going on
     sdk: 'When Facebook says "Your account is connected", close its window if it stays open.',
-    computer: 'When Facebook says "Your account is connected", go back a page in its window if it stays open.',
+    computer: `When Facebook says "Your account is connected", click "${CONTINUE}".`,
   },
   messenger: {
     phone: 'If Facebook stays on its last page, press Back to return to ChatterMate.',
@@ -46,6 +55,13 @@ const LAST: Record<SignupChannel, Record<SignupWindow, string>> = {
     computer: "Instagram's window closes by itself when you're done.",
   },
 }
+
+/** ChatterMate's own step, last. Where Meta's last WhatsApp page leads on to
+ *  WhatsApp Manager, it says to come back from there. */
+const finishing = (channel: SignupChannel, where: SignupWindow): string =>
+  channel === 'whatsapp' && where !== 'sdk'
+    ? 'Come back to ChatterMate from WhatsApp Manager, and it finishes the connection by itself.'
+    : 'ChatterMate finishes the connection by itself.'
 
 /** Where a WhatsApp signup runs on this device (as useMetaSignup and the Shopify app choose). */
 export const whatsAppSignupWindow = (touch: boolean, sdkLoaded: boolean): SignupWindow =>
@@ -70,5 +86,5 @@ export function signupSteps(channel: SignupChannel, where: SignupWindow, variant
     ],
   }
   const before = variant?.steps?.(where === 'phone') ?? first[channel]
-  return [...before, LAST[channel][where], 'ChatterMate finishes the connection by itself.']
+  return [...before, LAST[channel][where], finishing(channel, where)]
 }
