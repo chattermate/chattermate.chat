@@ -1,0 +1,111 @@
+/*
+Copyright 2024-2026 ChatterMate
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+/**
+ * App-wide, for one-click Meta logins the server finishes: the person may be
+ * on any page by the time it ends, or the app may have spent it in the
+ * background (a phone hands Facebook the screen). Asks the server now and
+ * then while a login is pending, and as soon as the app is in front again,
+ * then says how it ended. A login that needs the person (Messenger's Page to
+ * pick, or one this browser must finish itself) offers the way to its dialog.
+ *
+ * The page the dialogs open from follows its logins itself
+ * (useResumedSignupDialog), so this waits while it is mounted.
+ */
+
+import { onBeforeUnmount, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
+import { signupsFollowedOnPage } from '@/composables/useResumedSignupDialog'
+import { SERVER_POLL_MS } from '@/composables/useSignupHandoff'
+import { channelLabel } from '@/utils/channelGlyphs'
+import { clearPendingSignup, pendingSignup, signupResultFor, type PendingSignup } from '@/utils/metaSignupHandoff'
+import { onPageReturn } from '@/utils/pageReturn'
+
+/** What the watcher asks of the server about a login. */
+export interface SignupWatchServer {
+  /** How it is going; null once the server doesn't keep it */
+  status: (state: string) => Promise<{ status: string; error?: string } | null>
+  /** Done with it: the server stops offering it */
+  forget: (state: string) => Promise<void>
+}
+
+export function useSignupWatcher(server: SignupWatchServer) {
+  const router = useRouter()
+  let asking = false
+  let timer: number | undefined
+  // Logins already told about, or that the server doesn't keep
+  const settled = new Set<string>()
+
+  const finishInDialog = (pending: PendingSignup, message: string) => {
+    settled.add(pending.state)
+    toast(message, {
+      action: { label: 'Continue', onClick: () => void router.push(pending.returnTo) },
+      duration: Infinity,
+    })
+  }
+
+  const ended = (pending: PendingSignup) => {
+    settled.add(pending.state)
+    clearPendingSignup()
+    void server.forget(pending.state).catch(() => undefined)
+  }
+
+  const check = async () => {
+    if (asking || signupsFollowedOnPage() || document.visibilityState !== 'visible') return
+    const pending = pendingSignup()
+    if (!pending || settled.has(pending.state)) return
+    const label = channelLabel(pending.channel)
+    // The server first, even for a login not marked as its: the page may have
+    // left before it heard the server took it on
+    asking = true
+    let found: Awaited<ReturnType<SignupWatchServer['status']>>
+    try {
+      found = await server.status(pending.state)
+    } catch {
+      // Unreachable for now: asked again on the next tick
+      return
+    } finally {
+      asking = false
+    }
+    if (pendingSignup()?.state !== pending.state || settled.has(pending.state)) return
+    if (found === null) {
+      // Not the server's: what came back here is for this browser to finish
+      if (signupResultFor(pending.state)) finishInDialog(pending, `Finish connecting ${label}`)
+      else settled.add(pending.state)
+    } else if (found.status === 'connected') {
+      ended(pending)
+      toast.success(`${label} connected`)
+    } else if (found.status === 'failed') {
+      ended(pending)
+      toast.error(`${label} wasn't connected`, { description: found.error })
+    } else if (found.status === 'pick_page') {
+      finishInDialog(pending, `Choose your Page to finish connecting ${label}`)
+    }
+  }
+
+  let stopReturns = () => {}
+  onMounted(() => {
+    timer = window.setInterval(() => void check(), SERVER_POLL_MS)
+    stopReturns = onPageReturn(() => void check())
+    void check()
+  })
+  onBeforeUnmount(() => {
+    window.clearInterval(timer)
+    stopReturns()
+  })
+
+  return { check }
+}

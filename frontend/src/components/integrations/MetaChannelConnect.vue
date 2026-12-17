@@ -27,6 +27,7 @@ import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
 import MetaOwnAppWebhook from './MetaOwnAppWebhook.vue'
+import SignupSteps from './SignupSteps.vue'
 import type { SignupVariant } from '@/utils/metaSdk'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useMetaSignup } from '@/composables/useMetaSignup'
@@ -123,6 +124,8 @@ const {
   signupEnabled,
   signingUp,
   finishingConnection,
+  steps: signupSteps,
+  currentStep: signupStep,
   showManualForm,
   signupPages,
   signupNotice,
@@ -269,6 +272,8 @@ const saveAgent = async () => {
             :busy="signingUp"
             @variant="chooseVariant"
           />
+          <!-- Read before Meta's window takes the screen (a phone's last page needs Back) -->
+          <SignupSteps :steps="signupSteps" :current="signupStep" />
           <p v-if="signupError" class="meta-signup-error" role="alert">{{ signupError }}</p>
           <!-- The notice's business login is the way forward, so this steps back -->
           <button

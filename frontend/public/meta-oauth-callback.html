@@ -6,14 +6,15 @@
   Meta redirects the login popup here with ?code&state. This writes them down
   for the dashboard (see src/utils/metaSignupHandoff.ts, whose
   SIGNUP_RESULT_KEY is the key below), tells the opener if it still has one,
-  and closes. On phones the opener is often gone or reloaded, so when the
-  window can't close it offers the way back; the dashboard finishes from what
-  was written down. It also leaves them with the server
-  (backend/app/services/meta_signup_relay.py) for a page that can read neither:
-  one framed inside another site (the Shopify app in Shopify admin) reads its
-  own localStorage, and Shopify's mobile app opens this window in another
-  browser. It's a static file (not the SPA) so the popup stays light,
-  and it must be registered as a Valid OAuth Redirect URI on the Meta app.
+  and closes. It also hands them to the server
+  (backend/app/services/meta_signup_relay.py), which connects the account at
+  once. On phones the window can't close (the opener is gone or reloaded, or
+  Facebook made it a tab of its own), so it follows the login on the server and
+  shows how it ended, with the way back. A login no page registered with the
+  server is finished by its page from what was written down: then it only
+  offers the way back. Opening this URL again (a link scanner) changes nothing.
+  It's a static file (not the SPA) so the popup stays light, and it must be
+  registered as a Valid OAuth Redirect URI on the Meta app.
 -->
 <html>
   <head>
@@ -22,6 +23,8 @@
     <title>Connecting…</title>
     <style>
       body { font-family: system-ui, sans-serif; margin: 0; padding: 32px 20px; text-align: center; color: #1f2937; background: #fff; }
+      #status { font-size: 18px; font-weight: 600; }
+      #detail { margin: 8px auto 0; max-width: 28em; }
       a { display: inline-block; margin-top: 16px; padding: 12px 20px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
       [hidden] { display: none; }
       @media (prefers-color-scheme: dark) { body { color: #e5e7eb; background: #111827; } }
@@ -30,17 +33,22 @@
   <body>
     <!-- The API's address (window.APP_CONFIG), replaced at container startup -->
     <script src="/config.js"></script>
-    <p id="status">Connecting…</p>
-    <p id="back" hidden>
-      Almost done. Go back to ChatterMate to finish.<br />
-      <a id="back-link" href="/settings/integrations">Back to ChatterMate</a>
-    </p>
+    <div role="status" aria-live="polite">
+      <p id="status">Connecting…</p>
+      <p id="detail" hidden></p>
+    </div>
+    <a id="back-link" href="/settings/integrations" hidden>Back to ChatterMate</a>
     <script>
       (function () {
         var RESULT_KEY = 'cm.metaSignup.result'
         var PENDING_KEY = 'cm.metaSignup.pending'
         // How long a window that should have closed waits before offering the way back
         var STILL_OPEN_MS = 400
+        // Asking the server how the login went (PROGRESS_READS_PER_MINUTE in
+        // backend/app/api/channels/meta_signups.py), for as long as its code lasts
+        var PROGRESS_POLL_MS = 2500
+        var PROGRESS_FOR_MS = 10 * 60 * 1000
+        var CHANNELS = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram' }
         // The state our pages make (crypto.randomUUID()); the server takes no other
         // (STATE_PATTERN in backend/app/services/meta_signup_relay.py)
         var STATE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -68,19 +76,100 @@
           if (pending && pending.state === message.state) showBack(pending.returnTo)
         } catch (e) { /* keep the default way back */ }
 
-        // The server's copy (a POST of text, so no preflight; keepalive outlives the close below)
+        // What this page says once it's still open; text only (Meta's and the server's words)
+        var stillOpen = false
+        var shown = { status: 'Almost done', detail: 'Go back to ChatterMate to finish.' }
+        var show = function (status, detail) {
+          shown = { status: status, detail: detail }
+          if (!stillOpen) return
+          document.getElementById('status').textContent = status
+          var line = document.getElementById('detail')
+          line.textContent = detail || ''
+          line.hidden = !detail
+          document.getElementById('back-link').hidden = false
+        }
+
         // As apiPath() in src/config/api.ts: an API_URL ending in '/' would make '//channels', a 404
         var api = String((self.APP_CONFIG && self.APP_CONFIG.API_URL) || '').replace(/\/+$/, '')
-        if (api && window.fetch && STATE.test(message.state || '') && (message.code || message.error)) {
-          fetch(api + '/channels/meta/signup-results/' + message.state, {
+        var resultUrl = api + '/channels/meta/signup-results/' + message.state
+        var following = api && window.fetch && STATE.test(message.state || '') && (message.code || message.error)
+
+        // The server's copy (a POST of text, so no preflight; keepalive outlives the
+        // close below). Sent again while the server still waits for it; the first stands
+        var deliver = function () {
+          return fetch(resultUrl, {
             method: 'POST',
             // The server keeps at most MAX_ERROR_LENGTH (500) characters of Meta's words
             body: JSON.stringify({ code: message.code, error: message.error && message.error.slice(0, 500) }),
             keepalive: true,
-          })
-            .then(function (response) { return response.ok ? response.json() : null })
+          }).then(function (response) { return response.ok ? response.json() : null })
+        }
+
+        // How the server's finish went: the page that started it shows the same
+        var followed = false
+        var poller = null
+        var stopFollowing = function () {
+          if (poller) window.clearInterval(poller)
+          poller = null
+          document.removeEventListener('visibilitychange', onVisible)
+        }
+        var showProgress = function (found) {
+          var name = CHANNELS[found.channel] || 'Your account'
+          if (found.status === 'connected') {
+            show(name + ' connected', 'You can go back to ChatterMate.')
+          } else if (found.status === 'failed') {
+            show(name + " wasn't connected", found.error || 'Please try again from ChatterMate.')
+          } else if (found.status === 'pick_page') {
+            show('Almost done', 'Go back to ChatterMate to choose your Page.')
+          } else {
+            show('Finishing the connection…', 'ChatterMate finishes it by itself. You can go back now.')
+            return false
+          }
+          return true
+        }
+        // One read at a time: a slow phone network mustn't stack them up
+        var reading = false
+        var askProgress = function () {
+          if (reading) return
+          reading = true
+          fetch(resultUrl, { cache: 'no-store' })
+            .then(function (response) {
+              // No page registered it: that page finishes it from what was written down
+              if (response.status === 404) return 'unknown'
+              return response.ok ? response.json() : null
+            })
+            .then(function (found) {
+              if (found === 'unknown') {
+                show('Almost done', 'Go back to ChatterMate to finish.')
+                stopFollowing()
+              } else if (found && showProgress(found)) {
+                stopFollowing()
+              } else if (found && found.status === 'waiting') {
+                deliver().catch(function () { /* again on the next tick */ })
+              }
+            })
+            .catch(function () { /* asked again on the next tick */ })
+            .then(function () { reading = false })
+        }
+        var onVisible = function () { if (document.visibilityState === 'visible') askProgress() }
+        var follow = function () {
+          if (followed) return
+          followed = true
+          show('Finishing the connection…', 'ChatterMate finishes it by itself. You can go back now.')
+          askProgress()
+          poller = window.setInterval(askProgress, PROGRESS_POLL_MS)
+          document.addEventListener('visibilitychange', onVisible)
+          window.setTimeout(function () {
+            if (!poller) return
+            stopFollowing()
+            show('Almost done', 'Go back to ChatterMate to see how it went.')
+          }, PROGRESS_FOR_MS)
+        }
+
+        if (following) {
+          deliver()
             .then(function (found) { if (found && found.back) showBack(found.back) })
-            .catch(function () { /* the browser's own ways back remain */ })
+            .catch(function () { /* sent again while following */ })
         }
 
         if (window.opener) {
@@ -89,8 +178,9 @@
         window.close()
         // Still open: a phone browser that won't close a tab, or the opener is gone
         window.setTimeout(function () {
-          document.getElementById('status').hidden = true
-          document.getElementById('back').hidden = false
+          stillOpen = true
+          show(shown.status, shown.detail)
+          if (following) follow()
         }, STILL_OPEN_MS)
       })()
     </script>

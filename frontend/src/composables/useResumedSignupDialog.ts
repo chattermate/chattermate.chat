@@ -28,6 +28,7 @@ limitations under the License.
 
 import { onBeforeUnmount, onMounted } from 'vue'
 import { SERVER_POLL_MS } from '@/composables/useSignupHandoff'
+import { onPageReturn } from '@/utils/pageReturn'
 import {
   SIGNUP_RESULT_KEY,
   adoptPendingSignup,
@@ -46,6 +47,13 @@ export interface SignupsOnServer {
 }
 
 const WAITING = 'waiting'
+
+// Pages mounted now that see their logins through (the app-wide watcher,
+// useSignupWatcher, leaves them to it)
+let followingPages = 0
+
+/** Whether a page that opens the connect dialogs is mounted and follows logins itself. */
+export const signupsFollowedOnPage = (): boolean => followingPages > 0
 
 export function useResumedSignupDialog(
   open: (pending: PendingSignup) => void,
@@ -113,22 +121,24 @@ export function useResumedSignupDialog(
   const onMessage = (event: MessageEvent) => {
     if (event.origin === window.location.origin && event.data?.source === 'meta-oauth') void check()
   }
-  const onFocus = () => void check(true)
+  const onReturn = () => void check(true)
+  let stopReturns = () => {}
 
+  // From setup on: the layout inside this page (and its watcher) mounts first
+  followingPages += 1
   onMounted(() => {
     window.addEventListener('storage', onStorage)
     window.addEventListener('message', onMessage)
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onFocus)
+    stopReturns = onPageReturn(onReturn)
     // A login the server finishes while its dialog is closed
     if (server) timer = window.setInterval(() => void check(), SERVER_POLL_MS)
   })
   onBeforeUnmount(() => {
+    followingPages -= 1
     window.clearInterval(timer)
     window.removeEventListener('storage', onStorage)
     window.removeEventListener('message', onMessage)
-    window.removeEventListener('focus', onFocus)
-    document.removeEventListener('visibilitychange', onFocus)
+    stopReturns()
   })
 
   /** The page has loaded its accounts: look now, and whenever a result lands. */

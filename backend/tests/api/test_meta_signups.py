@@ -105,6 +105,53 @@ def test_an_unregistered_login_gets_no_way_back(client):
     assert response.json() == {"back": None}
 
 
+def test_a_replayed_callback_changes_nothing(client, finished):
+    # A link scanner fetched the callback's URL after the person's own browser did
+    state = str(uuid.uuid4())
+    relay.register(state, "org:1", finisher="whatsapp", organization_id="1")
+    post(client, state, '{"code": "CODE"}')
+    relay.save_outcome(state, {"status": relay.CONNECTED})
+    assert post(client, state, '{"code": "OTHER"}').status_code == 200
+    assert relay.result_for(state) == {"code": "CODE", "error": None}
+    assert relay.outcome_for(state) == {"status": relay.CONNECTED}
+
+
+def progress(client, state):
+    return client.get(f"{URL}/{state}")
+
+
+def test_the_callback_page_follows_the_login_without_a_sign_in(client):
+    state = str(uuid.uuid4())
+    relay.register(state, "org:1", finisher="whatsapp", organization_id="1")
+    assert progress(client, state).json() == {"status": relay.WAITING, "channel": "whatsapp", "error": None}
+    post(client, state, '{"code": "CODE"}')
+    assert progress(client, state).json()["status"] == relay.FINISHING
+    relay.save_outcome(state, {"status": relay.CONNECTED, "account": {"id": "secret"}})
+    # Never the account: the URL holding the state may be seen by others
+    assert progress(client, state).json() == {"status": relay.CONNECTED, "channel": "whatsapp", "error": None}
+
+
+def test_the_callback_page_hears_why_it_failed(client):
+    state = str(uuid.uuid4())
+    relay.register(state, "org:1", finisher="messenger", organization_id="1")
+    relay.save_outcome(state, {"status": relay.FAILED, "error": "That Page is connected elsewhere"})
+    assert progress(client, state).json() == {
+        "status": relay.FAILED, "channel": "messenger", "error": "That Page is connected elsewhere"}
+
+
+def test_a_login_no_page_registered_is_left_to_its_page(client):
+    state = str(uuid.uuid4())
+    post(client, state, '{"code": "CODE"}')
+    assert progress(client, state).status_code == 404
+
+
+def test_progress_reads_are_limited_apart_from_deliveries(client, monkeypatch):
+    buckets = []
+    monkeypatch.setattr(meta_signups, "allow_request", lambda key, *args: buckets.append(key) or False)
+    assert progress(client, str(uuid.uuid4())).status_code == 429
+    assert buckets[0].startswith("meta_signup_progress:")
+
+
 def test_json_content_type_works_too(client):
     assert post(client, str(uuid.uuid4()), '{"error": "Cancelled"}', "application/json").status_code == 200
 

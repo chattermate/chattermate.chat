@@ -1,0 +1,62 @@
+/*
+Copyright 2024-2026 ChatterMate
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+// What to tap in Meta's window, worded for where it opens.
+import { describe, it, expect } from 'vitest'
+import { FINISH_STEP, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
+
+describe('signupSteps', () => {
+  it('on a phone, says to press Back on WhatsApp\'s last page instead of its buttons', () => {
+    const steps = signupSteps('whatsapp', 'phone')
+    expect(steps).toHaveLength(4)
+    expect(steps[1]).toContain('tap Continue')
+    expect(steps[2]).toMatch(/"Your account is connected", press Back instead of "Add payment method" or "Continue to feature setup"/)
+    expect(steps[FINISH_STEP]).toBe('ChatterMate finishes the connection by itself.')
+  })
+
+  it('in Meta\'s SDK window on a computer, says to close it', () => {
+    const steps = signupSteps('whatsapp', 'sdk')
+    expect(steps[1]).toContain('click Continue')
+    expect(steps[2]).toContain('close its window')
+  })
+
+  it('in our own window on a computer, never says to close it: its code comes back only by going on', () => {
+    const steps = signupSteps('whatsapp', 'computer')
+    expect(steps[2]).toContain('go back a page')
+    expect(steps[2]).not.toContain('close')
+  })
+
+  it.each([
+    [true, true, 'phone'], [true, false, 'phone'], [false, true, 'sdk'], [false, false, 'computer'],
+  ] as const)('a WhatsApp signup on touch=%s with the SDK=%s runs in the %s window', (touch, sdk, where) => {
+    expect(whatsAppSignupWindow(touch, sdk)).toBe(where)
+  })
+
+  it.each(['messenger', 'instagram'] as const)('has %s\'s own wording', (channel) => {
+    const steps = signupSteps(channel, 'phone')
+    expect(steps).toHaveLength(4)
+    expect(steps[2]).toContain('press Back')
+    expect(steps.join(' ')).not.toContain('WhatsApp')
+  })
+
+  it('keeps each step to one sentence', () => {
+    for (const channel of ['whatsapp', 'messenger', 'instagram'] as const) {
+      for (const step of (['phone', 'sdk', 'computer'] as const).flatMap((where) => signupSteps(channel, where))) {
+        expect(step.replace(/"[^"]*"/g, '').match(/[.!?](\s|$)/g)).toHaveLength(1)
+      }
+    }
+  })
+})

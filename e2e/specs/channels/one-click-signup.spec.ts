@@ -1,6 +1,6 @@
 import {
   test, expect, accessExpired, connectWhatsAppNumber, cutOffMetaLogin, digits, isTouchScreen, listChannelAccounts,
-  pickInMeta, IntegrationsPage, LoginPage, ON_A_PHONE, type ApiClient, type ChannelAccount, type Member,
+  pickInMeta, IntegrationsPage, LoginPage, MetaLoginWindow, ON_A_PHONE, type ApiClient, type ChannelAccount, type Member,
 } from '@e2e'
 
 // One-click WhatsApp connect, through Meta's window (here the fake Facebook
@@ -44,6 +44,8 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     // The dashboard must take this for a phone, or these tests prove nothing about phones
     expect(await isTouchScreen(page)).toBe(true)
     const integrations = await connectFormFor(adminApi, page)
+    // Read before Meta's window takes the screen: its last page needs Back on a phone
+    await expect(integrations.signupSteps()).toContainText('press Back instead of "Add payment method"')
     const meta = await integrations.signUpWithMeta()
     await meta.continue()
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
@@ -67,12 +69,49 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     const meta = await popup.asOwnTab()
     await page.close()
     await meta.continue()
-    // It can't close a tab it didn't open, so it shows the way back
+    // It can't close a tab it didn't open: it follows the server's finish, then shows the way back
+    await expect(meta.callbackSays()).toContainText('WhatsApp connected')
+    const callback = meta.page.url()
     const back = new IntegrationsPage(await meta.goBackToChatterMate())
-    // The dialog opens again by itself and finishes
+    // The dialog opens again by itself, on the connected number
     await expect(back.connectedWhatsAppNumber()).toBeVisible()
     const { name, names } = await connectedNumber(back, adminApi)
     expect(names).toContain(name)
+
+    // The callback opened again (a link scanner fetching it) changes nothing
+    const replay = await back.page.context().newPage()
+    await replay.goto(callback)
+    await expect(new MetaLoginWindow(replay).callbackSays()).toContainText('WhatsApp connected')
+    // Other tests add numbers to this workspace meanwhile: this one is there once
+    const after = (await listChannelAccounts(adminApi)).filter((account) => account.display_name === name)
+    expect(after).toHaveLength(1)
+  })
+
+  test('connects when the phone froze the dashboard in the background, with no reload @channels', async ({ adminApi, page }) => {
+    await cutOffMetaLogin(page.context())
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    const state = new URL(meta.page.url()).searchParams.get('state')
+    let reloaded = false
+    page.on('load', () => { reloaded = true })
+    // Facebook in front: the phone freezes the dashboard, timers and all
+    const lifecycle = await page.context().newCDPSession(page)
+    await lifecycle.send('Page.setWebLifecycleState', { state: 'frozen' })
+    await meta.continue()
+    await expect.poll(async () => (await adminApi.get<{ status: string }>(`/channels/meta/signups/${state}`)).status).toBe('connected')
+    // Back in front: it hears at once, no reload
+    await lifecycle.send('Page.setWebLifecycleState', { state: 'active' })
+    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
+    expect(reloaded).toBe(false)
+  })
+
+  test('says it connected on whichever dashboard page the person went to meanwhile @channels', async ({ adminApi, page }) => {
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    await page.goto('/conversations')
+    await meta.continue()
+    await expect(page.getByText('WhatsApp connected')).toBeVisible()
+    await expect(page).toHaveURL(/\/conversations/)
   })
 
   test('connects when the phone reloaded the dashboard meanwhile @channels', async ({ adminApi, page }) => {

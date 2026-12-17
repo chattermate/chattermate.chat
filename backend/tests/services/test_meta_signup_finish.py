@@ -214,6 +214,16 @@ async def test_a_finish_lost_on_the_way_runs_again_once_its_claim_lapses(state, 
     assert relay.status(state, "org:1")["status"] == relay.CONNECTED
 
 
+async def test_a_finished_login_is_not_finished_again(state, db, calls):
+    # A callback replayed after the claim lapsed (a link scanner, much later)
+    register(state)
+    relay.deliver(state, "CODE", None)
+    await finishing.finish(state)
+    oauth_state.pop_state("meta_signup_claim", state)
+    await finishing.finish(state)
+    assert len(calls) == 1
+
+
 async def test_the_first_outcome_stands(state):
     relay.save_outcome(state, {"status": relay.CONNECTED})
     relay.save_outcome(state, {"status": relay.FAILED, "error": "code used"})

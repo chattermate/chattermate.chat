@@ -467,7 +467,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Signup Progress
+         * @description How far the login got, for the callback page left open on a phone: it
+         *     shows the connection finishing, then how it ended. 404 when no page
+         *     registered it (the page that started it finishes it then).
+         */
+        get: operations["signup_progress_api_v1_channels_meta_signup_results__state__get"];
         put?: never;
         /**
          * Deliver Signup Result
@@ -10077,6 +10083,19 @@ export interface components {
             /** Shop Domain */
             shop_domain: string;
         };
+        /**
+         * SignupProgressOut
+         * @description How far a login got, for the callback page: no account, only the channel,
+         *     its status (as SignupStatusOut's) and why it failed.
+         */
+        SignupProgressOut: {
+            /** Status */
+            status: string;
+            /** Channel */
+            channel?: string | null;
+            /** Error */
+            error?: string | null;
+        };
         /** SignupResultOut */
         SignupResultOut: {
             /** Back */
@@ -12331,6 +12350,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    signup_progress_api_v1_channels_meta_signup_results__state__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupProgressOut"];
                 };
             };
             /** @description Validation Error */

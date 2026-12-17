@@ -19,6 +19,7 @@ limitations under the License.
  */
 
 import type { SignupsOnServer } from '@/composables/useResumedSignupDialog'
+import type { SignupWatchServer } from '@/composables/useSignupWatcher'
 import type { SignupServer } from '@/composables/useSignupHandoff'
 import channelsService, { type LatestMetaSignup, type MetaSignupStatus } from '@/services/channels'
 import type { SignupChannel, SignupVariant } from '@/utils/metaSdk'
@@ -75,4 +76,10 @@ export const dashboardSignupsOnServer: SignupsOnServer = {
     const found = await channelsService.latestMetaSignup()
     return found ? { pending: latestAsPending(found), status: found.status } : null
   },
+}
+
+/** For the app-wide watcher: logins that end while the person is elsewhere (useSignupWatcher). */
+export const dashboardSignupWatch: SignupWatchServer = {
+  status: (state) => channelsService.metaSignupStatus(state),
+  forget: (state) => channelsService.forgetMetaSignup(state),
 }

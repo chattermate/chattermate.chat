@@ -26,6 +26,11 @@ export class MetaLoginWindow {
     })
   }
 
+  /** What the callback page says when it couldn't close itself: how the server's finish went. */
+  callbackSays(): Locator {
+    return this.page.getByRole('status')
+  }
+
   /** The callback page's way back, shown when it couldn't close itself. */
   backToChatterMate(): Locator {
     return this.page.getByRole('link', { name: 'Back to ChatterMate' })

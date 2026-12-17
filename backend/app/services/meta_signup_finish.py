@@ -86,7 +86,8 @@ def finisher_for(name: str) -> Optional[Finisher]:
 async def finish(state: str) -> None:
     """Redeem the login's code if both halves are here and nobody has yet."""
     login, result = relay.login_for(state), relay.result_for(state)
-    if not login or not result or relay.claimed(state):
+    # A replayed callback (a link scanner fetching its URL) finds it finished
+    if not login or not result or relay.claimed(state) or relay.outcome_for(state):
         return
     if result.get("code") and _awaits_session(login, state):
         await asyncio.sleep(SESSION_GRACE_SECONDS)

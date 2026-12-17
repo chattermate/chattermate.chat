@@ -218,6 +218,29 @@ describe('a Meta login the server finishes', () => {
     expect(server.status).not.toHaveBeenCalled()
   })
 
+  it('hears the server as soon as a phone unfreezes the page, without a reload', async () => {
+    vi.useFakeTimers()
+    try {
+      const meta = fakeMetaLogin({ hold: true })
+      const { server, ended } = fakeServer()
+      const { settled, start } = page(server)
+      start()
+      await vi.advanceTimersByTimeAsync(0)
+      // Frozen in the background: its timers don't run, so it asks only once it's back
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      ended(stateOf(meta))
+      server.status.mockClear()
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('resume'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(server.status).toHaveBeenCalled()
+      expect(settled).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps asking after a cut-off popup reads as closed', async () => {
     vi.useFakeTimers()
     const meta = fakeMetaLogin({ hold: true })

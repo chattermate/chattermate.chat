@@ -46,15 +46,18 @@ router = APIRouter()
 
 # A person signs in a few times at most; more is someone guessing
 DELIVERIES_PER_MINUTE = 20
+# The callback page asks every few seconds while the connection finishes
+# (PROGRESS_POLL_MS in frontend/public/meta-oauth-callback.html)
+PROGRESS_READS_PER_MINUTE = 60
 STATE = Path(..., pattern=meta_signup_relay.STATE_PATTERN)
 
 
-def _over_limit(request: Request) -> bool:
+def _over_limit(request: Request, bucket: str = "meta_signup_result", per_minute: int = DELIVERIES_PER_MINUTE) -> bool:
     ip = forwarded_client_ip(request)
     # A test run signs in from this machine many times a minute (as the enterprise limiter allows)
     if is_throwaway_environment() and is_loopback(ip):
         return False
-    return not allow_request(f"meta_signup_result:{ip}", DELIVERIES_PER_MINUTE, 60)
+    return not allow_request(f"{bucket}:{ip}", per_minute, 60)
 
 
 def _owner(organization: Organization) -> str:
@@ -73,6 +76,14 @@ class SignupResultIn(BaseModel):
 class SignupResultOut(BaseModel):
     # Where the login's page wants people sent back, when it said
     back: Optional[str] = None
+
+
+class SignupProgressOut(BaseModel):
+    """How far a login got, for the callback page: no account, only the channel,
+    its status (as SignupStatusOut's) and why it failed."""
+    status: str
+    channel: Optional[str] = None
+    error: Optional[str] = None
 
 
 class SignupStartIn(BaseModel):
@@ -123,6 +134,21 @@ async def deliver_signup_result(request: Request, background: BackgroundTasks, s
     back = meta_signup_relay.deliver(state, result.code, result.error)
     background.add_task(finish, state)
     return SignupResultOut(back=back)
+
+
+@router.get("/signup-results/{state}", response_model=SignupProgressOut)
+async def signup_progress(request: Request, state: str = STATE):
+    """How far the login got, for the callback page left open on a phone: it
+    shows the connection finishing, then how it ended. 404 when no page
+    registered it (the page that started it finishes it then)."""
+    if _over_limit(request, "meta_signup_progress", PROGRESS_READS_PER_MINUTE):
+        raise HTTPException(status_code=429, detail="Too many requests")
+    found = meta_signup_relay.progress(state)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Not a login")
+    finisher = finisher_for(found["finisher"] or "")
+    return SignupProgressOut(status=found["status"], channel=finisher.channel if finisher else None,
+                             error=found["error"])
 
 
 @router.post("/signups/{state}", status_code=204)

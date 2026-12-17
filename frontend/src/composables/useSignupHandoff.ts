@@ -33,6 +33,7 @@ limitations under the License.
  */
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onPageReturn } from '@/utils/pageReturn'
 import { META_OAUTH_CALLBACK_PATH, openLoginPopup, type ServerSignupSession, type SignupChannel } from '@/utils/metaSdk'
 import {
   SIGNUP_HANDOFF_TTL_MS,
@@ -402,17 +403,19 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
   const onStorage = (event: StorageEvent) => {
     if (event.key === SIGNUP_RESULT_KEY && event.newValue) void resume()
   }
-  const onVisible = () => {
-    if (document.visibilityState !== 'visible') return
+  // In front again (a phone may have frozen it meanwhile): what came back, or the server's word
+  const onReturn = () => {
     if (popupGone && waiting.value) giveUp()
     else void resume()
+    // Only while following it there (a login it refused is finished here)
+    if (onServer && serverTimer !== undefined) void askServer(onServer)
   }
+  let stopReturns = () => {}
 
   onMounted(() => {
     window.addEventListener('message', onMessage)
     window.addEventListener('storage', onStorage)
-    window.addEventListener('focus', onVisible)
-    document.addEventListener('visibilitychange', onVisible)
+    stopReturns = onPageReturn(onReturn)
     // A login started before this page loaded (a phone reloaded it)
     void followKnownLogin()
     void resume()
@@ -423,8 +426,7 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     stopAskingServer()
     window.removeEventListener('message', onMessage)
     window.removeEventListener('storage', onStorage)
-    window.removeEventListener('focus', onVisible)
-    document.removeEventListener('visibilitychange', onVisible)
+    stopReturns()
   })
 
   return { start, resume, tell, waiting, finishing }

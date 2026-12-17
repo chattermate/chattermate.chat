@@ -25,8 +25,10 @@ reloaded, framed inside another site (the Shopify app in Shopify admin, which
 reads another localStorage), or closed and opened again meanwhile.
 
 The state is a random value only the page and Meta's window know. Reading the
-outcome is bound to whoever registered it, so a state seen elsewhere tells
-nobody else anything.
+outcome is bound to whoever registered it; the callback page, which knows the
+state from Meta's redirect, may read how far it got (progress), and nothing
+else about it. A callback replayed (a link scanner fetching its URL) changes
+nothing: the first result stands, and a finished login is not finished again.
 """
 
 import json
@@ -163,6 +165,27 @@ def claimed(state: str) -> bool:
         return False
 
 
+def outcome_for(state: str) -> Optional[dict]:
+    """How the login ended, if it has."""
+    return _read(_OUTCOME, state)
+
+
+def progress(state: str) -> Optional[dict]:
+    """How far the login got, for the callback page (which has no sign-in): its
+    status, why it failed and the finisher's name, never the account. None when
+    no page registered it, so the page that started it finishes it."""
+    try:
+        login = login_for(state)
+        if not login:
+            return None
+        outcome = outcome_for(state) or {"status": FINISHING if result_for(state) else WAITING}
+        error = outcome.get("error") if outcome["status"] == FAILED else None
+        return {"status": outcome["status"], "finisher": login.get("finisher"), "error": error}
+    except Exception as e:
+        logger.warning(f"Could not read a Meta signup's progress: {e}")
+        return None
+
+
 def save_outcome(state: str, outcome: dict) -> None:
     """How the login ended: the first word stands (a finish run again can't undo it)."""
     try:
@@ -177,7 +200,7 @@ def status(state: str, owner: str) -> Optional[dict]:
     try:
         if (login_for(state) or {}).get("owner") != owner:
             return None
-        outcome = _read(_OUTCOME, state)
+        outcome = outcome_for(state)
         if outcome:
             return outcome
         return {"status": FINISHING if result_for(state) else WAITING}

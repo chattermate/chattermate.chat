@@ -156,6 +156,11 @@ export class IntegrationsPage {
   }
 
   /** In a connect form (WhatsApp's unless named): one-click signup, in Meta's window. */
+  /** The steps a one-click connect shows: what to tap in Meta's window, and the one it's on. */
+  signupSteps(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('list', { name: "What to do in Meta's window" })
+  }
+
   async signUpWithMeta(form: Locator = this.whatsAppConnectForm()): Promise<MetaLoginWindow> {
     return step('Continue with Facebook', async () => {
       const opened = this.page.waitForEvent('popup')

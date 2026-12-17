@@ -62,6 +62,7 @@ import {
   type SignupResult,
 } from '@/utils/metaSignupHandoff'
 import { dashboardSignupServer } from '@/utils/metaSignupServer'
+import { FINISH_STEP, signupSteps, whatsAppSignupWindow } from '@/utils/metaSignupSteps'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -95,6 +96,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   // manual one would flash before one-click replaced it. Manage mode asks only
   // once the customer chooses to reconnect.
   const signupChecked = ref(false)
+  // Meta's SDK loaded (WhatsApp off phones): its window, not ours, runs the signup
+  const sdkReady = ref(false)
   /** The SDK's popup is open, or a login is being finished */
   const busy = ref(false)
   /** This page is finishing a login itself (the SDK's, or one the server couldn't take on) */
@@ -188,6 +191,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
         if (!isTouchDevice()) {
           try {
             await loadMetaSdk(appId.value, graphVersion.value)
+            sdkReady.value = !!window.FB
           } catch (error) {
             // Our own popup still works without it
             console.error('Meta SDK failed to load:', error)
@@ -454,6 +458,16 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const signingUp = computed(() => busy.value || handoff.waiting.value || handoff.finishing.value)
   /** Meta's window is done and the login is being connected */
   const finishingConnection = computed(() => connectingHere.value || handoff.finishing.value)
+  /** What to do in Meta's window, and the step it's on when that can be told */
+  const steps = computed(() => signupSteps(channel, channel === 'whatsapp'
+    ? whatsAppSignupWindow(isTouchDevice(), sdkReady.value)
+    : isTouchDevice() ? 'phone' : 'computer'))
+  const currentStep = computed((): number | null => {
+    if (finishingConnection.value) return FINISH_STEP
+    // Meta's window said which number it set up: only its last page is left
+    if (signingUp.value && signupSession.value) return FINISH_STEP - 1
+    return null
+  })
 
   const startSignup = () => {
     if (signingUp.value) return
@@ -483,6 +497,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     signupEnabled,
     signingUp,
     finishingConnection,
+    steps,
+    currentStep,
     showManualForm,
     signupPages,
     signupNotice,
