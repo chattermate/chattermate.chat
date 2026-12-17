@@ -141,8 +141,7 @@ const choose = (option: WhatsAppNumberOption) => {
   unicode-bidi: isolate;
 }
 
-.picker-name,
-.picker-note {
+.picker-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
