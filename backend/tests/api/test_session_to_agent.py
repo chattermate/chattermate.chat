@@ -1420,3 +1420,196 @@ def test_a_website_takeover_sends_no_handover_message(client, db, create_chat_se
     with patch('app.services.human_routing.deliver_to_customer', new=AsyncMock()) as deliver:
         assert client.post(f"/api/v1/session-to-agent/{session.session_id}/takeover").status_code == 200
     deliver.assert_not_awaited()
+
+
+# ---- Closing a chat (#614) ----
+
+def _close(client, session, **body):
+    return client.post(f"/api/v1/session-to-agent/{session.session_id}/close", json=body or None)
+
+
+def _closing_messages(db, session):
+    db.expire_all()
+    return db.query(ChatHistory).filter(
+        ChatHistory.session_id == session.session_id, ChatHistory.message_type == "system").all()
+
+
+@pytest.fixture
+def close_effects():
+    """The close's announcements and its send to the customer."""
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    with patch('app.services.agent_close.emit_to_org_inbox', new=AsyncMock()) as announce, \
+         patch('app.services.agent_close.deliver_to_customer',
+               new=AsyncMock(return_value=DeliveryResult(ok=True))) as deliver:
+        yield announce, deliver
+
+
+def test_close_answers_once_the_close_is_stored(
+    client_with_error_mock, db, held_chat, user_with_manage_chats_permission, close_effects
+):
+    """The inbox shows it closed from this answer, so it must be the saved state."""
+    from app.services.agent_close import closing_message
+    announce, deliver = close_effects
+
+    response = _close(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["status"] == "closed"
+    db.refresh(held_chat)
+    assert held_chat.status == SessionStatus.CLOSED
+    assert held_chat.closed_at is not None
+    [closing] = _closing_messages(db, held_chat)
+    assert closing.message == closing_message(True)
+    assert closing.user_id == user_with_manage_chats_permission.id
+    assert closing.attributes == {"end_chat": True, "request_rating": True,
+                                  "end_chat_reason": "AGENT_REQUEST",
+                                  "end_chat_description": "Agent manually ended the chat"}
+    assert response.json()["messages"][-1]["message"] == closing.message
+    announce.assert_awaited_once_with(
+        'room_event', {'type': 'closed', 'session_id': str(held_chat.session_id)},
+        held_chat.organization_id, user_with_manage_chats_permission.id)
+    deliver.assert_awaited_once()
+    sent = deliver.await_args.args[2]
+    assert (sent['message_id'], sent['end_chat'], sent['request_rating']) == (closing.id, True, True)
+
+
+@pytest.mark.parametrize("channel,body,asks", [
+    ("web", {}, True),
+    ("shopify", {}, True),
+    ("web", {"request_rating": False}, False),
+    ("whatsapp", {}, False),  # no rating outside the widget
+])
+def test_close_asks_for_a_rating_only_where_the_widget_can_show_it(
+    client_with_error_mock, db, held_chat, close_effects, channel, body, asks
+):
+    from app.services.agent_close import closing_message
+    held_chat.channel = channel
+    db.commit()
+
+    assert _close(client_with_error_mock, held_chat, **body).status_code == status.HTTP_200_OK
+
+    [closing] = _closing_messages(db, held_chat)
+    assert closing.message == closing_message(asks)
+    assert closing.attributes["request_rating"] is asks
+
+
+def test_closing_twice_writes_and_sends_nothing_more(client_with_error_mock, db, held_chat, close_effects):
+    """A retry after a lost answer, or a second click, finds it closed."""
+    announce, deliver = close_effects
+    assert _close(client_with_error_mock, held_chat).status_code == status.HTTP_200_OK
+
+    again = _close(client_with_error_mock, held_chat)
+
+    assert again.status_code == status.HTTP_200_OK
+    assert again.json()["status"] == "closed"
+    assert len(_closing_messages(db, held_chat)) == 1
+    assert announce.await_count == 1
+    assert deliver.await_count == 1
+
+
+@pytest.mark.parametrize("holder", ["nobody", "teammate"])
+def test_only_the_person_handling_a_chat_can_close_it(
+    client_with_error_mock, db, create_chat_session, regular_user, close_effects, holder
+):
+    announce, deliver = close_effects
+    session = create_chat_session()
+    session.user_id = regular_user.id if holder == "teammate" else None
+    db.commit()
+
+    response = _close(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.json()["detail"] == "Only the person handling this chat can close it"
+    db.refresh(session)
+    assert session.status != SessionStatus.CLOSED
+    assert _closing_messages(db, session) == []
+    announce.assert_not_awaited()
+    deliver.assert_not_awaited()
+
+
+def test_close_needs_the_permission_to_manage_chats(
+    client_with_error_mock, db, held_chat, regular_user, close_effects
+):
+    held_chat.user_id = regular_user.id
+    db.commit()
+
+    async def override_get_current_user():
+        return regular_user
+    app.dependency_overrides[get_current_user] = override_get_current_user
+    assert _close(client_with_error_mock, held_chat).status_code == status.HTTP_403_FORBIDDEN
+    db.refresh(held_chat)
+    assert held_chat.status != SessionStatus.CLOSED
+
+
+def test_closing_another_organizations_chat_is_not_found(
+    client_with_error_mock, db, held_chat, other_org_user, close_effects
+):
+    async def override_get_current_user():
+        return other_org_user
+    app.dependency_overrides[get_current_user] = override_get_current_user
+    assert _close(client_with_error_mock, held_chat).status_code == status.HTTP_404_NOT_FOUND
+    db.refresh(held_chat)
+    assert held_chat.status != SessionStatus.CLOSED
+
+
+def test_a_close_that_cant_be_stored_leaves_the_chat_open(
+    client_with_error_mock, db, held_chat, close_effects
+):
+    """Nothing is half-done: no status change, no closing message, nobody told."""
+    announce, deliver = close_effects
+    with patch('app.services.agent_close.ChatHistory', side_effect=RuntimeError("db down")):
+        response = _close(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.json()["detail"] == "Failed to close the chat"
+    db.refresh(held_chat)
+    assert held_chat.status != SessionStatus.CLOSED
+    assert _closing_messages(db, held_chat) == []
+    announce.assert_not_awaited()
+    deliver.assert_not_awaited()
+
+
+def test_a_closing_message_that_cant_be_sent_still_closes_and_says_so(
+    client_with_error_mock, db, held_chat
+):
+    """The close stands; the failed send is on the message, where the inbox shows it."""
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    held_chat.channel = "whatsapp"
+    db.commit()
+    failed = DeliveryResult(ok=False, reason="Outside the 24-hour window")
+    with patch('app.services.agent_close.emit_to_org_inbox', new=AsyncMock()), \
+         patch('app.services.agent_close.deliver_to_customer', new=AsyncMock(return_value=failed)), \
+         patch('app.services.agent_close.report_delivery_failure', new=AsyncMock()) as report:
+        response = _close(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    db.refresh(held_chat)
+    assert held_chat.status == SessionStatus.CLOSED
+    [closing] = _closing_messages(db, held_chat)
+    report.assert_awaited_once_with(db_any(), closing.id, failed)
+
+
+def test_once_stored_a_close_is_reported_done_whatever_fails_after(
+    client_with_error_mock, db, held_chat
+):
+    """Announcing and sending come after the commit: their failures must not
+    say "still open", or a retry finds it closed and the customer hears nothing."""
+    from unittest.mock import AsyncMock
+    with patch('app.services.agent_close.emit_to_org_inbox', new=AsyncMock(side_effect=RuntimeError("redis down"))), \
+         patch('app.services.agent_close.deliver_to_customer', new=AsyncMock(side_effect=RuntimeError("timeout"))), \
+         patch('app.services.agent_close.report_delivery_failure', new=AsyncMock()) as report:
+        response = _close(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["status"] == "closed"
+    [closing] = _closing_messages(db, held_chat)
+    report.assert_awaited_once()
+    assert report.await_args.args[1] == closing.id
+    assert report.await_args.args[2].ok is False
+
+
+def db_any():
+    from unittest.mock import ANY
+    return ANY

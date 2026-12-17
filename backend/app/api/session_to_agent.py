@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from typing import Optional
 from uuid import UUID
 
 from app.repositories.session_to_agent import SessionToAgentRepository
@@ -29,6 +30,7 @@ from app.core.auth import CHAT_MANAGE_PERMISSIONS, get_current_user, has_any_per
 from app.database import get_db
 from app.models.chat_history import ChatHistory
 from app.services import ai_pause
+from app.services.agent_close import CloseRefused, close_by_agent
 from app.services.agent_rooms import emit_to_org_inbox
 from app.services.message_edits import EditRefused, edit_sent_reply
 from app.services.chat_access import can_see_session, may_change_hands
@@ -36,7 +38,7 @@ from app.services.chat_notifications import notify_chat_assigned
 from app.services.handover_notice import tell_customer_teammate_joined
 from app.services.human_routing import notify_customer, route_session_to_human
 from app.services.widget_reply import ask_queued_visitor_for_contact
-from app.models.schemas.chat import ChatDetailResponse, Message, MessageEdit, TransferReasonType
+from app.models.schemas.chat import ChatClose, ChatDetailResponse, Message, MessageEdit, TransferReasonType
 
 
 logger = get_logger(__name__)
@@ -295,6 +297,35 @@ async def reopen_chat(
     # The other inboxes' views and counts move with it
     await emit_to_org_inbox('room_event', {'type': 'reopened', 'session_id': session_id},
                             session.organization_id)
+
+    chat = await ChatRepository(db).get_chat_detail(session_id=session_id, org_id=current_user.organization_id)
+    if not chat:
+        raise HTTPException(status_code=500, detail="Failed to read the chat back")
+    return ChatDetailResponse(**chat)
+
+
+@router.post("/{session_id}/close", response_model=ChatDetailResponse)
+async def close_chat(
+    session_id: str,
+    payload: Optional[ChatClose] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Close a chat you hold; the customer gets the closing message.
+
+    Answers once the close is stored, with the chat as saved, so the inbox
+    never shows a close that didn't happen. A chat that is already closed is
+    returned as it is: a retry writes nothing twice.
+    """
+    session = await _load_manageable_session(db, session_id, current_user)
+    request_rating = payload.request_rating if payload else True
+    try:
+        await close_by_agent(db, session.session_id, current_user.id, request_rating=request_rating)
+    except CloseRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=refused.detail)
+    except Exception as e:
+        logger.error(f"Error closing chat {session_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to close the chat")
 
     chat = await ChatRepository(db).get_chat_detail(session_id=session_id, org_id=current_user.organization_id)
     if not chat:

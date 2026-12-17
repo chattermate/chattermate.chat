@@ -19,6 +19,13 @@ import type { Conversation, ChatDetail, ConversationNote, CustomerInfo, InboxCou
 import { isEmbeddedShopify } from '@/utils/shopifyEmbed'
 import emitter from '@/utils/emitter'
 
+/**
+ * How long a close may take before the inbox says it didn't go through. The
+ * close sends the closing message before answering, and a channel send can
+ * take 20s (email, then again through the fallback relay).
+ */
+export const CLOSE_CHAT_TIMEOUT_MS = 60_000
+
 interface ChatParams {
   skip?: number
   limit?: number
@@ -122,6 +129,17 @@ export const chatService = {
   async editMessage(sessionId: string, messageId: number, message: string): Promise<Message> {
     const response = await api.patch(`/sessions/${sessionId}/messages/${messageId}`, { message })
     return response.data as Message
+  },
+
+  /**
+   * Close a chat you hold; the customer gets the closing message. Answers with
+   * the chat as saved, and with it unchanged when it was already closed.
+   */
+  async closeChat(sessionId: string, requestRating = true): Promise<ChatDetail> {
+    const response = await api.post(`/sessions/${sessionId}/close`, { request_rating: requestRating },
+      { timeout: CLOSE_CHAT_TIMEOUT_MS })
+    inboxChanged()
+    return response.data as ChatDetail
   },
 
   /** Open a closed chat again, held by you: you reply next. */

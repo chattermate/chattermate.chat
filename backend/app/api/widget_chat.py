@@ -94,6 +94,7 @@ from app.services.reply_turns import wait_for_reply, writing_reply
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
+from app.services.agent_close import close_by_agent
 from app.services.delivery_failures import report_delivery_failure
 from app.services.message_delivery import deliver_to_customer
 from app.repositories.rating import RatingRepository
@@ -111,6 +112,11 @@ logger = get_logger(__name__)
 # The inbox's own id for a message it sends (a UUID), echoed back on the
 # stored-message ack so it can match the row it became
 MAX_CLIENT_ID_LENGTH = 64
+
+
+def _echoable_client_id(client_id) -> Optional[str]:
+    """Only ever echoed back, but never echo junk."""
+    return client_id if isinstance(client_id, str) and len(client_id) <= MAX_CLIENT_ID_LENGTH else None
 
 # Rating feedback comes from an anonymous widget visitor and is stored, shown
 # to agents and copied onto the linked ticket's activity feed — bound it.
@@ -1250,6 +1256,20 @@ async def handle_agent_message(sid, data):
         if not session_data or str(session_data.user_id) != session.get('user_id'):
             raise ValueError("Unauthorized")
 
+        client_id = _echoable_client_id(data.get('client_id'))
+        if data.get('end_chat') is True:
+            # Dashboards before #614 close over the socket; the inbox now uses
+            # POST /sessions/{id}/close. Same close, so neither duplicates it.
+            closing = await close_by_agent(db, session_id, session.get('user_id'),
+                                           request_rating=bool(data.get('request_rating')))
+            if closing is not None:
+                await sio.emit('agent_message_stored', {
+                    'session_id': session_id,
+                    'client_id': client_id,
+                    'message_id': closing.id,
+                }, to=sid, namespace='/agent')
+            return
+
         # Upload files if provided
         files = data.get('files', [])
         uploaded_files = []
@@ -1323,9 +1343,6 @@ async def handle_agent_message(sid, data):
         created_message = chat_repo.create_message(message_data)
         # Tell the sender which row their message became, before delivery, so
         # the inbox can match delivery receipts and errors to it exactly.
-        client_id = data.get('client_id')
-        if not (isinstance(client_id, str) and len(client_id) <= MAX_CLIENT_ID_LENGTH):
-            client_id = None  # only ever echoed back, but never echo junk
         await sio.emit('agent_message_stored', {
             'session_id': session_id,
             'client_id': client_id,
@@ -1348,17 +1365,6 @@ async def handle_agent_message(sid, data):
                 db.add(file_attachment)
             db.commit()
             logger.info(f"Attached {len(uploaded_files)} files to agent message {created_message.id}")
-        
-        # Check if this is an end chat message
-        if data.get('end_chat') is True:
-            logger.info(f"Agent ended chat session {session_id}")
-            # Update session status to closed
-            session_repo.update_session_status(session_id, "CLOSED")
-            # The inboxes refresh now it's stored: one that refetched sooner
-            # would get the chat back open (the close travels on this socket)
-            await emit_to_org_inbox('room_event', {'type': 'closed', 'session_id': session_id},
-                                    session_data.organization_id, session_data.user_id)
-            
         
         # Emit to widget clients
         response_payload = {

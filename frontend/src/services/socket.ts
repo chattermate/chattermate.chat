@@ -34,7 +34,13 @@ class SocketService {
   }
 
   connect(namespace: string = '/agent') {
-    if (this.socket?.connected) return
+    if (this.socket) {
+      // One still reconnecting is kept: a new socket would leave it behind,
+      // with its listeners and the emits it was holding (#614). One the
+      // server turned away has stopped trying, so it tries again.
+      if (!this.socket.connected && !this.socket.active) this.socket.connect()
+      return
+    }
 
     // Use the runtime-resolved WS URL (window.APP_CONFIG → VITE_WS_URL → localhost),
     // same as every other consumer. Reading import.meta.env directly baked the

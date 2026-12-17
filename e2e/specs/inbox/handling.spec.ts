@@ -57,7 +57,7 @@ test.describe('handling a chat', () => {
     await inbox.takeOver()
     await inbox.closeChat()
     await expect(inbox.banner).toContainText('This conversation is closed')
-    // The close has reached the server (it goes over the socket)
+    // The customer has the closing message
     await expect(widget.lastAgentMessage()).toContainText('Thank you for contacting us')
 
     await inbox.reopen()
