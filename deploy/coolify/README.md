@@ -21,7 +21,7 @@ Tested on Coolify 4.7.11.
 
    Keep a copy somewhere safe. Without it, stored API keys and chats can't be read.
 3. Coolify generates everything else: the database password, the secret keys and a URL for each of the two public services.
-4. To use your own domains, edit the **frontend** and **backend** services and replace the generated domains with yours, e.g. `https://chat.example.com` for the frontend and `https://api.chat.example.com:8000` for the backend. The `:8000` tells Coolify's proxy which container port to send traffic to; visitors still use plain HTTPS. Coolify issues the certificates.
+4. To use your own domains, edit the **frontend** and **backend** services and replace the generated domains with yours, e.g. `https://chat.example.com` for the frontend and `https://api.chat.example.com` for the backend. Coolify sends the backend's traffic to container port 8000 by itself, because the compose file names that port. On older Coolify versions without that, write the backend domain as `https://api.chat.example.com:8000`; visitors still use plain HTTPS. Coolify issues the certificates.
 5. Deploy. The first start takes a few minutes while the backend runs migrations and downloads its embedding model.
 6. Open the frontend domain, create the admin account, then add your AI key and an agent.
 
