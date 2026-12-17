@@ -44,11 +44,16 @@
 //                           (Messenger's login) one owning a new Page. A browser with the
 //                           cookie e2e_meta_owns=<ids> gets a code owning those instead
 //                           (the person picked an existing number: `<number>,<waba>`).
+//                           With the cookie e2e_meta_on_business_app=1 that number is
+//                           one linked from the WhatsApp Business app (see below)
 //                           With the cookie e2e_meta_cut_off=1 the page comes with
 //                           Cross-Origin-Opener-Policy: same-origin, which cuts the
 //                           popup off from the dashboard, as on some phones
 //   Meta GET me/accounts    the token's owned nodes as Pages, each with a Page token
 //   Meta GET /<waba>/phone_numbers  the token's other owned nodes, as the WABA's numbers
+//   Meta GET /<number>?fields=is_on_biz_app,…  on the WhatsApp Business app only for a
+//                           code the dialog issued as one (cookie above), as Meta's check
+//                           of a number linked from the phone; otherwise a new number
 //   LINE GET /info         userId derived from the channel access token
 //   LINE POST /message/reply  a reply token works once: used again, LINE's 400
 //                          "Invalid reply token"
@@ -315,8 +320,15 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
     remember(messageTemplates, node, [...templates.filter((t) => t.name !== template.name), template])
     return ok({ id: template.id, status: 'APPROVED', category: body?.category })
   }
-  if (method === 'GET' && (url.searchParams.get('fields') ?? '').includes('messaging_limit_tier')) {
-    return ok({ id: node, messaging_limit_tier: 'TIER_1K' })
+  // A number's status, and Meta's check that it is also on the WhatsApp Business app
+  const fields = (url.searchParams.get('fields') ?? '').split(',')
+  if (method === 'GET' && (fields.includes('messaging_limit_tier') || fields.includes('is_on_biz_app'))) {
+    const onApp = bearer(headers).endsWith(ON_BUSINESS_APP)
+    return ok({
+      id: node,
+      ...(fields.includes('messaging_limit_tier') ? { messaging_limit_tier: 'TIER_1K' } : {}),
+      ...(fields.includes('is_on_biz_app') ? { is_on_biz_app: onApp, platform_type: onApp ? 'CLOUD_API' : 'NOT_APPLICABLE' } : {}),
+    })
   }
   const webhookConfiguration = body?.webhook_configuration
   if (method === 'POST' && webhookConfiguration && typeof webhookConfiguration === 'object') {
@@ -373,6 +385,9 @@ const escapeHtml = (text: string) =>
 const cookie = (headers: Call['headers'], name: string): string | null =>
   new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(headers.cookie ?? '')?.[1] ?? null
 
+/** Ends a code the dialog issued for a number linked from the WhatsApp Business app */
+const ON_BUSINESS_APP = '-business-app'
+
 /** Facebook's login dialog: a consent page whose Continue goes back with a code for what was set up. */
 function facebookDialog({ url, headers }: Call): Answer {
   const redirect = url.searchParams.get('redirect_uri') ?? ''
@@ -382,7 +397,8 @@ function facebookDialog({ url, headers }: Call): Answer {
   const id = `${Date.now()}${String(counter).padStart(4, '0')}`
   // A number, then its WhatsApp Business Account, as metaToken (src/channels/meta.ts) orders them
   const nodes = decodeURIComponent(cookie(headers, 'e2e_meta_owns') ?? '') || (whatsApp ? `${id}1,${id}2` : `${id}3`)
-  const code = `owns:${nodes}:signup`
+  const onApp = whatsApp && cookie(headers, 'e2e_meta_on_business_app') === '1'
+  const code = `owns:${nodes}:signup${onApp ? ON_BUSINESS_APP : ''}`
   remember(dialogCodes, code, { redirect, spent: false })
   const back = new URL(redirect)
   back.searchParams.set('code', code)

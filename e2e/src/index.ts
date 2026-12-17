@@ -33,7 +33,7 @@ export { conversationTokenExpiry, createWidgetApp, issueConversationToken, revok
 export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from './components/chat-widget'
 export { Sidebar } from './components/sidebar'
 export { SingleSignOn } from './components/single-sign-on'
-export { MetaLoginWindow, cutOffMetaLogin, pickInMeta } from './pages/meta-login.page'
+export { MetaLoginWindow, cutOffMetaLogin, linkFromBusinessAppInMeta, pickInMeta } from './pages/meta-login.page'
 export { backFromAnotherApp, isTouchScreen, ON_A_PHONE, swipeAway } from './support/devices'
 export { env, seedOrg, seedUsers } from './env'
 export { FakeLlm, Script, scenarioMarker, type ScriptedAgent } from './fakes/llm'

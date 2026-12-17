@@ -532,14 +532,22 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     waba_id, profile = pick_signup_number(
         await signup_account_numbers(access_token, request.waba_id), request.phone_number_id,
         lambda number: number_connected_here(db, organization, number))
-    phone_number_id = str(profile["id"])
-    previous = check_number_may_connect(db, organization, phone_number_id)
+    previous = check_number_may_connect(db, organization, str(profile["id"]))
+    return await register_signup_number(db, organization, access_token, waba_id, profile, previous,
+                                        display_name=request.display_name)
 
+
+async def register_signup_number(db: Session, organization: Organization, access_token: str, waba_id: str,
+                                 profile: dict, previous: ChannelAccount | None, *,
+                                 display_name: str | None = None) -> ChannelAccount:
+    """Register a number its signup's token was shown to own, and connect it.
+    `previous` is its earlier connection (check_number_may_connect's answer)."""
+    phone_number_id = str(profile["id"])
     # A number that is also on the owner's phone stays registered there:
     # registering it here would sign their app out
     if previous is not None and is_signed_in_on_phone(previous):
         return await connect_signup_number(db, organization, access_token, waba_id, profile,
-                                           display_name=request.display_name)
+                                           display_name=display_name)
 
     # A number from Embedded Signup is attached to the WABA but cannot send
     # until it is registered for Cloud API use. A number we registered before
@@ -553,7 +561,7 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     # register would overwrite a working PIN with a value Meta never accepted —
     # and Meta cannot read it back, so the real one would be unrecoverable.
     account = await connect_signup_number(
-        db, organization, access_token, waba_id, profile, display_name=request.display_name,
+        db, organization, access_token, waba_id, profile, display_name=display_name,
         pin=pin if registered else None, refused=refused)
     if registered and is_on_phone_app(account):
         # It left the phone, and is only ours now
