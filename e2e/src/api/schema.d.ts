@@ -379,7 +379,7 @@ export interface paths {
          *     page_id is a selector into the list we fetched ourselves, never a caller
          *     claim: the token stored is the one /me/accounts returned for that Page, so a
          *     caller cannot connect a Page they do not administer. This is the Messenger
-         *     equivalent of _verify_signup_assets, and matters for the same reason —
+         *     equivalent of whatsapp_signup_assets.pick_signup_number, and matters for the same reason —
          *     webhooks resolve accounts by external id with no org scoping.
          */
         post: operations["connect_messenger_signup_api_v1_channels_meta_messenger_signup_connect_post"];
@@ -7800,21 +7800,30 @@ export interface components {
             app_id?: string | null;
             /** Graph Version */
             graph_version: string;
+            /** Dialog Base */
+            dialog_base: string;
         };
         /**
          * EmbeddedSignupRequest
-         * @description What the Embedded Signup JS SDK hands back: a short-lived code to trade
-         *     for the customer's business token, plus the assets it created.
+         * @description What WhatsApp's Embedded Signup hands back: a short-lived code to trade
+         *     for the customer's business token, and the assets it created when the
+         *     browser heard about them. Without them the server reads them from Meta
+         *     (see whatsapp_signup_assets).
+         *
+         *     redirect_uri: the callback a signup run in our own popup used, which the
+         *     code is bound to; none when it ran through the JS SDK.
          */
         EmbeddedSignupRequest: {
             /** Code */
             code: string;
             /** Waba Id */
-            waba_id: string;
+            waba_id?: string | null;
             /** Phone Number Id */
-            phone_number_id: string;
+            phone_number_id?: string | null;
             /** Display Name */
             display_name?: string | null;
+            /** Redirect Uri */
+            redirect_uri?: string | null;
         };
         /**
          * EndChatReasonType

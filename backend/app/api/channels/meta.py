@@ -26,9 +26,11 @@ from sqlalchemy.orm import Session
 from app.api.channels.accounts import delete_account_or_500, get_org_account_or_404, to_account_out
 from app.channels.instagram import PAGE_ID_SETTING
 from app.channels.meta_base import (
+    DIALOG_BASE,
     debug_token,
     exchange_for_long_lived_token,
     exchange_instagram_code,
+    granted_target_ids,
     exchange_instagram_long_lived,
     exchange_signup_code,
     graph_get,
@@ -40,6 +42,7 @@ from app.channels.meta_base import (
     subscribe_instagram_app,
     GRAPH_INSTAGRAM_BASE,
 )
+from app.api.channels.whatsapp_signup_assets import pick_signup_number, signup_account_numbers
 from app.channels.whatsapp_send_problems import SendProblem, graph_error_code, problem_from_health
 from app.services.channel_access import check_channel_access
 from app.services.channel_agent_defaults import assign_sole_agent
@@ -107,40 +110,6 @@ async def _page_name(page_id: str, access_token: str) -> str:
                     f"labelling with the id")
         return page_id
     return data["name"]
-
-
-async def _verify_signup_assets(waba_id: str, phone_number_id: str, access_token: str) -> dict:
-    """Prove the exchanged token really owns the number being claimed, and
-    return that number's profile.
-
-    The code only proves the caller completed *a* signup — waba_id and
-    phone_number_id arrive in the request body and are entirely caller
-    controlled. Without this, an org could pair a genuine code from a throwaway
-    WABA with someone else's phone number id: webhook routing resolves accounts
-    by phone number id alone, with no org scoping, so their inbound messages
-    would land in the attacker's inbox. Listing the WABA's numbers with the
-    token checks both ids at once.
-    """
-    for number in await signup_numbers(waba_id, access_token):
-        if str(number.get("id")) == phone_number_id:
-            return number
-    raise HTTPException(status_code=400,
-                        detail="That number is not on this WhatsApp Business Account")
-
-
-async def signup_numbers(waba_id: str, access_token: str) -> list[dict]:
-    """The numbers on a WhatsApp Business Account, as its signup's token sees them."""
-    ok, data = await graph_get(f"{waba_id}/phone_numbers", access_token,
-                               params={"fields": "id,display_phone_number,verified_name"})
-    if not ok:
-        raise HTTPException(
-            status_code=400,
-            detail=graph_detail(data, "Could not read that WhatsApp Business Account"))
-
-    numbers = data.get("data")
-    if not isinstance(numbers, list):
-        raise HTTPException(status_code=400, detail="Unexpected response from Meta")
-    return numbers
 
 
 def _generate_verification_pin() -> str:
@@ -331,18 +300,6 @@ def _meta_login(user_id, logged_in_at: int) -> dict | None:
     return {"user_id": str(user_id), "at": logged_in_at} if user_id else None
 
 
-def _granted_page_ids(info: dict) -> list[str]:
-    """The Page ids the person ticked in Meta's login popup, in grant order."""
-    ids: list[str] = []
-    for grant in info.get("granular_scopes") or []:
-        if grant.get("scope") != PAGE_GRANT_SCOPE:
-            continue
-        for target in grant.get("target_ids") or []:
-            if str(target) not in ids:
-                ids.append(str(target))
-    return ids
-
-
 async def _granted_page(page_id: str, user_token: str, limit: asyncio.Semaphore) -> dict | bool:
     """The Page with its token; True when Meta refused it for want of a Page
     role (a lasting answer to show the customer); False for any other failure,
@@ -384,7 +341,7 @@ async def _signup_pages(user_token: str, token_info: dict) -> tuple[list[dict], 
     """
     pages = await _list_manageable_pages(user_token, SIGNUP_PAGE_FIELDS)
     listed = {str(p.get("id")) for p in pages}
-    missing = [i for i in _granted_page_ids(token_info) if i not in listed]
+    missing = [i for i in granted_target_ids(token_info, PAGE_GRANT_SCOPE) if i not in listed]
     if len(missing) > GRANTED_PAGE_FETCH_LIMIT:
         logger.warning(f"Signup granted {len(missing)} unlisted Pages; offering the first "
                        f"{GRANTED_PAGE_FETCH_LIMIT}")
@@ -518,6 +475,7 @@ async def get_embedded_signup_config(
         if enabled and channel == ChannelType.MESSENGER.value else None,
         app_id=_signup_app_id(channel) if enabled else None,
         graph_version=settings.META_GRAPH_VERSION,
+        dialog_base=DIALOG_BASE,
     )
 
 
@@ -566,15 +524,21 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     Shopify app); who may do it is the caller's check. Raises HTTPException
     with the customer's reason.
     """
-    previous = check_number_may_connect(db, organization, request.phone_number_id)
-    access_token = await signup_access_token(request.code)
-    profile = await _verify_signup_assets(
-        request.waba_id, request.phone_number_id, access_token)
+    if request.phone_number_id:
+        check_number_may_connect(db, organization, request.phone_number_id)
+    access_token = await signup_access_token(request.code, request.redirect_uri)
+    # The browser's ids prove nothing (any org could claim another's number):
+    # they must be among the numbers this signup's token can read
+    waba_id, profile = pick_signup_number(
+        await signup_account_numbers(access_token, request.waba_id), request.phone_number_id,
+        lambda number: number_connected_here(db, organization, number))
+    phone_number_id = str(profile["id"])
+    previous = check_number_may_connect(db, organization, phone_number_id)
 
     # A number that is also on the owner's phone stays registered there:
     # registering it here would sign their app out
     if previous is not None and is_signed_in_on_phone(previous):
-        return await connect_signup_number(db, organization, access_token, request.waba_id, profile,
+        return await connect_signup_number(db, organization, access_token, waba_id, profile,
                                            display_name=request.display_name)
 
     # A number from Embedded Signup is attached to the WABA but cannot send
@@ -582,19 +546,25 @@ async def complete_whatsapp_signup(db: Session, organization: Organization,
     # already has our PIN, and Meta refuses any other one.
     pin = _stored_pin(db, previous) or _generate_verification_pin()
     registered, register_data = await register_phone_number(
-        request.phone_number_id, access_token, pin)
+        phone_number_id, access_token, pin)
     refused = None if registered else SendProblem(
         error=graph_detail(register_data, "Meta did not say why"), code=graph_error_code(register_data))
     # Only keep the PIN we actually set on the number. Storing one from a failed
     # register would overwrite a working PIN with a value Meta never accepted —
     # and Meta cannot read it back, so the real one would be unrecoverable.
     account = await connect_signup_number(
-        db, organization, access_token, request.waba_id, profile, display_name=request.display_name,
+        db, organization, access_token, waba_id, profile, display_name=request.display_name,
         pin=pin if registered else None, refused=refused)
     if registered and is_on_phone_app(account):
         # It left the phone, and is only ours now
         ChannelAccountRepository(db).update_settings(account, {}, remove=(PHONE_APP_SETTING,))
     return account
+
+
+def number_connected_here(db: Session, organization: Organization, number: dict) -> bool:
+    """Whether this organization already has that number connected."""
+    account = ChannelAccountRepository(db).get_by_external_id(ChannelType.WHATSAPP.value, str(number.get("id")))
+    return account is not None and account.organization_id == organization.id
 
 
 def check_number_may_connect(db: Session, organization: Organization, phone_number_id: str) -> ChannelAccount | None:
@@ -607,9 +577,11 @@ def check_number_may_connect(db: Session, organization: Organization, phone_numb
     return previous
 
 
-async def signup_access_token(code: str) -> str:
-    """The customer's business token, from the code Meta's signup gave them."""
-    ok, data = await exchange_signup_code(code)
+async def signup_access_token(code: str, redirect_uri: str | None = None) -> str:
+    """The customer's business token, from the code Meta's signup gave them.
+    `redirect_uri` is the callback the signup ran with, if it ran in our own
+    popup rather than through the JS SDK: the code is bound to it."""
+    ok, data = await exchange_signup_code(code, redirect_uri=redirect_uri)
     access_token = data.get("access_token") if ok else None
     if not access_token:
         # The code is short-lived (~10 minutes) and single-use, so a stale or
@@ -783,7 +755,7 @@ async def connect_messenger_signup(
     page_id is a selector into the list we fetched ourselves, never a caller
     claim: the token stored is the one /me/accounts returned for that Page, so a
     caller cannot connect a Page they do not administer. This is the Messenger
-    equivalent of _verify_signup_assets, and matters for the same reason —
+    equivalent of whatsapp_signup_assets.pick_signup_number, and matters for the same reason —
     webhooks resolve accounts by external id with no org scoping.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)

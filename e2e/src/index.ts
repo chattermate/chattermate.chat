@@ -33,6 +33,8 @@ export { conversationTokenExpiry, createWidgetApp, issueConversationToken, revok
 export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from './components/chat-widget'
 export { Sidebar } from './components/sidebar'
 export { SingleSignOn } from './components/single-sign-on'
+export { MetaLoginWindow, cutOffMetaLogin, pickInMeta } from './pages/meta-login.page'
+export { isTouchScreen, ON_A_PHONE } from './support/devices'
 export { env, seedOrg, seedUsers } from './env'
 export { FakeLlm, Script, scenarioMarker, type ScriptedAgent } from './fakes/llm'
 export { Mailbox, type Email } from './fakes/mailbox'
@@ -47,7 +49,7 @@ export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {
-  connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
+  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
   signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
 export {

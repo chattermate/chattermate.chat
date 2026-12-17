@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
+import { MetaLoginWindow } from './meta-login.page'
 
 /** Said with every fix for a number Meta blocks: the fix is the business's, in Meta */
 export const META_SIDE = 'This is a setting in your Meta account, not a ChatterMate issue.'
@@ -147,6 +148,39 @@ export class IntegrationsPage {
   /** The connect form a WhatsApp number opens: blank for a new number. */
   whatsAppConnectForm(): Locator {
     return this.page.getByRole('dialog', { name: 'Connect WhatsApp' })
+  }
+
+  /** The Messenger card's connect/manage dialog. */
+  messengerConnectForm(): Locator {
+    return this.page.getByRole('dialog', { name: 'Connect Messenger' })
+  }
+
+  /** In a connect form (WhatsApp's unless named): one-click signup, in Meta's window. */
+  async signUpWithMeta(form: Locator = this.whatsAppConnectForm()): Promise<MetaLoginWindow> {
+    return step('Continue with Facebook', async () => {
+      const opened = this.page.waitForEvent('popup')
+      await form.getByRole('button', { name: 'Continue with Facebook' }).click()
+      const meta = new MetaLoginWindow(await opened)
+      await meta.waitUntilShown()
+      return meta
+    })
+  }
+
+  /** "Reconnect" in a connect form whose account Meta stopped accepting: back to its signup. */
+  async reconnectInForm(form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step('Reconnect', async () => {
+      await form.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    })
+  }
+
+  /** A connect form's line naming its account once it is connected (WhatsApp's unless named). */
+  connectedAccount(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('paragraph').filter({ hasText: /\bis connected\.\s*$/ })
+  }
+
+  /** The connect form's line naming the number once it is connected. */
+  connectedWhatsAppNumber(): Locator {
+    return this.connectedAccount(this.whatsAppConnectForm())
   }
 
   async closeWhatsAppConnectForm(): Promise<void> {
