@@ -54,7 +54,7 @@ describe('signupSteps', () => {
   })
 
   it('a variant\'s own steps replace the channel\'s up to Meta\'s last page', () => {
-    const variant = { steps: (press: string) => ['Own first.', `Own second, ${press} Next.`, 'Own third.'] } as unknown as SignupVariant
+    const variant = { steps: (onPhone: boolean) => ['Own first.', `Own second, ${onPhone ? 'tap' : 'click'} Next.`, 'Own third.'] } as unknown as SignupVariant
     const steps = signupSteps('whatsapp', 'phone', variant)
     expect(steps).toEqual([
       'Own first.', 'Own second, tap Next.', 'Own third.',

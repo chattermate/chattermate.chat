@@ -49,6 +49,20 @@ const anotherPage = (server: SignupWatchServer) => mount(defineComponent({
   },
 }))
 
+/** The page whose dialogs follow their own logins, mounted beside the layout. */
+const integrationsPage = () => mount(defineComponent({
+  setup: () => {
+    useResumedSignupDialog(vi.fn(), () => false)
+    return () => h('div')
+  },
+}))
+
+/** The phone puts the dashboard in the background (true) or brings it back. */
+const inBackground = (hidden: boolean) => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (hidden ? 'hidden' : 'visible') })
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+
 const startedOnServer = (channel: 'whatsapp' | 'messenger' = 'whatsapp') => {
   const pending = startPendingSignup({ channel, redirectUri: 'https://app.test/cb', accountId: null, variant: null })
   markPendingOnServer(pending.state)
@@ -59,6 +73,7 @@ describe('a one-click login that ends while the person is elsewhere', () => {
   beforeEach(() => {
     clearPendingSignup()
     vi.clearAllMocks()
+    inBackground(false)
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -111,11 +126,47 @@ describe('a one-click login that ends while the person is elsewhere', () => {
     await vi.advanceTimersByTimeAsync(SERVER_POLL_MS * 3)
     expect(mocks.toast).toHaveBeenCalledTimes(1)
 
-    // The phone was elsewhere and the app is in front again: offered again, as the same one
-    document.dispatchEvent(new Event('resume'))
+    // Back in front without having been in the background (a computer's
+    // window focused again): still away
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+
+    // The phone was in another app and the dashboard is in front again: offered again, as the same one
+    inBackground(true)
+    inBackground(false)
     await vi.advanceTimersByTimeAsync(0)
     expect(mocks.toast).toHaveBeenCalledTimes(2)
     expect(mocks.toast.mock.calls[1][1]).toMatchObject({ id: `meta-signup-${pending.state}` })
+  })
+
+  it('keeps asking the server while it offers, and withdraws the offer once the login ended elsewhere', async () => {
+    vi.useFakeTimers()
+    const pending = startedOnServer('messenger')
+    const server = fakeServer({ status: 'pick_page' })
+    anotherPage(server)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    // Still pick_page: asked again, not offered twice
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(server.status).toHaveBeenCalledTimes(2)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    // The Page was picked on another device
+    server.status.mockResolvedValue({ status: 'connected' })
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith(`meta-signup-${pending.state}`)
+    expect(mocks.toast.success).toHaveBeenCalledWith('Messenger connected')
+  })
+
+  it('withdraws the offer when a page that follows its logins opens', async () => {
+    vi.useFakeTimers()
+    const pending = startedOnServer('messenger')
+    anotherPage(fakeServer({ status: 'pick_page' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    integrationsPage()
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith(`meta-signup-${pending.state}`)
   })
 
   it('withdraws the offer once the login ends some other way', async () => {

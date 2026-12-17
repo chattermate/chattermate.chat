@@ -20,8 +20,9 @@ limitations under the License.
  * then while a login is pending, and as soon as the app is in front again,
  * then says how it ended. A login that needs the person (Messenger's Page to
  * pick, or one this browser must finish itself) offers the way to its dialog,
- * until it ends. Put away, that offer comes back once the app is in front
- * again (or on the next page), not on every look.
+ * until it ends, which it keeps asking the server about. Put away, that offer
+ * comes back once the app was in the background and is in front again (or on
+ * the next page), not on every look.
  *
  * The page the dialogs open from follows its logins itself
  * (useResumedSignupDialog), so this waits while it is mounted.
@@ -78,6 +79,11 @@ export function useSignupWatcher(server: SignupWatchServer) {
     })
   }
 
+  /** Offers the way to its dialog, unless that is on screen already. */
+  const offer = (pending: PendingSignup, message: string) => {
+    if (offered !== pending.state) finishInDialog(pending, message)
+  }
+
   const ended = (pending: PendingSignup) => {
     settled.add(pending.state)
     clearPendingSignup()
@@ -85,11 +91,13 @@ export function useSignupWatcher(server: SignupWatchServer) {
   }
 
   const check = async () => {
+    // A page that follows its logins itself opens their dialog: no offer beside it
+    if (signupsFollowedOnPage()) withdraw()
     if (asking || signupsFollowedOnPage() || document.visibilityState !== 'visible') return
     const pending = pendingSignup()
     // Ended, or another login took its place: nothing to offer for it any more
     if (offered && offered !== pending?.state) withdraw()
-    if (!pending || settled.has(pending.state) || offered === pending.state || putAway.has(pending.state)) return
+    if (!pending || settled.has(pending.state) || putAway.has(pending.state)) return
     const label = channelLabel(pending.channel)
     // The server first, even for a login not marked as its: the page may have
     // left before it heard the server took it on
@@ -106,8 +114,11 @@ export function useSignupWatcher(server: SignupWatchServer) {
     if (pendingSignup()?.state !== pending.state || settled.has(pending.state)) return
     if (found === null) {
       // Not the server's: what came back here is for this browser to finish
-      if (signupResultFor(pending.state)) finishInDialog(pending, `Finish connecting ${label}`)
-      else settled.add(pending.state)
+      if (signupResultFor(pending.state)) offer(pending, `Finish connecting ${label}`)
+      else {
+        withdraw()
+        settled.add(pending.state)
+      }
     } else if (found.status === 'connected') {
       withdraw()
       ended(pending)
@@ -117,23 +128,28 @@ export function useSignupWatcher(server: SignupWatchServer) {
       ended(pending)
       toast.error(`${label} wasn't connected`, { description: found.error })
     } else if (found.status === 'pick_page') {
-      finishInDialog(pending, `Choose your Page to finish connecting ${label}`)
+      offer(pending, `Choose your Page to finish connecting ${label}`)
     }
+  }
+
+  // In the background (another app in front): an offer put away is made
+  // again once the app is back, not each time a computer's window is focused
+  const onHidden = () => {
+    if (document.visibilityState === 'hidden') putAway.clear()
   }
 
   let stopReturns = () => {}
   onMounted(() => {
     timer = window.setInterval(() => void check(), SERVER_POLL_MS)
-    // Back in front: an offer put away is made again
-    stopReturns = onPageReturn(() => {
-      putAway.clear()
-      void check()
-    })
+    document.addEventListener('visibilitychange', onHidden)
+    stopReturns = onPageReturn(() => void check())
     void check()
   })
   onBeforeUnmount(() => {
     window.clearInterval(timer)
+    document.removeEventListener('visibilitychange', onHidden)
     stopReturns()
+    withdraw()
   })
 
   return { check }

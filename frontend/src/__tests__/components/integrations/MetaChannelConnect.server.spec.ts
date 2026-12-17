@@ -28,7 +28,7 @@ const VARIANT: SignupVariant = {
   read: () => null,
   connect: vi.fn(),
   saved: () => ({ imports: { chats: true, contacts: false } }),
-  steps: (press) => ['Link the special app.', `Then ${press} Next.`],
+  steps: (onPhone) => ['Link the special app.', `Then ${onPhone ? 'tap' : 'click'} Next.`],
 }
 
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))

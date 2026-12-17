@@ -69,6 +69,6 @@ export function signupSteps(channel: SignupChannel, where: SignupWindow, variant
       `Choose your account and allow ChatterMate, then ${press} Continue to the end.`,
     ],
   }
-  const before = variant?.steps?.(press) ?? first[channel]
+  const before = variant?.steps?.(where === 'phone') ?? first[channel]
   return [...before, LAST[channel][where], 'ChatterMate finishes the connection by itself.']
 }
