@@ -1610,6 +1610,22 @@ def test_once_stored_a_close_is_reported_done_whatever_fails_after(
     assert report.await_args.args[2].ok is False
 
 
+def test_a_failure_recording_the_unsent_closing_message_still_reports_it_closed(
+    client_with_error_mock, db, held_chat
+):
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    with patch('app.services.agent_close.emit_to_org_inbox', new=AsyncMock()), \
+         patch('app.services.agent_close.deliver_to_customer',
+               new=AsyncMock(return_value=DeliveryResult(ok=False, reason="refused"))), \
+         patch('app.services.agent_close.report_delivery_failure',
+               new=AsyncMock(side_effect=RuntimeError("db down"))):
+        response = _close(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["status"] == "closed"
+
+
 def db_any():
     from unittest.mock import ANY
     return ANY

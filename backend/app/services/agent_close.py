@@ -143,7 +143,10 @@ async def _tell_customer(db: Session, session: SessionToAgent, message: ChatHist
         delivery = DeliveryResult(ok=False, reason=NOT_SENT)
     if not delivery.ok:
         logger.warning(f"Closing message for {session.session_id} not delivered: {delivery.reason}")
-        await report_delivery_failure(db, message.id, delivery)
+        try:
+            await report_delivery_failure(db, message.id, delivery)
+        except Exception as e:
+            logger.error(f"Could not record the unsent closing message {message.id}: {e}")
 
 
 async def _announce(session: SessionToAgent) -> None:

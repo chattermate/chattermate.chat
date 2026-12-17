@@ -296,27 +296,39 @@ export function useConversationChat(
     }
   }
 
-  // One close at a time: a second click waits on the first's answer
-  let closing = false
+  // One close per chat at a time: a second click waits on the first's answer
+  const closingIds = new Set<string>()
+
+  /** Whether this close wrote the closing message, and it asks for a rating */
+  const askedForRating = (closed: ChatDetail, before: Message[]): boolean => {
+    const known = new Set(before.map((message) => message.id))
+    const last = closed.messages[closed.messages.length - 1]
+    return Boolean(last?.attributes?.end_chat && last.attributes.request_rating && last.id != null && !known.has(last.id))
+  }
 
   /** Closes the chat; true once the server has stored the close */
   const endChat = async (requestRating = true): Promise<boolean> => {
-    if (closing) return false
+    const sessionId = chat.value.session_id
+    if (closingIds.has(sessionId)) return false
     try {
-      closing = true
+      closingIds.add(sessionId)
       isLoading.value = true
       // Shown closed only from the saved state: a close that never reached the
       // server used to be reported as done (#614)
-      chat.value = await chatService.closeChat(chat.value.session_id, requestRating)
-      const messages = chat.value.messages
-      const askedRating = Boolean(messages[messages.length - 1]?.attributes?.request_rating)
+      const before = chat.value.messages
+      const closed = await chatService.closeChat(sessionId, requestRating)
       toast.success('Chat closed', {
-        description: askedRating ? 'Customer will be asked for feedback' : undefined,
+        description: askedForRating(closed, before) ? 'Customer will be asked for feedback' : undefined,
         duration: 4000,
         closeButton: true
       })
-      emit('chatUpdated', chat.value)
-      scrollToBottom()
+      // The inbox applies it to that chat wherever it is
+      emit('chatUpdated', closed)
+      // The agent may have opened another chat while it was closing
+      if (chat.value.session_id === sessionId) {
+        chat.value = closed
+        scrollToBottom()
+      }
       return true
     } catch (err: any) {
       console.error('Failed to end chat:', err)
@@ -329,7 +341,7 @@ export function useConversationChat(
       emit('refresh')
       return false
     } finally {
-      closing = false
+      closingIds.delete(sessionId)
       isLoading.value = false
     }
   }

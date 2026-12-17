@@ -38,7 +38,7 @@ const heldChat = (): ChatDetail => ({
   status: 'open',
   user_id: 'me',
   channel: 'web',
-  messages: [{ message: 'Hi', message_type: 'user', created_at: '2026-12-17T10:00:00Z', attributes: {} }],
+  messages: [{ id: 1, message: 'Hi', message_type: 'user', created_at: '2026-12-17T10:00:00Z', attributes: {} }],
 } as unknown as ChatDetail)
 
 const closedChat = (requestRating = true): ChatDetail => ({
@@ -46,7 +46,7 @@ const closedChat = (requestRating = true): ChatDetail => ({
   status: 'closed',
   messages: [
     ...heldChat().messages,
-    { message: 'Thank you for contacting us.', message_type: 'system', created_at: '2026-12-17T10:01:00Z',
+    { id: 2, message: 'Thank you for contacting us.', message_type: 'system', created_at: '2026-12-17T10:01:00Z',
       attributes: { end_chat: true, request_rating: requestRating } },
   ],
 } as unknown as ChatDetail)
@@ -136,5 +136,32 @@ describe('closing a chat from the inbox (#614)', () => {
     expect(await api.endChat()).toBe(false)
     expect(await api.endChat()).toBe(true)
     expect(api.isChatClosed.value).toBe(true)
+  })
+
+  it('leaves the chat the agent moved on to alone when a slow close answers', async () => {
+    let answer!: (chat: ChatDetail) => void
+    chatService.closeChat.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const { api, emit } = setup()
+
+    const closing = api.endChat()
+    api.replaceChatFromProps({ ...heldChat(), session_id: 's-2' } as ChatDetail)
+    answer(closedChat())
+
+    expect(await closing).toBe(true)
+    expect(api.isChatClosed.value).toBe(false)
+    expect(emit).toHaveBeenCalledWith('chatUpdated', closedChat())
+  })
+
+  it('says nothing of feedback for a chat that was already closed', async () => {
+    const before = closedChat()
+    chatService.closeChat.mockResolvedValue(before)
+    const emit = vi.fn()
+    let api!: ReturnType<typeof useConversationChat>
+    mount(defineComponent({
+      setup: () => { api = useConversationChat({ ...before, status: 'open' } as ChatDetail, emit); return () => h('div') },
+    }))
+
+    await api.endChat()
+    expect(toast.success).toHaveBeenCalledWith('Chat closed', expect.objectContaining({ description: undefined }))
   })
 })
