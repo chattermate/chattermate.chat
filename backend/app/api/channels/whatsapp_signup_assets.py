@@ -35,9 +35,8 @@ WABA_GRANT_SCOPE = "whatsapp_business_management"
 
 NO_ACCOUNT = "Meta didn't share a WhatsApp Business Account with us. Run the setup again and finish every step."
 NO_NUMBER = "Meta didn't give us a number. Run the setup again and press Finish on the last screen."
-# Several new numbers, none named: only Meta's message in the browser names one
-WHICH_NUMBER = ("This WhatsApp Business Account has more than one new number. "
-                "Connect it from a computer to choose which one, or contact support.")
+# Several new numbers, none named: true wherever the person is, phone or computer
+WHICH_NUMBER = "We found more than one number. Contact support and we'll connect the one you want."
 NOT_ON_ACCOUNT = "That number is not on this WhatsApp Business Account"
 
 AccountNumber = tuple[str, dict]
