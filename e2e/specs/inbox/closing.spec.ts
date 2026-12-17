@@ -17,9 +17,10 @@ test.describe('closing a chat', () => {
 
     await inbox.closeChat()
 
-    await expect(inbox.toast('Chat closed')).toBeVisible()
-    await expect(inbox.banner).toContainText('This conversation is closed')
+    // The close reached the server: the customer has the closing message
     await expect(widget.lastAgentMessage()).toContainText(CLOSING)
+    await expect(inbox.banner).toContainText('This conversation is closed')
+    await expect(inbox.toast('Chat closed')).toBeVisible()
     await inbox.page.reload()
     await inbox.openViewFor('Closed', widget.customer.name)
     await expect(inbox.conversation(widget.customer.name)).toBeVisible()
