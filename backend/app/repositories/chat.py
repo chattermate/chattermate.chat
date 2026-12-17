@@ -1023,6 +1023,8 @@ class ChatRepository:
                 # Live delivery receipts are matched to the message by either
                 'external_message_id': msg.external_message_id,
                 'channel_status': msg.channel_status,
+                # The inbox matches its own replies by it
+                'client_id': msg.client_id,
             }
             
             # Add attachments with file info if they exist

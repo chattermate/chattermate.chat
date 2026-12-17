@@ -17,39 +17,18 @@ limitations under the License.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import type { ChatDetail, Message } from '@/types/chat'
 import { formatDistanceToNow } from 'date-fns'
-import { chatService } from '@/services/chat'
+import { chatService, type SentReply } from '@/services/chat'
 import { userService } from '@/services/user'
 import { socketService } from '@/services/socket'
 import { toast } from 'vue-sonner'
 import { canTakeOverChat, chatHandler } from '@/utils/chatState'
 import { routeChatToHuman } from '@/utils/chatActions'
 import { permissionChecks } from '@/utils/permissions'
-import { findMessage, newClientId } from '@/utils/messageMatch'
+import { findMessage } from '@/utils/messageMatch'
 import { withVisitorFeedback } from '@/utils/visitorFeedback'
 import { useOrgInboxRoom } from '@/composables/useOrgInboxRoom'
+import { useReplySender, type ReplyDraft } from '@/composables/useReplySender'
 import type { DeliveryAdvice } from '@/utils/sendProblem'
-
-// Define valid chat statuses
-type ChatStatus = 'open' | 'closed' | 'transferred'
-
-/** Emitted by the backend when a reply was saved but never reached the customer. */
-interface DeliveryErrorEvent {
-  error?: string
-  type?: string
-  session_id?: string
-  can_template?: boolean
-  client_id?: string | null
-  message_id?: number
-  /** Why it wasn't delivered and the fix */
-  delivery_advice?: DeliveryAdvice | null
-}
-
-/** Tells the sender which stored row their message became. */
-interface AgentMessageStoredEvent {
-  session_id?: string
-  client_id?: string | null
-  message_id?: number
-}
 
 /** A channel's delivery receipt for a stored message (sent → delivered → read). */
 interface MessageStatusEvent {
@@ -172,8 +151,22 @@ export function useConversationChat(
     templateCanReopen.value = false
   }
 
+  // A reply shows sent only once the server has stored it (#614)
+  const replies = useReplySender(chat, currentUserId, (sent: SentReply, sessionId: string) => {
+    if (!sent.delivery_error) return
+    if (sent.can_template && sessionId === chat.value.session_id) templateCanReopen.value = true
+    toast.error('Message not delivered', {
+      description: sent.delivery_error,
+      duration: 6000,
+      closeButton: true
+    })
+  })
+
+  /** The chat as the server has it, keeping this tab's replies it hasn't stored yet */
+  const adopt = (next: ChatDetail): ChatDetail => ({ ...next, messages: replies.withUnstored(next) })
+
   const updateChat = (newChat: ChatDetail) => {
-    chat.value = { ...newChat }
+    chat.value = adopt(newChat)
     // Emit event to clear unreads
     emit('clearUnread', newChat.session_id)
     // Emit chatUpdated event to ensure the parent component updates
@@ -182,7 +175,7 @@ export function useConversationChat(
 
   // Replace chat state from parent props without emitting events
   const replaceChatFromProps = (newChat: ChatDetail) => {
-    chat.value = { ...newChat }
+    chat.value = adopt(newChat)
   }
 
   /** A reply you edited, as the server stored it: here, and passed up */
@@ -193,50 +186,16 @@ export function useConversationChat(
     emit('chatUpdated', chat.value)
   }
 
-  const sendMessage = async () => {
-    if (!newMessage.value.trim() || !canSendMessage.value) return
-
-    try {
-      const messageText = newMessage.value
-      // Clear input immediately for better UX
-      newMessage.value = ''
-
-      // Add message locally first
-      const timestamp = new Date().toISOString()
-      // Ties this optimistic message to the row the backend stores, so its
-      // delivery receipts and errors find it exactly (agent_message_stored)
-      const clientId = newClientId()
-      const localMessage: Message = {
-        message: messageText,
-        message_type: 'agent',
-        created_at: timestamp,
-        session_id: chat.value.session_id,
-        client_id: clientId
-      }
-
-      // Update chat with new message
-      chat.value.messages.push(localMessage)
-      chat.value.updated_at = timestamp
-
-      // Emit message through socket
-      socketService.emit('agent_message', {
-        message: messageText,
-        session_id: chat.value.session_id,
-        message_type: 'agent',
-        created_at: timestamp,
-        client_id: clientId
-      })
-
-      scrollToBottom()
-    } catch (err) {
-      console.error('Failed to send message:', err)
-      toast.error('Failed to send message', {
-        description: 'Please try again',
-        duration: 4000,
-        closeButton: true
-      })
-    }
+  /** Shows the reply and sends it; true once the server has stored it */
+  const sendReply = async (draft: ReplyDraft): Promise<boolean> => {
+    if (!canSendMessage.value) return false
+    const sending = replies.send(draft)
+    scrollToBottom()
+    return sending
   }
+
+  /** Sends an unsent reply again, as the same reply */
+  const retryReply = (message: Message): Promise<boolean> => replies.retry(message)
 
   const handleTakeover = async () => {
     try {
@@ -316,7 +275,8 @@ export function useConversationChat(
       // Shown closed only from the saved state: a close that never reached the
       // server used to be reported as done (#614)
       const before = chat.value.messages
-      const closed = await chatService.closeChat(sessionId, requestRating)
+      // Keeps this tab's unsent replies in view
+      const closed = adopt(await chatService.closeChat(sessionId, requestRating))
       toast.success('Chat closed', {
         description: askedForRating(closed, before) ? 'Customer will be asked for feedback' : undefined,
         duration: 4000,
@@ -344,35 +304,6 @@ export function useConversationChat(
       closingIds.delete(sessionId)
       isLoading.value = false
     }
-  }
-
-  // On external channels a send can fail after the message is already stored
-  // (typically once WhatsApp's 24h window closes). Without this the agent sees
-  // their message sitting in the thread and assumes it arrived. The event names
-  // the exact message; one not on screen is left for the next refetch.
-  const handleDeliveryError = (data: DeliveryErrorEvent) => {
-    if (data?.type !== 'delivery_error' || data.session_id !== chat.value.session_id) return
-    const failed = findMessage(chat.value.messages, { messageId: data.message_id, clientId: data.client_id })
-    if (failed) {
-      failed.attributes = {
-        ...failed.attributes,
-        delivery_status: failed.attributes?.delivery_status || 'failed',
-        ...(data.delivery_advice ? { delivery_advice: data.delivery_advice } : {}),
-      }
-    }
-    if (data.can_template) templateCanReopen.value = true
-    toast.error('Message not delivered', {
-      description: data.error,
-      duration: 6000,
-      closeButton: true
-    })
-  }
-
-  // An optimistic message learns its row id, which receipts are keyed by
-  const handleAgentMessageStored = (data: AgentMessageStoredEvent) => {
-    if (data?.session_id !== chat.value.session_id || data.message_id == null) return
-    const message = findMessage(chat.value.messages, { clientId: data.client_id })
-    if (message) message.id = data.message_id
   }
 
   const handleMessageStatus = (data: MessageStatusEvent) => {
@@ -403,15 +334,11 @@ export function useConversationChat(
   }
 
   const setupSocketListeners = () => {
-    socketService.on('error', handleDeliveryError)
-    socketService.on('agent_message_stored', handleAgentMessageStored)
     socketService.on('message_status', handleMessageStatus)
     socketService.on('message_feedback', handleMessageFeedback)
   }
 
   const cleanupSocketListeners = () => {
-    socketService.off('error', handleDeliveryError)
-    socketService.off('agent_message_stored', handleAgentMessageStored)
     socketService.off('message_status', handleMessageStatus)
     socketService.off('message_feedback', handleMessageFeedback)
   }
@@ -457,7 +384,8 @@ export function useConversationChat(
     isChatClosed,
     canSendMessage,
     scrollToBottom,
-    sendMessage,
+    sendReply,
+    retryReply,
     handleTakeover,
     handleRouteToHuman,
     isWaitingForHuman,

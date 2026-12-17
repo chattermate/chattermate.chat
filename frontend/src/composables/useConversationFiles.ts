@@ -15,24 +15,43 @@ limitations under the License.
 */
 
 import { ref, type Ref } from 'vue'
-import type { ChatDetail } from '@/types/chat'
 import FileUpload from '@/components/common/FileUpload.vue'
 import { getApiUrl } from '@/config/api'
+import type { ReplyFile } from '@/services/chat'
+import type { ReplyDraft } from '@/composables/useReplySender'
 import { buildAttachmentUrl } from '@/utils/avatars'
-import { newClientId } from '@/utils/messageMatch'
+
+type Preview = NonNullable<ReplyDraft['previews']>[number]
+
+/** An image shown from memory until the stored copy's link replaces it */
+function previewUrl(file: ReplyFile): string {
+  if (!file.content_type.startsWith('image/')) return ''
+  const bytes = Uint8Array.from(atob(file.content), (c) => c.charCodeAt(0))
+  return URL.createObjectURL(new Blob([bytes], { type: file.content_type }))
+}
+
+function previewOf(file: ReplyFile, index: number): Preview {
+  return {
+    // Negative: never a stored attachment's id
+    id: -(index + 1),
+    filename: file.filename,
+    file_url: previewUrl(file),
+    content_type: file.content_type,
+    file_size: file.size,
+  }
+}
 
 export function useConversationFiles(
-  currentChat: Ref<ChatDetail>,
   newMessage: Ref<string>,
   canSendMessage: Ref<boolean>,
-  scrollToBottom: () => void
+  sendReply: (draft: ReplyDraft) => Promise<boolean>
 ) {
   // File upload refs
   const fileUploadRef = ref<InstanceType<typeof FileUpload> | null>(null)
-  const uploadedFiles = ref<Array<{content: string, filename: string, content_type: string, size: number}>>([])
+  const uploadedFiles = ref<ReplyFile[]>([])
 
   // Handle file uploads
-  const handleFilesUploaded = (files: Array<{content: string, filename: string, content_type: string, size: number}>) => {
+  const handleFilesUploaded = (files: ReplyFile[]) => {
     uploadedFiles.value = files
   }
 
@@ -47,93 +66,19 @@ export function useConversationFiles(
     }
   }
 
-  // Wrapper to send message with attachments
-  const handleSendMessageWithAttachments = async () => {
-    if (!newMessage.value.trim() && uploadedFiles.value.length === 0) return
-    if (!canSendMessage.value) return
+  /** Sends the composer's text and files; true once the server has stored them */
+  const handleSendMessageWithAttachments = async (): Promise<boolean> => {
+    if (!newMessage.value.trim() && uploadedFiles.value.length === 0) return false
+    if (!canSendMessage.value) return false
 
-    try {
-      const messageText = newMessage.value
-      const socketService = (await import('@/services/socket')).socketService
-      
-      // Clear input immediately for better UX
-      newMessage.value = ''
-      
-      // Add message locally first
-      const timestamp = new Date().toISOString()
-      // Ties this optimistic message to the row the backend stores, so its
-      // delivery receipts and errors find it exactly (agent_message_stored)
-      const clientId = newClientId()
-      const localMessage: any = {
-        message: messageText,
-        message_type: 'agent',
-        created_at: timestamp,
-        session_id: currentChat.value.session_id,
-        client_id: clientId
-      }
-      
-      // Add temporary attachments for immediate display
-      if (uploadedFiles.value.length > 0) {
-        localMessage.attachments = uploadedFiles.value.map((file, idx) => {
-          // Create temporary blob URL for images
-          let tempUrl = ''
-          if (file.content_type.startsWith('image/')) {
-            // Convert base64 to blob URL for immediate display
-            const byteCharacters = atob(file.content)
-            const byteNumbers = new Array(byteCharacters.length)
-            for (let i = 0; i < byteCharacters.length; i++) {
-              byteNumbers[i] = byteCharacters.charCodeAt(i)
-            }
-            const byteArray = new Uint8Array(byteNumbers)
-            const blob = new Blob([byteArray], { type: file.content_type })
-            tempUrl = URL.createObjectURL(blob)
-          }
-          
-          return {
-            id: Date.now() * 1000 + idx, // Temporary ID
-            filename: file.filename,
-            file_url: tempUrl, // Temporary blob URL
-            content_type: file.content_type,
-            file_size: file.size,
-            _isTemporary: true // Flag to identify temporary attachments
-          }
-        })
-      }
-      
-      // Update chat with new message
-      currentChat.value.messages.push(localMessage)
-      currentChat.value.updated_at = timestamp
-      
-      // Prepare files for upload (if any)
-      const files = uploadedFiles.value.map(f => ({
-        content: f.content,
-        filename: f.filename,
-        content_type: f.content_type,
-        size: f.size
-      }))
-      
-      // Emit message with files through socket
-      socketService.emit('agent_message', {
-        message: messageText,
-        session_id: currentChat.value.session_id,
-        message_type: 'agent',
-        created_at: timestamp,
-        client_id: clientId,
-        files: files  // Send files with the message
-      })
-      
-      scrollToBottom()
-      
-      // Clear uploaded files after sending
-      if (uploadedFiles.value.length > 0) {
-        if (fileUploadRef.value) {
-          fileUploadRef.value.clearFiles()
-        }
-        uploadedFiles.value = []
-      }
-    } catch (err) {
-      console.error('Failed to send message:', err)
-    }
+    const text = newMessage.value
+    const files = uploadedFiles.value.map(({ content, filename, content_type, size }) => ({ content, filename, content_type, size }))
+    // The composer clears at once: the reply stays in the thread, with
+    // Retry, if it doesn't get there
+    newMessage.value = ''
+    fileUploadRef.value?.clearFiles()
+    uploadedFiles.value = []
+    return sendReply({ text, files, previews: files.map(previewOf) })
   }
 
   // Format file size for display

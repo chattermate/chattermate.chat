@@ -33,8 +33,11 @@ export interface Message {
   // Live replies are revealed client-side with a typewriter effect.
   stream?: boolean
   attributes?: Record<string, any>
-  // Set on a message sent from the inbox until the backend reports its id
-  client_id?: string
+  // The inbox's own id for a reply it sent, kept on the stored row too
+  client_id?: string | null
+  /** A reply from this tab the server hasn't stored yet: on its way, or it
+   * didn't get there and waits for Retry. Never set on a stored message. */
+  send_state?: 'sending' | 'unsent'
   // Channel messages: the platform's id and its latest delivery receipt
   external_message_id?: string | null
   channel_status?: 'sent' | 'delivered' | 'read' | 'failed' | null

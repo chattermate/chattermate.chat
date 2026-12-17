@@ -4669,6 +4669,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Reply
+         * @description Reply to the customer in a chat you hold.
+         *
+         *     Answers once the reply is stored, so the inbox never shows one sent that
+         *     wasn't. Sent again with the same client_id it returns the reply already
+         *     stored and sends nothing: a retry reaches the customer once.
+         */
+        post: operations["send_reply_api_v1_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/messages/{message_id}": {
         parameters: {
             query?: never;
@@ -6434,6 +6458,35 @@ export interface components {
              * @default []
              */
             mcp_tools: components["schemas"]["MCPToolResponse"][];
+        };
+        /**
+         * AgentReplyCreate
+         * @description A reply from the inbox.
+         */
+        AgentReplyCreate: {
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Client Id */
+            client_id?: string | null;
+            /** Files */
+            files?: components["schemas"]["ReplyFile"][];
+        };
+        /**
+         * AgentReplyResult
+         * @description The reply as stored, and whether it reached the customer.
+         */
+        AgentReplyResult: {
+            message: components["schemas"]["Message"];
+            /** Delivery Error */
+            delivery_error?: string | null;
+            /**
+             * Can Template
+             * @default false
+             */
+            can_template: boolean;
         };
         /** AgentResponse */
         AgentResponse: {
@@ -8953,6 +9006,8 @@ export interface components {
             user_name?: string | null;
             /** Attachments */
             attachments?: unknown[] | null;
+            /** Client Id */
+            client_id?: string | null;
         };
         /**
          * MessageEdit
@@ -9720,6 +9775,20 @@ export interface components {
         RefreshTokenRequest: {
             /** Widget Id */
             widget_id: string;
+        };
+        /**
+         * ReplyFile
+         * @description A file sent with a reply, base64; FileUploadService checks the rest.
+         */
+        ReplyFile: {
+            /** Content */
+            content: string;
+            /** Filename */
+            filename: string;
+            /** Content Type */
+            content_type: string;
+            /** Size */
+            size: number;
         };
         /**
          * ResolutionOutcome
@@ -20567,6 +20636,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_reply_api_v1_sessions__session_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentReplyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentReplyResult"];
                 };
             };
             /** @description Validation Error */
