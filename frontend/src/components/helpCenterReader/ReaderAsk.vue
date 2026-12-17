@@ -45,7 +45,11 @@ async function ask() {
 
 <template>
   <section class="ask" aria-labelledby="reader-ask-title">
-    <h2 id="reader-ask-title" class="ask__title">Ask AI</h2>
+    <div class="ask__head">
+      <svg class="ask__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" /><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" /></svg>
+      <h2 id="reader-ask-title" class="ask__title">Ask AI</h2>
+      <span class="ask__hint">Get a quick answer from your articles.</span>
+    </div>
     <form class="ask__form" @submit.prevent="ask">
       <input
         v-model="question"
@@ -69,17 +73,34 @@ async function ask() {
 
 <style scoped>
 .ask {
-  padding: 18px;
-  border: 1px solid var(--o12);
-  border-radius: 14px;
-  background: var(--surface);
+  padding: 16px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-card);
+  background: var(--accent-bg-06);
+}
+
+.ask__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 12px;
+}
+
+.ask__icon {
+  color: var(--accent-ink);
 }
 
 .ask__title {
-  margin: 0 0 10px;
-  font-size: 15px;
+  margin: 0;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text);
+}
+
+.ask__hint {
+  font-size: 13px;
+  color: var(--muted);
 }
 
 .ask__form {
@@ -90,19 +111,32 @@ async function ask() {
 .ask__input {
   flex: 1;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--o14);
-  border-radius: 10px;
-  background: var(--bg);
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--o12);
+  border-radius: var(--radius-input);
+  background: var(--surface);
   color: var(--text);
   font: inherit;
   font-size: 14px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.ask__input::placeholder {
+  color: var(--text-placeholder);
+}
+
+.ask__input:focus {
+  outline: none;
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--ring-focus);
 }
 
 .ask__button {
-  padding: 10px 16px;
+  height: 42px;
+  padding: 0 20px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   background: var(--accent-solid);
   color: var(--on-accent-solid);
   font: inherit;
@@ -111,13 +145,22 @@ async function ask() {
   cursor: pointer;
 }
 
+.ask__button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring-focus);
+}
+
 .ask__button:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: default;
 }
 
 .ask__answer {
   margin: 12px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--o08);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   font-size: 14px;
   line-height: 1.6;
   color: var(--text2);
@@ -128,5 +171,11 @@ async function ask() {
   margin: 12px 0 0;
   font-size: 13.5px;
   color: var(--c-coral);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask__input {
+    transition: none;
+  }
 }
 </style>

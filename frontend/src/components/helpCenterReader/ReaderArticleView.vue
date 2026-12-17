@@ -21,6 +21,7 @@ import { helpCenterReaderService } from '@/services/helpCenterReader'
 import type { ReaderArticle } from '@/types/helpCenterReader'
 import { apiErrorMessage } from '@/utils/apiError'
 import { READER_PATH, readerLink, sanitizeArticleHtml } from '@/utils/articleHtml'
+import ReaderArticleList from './ReaderArticleList.vue'
 
 const props = defineProps<{ slug: string }>()
 
@@ -31,7 +32,6 @@ const loading = ref(true)
 let latest = 0
 
 const body = computed(() => (article.value ? sanitizeArticleHtml(article.value.answer_html) : ''))
-const articleLink = (slug: string) => `${READER_PATH}/a/${encodeURIComponent(slug)}`
 
 async function load(slug: string) {
   const request = ++latest
@@ -72,21 +72,19 @@ watch(() => props.slug, load, { immediate: true })
     <p v-else-if="loading && !article" class="reader-article__note">Loading…</p>
 
     <template v-if="article && !error">
-      <p class="reader-article__meta">
-        <span v-if="article.category">{{ article.category }}</span>
-        <span>{{ article.read_time }}</span>
-      </p>
-      <h2 class="reader-article__title">{{ article.question }}</h2>
-      <!-- Sanitized twice: on the server and by sanitizeArticleHtml -->
-      <div class="reader-article__body" @click="followLink" v-html="body" />
+      <div class="reader-article__card">
+        <p class="reader-article__meta">
+          <span v-if="article.category" class="reader-article__category">{{ article.category }}</span>
+          <span>{{ article.read_time }}</span>
+        </p>
+        <h2 class="reader-article__title">{{ article.question }}</h2>
+        <!-- Sanitized twice: on the server and by sanitizeArticleHtml -->
+        <div class="reader-article__body" @click="followLink" v-html="body" />
+      </div>
 
       <section v-if="article.related.length" class="related" aria-labelledby="reader-related-title">
         <h3 id="reader-related-title" class="related__title">Related articles</h3>
-        <ul class="related__list">
-          <li v-for="other in article.related" :key="other.slug">
-            <RouterLink :to="articleLink(other.slug)">{{ other.question }}</RouterLink>
-          </li>
-        </ul>
+        <ReaderArticleList :articles="article.related" />
       </section>
     </template>
   </article>
@@ -96,11 +94,13 @@ watch(() => props.slug, load, { immediate: true })
 .reader-article {
   display: flex;
   flex-direction: column;
+  max-width: 760px;
 }
 
 .reader-article__back {
   align-self: flex-start;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
+  padding: 4px 0;
   font-size: 14px;
   font-weight: 600;
   color: var(--text2);
@@ -121,12 +121,30 @@ watch(() => props.slug, load, { immediate: true })
   color: var(--c-coral);
 }
 
+.reader-article__card {
+  padding: 28px 32px 30px;
+  border: 1px solid var(--o08);
+  border-radius: var(--radius-card-lg);
+  background: var(--surface);
+}
+
 .reader-article__meta {
   display: flex;
-  gap: 12px;
-  margin: 0 0 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 12px;
   font-size: 13px;
   color: var(--muted);
+}
+
+.reader-article__category {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--o06);
+  color: var(--text2);
+  font-weight: 600;
+  font-size: 12px;
 }
 
 .reader-article__title {
@@ -214,30 +232,22 @@ watch(() => props.slug, load, { immediate: true })
 
 .related {
   margin-top: 28px;
-  padding-top: 18px;
-  border-top: 1px solid var(--o08);
 }
 
 .related__title {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   font-size: 15px;
   font-weight: 700;
   color: var(--text);
 }
 
-.related__list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 14.5px;
-  line-height: 1.9;
-}
+@media (max-width: 640px) {
+  .reader-article__card {
+    padding: 20px 18px 22px;
+  }
 
-.related__list a {
-  color: var(--c-teal);
-  text-decoration: none;
-}
-
-.related__list a:hover {
-  text-decoration: underline;
+  .reader-article__title {
+    font-size: 22px;
+  }
 }
 </style>

@@ -42,7 +42,8 @@ const TOPICS = [
   { name: 'Billing', color: '#7C5CFF', articles: [{ slug: 'invoices', question: 'Where are invoices?', excerpt: 'Settings.' }] },
 ]
 
-const render = () => mount(ReaderHome, { global: { stubs: { RouterLink: RouterLinkStub } } })
+const render = (options: { attachTo?: HTMLElement } = {}) =>
+  mount(ReaderHome, { ...options, global: { stubs: { RouterLink: RouterLinkStub } } })
 
 beforeEach(() => {
   getHome.mockReset().mockResolvedValue({ topics: TOPICS, can_ask: true })
@@ -106,6 +107,27 @@ describe('ReaderHome', () => {
     const off = render()
     await flushPromises()
     expect(off.find('.ask').exists()).toBe(false)
+  })
+
+  it('jumps to a topic from the list of topics', async () => {
+    const wrapper = render({ attachTo: document.body })
+    await flushPromises()
+    const scrollIntoView = vi.fn()
+    const billing = wrapper.find('section[aria-label="Billing"]').element as HTMLElement
+    billing.scrollIntoView = scrollIntoView
+    const buttons = wrapper.findAll('nav[aria-label="Topics"] button')
+    expect(buttons.map((b) => b.attributes('aria-label'))).toEqual(['Account, 2 articles', 'Billing, 1 article'])
+    await buttons[1].trigger('click')
+    expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }))
+    wrapper.unmount()
+  })
+
+  it('leaves out the list of topics when there is only one', async () => {
+    getHome.mockResolvedValue({ topics: [TOPICS[1]], can_ask: false })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.find('nav[aria-label="Topics"]').exists()).toBe(false)
+    expect(wrapper.findAll('.topic')).toHaveLength(1)
   })
 
   it('says why when the help center cannot be loaded (a plan without it)', async () => {
