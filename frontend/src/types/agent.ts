@@ -142,6 +142,8 @@ export interface AgentCustomization {
   show_citations?: boolean
   collect_email?: boolean
   show_ai_disclaimer?: boolean
+  /** The widget's "Browse the help center" row and article questions; on unless switched off */
+  show_help_center_link?: boolean
 }
 
 export interface AgentWithCustomization extends AgentResponse {

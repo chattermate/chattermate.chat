@@ -46,6 +46,9 @@ export const ROUTE_PERMISSIONS: Record<string, readonly string[]> = {
   // calls requires manage_knowledge, so a view_knowledge role would get the
   // link and a page that 403s on its first request.
   '/faq': ['manage_knowledge'],
+  // The team's reader: every member, whatever their role
+  '/help-center': [],
+  '/help-center/a/:slug': [],
   '/tickets': TICKET_PERMISSIONS,
   '/tickets/:id': TICKET_PERMISSIONS,
   '/settings/ticketing': ['manage_organization'],

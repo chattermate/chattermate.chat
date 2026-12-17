@@ -186,6 +186,7 @@ class CustomizationBase(BaseModel):
     collect_email: Optional[bool] = False
     show_ai_disclaimer: Optional[bool] = True
     allow_new_chat: Optional[bool] = False
+    show_help_center_link: Optional[bool] = True
 
 
 QuickActionIcon = Literal['order', 'shipping', 'returns', 'product', 'billing', 'account', 'person', 'article', 'question']

@@ -85,7 +85,7 @@ describe('useNavItems', () => {
 
   // The product requirement, as a test: a Human Agent sees the inbox, the
   // people they talk to, and their own settings. Nothing else.
-  it('shows a Human Agent exactly Inbox, People and User Settings', () => {
+  it('shows a Human Agent exactly Inbox, People, Help center and User Settings', () => {
     asUser(HUMAN_AGENT_PERMISSIONS)
 
     const { navItems } = useNavItems()
@@ -93,8 +93,19 @@ describe('useNavItems', () => {
     expect(navItems.value.filter((i) => i.to).map((i) => i.to)).toEqual([
       '/conversations',
       '/people',
+      '/help-center',
       '/settings/user',
     ])
+  })
+
+  // The team reads the help center whatever their role; only editors get the editor
+  it('lists Help center for every member, standing for the editor too', () => {
+    asUser([])
+    const helpCenter = useNavItems().navItems.value.find((i) => i.to === '/help-center')
+    expect(helpCenter?.label).toBe('Help center')
+    expect(navItemCovers(helpCenter!, '/help-center/a/reset-password')).toBe(true)
+    expect(navItemCovers(helpCenter!, '/faq')).toBe(true)
+    expect(useNavItems().navItems.value.map((i) => i.to)).not.toContain('/faq')
   })
 
   // A role with only view_people gets the People link; one with only a chat
@@ -166,14 +177,16 @@ describe('useNavItems', () => {
       .not.toContain('/settings/user')
   })
 
-  it('drops a section whose every item is permission-hidden', () => {
+  it('keeps only the items a role without permissions can open', () => {
     asUser([])
 
-    const { moreNavGroups, navItems } = useNavItems()
+    const { moreNavGroups } = useNavItems()
 
-    // Only User Settings survives, so Workspace disappears entirely
-    expect(moreNavGroups.value.map((g) => g.section)).toEqual(['Settings'])
-    expect(navItems.value.filter((i) => i.section).map((i) => i.section)).toEqual(['Settings'])
+    // Help center and User Settings are for everyone; every gated item is gone
+    expect(moreNavGroups.value.map((g) => [g.section, g.items.map((i) => i.to)])).toEqual([
+      ['Workspace', ['/help-center']],
+      ['Settings', ['/settings/user']],
+    ])
   })
 
   // The desktop sidebar moves personal pages into its account menu; the More

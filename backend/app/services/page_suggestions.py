@@ -33,6 +33,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.models.faq import FAQ
+from app.services.widget_help_center import help_center_url, offers_help_center
 
 MAX_ROWS = 3
 PILL_MAX = 24
@@ -159,7 +160,7 @@ def _faq_rows(db: Session, org_id: Any, page: Optional[str]) -> List[Dict[str, s
 
 
 def _page_rows(db: Session, org_id: Any, rules: List[Dict[str, str]], page: Optional[str],
-               store: bool) -> List[Dict[str, str]]:
+               store: bool, faqs: bool) -> List[Dict[str, str]]:
     """Sources 1-3: the rows about the page the visitor is on."""
     path = path_of(page)
     found = [{'label': rule['label'], 'icon': rule.get('icon') or keyword_icon(rule['label']), 'source': 'rule'}
@@ -169,7 +170,14 @@ def _page_rows(db: Session, org_id: Any, rules: List[Dict[str, str]], page: Opti
             if pattern.match(path):
                 found += [{'label': q, 'icon': icon, 'source': 'page'} for q in questions]
                 break
-    return found + _faq_rows(db, org_id, page)
+    return found + (_faq_rows(db, org_id, page) if faqs else [])
+
+
+def _offers_articles(db: Session, org_id: Any, agent: Any, page: Optional[str]) -> bool:
+    """Help center articles become rows only where the widget offers the help
+    center: the site is live for visitors and the agent's switch is on. A help
+    center kept for the team never shows its article titles to customers."""
+    return bool(page) and offers_help_center(agent) and help_center_url(db, org_id) is not None
 
 
 def suggestions_for(db: Session, org_id: Any, agent: Any, url: Any, title: Any = None,
@@ -181,7 +189,7 @@ def suggestions_for(db: Session, org_id: Any, agent: Any, url: Any, title: Any =
     `quick_actions` False drops the agent's own rows (every quick action)."""
     page = normalise_url(url)
     rules = [r for r in (_rule(e) for e in _quick_actions(agent)) if r] if quick_actions else []
-    found = _page_rows(db, org_id, rules, page, store) if for_page else []
+    found = _page_rows(db, org_id, rules, page, store, _offers_articles(db, org_id, agent, page)) if for_page else []
     for_this_page = bool(found)
     for rule in rules:
         if 'match' not in rule:

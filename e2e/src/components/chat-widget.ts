@@ -743,6 +743,11 @@ export class ChatWidget {
     })
   }
 
+  /** The start state's "Browse the help center" row. */
+  get helpCenterLink(): Locator {
+    return this.frame.getByRole('link', { name: 'Browse the help center' })
+  }
+
   /** The redesign's start state suggestions: their heading and rows. */
   get suggestions(): { heading: Locator; rows: Locator } {
     // The heading has no role of its own; it names the list (aria-labelledby)
