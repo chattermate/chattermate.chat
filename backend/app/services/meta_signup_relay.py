@@ -13,24 +13,24 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-A Meta login's result, carried through the server when the page that started
-the login can't hear it in the browser.
+A Meta login, kept on the server from the moment its window opens until it is
+connected, so nothing depends on the page that started it surviving.
 
-The login's popup lands on our callback page (frontend/public/meta-oauth-callback.html),
-which hands the code back by message and by localStorage. A page framed inside
-another site (the Shopify app inside Shopify admin) reads a separate
-localStorage from the callback page's, and Shopify's mobile app opens the popup
-in another browser altogether, so neither reaches it. So the page registers its
-login's state here as it opens the popup, the callback page delivers what came
-back, and the page takes it when it next looks.
+The page registers the login's state as it opens Meta's window, saying how it
+is to be finished and for which workspace. Meta's window lands on our callback
+page (frontend/public/meta-oauth-callback.html), which delivers the code here.
+The server redeems it at once (services/meta_signup_finish) and keeps the
+outcome, which the page asks for until it has it. The page may have been
+reloaded, framed inside another site (the Shopify app in Shopify admin, which
+reads another localStorage), or closed and opened again meanwhile.
 
-The state is a random value only the page and Meta's window know. Taking is
-bound to whoever registered it, so a state seen elsewhere can't be used to
-connect the signup's number to another account.
+The state is a random value only the page and Meta's window know. Reading the
+outcome is bound to whoever registered it, so a state seen elsewhere tells
+nobody else anything.
 """
 
 import json
-from typing import Optional, TypedDict
+from typing import Any, Optional
 
 from app.core.logger import get_logger
 from app.core.oauth_state import peek_state, pop_state, store_state
@@ -42,61 +42,154 @@ STATE_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 # Meta's window can take a while (the number is verified by SMS or call); its
 # code lasts about ten minutes once issued. As the frontend's SIGNUP_HANDOFF_TTL_MS
 RELAY_TTL_SECONDS = 30 * 60
+# Longer than any finish takes: a claim still held after this is a finish that
+# was lost (the server restarted mid-way), and it may be run again
+CLAIM_TTL_SECONDS = 5 * 60
+# Our callback page, which a code from our own window is bound to
+CALLBACK_PATTERN = r"^https?://[^/?#\s]+/meta-oauth-callback\.html$"
 MAX_CODE_LENGTH = 2048
 MAX_ERROR_LENGTH = 500
 
+# How the page sees a login: Meta's window is still open, its code is being
+# redeemed, or one of the outcomes a finisher returns (services/meta_signup_finish)
+WAITING = "waiting"
+FINISHING = "finishing"
+CONNECTED = "connected"
+FAILED = "failed"
+
 _LOGIN = "meta_signup"
 _RESULT = "meta_signup_result"
+_SESSION = "meta_signup_session"
+_CLAIM = "meta_signup_claim"
+_OUTCOME = "meta_signup_outcome"
+_LATEST = "meta_signup_latest"
 
 
-class SignupResult(TypedDict):
-    code: Optional[str]
-    error: Optional[str]
-
-
-def register(state: str, owner: str, back: Optional[str] = None) -> bool:
-    """Note a login about to start, for `owner` to take its result. `back` is
-    where the callback page sends someone who can't close it. False when the
-    state is already someone else's, or nothing can be stored."""
+def register(state: str, owner: str, *, finisher: str, organization_id: str,
+             params: Optional[dict] = None, back: Optional[str] = None, person: Optional[str] = None) -> bool:
+    """Note a login about to start: `finisher` redeems its code for
+    `organization_id` with `params`, and `owner` reads how it went. `back` is
+    where the callback page sends someone who can't close it; `person` (who
+    started it) finds it again from a page that kept nothing (latest). False
+    when the state is already someone else's, or nothing can be stored."""
+    login = {"owner": owner, "finisher": finisher, "organization_id": organization_id,
+             "params": params or {}, "back": back}
     try:
-        if store_state(_LOGIN, state, json.dumps({"owner": owner, "back": back}), only_new=True,
-                       ttl_seconds=RELAY_TTL_SECONDS):
-            return True
-        return _login(state).get("owner") == owner
+        if not _store(_LOGIN, state, login):
+            return (login_for(state) or {}).get("owner") == owner
+        if person:
+            store_state(_LATEST, person, state, ttl_seconds=RELAY_TTL_SECONDS)
+        return True
     except Exception as e:
-        logger.warning(f"Could not register a Meta signup for the server's way back: {e}")
+        logger.warning(f"Could not register a Meta signup: {e}")
         return False
+
+
+def latest(person: str, owner: str) -> Optional[str]:
+    """The state of the last login this person started and hasn't seen the end
+    of, while it is kept: for a page reloaded where nothing could be written down."""
+    try:
+        state = peek_state(_LATEST, person)
+        return state if state and (login_for(state) or {}).get("owner") == owner else None
+    except Exception as e:
+        logger.warning(f"Could not read a person's last Meta signup: {e}")
+        return None
+
+
+def forget(person: str, state: str) -> None:
+    """The page has shown how the login went: it is no longer this person's latest."""
+    try:
+        latest_state = pop_state(_LATEST, person)
+        if latest_state and latest_state != state:
+            # A newer login: put it back
+            store_state(_LATEST, person, latest_state, ttl_seconds=RELAY_TTL_SECONDS)
+    except Exception as e:
+        logger.warning(f"Could not forget a Meta signup: {e}")
 
 
 def deliver(state: str, code: Optional[str], error: Optional[str]) -> Optional[str]:
     """Keep what Meta sent back for the login with this state: the first
-    delivery wins. Kept even before the login is registered (the popup can
+    delivery wins. Kept even before the login is registered (the window can
     outrun it). Returns where the login's page wants people sent back, if known."""
     try:
-        store_state(_RESULT, state, json.dumps({"code": code, "error": error}), only_new=True,
-                    ttl_seconds=RELAY_TTL_SECONDS)
-        return _login(state).get("back")
+        _store(_RESULT, state, {"code": code, "error": error})
+        return (login_for(state) or {}).get("back")
     except Exception as e:
         logger.warning(f"Could not keep a Meta signup's result: {e}")
         return None
 
 
-def take(state: str, owner: str) -> Optional[SignupResult]:
-    """The login's result, once, and only for whoever registered it. None until it's back."""
+def login_for(state: str) -> Optional[dict]:
+    """The registered login, if any."""
+    return _read(_LOGIN, state)
+
+
+def result_for(state: str) -> Optional[dict]:
+    """What Meta's window sent back, if it has."""
+    return _read(_RESULT, state)
+
+
+def remember_session(state: str, owner: str, session: dict) -> bool:
+    """Keep what Meta's window told the page about the signup (the WhatsApp
+    account and number it set up), for finishing it. Only its owner may; the
+    first one stands. Meta says it before its window comes back with the code."""
     try:
-        if _login(state).get("owner") != owner:
-            return None
-        raw = pop_state(_RESULT, state)
-        if raw is None:
-            return None
-        pop_state(_LOGIN, state)
-        found = json.loads(raw)
-        return SignupResult(code=found.get("code"), error=found.get("error"))
+        return (login_for(state) or {}).get("owner") == owner and _store(_SESSION, state, session)
     except Exception as e:
-        logger.warning(f"Could not read a Meta signup's result: {e}")
+        logger.warning(f"Could not keep a Meta signup's session: {e}")
+        return False
+
+
+def session_for(state: str) -> dict:
+    """What Meta's window told the page, or nothing: often it never hears (on phones)."""
+    return _read(_SESSION, state) or {}
+
+
+def claim(state: str) -> bool:
+    """Take the login's code to redeem: True for the one caller that may (a code works once)."""
+    try:
+        return store_state(_CLAIM, state, json.dumps({"claimed": True}), only_new=True, ttl_seconds=CLAIM_TTL_SECONDS)
+    except Exception as e:
+        logger.warning(f"Could not claim a Meta signup: {e}")
+        return False
+
+
+def claimed(state: str) -> bool:
+    """Whether a finish has the code (and hasn't been lost)."""
+    try:
+        return _read(_CLAIM, state) is not None
+    except Exception as e:
+        logger.warning(f"Could not read a Meta signup's claim: {e}")
+        return False
+
+
+def save_outcome(state: str, outcome: dict) -> None:
+    """How the login ended: the first word stands (a finish run again can't undo it)."""
+    try:
+        _store(_OUTCOME, state, outcome)
+    except Exception as e:
+        logger.error(f"Could not keep a Meta signup's outcome: {e}")
+
+
+def status(state: str, owner: str) -> Optional[dict]:
+    """How the login is going, for whoever registered it; None for anyone else
+    or once it has been forgotten."""
+    try:
+        if (login_for(state) or {}).get("owner") != owner:
+            return None
+        outcome = _read(_OUTCOME, state)
+        if outcome:
+            return outcome
+        return {"status": FINISHING if result_for(state) else WAITING}
+    except Exception as e:
+        logger.warning(f"Could not read a Meta signup's progress: {e}")
         return None
 
 
-def _login(state: str) -> dict:
-    raw = peek_state(_LOGIN, state)
-    return json.loads(raw) if raw else {}
+def _store(kind: str, state: str, value: Any) -> bool:
+    return store_state(kind, state, json.dumps(value), only_new=True, ttl_seconds=RELAY_TTL_SECONDS)
+
+
+def _read(kind: str, state: str) -> Optional[dict]:
+    raw = peek_state(kind, state)
+    return json.loads(raw) if raw else None

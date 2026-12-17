@@ -13,59 +13,128 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-
 /**
  * For the page the connect dialogs open from: when a Meta login comes back
- * while its dialog isn't open (a phone reloaded the page while Facebook or
- * WhatsApp was in front), open that dialog again so it can finish. The dialog
- * itself takes the result (useSignupHandoff).
+ * while its dialog isn't open, open that dialog again so it can see it
+ * through. The login may have come back here (a phone reloaded the page while
+ * Facebook or WhatsApp was in front), or the server may have it: it finishes
+ * our own popup's logins, and the dialog was closed or the page opened again
+ * meanwhile. The dialog itself finishes it, or shows how it went
+ * (useSignupHandoff).
  *
  * Only the tab in front does: another tab on this page must not open a dialog
  * and race the first for a code Meta takes once.
  */
 
 import { onBeforeUnmount, onMounted } from 'vue'
-import { SIGNUP_RESULT_KEY, hasSignupResult, pendingSignup, type PendingSignup } from '@/utils/metaSignupHandoff'
+import { SERVER_POLL_MS } from '@/composables/useSignupHandoff'
+import {
+  SIGNUP_RESULT_KEY,
+  adoptPendingSignup,
+  hasSignupResult,
+  pendingSignup,
+  signupStorageWorks,
+  type PendingSignup,
+} from '@/utils/metaSignupHandoff'
+
+/** Where the server keeps the logins it finishes. */
+export interface SignupsOnServer {
+  /** How a login is going: 'waiting' while Meta's window is open; null once not kept */
+  status: (state: string) => Promise<{ status: string } | null>
+  /** The person's last login and how it is going, for a page that kept nothing */
+  latest: () => Promise<{ pending: PendingSignup; status: string } | null>
+}
+
+const WAITING = 'waiting'
 
 export function useResumedSignupDialog(
   open: (pending: PendingSignup) => void,
   /** A Meta dialog is open already, and finishes it itself */
   isOpen: () => boolean,
+  server?: SignupsOnServer,
 ) {
   // Not before the page knows its accounts: a reconnect reopens on its account
   let loaded = false
+  let asking = false
+  let timer: number | undefined
+  // Logins the server said it doesn't keep: never taken on, or run out
+  const notKept = new Set<string>()
 
-  const check = () => {
-    if (!loaded || isOpen() || document.visibilityState !== 'visible') return
-    const pending = pendingSignup()
-    if (pending && hasSignupResult(pending.channel)) open(pending)
+  const inFront = () => loaded && !isOpen() && document.visibilityState === 'visible'
+
+  /** One question to the server at a time; undefined when it can't answer now. */
+  const ask = async <T>(question: () => Promise<T>): Promise<T | undefined> => {
+    if (asking) return undefined
+    asking = true
+    try {
+      return await question()
+    } catch {
+      return undefined
+    } finally {
+      asking = false
+    }
   }
+
+  /** Meta's window is done with it: the server has its code, or how it went. */
+  const doneWithMeta = (found: { status: string } | null | undefined): boolean => !!found && found.status !== WAITING
+
+  const check = async (askForLatest = false) => {
+    if (!inFront()) return
+    const pending = pendingSignup()
+    if (pending && hasSignupResult(pending.channel)) {
+      open(pending)
+      return
+    }
+    if (!server) return
+    // Asked though not marked as on the server: it may have taken it on as
+    // the page reloaded
+    if (pending) {
+      if (notKept.has(pending.state)) return
+      const found = await ask(() => server.status(pending.state))
+      if (found === null) notKept.add(pending.state)
+      else if (doneWithMeta(found) && inFront()) open(pending)
+      return
+    }
+    // Nothing kept here because nothing can be (storage blocked): a page that
+    // keeps its logins never takes up one another tab or device started
+    if (pending || !askForLatest || signupStorageWorks()) return
+    const found = await ask(() => server.latest())
+    if (found && doneWithMeta(found) && inFront()) {
+      adoptPendingSignup(found.pending)
+      open(found.pending)
+    }
+  }
+
   const onStorage = (event: StorageEvent) => {
-    if (event.key === SIGNUP_RESULT_KEY && event.newValue) check()
+    if (event.key === SIGNUP_RESULT_KEY && event.newValue) void check()
   }
   // This tab wrote nothing, so no storage event: the dialog was closed while
   // its popup was open, and the popup's message is what comes back
   const onMessage = (event: MessageEvent) => {
-    if (event.origin === window.location.origin && event.data?.source === 'meta-oauth') check()
+    if (event.origin === window.location.origin && event.data?.source === 'meta-oauth') void check()
   }
+  const onFocus = () => void check(true)
 
   onMounted(() => {
     window.addEventListener('storage', onStorage)
     window.addEventListener('message', onMessage)
-    window.addEventListener('focus', check)
-    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    // A login the server finishes while its dialog is closed
+    if (server) timer = window.setInterval(() => void check(), SERVER_POLL_MS)
   })
   onBeforeUnmount(() => {
+    window.clearInterval(timer)
     window.removeEventListener('storage', onStorage)
     window.removeEventListener('message', onMessage)
-    window.removeEventListener('focus', check)
-    document.removeEventListener('visibilitychange', check)
+    window.removeEventListener('focus', onFocus)
+    document.removeEventListener('visibilitychange', onFocus)
   })
 
   /** The page has loaded its accounts: look now, and whenever a result lands. */
   const accountsLoaded = () => {
     loaded = true
-    check()
+    void check(true)
   }
 
   return { accountsLoaded }

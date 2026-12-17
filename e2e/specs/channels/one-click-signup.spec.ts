@@ -1,6 +1,6 @@
 import {
   test, expect, accessExpired, connectWhatsAppNumber, cutOffMetaLogin, digits, isTouchScreen, listChannelAccounts,
-  pickInMeta, IntegrationsPage, ON_A_PHONE, type ApiClient, type ChannelAccount,
+  pickInMeta, IntegrationsPage, LoginPage, ON_A_PHONE, type ApiClient, type ChannelAccount, type Member,
 } from '@e2e'
 
 // One-click WhatsApp connect, through Meta's window (here the fake Facebook
@@ -129,23 +129,6 @@ test.describe('one-click WhatsApp reconnect on a phone', () => {
 test.describe('one-click WhatsApp connect on a phone where Meta\'s window can\'t write down its result', () => {
   test.use(ON_A_PHONE)
 
-  test('connects from the window\'s message when the dashboard can\'t write things down either @channels', async ({ adminApi, page }) => {
-    // As a browser that blocks storage (only for the login's handoff, so the session stays signed in)
-    await page.context().addInitScript(() => {
-      const setItem = Storage.prototype.setItem
-      Storage.prototype.setItem = function (key: string, value: string) {
-        if (key.startsWith('cm.metaSignup')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
-        return setItem.call(this, key, value)
-      }
-    })
-    const integrations = await connectFormFor(adminApi, page)
-    const meta = await integrations.signUpWithMeta()
-    await meta.continue()
-    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
-    const { name, names } = await connectedNumber(integrations, adminApi)
-    expect(names).toContain(name)
-  })
-
   test('connects from the window\'s message when its write lands where the dashboard can\'t read it @channels', async ({ adminApi, page }) => {
     // Storage works on the dashboard, but the window's write goes elsewhere (a partitioned or separate store)
     await page.context().addInitScript(() => {
@@ -161,6 +144,78 @@ test.describe('one-click WhatsApp connect on a phone where Meta\'s window can\'t
     await meta.continue()
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
     const { name, names } = await connectedNumber(integrations, adminApi)
+    expect(names).toContain(name)
+  })
+})
+
+/** Sign up in Meta's window with the dashboard closed, then open it again. */
+async function closedWhileInMeta(adminApi: ApiClient, page: IntegrationsPage['page']): Promise<IntegrationsPage> {
+  const integrations = await connectFormFor(adminApi, page)
+  const popup = await integrations.signUpWithMeta()
+  const state = new URL(popup.page.url()).searchParams.get('state')
+  // A tab of its own, as a phone hands Facebook one, so it outlives the dashboard
+  const meta = await popup.asOwnTab()
+  const context = page.context()
+  await page.close()
+  await meta.continue()
+  // Connected by the server, with no dashboard open to do it
+  await expect.poll(async () => (await adminApi.get<{ status: string }>(`/channels/meta/signups/${state}`)).status).toBe('connected')
+  await meta.page.close()
+  const again = new IntegrationsPage(await context.newPage())
+  await again.goto()
+  return again
+}
+
+/**
+ * Signed in as an admin of their own, in a browser that blocks storage (only
+ * for the login's handoff, so the session stays signed in). Such a page keeps
+ * nothing and asks the server for this person's last login: another test's,
+ * were they the suite's admin.
+ */
+async function signedInWithStorageBlocked(page: IntegrationsPage['page'], admin: Member): Promise<void> {
+  await page.context().addInitScript(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith('cm.metaSignup')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+      return setItem.call(this, key, value)
+    }
+  })
+  const login = new LoginPage(page)
+  await login.goto()
+  await login.signIn(admin.email, admin.password)
+  await expect(page).not.toHaveURL(/\/login/)
+}
+
+test.describe('one-click WhatsApp connect on a phone, with the dashboard closed meanwhile', () => {
+  test.use(ON_A_PHONE)
+
+  test('connects though the dashboard was closed, and says so when it is opened again @channels', async ({ adminApi, page }) => {
+    const again = await closedWhileInMeta(adminApi, page)
+    // The dialog opens again by itself, on the connected number
+    await expect(again.connectedWhatsAppNumber()).toBeVisible()
+    const { name, names } = await connectedNumber(again, adminApi)
+    expect(names).toContain(name)
+  })
+})
+
+test.describe('one-click WhatsApp connect on a phone where the dashboard can\'t write things down', () => {
+  test.use({ ...ON_A_PHONE, storageState: { cookies: [], origins: [] } })
+
+  test('connects from the window\'s message when the dashboard can\'t write things down either @channels', async ({ adminApi, page, makeMember }) => {
+    await signedInWithStorageBlocked(page, await makeMember({ role: 'Admin' }))
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    await meta.continue()
+    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
+    const { name, names } = await connectedNumber(integrations, adminApi)
+    expect(names).toContain(name)
+  })
+
+  test('connects though the dashboard was closed meanwhile @channels', async ({ adminApi, page, makeMember }) => {
+    await signedInWithStorageBlocked(page, await makeMember({ role: 'Admin' }))
+    const again = await closedWhileInMeta(adminApi, page)
+    await expect(again.connectedWhatsAppNumber()).toBeVisible()
+    const { name, names } = await connectedNumber(again, adminApi)
     expect(names).toContain(name)
   })
 })

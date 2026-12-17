@@ -471,12 +471,81 @@ export interface paths {
         put?: never;
         /**
          * Deliver Signup Result
-         * @description Keep a login's result for the page that started it.
+         * @description Keep a login's result and redeem its code for the page that started it.
          *
          *     A POST with JSON sent as text/plain needs no CORS preflight, so the
          *     callback page can send it with keepalive and close at once.
          */
         post: operations["deliver_signup_result_api_v1_channels_meta_signup_results__state__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/{state}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signup Status
+         * @description How this workspace's login is going.
+         */
+        get: operations["signup_status_api_v1_channels_meta_signups__state__get"];
+        put?: never;
+        /**
+         * Start Signup
+         * @description Meta's window is opening for this workspace: redeem its code here as
+         *     soon as it comes back, whatever happens to the page meanwhile.
+         */
+        post: operations["start_signup_api_v1_channels_meta_signups__state__post"];
+        /**
+         * Forget Signup
+         * @description The page has shown how the login went.
+         */
+        delete: operations["forget_signup_api_v1_channels_meta_signups__state__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/{state}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remember Signup Session
+         * @description Meta's window named the WhatsApp account and number it set up: finish with those.
+         */
+        post: operations["remember_signup_session_api_v1_channels_meta_signups__state__session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Signup
+         * @description This person's last one-click login, while it is kept and its end unseen.
+         */
+        get: operations["latest_signup_api_v1_channels_meta_signups_latest_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8602,6 +8671,31 @@ export interface components {
             definition: components["schemas"]["JourneyDefinition"];
         };
         /**
+         * LatestSignupOut
+         * @description The person's last login and how it is going, for a page that kept nothing.
+         */
+        LatestSignupOut: {
+            /** Status */
+            status: string;
+            account?: components["schemas"]["ChannelAccountOut"] | null;
+            /** Error */
+            error?: string | null;
+            /** Pages */
+            pages?: components["schemas"]["MessengerPageOut"][] | null;
+            /** Signup Token */
+            signup_token?: string | null;
+            /** Unavailable Notice */
+            unavailable_notice?: string | null;
+            /** State */
+            state: string;
+            /** Channel */
+            channel: string;
+            /** Account Id */
+            account_id?: string | null;
+            /** Redirect Uri */
+            redirect_uri: string;
+        };
+        /**
          * LeadAssignmentMode
          * @description Where a qualified lead is routed. Phase 1: stored only, not acted on.
          * @enum {string}
@@ -9987,6 +10081,60 @@ export interface components {
         SignupResultOut: {
             /** Back */
             back?: string | null;
+        };
+        /**
+         * SignupSessionIn
+         * @description What Meta's window told the page about a WhatsApp signup it set up
+         *     (the server reads them from the signup when it never heard).
+         */
+        SignupSessionIn: {
+            /** Waba Id */
+            waba_id?: string | null;
+            /** Phone Number Id */
+            phone_number_id?: string | null;
+            /**
+             * Ordinary
+             * @default false
+             */
+            ordinary: boolean;
+        };
+        /** SignupStartIn */
+        SignupStartIn: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "whatsapp" | "messenger" | "instagram";
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Account Id */
+            account_id?: string | null;
+            /** Variant */
+            variant?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Path */
+            path?: string | null;
+        };
+        /**
+         * SignupStatusOut
+         * @description waiting (Meta's window is open), finishing, connected (with the account),
+         *     failed (with why), or pick_page (Messenger: the Pages to choose from).
+         */
+        SignupStatusOut: {
+            /** Status */
+            status: string;
+            account?: components["schemas"]["ChannelAccountOut"] | null;
+            /** Error */
+            error?: string | null;
+            /** Pages */
+            pages?: components["schemas"]["MessengerPageOut"][] | null;
+            /** Signup Token */
+            signup_token?: string | null;
+            /** Unavailable Notice */
+            unavailable_notice?: string | null;
         };
         /**
          * SlackSettingsRequest
@@ -12214,6 +12362,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    signup_status_api_v1_channels_meta_signups__state__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_signup_api_v1_channels_meta_signups__state__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupStartIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_signup_api_v1_channels_meta_signups__state__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remember_signup_session_api_v1_channels_meta_signups__state__session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupSessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_signup_api_v1_channels_meta_signups_latest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestSignupOut"];
                 };
             };
             /** @description Validation Error */

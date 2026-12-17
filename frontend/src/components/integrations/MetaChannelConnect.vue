@@ -122,6 +122,7 @@ const {
   signupChecked,
   signupEnabled,
   signingUp,
+  finishingConnection,
   showManualForm,
   signupPages,
   signupNotice,
@@ -277,7 +278,7 @@ const saveAgent = async () => {
             @click="startSignup"
           >
             <font-awesome-icon v-if="signingUp" icon="fa-solid fa-spinner" spin />
-            {{ signingUp ? 'Waiting for Meta…' : signupCopy.cta }}
+            {{ finishingConnection ? 'Finishing the connection…' : signingUp ? 'Waiting for Meta…' : signupCopy.cta }}
           </button>
           <button class="meta-link-btn" @click="showManualForm = true">
             Enter credentials manually instead

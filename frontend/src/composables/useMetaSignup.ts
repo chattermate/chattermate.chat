@@ -21,8 +21,9 @@ limitations under the License.
  * Signup SDK (or, on phones, the same signup in our own popup), Messenger uses
  * Facebook Login for Business and then picks a Page, and Instagram uses
  * Instagram Login, which involves no Facebook Page at all. Our own popups are
- * finished through useSignupHandoff, so a phone that reloads the dashboard or
- * loses the popup on the way still connects. Kept out of the connect modal so
+ * finished on the server (useSignupHandoff), so a phone that reloads the
+ * dashboard, loses the popup on the way, or closes the dashboard meanwhile
+ * still connects. Kept out of the connect modal so
  * that component stays presentation plus the manual credentials form.
  */
 
@@ -34,6 +35,8 @@ import { isTestNumberProblem } from '@/utils/sendProblem'
 import channelsService, {
   type ChannelAccount,
   type MessengerSignupPage,
+  type MessengerSignupPages,
+  type MetaSignupStatus,
 } from '@/services/channels'
 import {
   businessLoginUrl,
@@ -41,6 +44,7 @@ import {
   loadMetaSdk,
   parseSignupMessage,
   readSignupMessage,
+  serverSessionFrom,
   signupLoginOptions,
   whatsAppSignupUrl,
   FACEBOOK_DIALOG_BASE,
@@ -49,7 +53,15 @@ import {
   type SignupSession,
   type SignupVariant,
 } from '@/utils/metaSdk'
-import { hasSignupResult, isTouchDevice, pendingSignup, type PendingSignup, type SignupResult } from '@/utils/metaSignupHandoff'
+import {
+  hasSignupResult,
+  isTouchDevice,
+  pendingSignup,
+  pendingSignupFor,
+  type PendingSignup,
+  type SignupResult,
+} from '@/utils/metaSignupHandoff'
+import { dashboardSignupServer } from '@/utils/metaSignupServer'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -85,6 +97,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const signupChecked = ref(false)
   /** The SDK's popup is open, or a login is being finished */
   const busy = ref(false)
+  /** This page is finishing a login itself (the SDK's, or one the server couldn't take on) */
+  const connectingHere = ref(false)
   const showManualForm = ref(false)
 
   const configId = ref('')
@@ -120,13 +134,18 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const reconnecting = existingAccount ?? null
   const reconnectName = () => reconnecting?.display_name || reconnecting?.external_account_id || 'this account'
 
-  // A login of this channel came back while the page wasn't listening (a phone
-  // reloaded it): open on the signup pane and finish it
-  const resuming = hasSignupResult(channel, reconnecting?.id ?? null)
-  // It went the extension's way, which must be restored before it can go on
-  const resumingVariant = resuming && Boolean(pendingSignup()?.variant)
+  // A login of this channel is under way on the server, or came back while the
+  // page wasn't listening (a phone reloaded it): open on the signup pane to
+  // see it through
+  const resumingOnServer = Boolean(pendingSignupFor(channel, reconnecting?.id ?? null)?.onServer)
+  const resuming = resumingOnServer || hasSignupResult(channel, reconnecting?.id ?? null)
+  // Finished here and it went the extension's way, which must be restored first
+  const resumingVariant = !resumingOnServer && resuming && Boolean(pendingSignup()?.variant)
 
   const handleSignupMessage = (event: MessageEvent) => {
+    // The server finishes our own popup's signup with the number it names
+    const named = serverSessionFrom(event)
+    if (named) void handoff.tell(named)
     if (signupVariant.value) {
       const message = readSignupMessage(event)
       variantOutcome.value = (message && signupVariant.value.read(message)) ?? variantOutcome.value
@@ -225,12 +244,22 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   const connectPickedPage = async (pageId: string) => {
-    const account = await channelsService.connectMessengerSignup({
+    messengerConnected(await channelsService.connectMessengerSignup({
       signup_token: signupToken.value,
       page_id: pageId,
-    })
+    }))
+  }
+
+  const messengerConnected = (account: ChannelAccount) => {
     onConnected(account)
     toast.success(`Connected ${account.display_name || 'Messenger'}`)
+  }
+
+  /** The Pages a login can connect, for the customer to pick one. */
+  const offerPages = ({ pages, signup_token, unavailable_notice }: MessengerSignupPages) => {
+    signupToken.value = signup_token
+    signupNotice.value = unavailable_notice || ''
+    signupPages.value = pages
   }
 
   const finishMessengerSignup = async (code: string, redirectUri: string) => {
@@ -271,7 +300,10 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   const finishInstagramSignup = async (code: string, redirectUri: string) => {
-    const account = await channelsService.connectInstagramLogin(code, redirectUri)
+    instagramConnected(await channelsService.connectInstagramLogin(code, redirectUri))
+  }
+
+  const instagramConnected = (account: ChannelAccount) => {
     onConnected(account)
     // Instagram Login names its account only once it's connected: say so if it
     // isn't the one being reconnected, which still needs it
@@ -287,12 +319,14 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   /** Run a login's finishing step, keeping its failure on screen. */
   const finishing = async (step: () => Promise<void>) => {
     busy.value = true
+    connectingHere.value = true
     try {
       await step()
     } catch (error: any) {
       signupError.value = apiErrorMessage(error, 'Could not finish connecting')
     } finally {
       busy.value = false
+      connectingHere.value = false
     }
   }
 
@@ -318,10 +352,25 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     })
   }
 
-  // A resumed signup that went the extension's way waits until it is restored
+  /** How the server says our own popup's login ended. */
+  const settleOnServer = (_pending: PendingSignup, outcome: MetaSignupStatus) => {
+    if (outcome.status === 'failed') signupError.value = outcome.error
+    else if (outcome.status === 'pick_page') offerPages(outcome)
+    else if (outcome.status === 'connected') connectedOnServer(outcome.account)
+  }
+
+  const connectedOnServer = (account: ChannelAccount) => {
+    if (channel === 'messenger') messengerConnected(account)
+    else if (channel === 'instagram') instagramConnected(account)
+    else whatsAppConnected(account)
+  }
+
+  // A resumed signup finished here that went the extension's way waits until it is restored
   const handoff = useSignupHandoff(channel, finishPopupSignup, {
     ready: () => !resumingVariant || variantChosen.value,
     accountId: reconnecting?.id ?? null,
+    server: dashboardSignupServer(channel, () => signupVariant.value),
+    settled: settleOnServer,
   })
 
   /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */
@@ -402,7 +451,9 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     )
   }
 
-  const signingUp = computed(() => busy.value || handoff.waiting.value)
+  const signingUp = computed(() => busy.value || handoff.waiting.value || handoff.finishing.value)
+  /** Meta's window is done and the login is being connected */
+  const finishingConnection = computed(() => connectingHere.value || handoff.finishing.value)
 
   const startSignup = () => {
     if (signingUp.value) return
@@ -431,6 +482,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     signupChecked,
     signupEnabled,
     signingUp,
+    finishingConnection,
     showManualForm,
     signupPages,
     signupNotice,

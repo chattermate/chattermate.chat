@@ -13,30 +13,39 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
-
 /**
- * A Meta login in our own popup, finished from whatever reaches this page
- * first: the callback page's message, the `storage` event its write raises,
- * the page coming back into view, or the page loading again with the result
- * already waiting (see utils/metaSignupHandoff). Whichever comes first takes
- * the result, so the code is spent once.
+ * A Meta login in our own popup, and how it comes back.
  *
- * A page that can hear none of those (framed inside another site, so it reads
- * another localStorage than the callback page; or the login opened in another
- * browser) passes `server`: the login is registered there as it starts, the
- * callback page leaves its result there too, and this page asks for it when it
- * looks (see backend services/meta_signup_relay).
+ * With a `server` (as every page that offers it passes), the login is
+ * registered there as the popup opens. Meta's window lands on our callback
+ * page, which hands the code to the server; the server redeems it at once and
+ * keeps how it went (see backend services/meta_signup_finish). This page only
+ * asks: now and then while it is in view, and at once when something comes
+ * back here (the popup's message, the `storage` event its write raises, the
+ * page coming back into view). Whatever it hears it passes on, in case the
+ * callback page's own delivery didn't make it. So nothing depends on this page
+ * surviving, on its storage, or on the popup reaching it: a reloaded page, or
+ * one opened again later, finds the login with the server.
+ *
+ * Without a server, or when it couldn't take the login on, the page finishes
+ * the login itself from whichever of those reaches it first (see
+ * utils/metaSignupHandoff), so the code is spent once.
  */
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { META_OAUTH_CALLBACK_PATH, openLoginPopup, type SignupChannel } from '@/utils/metaSdk'
+import { META_OAUTH_CALLBACK_PATH, openLoginPopup, type ServerSignupSession, type SignupChannel } from '@/utils/metaSdk'
 import {
   SIGNUP_HANDOFF_TTL_MS,
   SIGNUP_RESULT_KEY,
+  adoptPendingSignup,
   awaitsResultHere,
   clearPendingSignup,
   hasSignupResult,
+  dropSignupResult,
+  markPendingOnServer,
   pendingSignupFor,
+  signupResultFor,
+  signupStorageWorks,
   startPendingSignup,
   takeSignupResult,
   type PendingSignup,
@@ -45,37 +54,67 @@ import {
 
 /** How often to look whether the popup was closed */
 const POPUP_POLL_MS = 500
-/** How often to ask the server while a login is pending and this page in view */
+/** How often to ask the server while a login is under way and this page in view */
 export const SERVER_POLL_MS = 3000
 
 export const POPUP_BLOCKED = 'Popup blocked — allow pop-ups for this site and try again'
 
 type StartDetails = Pick<PendingSignup, 'accountId' | 'variant' | 'viaBusiness'>
 
-/** The server's way back, for a page that can't hear the login in the browser. */
-export interface SignupServer {
-  /** Note the login as it starts, so its result is kept for this page */
-  register: (state: string) => Promise<unknown>
-  /** The login's result once the server has it (taken: it is not handed out again), else null */
-  take: (state: string) => Promise<Pick<SignupResult, 'code' | 'error'> | null>
+/** How the server says a login is going; any other status is its end. */
+export interface ServerSignupStatus {
+  status: string
 }
 
-export interface SignupHandoffOptions {
+/** Run a call to the server whose failure changes nothing here. */
+const quietly = (call: () => unknown): Promise<unknown> => Promise.resolve().then(call).catch(() => undefined)
+
+/** Meta's window is still open, or its code is being redeemed. */
+const UNDER_WAY = ['waiting', 'finishing']
+
+/** The server that finishes a login whatever happens to the page. */
+export interface SignupServer<S extends ServerSignupStatus = ServerSignupStatus> {
+  /** Take the login on as it starts; rejects when it can't (the page then finishes it itself) */
+  register: (pending: PendingSignup) => Promise<unknown>
+  /** How it is going; null once the server doesn't keep it */
+  status: (state: string) => Promise<S | null>
+  /** What came back to this page from Meta's window */
+  deliver: (state: string, result: Pick<SignupResult, 'code' | 'error'>) => Promise<unknown>
+  /** What Meta's window said about the WhatsApp number it set up */
+  tell?: (state: string, session: ServerSignupSession) => Promise<unknown>
+  /** How it went has been shown */
+  forget: (state: string) => Promise<unknown>
+  /** The last login this person started, for a page that kept nothing (reloaded where storage is blocked) */
+  latest?: () => Promise<PendingSignup | null>
+}
+
+export interface SignupHandoffOptions<S extends ServerSignupStatus> {
   /** False while the page can't finish yet (an extension still restoring its choice) */
   ready?: () => boolean
   /** The account this dialog reconnects: another account's login is left for its own dialog */
   accountId?: string | null
-  server?: SignupServer
+  server?: SignupServer<S>
+  /** The server's word on how a login ended */
+  settled?: (pending: PendingSignup, outcome: S) => void | Promise<void>
 }
 
-export function useSignupHandoff(
+/** A login the server took on for this page, once it says so. */
+interface ServerLogin {
+  pending: PendingSignup
+  registered: Promise<boolean>
+}
+
+export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStatus>(
   channel: SignupChannel,
   finish: (pending: PendingSignup, result: SignupResult) => Promise<void>,
-  { ready = () => true, accountId = null, server }: SignupHandoffOptions = {},
+  { ready = () => true, accountId = null, server, settled }: SignupHandoffOptions<S> = {},
 ) {
   /** Our popup is open and nothing has come back from it yet */
   const waiting = ref(false)
-  let finishing = false
+  /** The login's code is back and being redeemed */
+  const finishing = ref(false)
+  // This page is finishing a login itself
+  let finishingHere = false
   let closedTimer: number | undefined
   let serverTimer: number | undefined
   // A question to the server is in flight
@@ -85,8 +124,15 @@ export function useSignupHandoff(
   // The login this page started, for when its result can't be read here and
   // only the popup's message comes back
   let started: PendingSignup | null = null
+  // The login the server finishes for this page
+  let onServer: ServerLogin | null = null
+  // What came back here that the server couldn't be handed yet
+  let undelivered: { state: string; result: Pick<SignupResult, 'code' | 'error'> } | null = null
   // The popup reads as closed: the waiting ends once this page is in front
   let popupGone = false
+
+  const isForThisPage = (pending: PendingSignup) =>
+    pending.channel === channel && (!accountId || pending.accountId === accountId)
 
   const stopWatching = () => {
     window.clearInterval(closedTimer)
@@ -98,37 +144,159 @@ export function useSignupHandoff(
     serverTimer = undefined
   }
 
-  /** Ask the server now and then until the login is finished or its code has
-   *  run out: a popup cut off from us reads as closed while it is still open,
-   *  and a page that reloaded hears nothing else. Only while in view. */
-  const askServerUntil = (startedAt: number) => {
+  /** The end of a login, however it ended. */
+  const done = (state: string) => {
+    finishedState = state
+    if (pendingSignupFor(channel, accountId)?.state === state) clearPendingSignup()
+    if (onServer?.pending.state === state) onServer = null
+    if (undelivered?.state === state) undelivered = null
+    if (started?.state === state) started = null
+    stopWatching()
     stopAskingServer()
-    if (!server) return
+    waiting.value = false
+    finishing.value = false
+  }
+
+  /** Ask the server how its login is going, and act on its end. */
+  const askServer = async (login: ServerLogin) => {
+    if (!server || asking || login.pending.state === finishedState || !(await login.registered)) return
+    asking = true
+    let found: S | null
+    try {
+      found = await server.status(login.pending.state)
+    } catch {
+      // Unreachable for now: the next look asks again
+      return
+    } finally {
+      asking = false
+    }
+    if (login.pending.state === finishedState) return
+    if (!found) {
+      // No longer kept: its code has run out
+      done(login.pending.state)
+      return
+    }
+    if (UNDER_WAY.includes(found.status)) {
+      if (found.status === 'finishing') {
+        finishing.value = true
+        waiting.value = false
+      } else if (undelivered?.state === login.pending.state) {
+        // It never got what came back here: hand it over again
+        await deliver(login.pending.state, undelivered.result)
+      }
+      return
+    }
+    done(login.pending.state)
+    void quietly(() => server.forget(login.pending.state))
+    await settled?.(login.pending, found)
+  }
+
+  /** Ask the server now and then until its login ends or its code has run
+   *  out: a popup cut off from us reads as closed while it is still open,
+   *  and a page that reloaded hears nothing else. Only while in view. */
+  const followOnServer = (login: ServerLogin) => {
+    onServer = login
+    stopAskingServer()
+    // Not taken on: the page finishes it itself (kept, so it isn't offered again)
+    void login.registered.then((taken) => {
+      if (!taken && onServer === login) stopAskingServer()
+    })
     serverTimer = window.setInterval(() => {
-      if (Date.now() - startedAt >= SIGNUP_HANDOFF_TTL_MS) stopAskingServer()
-      else if (document.visibilityState === 'visible') void resume()
+      // Its code has run out: nothing more will come of it
+      if (Date.now() - login.pending.startedAt >= SIGNUP_HANDOFF_TTL_MS) done(login.pending.state)
+      else if (document.visibilityState === 'visible') void askServer(login)
     }, SERVER_POLL_MS)
+    void askServer(login)
+  }
+
+  /** Hand the server what came back here; kept until it has it. */
+  const deliver = async (state: string, result: Pick<SignupResult, 'code' | 'error'>) => {
+    try {
+      await server?.deliver(state, result)
+    } catch {
+      undelivered = { state, result }
+      return
+    }
+    if (undelivered?.state === state) undelivered = null
+    // Written down here: the server has it now
+    if (signupResultFor(state)) dropSignupResult()
+  }
+
+  /** Something came back here: pass it on to the server, which keeps the first it gets. */
+  const passOn = async (login: ServerLogin, result: Pick<SignupResult, 'code' | 'error'>) => {
+    if (result.code) {
+      finishing.value = true
+      waiting.value = false
+    }
+    // The callback page delivers it too; asking says how it went
+    await deliver(login.pending.state, result)
+    await askServer(login)
+  }
+
+  /** What came back from the popup for a login, read here (written down, or
+   *  else its message where that can't be read), without taking it. */
+  const resultHere = (pending: PendingSignup, message?: SignupResult): Pick<SignupResult, 'code' | 'error'> | null => {
+    if (message?.state === pending.state) return { code: message.code ?? null, error: message.error ?? null }
+    const written = signupResultFor(pending.state)
+    return written ? { code: written.code ?? null, error: written.error ?? null } : null
+  }
+
+  /** The login the server finishes for this page, when it took it on. */
+  const serverLogin = async (): Promise<ServerLogin | null> => {
+    if (!server) return null
+    if (onServer) return (await onServer.registered) ? onServer : null
+    const pending = pendingSignupFor(channel, accountId)
+    if (!pending) return null
+    if (pending.onServer) return { pending, registered: Promise.resolve(true) }
+    // Kept before the server answered (the page reloaded meanwhile): it may
+    // have the login anyway, and then must be the only one to redeem its code
+    onServer = { pending, registered: takeUp(pending) }
+    return (await onServer.registered) ? onServer : null
+  }
+
+  /** Whether the server has, or now takes on, a login this page kept. */
+  const takeUp = async (pending: PendingSignup): Promise<boolean> => {
+    let known: S | null = null
+    try {
+      known = await server!.status(pending.state)
+    } catch {
+      return false
+    }
+    if (known) {
+      markPendingOnServer(pending.state)
+      return true
+    }
+    // Registered again only as it was: a variant's name isn't kept with it
+    return pending.variant ? false : register(pending)
+  }
+
+  /** A login has come back, or might have: have it finished. */
+  const resume = async (message?: SignupResult) => {
+    const login = await serverLogin()
+    if (login) {
+      const result = resultHere(login.pending, message)
+      if (result) {
+        await passOn(login, result)
+      } else {
+        await askServer(login)
+      }
+      return
+    }
+    await finishHere(message)
   }
 
   /** Finish a login whose result has come back, if one has: written down,
-   *  or else (where that can't be read) in the popup's `message`, or else
-   *  with the server. */
-  const resume = async (message?: SignupResult) => {
-    if (finishing || !ready()) return
-    const taken = (hasSignupResult(channel, accountId) ? takeSignupResult(channel, accountId) : fromMessage(message))
-      ?? await fromServer()
-    // Another way back finished it while the server was asked
-    if (!taken || finishing || taken.pending.state === finishedState) return
-    finishing = true
-    finishedState = taken.pending.state
-    started = null
-    stopWatching()
-    stopAskingServer()
+   *  or else (where that can't be read) in the popup's `message`. */
+  const finishHere = async (message?: SignupResult) => {
+    if (finishingHere || !ready()) return
+    const taken = hasSignupResult(channel, accountId) ? takeSignupResult(channel, accountId) : fromMessage(message)
+    if (!taken || taken.pending.state === finishedState) return
+    finishingHere = true
+    done(taken.pending.state)
     try {
       await finish(taken.pending, taken.result)
     } finally {
-      finishing = false
-      waiting.value = false
+      finishingHere = false
     }
   }
 
@@ -141,26 +309,24 @@ export function useSignupHandoff(
     return { pending: started, result: { state: message.state, code: message.code ?? null, error: message.error ?? null } }
   }
 
-  /** The login's result from the server, when this page passed one and it has it. */
-  const fromServer = async (): Promise<{ pending: PendingSignup; result: SignupResult } | null> => {
-    const login = started ?? pendingSignupFor(channel, accountId)
-    if (!server || !login || asking || login.state === finishedState) return null
-    asking = true
-    try {
-      const found = await server.take(login.state)
-      if (!found) return null
-      if (pendingSignupFor(channel, accountId)?.state === login.state) clearPendingSignup()
-      return { pending: login, result: { state: login.state, code: found.code ?? null, error: found.error ?? null } }
-    } catch {
-      // Unreachable for now: the next look asks again
-      return null
-    } finally {
-      asking = false
-    }
-  }
-
   /** Stop waiting, unless a result has come back meanwhile. */
-  const giveUp = () => void resume().finally(() => { if (!finishing) waiting.value = false })
+  const giveUp = () => void resume().finally(() => { waiting.value = false })
+
+  /** Have the server take the login on, keeping on the login that it did. */
+  const register = (pending: PendingSignup): Promise<boolean> => {
+    if (!server) return Promise.resolve(false)
+    let asked: Promise<unknown>
+    try {
+      asked = Promise.resolve(server.register(pending))
+    } catch (error) {
+      // A throw as much as a refusal: the popup is already open
+      asked = Promise.reject(error)
+    }
+    return asked.then(() => {
+      markPendingOnServer(pending.state)
+      return true
+    }, () => false)
+  }
 
   /**
    * Open the login and wait for it. Must run synchronously in the click
@@ -174,14 +340,17 @@ export function useSignupHandoff(
     })
     const popup = openLoginPopup(buildUrl(pending.state, pending.redirectUri))
     started = pending
-    // Before anything can come back to it; a failure leaves the browser's ways
-    server?.register(pending.state).catch(() => undefined)
+    finishedState = null
+    finishing.value = false
+    // Before anything can come back to it; the page finishes it itself if it can't
+    const login = { pending, registered: register(pending) }
+    if (server) onServer = login
     // No window: blocked, or (some in-app browsers) the login replaced this
     // page or opened in another browser instead. The login stays for those,
-    // so the page finishes it when it loads again or comes back into view; a
+    // so it is finished when the page loads again or comes back into view; a
     // new start replaces it. Nothing to wait for here, so no asking meanwhile
     if (!popup) return false
-    askServerUntil(pending.startedAt)
+    if (server) followOnServer(login)
     waiting.value = true
     popupGone = false
     stopWatching()
@@ -196,6 +365,34 @@ export function useSignupHandoff(
       if (document.hasFocus()) giveUp()
     }, POPUP_POLL_MS)
     return true
+  }
+
+  /** Meta's window named the WhatsApp number it set up: the server finishes with it. */
+  const tell = async (session: ServerSignupSession) => {
+    const login = await serverLogin()
+    if (login) await quietly(() => server?.tell?.(login.pending.state, session))
+  }
+
+  /** A login this page (or a reload of it) started, kept by the server. */
+  const followKnownLogin = async () => {
+    if (!server) return
+    const pending = pendingSignupFor(channel, accountId)
+    if (pending?.onServer) {
+      followOnServer({ pending, registered: Promise.resolve(true) })
+      return
+    }
+    if (pending) {
+      const login = await serverLogin()
+      if (login) followOnServer(login)
+      return
+    }
+    // Nothing kept here because nothing can be (storage blocked): the server
+    // knows this person's last one
+    if (!server.latest || signupStorageWorks()) return
+    const found = await server.latest().catch(() => null)
+    if (!found || !isForThisPage(found) || onServer || found.state === finishedState) return
+    adoptPendingSignup({ ...found, onServer: true })
+    followOnServer({ pending: found, registered: Promise.resolve(true) })
   }
 
   const onMessage = (event: MessageEvent) => {
@@ -217,8 +414,7 @@ export function useSignupHandoff(
     window.addEventListener('focus', onVisible)
     document.addEventListener('visibilitychange', onVisible)
     // A login started before this page loaded (a phone reloaded it)
-    const pending = server ? pendingSignupFor(channel, accountId) : null
-    if (pending) askServerUntil(pending.startedAt)
+    void followKnownLogin()
     void resume()
   })
 
@@ -231,5 +427,5 @@ export function useSignupHandoff(
     document.removeEventListener('visibilitychange', onVisible)
   })
 
-  return { start, resume, waiting }
+  return { start, resume, tell, waiting, finishing }
 }
