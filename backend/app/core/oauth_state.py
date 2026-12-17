@@ -36,16 +36,32 @@ def _redis_key(kind: str, state: str) -> str:
     return f"{kind}_oauth_state:{state}"
 
 
-def store_state(kind: str, state: str, value: str) -> None:
-    """Remember `value` (usually the org id) for `state` until it is popped or expires."""
+def store_state(kind: str, state: str, value: str, only_new: bool = False,
+                ttl_seconds: int = STATE_TTL_SECONDS) -> bool:
+    """Remember `value` (usually the org id) for `state` until it is popped or
+    expires. `only_new`: keep a value already stored for `state` (the first
+    write wins). True when `value` was stored."""
     redis_client = get_redis()
     if redis_client is not None:
-        redis_client.set(_redis_key(kind, state), value, ex=STATE_TTL_SECONDS)
-        return
+        return bool(redis_client.set(_redis_key(kind, state), value, ex=ttl_seconds, nx=only_new))
     now = time.time()
     for key in [k for k, (_, expires_at) in _fallback.items() if expires_at < now]:
         _fallback.pop(key, None)
-    _fallback[(kind, state)] = (value, now + STATE_TTL_SECONDS)
+    if only_new and (kind, state) in _fallback:
+        return False
+    _fallback[(kind, state)] = (value, now + ttl_seconds)
+    return True
+
+
+def peek_state(kind: str, state: str) -> Optional[str]:
+    """The value stored for `state`, left in place; None if unknown or expired."""
+    if not state:
+        return None
+    redis_client = get_redis()
+    if redis_client is not None:
+        return redis_client.get(_redis_key(kind, state)) or None
+    entry = _fallback.get((kind, state))
+    return entry[0] if entry and entry[1] >= time.time() else None
 
 
 def pop_state(kind: str, state: str) -> Optional[str]:

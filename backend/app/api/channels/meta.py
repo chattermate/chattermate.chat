@@ -45,7 +45,7 @@ from app.channels.meta_base import (
 from app.api.channels.whatsapp_signup_assets import pick_signup_number, signup_account_numbers
 from app.channels.whatsapp_send_problems import SendProblem, graph_error_code, problem_from_health
 from app.services.channel_access import check_channel_access
-from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_agent_defaults import assign_default_agent
 from app.services.channel_limits import check_account_quota
 from app.services.channel_send_problems import record_send_problem
 from app.services.whatsapp_number_status import read_number_fields, refresh_number_status
@@ -381,7 +381,7 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
     `forget` names stored credentials that no longer apply (an app secret,
     once the account is connected through ChatterMate's own app). `login` is
     who connected it, when Meta's login says (see META_LOGIN_SETTING).
-    `default_agent`: the organization's only agent answers it straight away."""
+    `default_agent`: the organization's default agent (else its oldest) answers it straight away."""
     repo = ChannelAccountRepository(db)
     existing = repo.get_by_external_id(channel_type, external_account_id)
     if existing is not None:
@@ -413,7 +413,7 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
             settings={META_LOGIN_SETTING: login} if login else None,
         )
     if default_agent:
-        assign_sole_agent(db, account)
+        assign_default_agent(db, account)
     return account
 
 
@@ -722,6 +722,13 @@ async def list_messenger_signup_pages(
     only the ids and names come back for the picker.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
+    return await messenger_signup_pages(organization, request)
+
+
+async def messenger_signup_pages(organization: Organization,
+                                 request: MessengerSignupRequest) -> MessengerSignupPagesOut:
+    """Trade a Facebook Login for Business code for the Pages it can connect.
+    Shared with the server's own finish of a login (meta_signup_finishers)."""
     user_token = await _signup_user_token(request)
     logged_in_at = int(time.time())
 
@@ -759,6 +766,13 @@ async def connect_messenger_signup(
     webhooks resolve accounts by external id with no org scoping.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
+    account = await connect_signup_page(db, organization, request)
+    return to_account_out(db, account)
+
+
+async def connect_signup_page(db: Session, organization: Organization,
+                              request: MessengerSignupConnectRequest) -> ChannelAccount:
+    """Connect a Page from a signup's sealed list (see connect_messenger_signup)."""
     pages, login = _open_signup_pages(request.signup_token, organization)
 
     page = next((p for p in pages if p.get("id") == request.page_id), None)
@@ -778,7 +792,7 @@ async def connect_messenger_signup(
                                subscribed_fields=MESSENGER_SUBSCRIBED_FIELDS):
         logger.warning(f"Page subscribe failed for {page['id']} after signup")
     await sync_own_app(db, account, None, page["access_token"], previous_token)
-    return to_account_out(db, account)
+    return account
 
 
 @router.post("/instagram/login/connect", response_model=ChannelAccountOut)
@@ -796,7 +810,14 @@ async def connect_instagram_login(
     graph.instagram.com rather than the Facebook graph.
     """
     check_signup_access(ChannelType.INSTAGRAM.value, current_user)
+    account = await complete_instagram_login(db, organization, request)
+    return to_account_out(db, account)
 
+
+async def complete_instagram_login(db: Session, organization: Organization,
+                                   request: InstagramLoginRequest) -> ChannelAccount:
+    """Trade an Instagram Login code and connect its account (see
+    connect_instagram_login). Shared with the server's own finish of a login."""
     ok, data = await exchange_instagram_code(request.code, request.redirect_uri)
     token_data = instagram_token_payload(data) if ok else {}
     access_token = token_data.get("access_token")
@@ -842,7 +863,7 @@ async def connect_instagram_login(
     if not await subscribe_instagram_app(access_token):
         logger.warning(f"Instagram webhook subscribe failed for {account_id}; DMs may not arrive")
     await sync_own_app(db, account, None, access_token, previous_token)
-    return to_account_out(db, account)
+    return account
 
 
 @router.post("/instagram", response_model=ChannelAccountOut)

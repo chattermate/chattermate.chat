@@ -1,4 +1,4 @@
-import { test, expect, connectWhatsAppNumber, listChannelAccounts, routeToAgent, IntegrationsPage } from '@e2e'
+import { test, expect, clearAgent, connectWhatsAppNumber, listChannelAccounts, routeToAgent, IntegrationsPage } from '@e2e'
 
 // A workspace can connect several WhatsApp numbers, each answered by its own
 // agent. The WhatsApp card's Manage lists them: one number is managed or
@@ -13,6 +13,7 @@ test.describe('several WhatsApp numbers', () => {
     const sales = await connectWhatsAppNumber(adminApi)
     const support = await connectWhatsAppNumber(adminApi)
     await routeToAgent(adminApi, sales.account.id, agent.id)
+    await clearAgent(adminApi, support.account.id)
     const salesName = sales.account.display_name ?? ''
     const supportName = support.account.display_name ?? ''
 

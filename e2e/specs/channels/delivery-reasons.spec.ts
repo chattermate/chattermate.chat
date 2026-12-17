@@ -124,7 +124,7 @@ test.describe('what a connected WhatsApp number can do', () => {
     await integrations.manage('WhatsApp')
     const label = number.account.display_name ?? ''
     await expect(integrations.whatsAppNumber(label)).toContainText("Test number: can't message your customers")
-    await integrations.manageWhatsAppNumber(label, 'Assign agent')
+    await integrations.manageWhatsAppNumber(label)
     await expect(integrations.numberStatus()).toContainText('Test number: can only message up to 5 numbers you add in Meta')
     await expect(integrations.numberStatus()).toContainText('Connect your own WhatsApp number')
     await restore()
@@ -147,7 +147,7 @@ test.describe('what a connected WhatsApp number can do', () => {
     const integrations = new IntegrationsPage(page)
     await integrations.goto()
     await integrations.manage('WhatsApp')
-    await integrations.manageWhatsAppNumber(number.account.display_name ?? '', 'Assign agent')
+    await integrations.manageWhatsAppNumber(number.account.display_name ?? '')
     await expect(integrations.numberStatus()).toContainText('Ready: can reply to customers')
     await expect(integrations.numberStatus()).toContainText('up to 1,000 customers a day')
   })

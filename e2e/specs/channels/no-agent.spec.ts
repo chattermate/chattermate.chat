@@ -1,23 +1,24 @@
 import {
-  test, expect, connectWhatsAppNumber, AI_REPLY, FakeExternals, IntegrationsPage, TEAM_WILL_REPLY, unique, WhatsAppChat,
+  test, expect, clearAgent, connectWhatsAppNumber, AI_REPLY, FakeExternals, IntegrationsPage, TEAM_WILL_REPLY, unique, WhatsAppChat,
 } from '@e2e'
 
 // A connected account no AI agent answers still takes its messages: they wait
 // in the team's inbox and the customer is told once that the team will reply.
 // The Integrations card and the account's dialog say so and lead to the agent
-// picker. With a single agent in the org the connect assigns it by itself;
-// this test makes a second agent so the choice stays the customer's.
+// picker. A connect gives the account the org's default agent by itself: this
+// test takes it off again, as when someone removes it.
 //
 // Other tests share the org and its WhatsApp card, so the card is checked for
 // this test's number by name.
 
 test.describe('a channel account no agent answers', () => {
-  test('keeps its messages for the team and is flagged on its card until an agent is assigned, then answered @channels', async ({ agent, makeAgent, llm, adminApi, adminInbox, request, page }) => {
-    await makeAgent()
+  test('keeps its messages for the team and is flagged on its card until an agent is assigned, then answered @channels', async ({ agent, llm, adminApi, adminInbox, request, page }) => {
     await llm.script(agent, (s) => s.otherwise().reply('Happy to help!'))
     const number = await connectWhatsAppNumber(adminApi)
     const name = number.account.display_name ?? ''
-    expect(number.account.agent_id).toBeNull()
+    // Connected numbers are answered straight away
+    expect(number.account.agent_id).not.toBeNull()
+    await clearAgent(adminApi, number.account.id)
 
     const customer = unique('Tess')
     const chat = new WhatsAppChat(request, new FakeExternals(request), number, customer)

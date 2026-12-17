@@ -92,3 +92,8 @@ export async function listChannelAccounts(api: ApiClient): Promise<ChannelAccoun
 export async function routeToAgent(api: ApiClient, accountId: string, agentId: string): Promise<void> {
   await api.post(`/channels/agent-config/${accountId}`, { data: { agent_id: agentId, is_active: true } })
 }
+
+/** Takes the agent off a channel account (a new one gets the default agent), so no agent answers it. */
+export async function clearAgent(api: ApiClient, accountId: string): Promise<void> {
+  await api.delete(`/channels/agent-config/${accountId}`)
+}

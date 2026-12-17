@@ -154,6 +154,26 @@ export const readSignupMessage = (event: MessageEvent): SignupMessage | null => 
   }
 }
 
+/** What Meta's window told us about a WhatsApp signup, for the server to finish it with. */
+export interface ServerSignupSession {
+  waba_id: string
+  phone_number_id?: string
+  /** Set up the ordinary way, when an extension's other way was offered */
+  ordinary?: boolean
+}
+
+/** The account and number a finished signup set up, from Meta's message, or null. */
+export const serverSessionFrom = (event: MessageEvent): ServerSignupSession | null => {
+  const message = readSignupMessage(event)
+  if (!message?.event.startsWith('FINISH') || !message.data.waba_id) return null
+  const { waba_id: wabaId, phone_number_id: phoneNumberId } = message.data
+  return {
+    waba_id: String(wabaId),
+    ...(phoneNumberId ? { phone_number_id: String(phoneNumberId) } : {}),
+    ...(message.event === 'FINISH' ? { ordinary: true } : {}),
+  }
+}
+
 /** How a signup went, as a SignupVariant reads it from Meta's messages. */
 export type SignupOutcome = { session: unknown } | { error: string }
 
@@ -162,6 +182,8 @@ export type SignupOutcome = { session: unknown } | { error: string }
  * to ask Meta's popup for, how its result reads, and how it is connected.
  */
 export interface SignupVariant {
+  /** The server's name for it, which finishes a signup in our own popup its way */
+  name: string
   /** Beside the popup's usual `extras` */
   extras: Record<string, unknown>
   /** How the signup went, or null when this message doesn't say */
@@ -172,6 +194,9 @@ export interface SignupVariant {
   connect: (code: string, session: unknown | null, redirectUri?: string) => Promise<ChannelAccount>
   /** What was chosen for it, kept so a reloaded page can finish the signup */
   saved: () => Record<string, unknown>
+  /** Its own steps in Meta's window up to Meta's last page, when they differ
+   *  from the channel's (utils/metaSignupSteps), worded for a phone or a computer */
+  steps?: (onPhone: boolean) => string[]
 }
 
 /** Embedded Signup's `extras`, with a SignupVariant's beside its own `setup`. */

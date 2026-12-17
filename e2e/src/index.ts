@@ -13,7 +13,7 @@ export { customizeAgent, uploadLauncherLogo } from './api/customization'
 export { connectCrm, disconnectCrm, syncPersonToCrm, type CrmProvider } from './api/crm'
 export {
   connectJira, deliverShopifyWebhook, disconnectJira, fakeJira, installShopify, openShopifyApp, openStorefrontPage, placeShopifyOrder,
-  putBackOnSale, routeTicketsToJira, shopifyOrderNow, storefrontAction, uninstallShopify, useShopForAgent,
+  putBackOnSale, routeTicketsToJira, shopifyOrderNow, shopifySessionToken, storefrontAction, uninstallShopify, useShopForAgent,
 } from './api/integrations'
 export type { FakeShopifyOrder } from './api/integrations'
 export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
@@ -34,7 +34,7 @@ export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from
 export { Sidebar } from './components/sidebar'
 export { SingleSignOn } from './components/single-sign-on'
 export { MetaLoginWindow, cutOffMetaLogin, pickInMeta } from './pages/meta-login.page'
-export { isTouchScreen, ON_A_PHONE } from './support/devices'
+export { backFromAnotherApp, isTouchScreen, ON_A_PHONE, swipeAway } from './support/devices'
 export { env, seedOrg, seedUsers } from './env'
 export { FakeLlm, Script, scenarioMarker, type ScriptedAgent } from './fakes/llm'
 export { Mailbox, type Email } from './fakes/mailbox'
@@ -43,7 +43,7 @@ export { FakeMcp } from './fakes/mcp'
 export { attachMcpConnector, createMcpConnector, type McpConnector } from './api/mcp'
 export { declareAction, listActions, type AgentAction, type SiteAction } from './api/actions'
 export { createJourney, listJourneys, type Journey, type JourneyStep } from './api/journeys'
-export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, type ChannelAccount } from './api/channels'
+export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, clearAgent, type ChannelAccount } from './api/channels'
 export { channels, channelsWithButtons, type ButtonChat, type EmailChat, type ChannelChat, type ChannelConnector, type ConnectedChannel } from './channels'
 export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'

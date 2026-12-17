@@ -32,14 +32,15 @@ export async function routeTicketsToJira(api: ApiClient, agentId: string): Promi
   await api.post(`/jira/agent-config/${agentId}`, { data: { enabled: true, projectKey: fakeJira.projectKey, issueTypeId: fakeJira.taskTypeId } })
 }
 
-/** An HS256 session token, as Shopify's admin hands the embedded app. */
-function shopifySessionToken(shopDomain: string): string {
+/** An HS256 session token, as Shopify's admin hands the embedded app. Shopify's
+ *  last a minute; a page the test opens with one may need it longer. */
+export function shopifySessionToken(shopDomain: string, lifetimeSeconds = 60): string {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const now = Math.floor(Date.now() / 1000)
   const header = encode({ alg: 'HS256', typ: 'JWT' })
   const claims = encode({
     iss: `https://${shopDomain}/admin`, dest: `https://${shopDomain}`, aud: env.shopifyApp.key,
-    sub: '1', exp: now + 60, nbf: now - 5, iat: now, jti: `${shopDomain}-${now}`,
+    sub: '1', exp: now + lifetimeSeconds, nbf: now - 5, iat: now, jti: `${shopDomain}-${now}`,
   })
   const signature = createHmac('sha256', env.shopifyApp.secret).update(`${header}.${claims}`).digest('base64url')
   return `${header}.${claims}.${signature}`

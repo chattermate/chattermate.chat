@@ -252,6 +252,15 @@ class EmbeddedSignupRequest(BaseModel):
     redirect_uri: Optional[str] = None
 
 
+class SignupSessionIn(BaseModel):
+    """What Meta's window told the page about a WhatsApp signup it set up
+    (the server reads them from the signup when it never heard)."""
+    waba_id: Optional[str] = Field(None, pattern=r"^\d{1,32}$")
+    phone_number_id: Optional[str] = Field(None, pattern=r"^\d{1,32}$")
+    # An extension's signup that set up a number the ordinary way, not the one it offers
+    ordinary: bool = False
+
+
 class MessengerSignupRequest(BaseModel):
     """The code Facebook Login for Business hands back. Unlike WhatsApp's
     Embedded Signup it names no assets — the Pages are ours to look up.

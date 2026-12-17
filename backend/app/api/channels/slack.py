@@ -38,7 +38,7 @@ from app.models.schemas.channel import ChannelAccountOut, SlackSettingsRequest
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_access import channels_allowed
-from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_agent_defaults import assign_default_agent
 from app.core.logger import get_logger
 
 router = APIRouter()
@@ -130,7 +130,7 @@ async def slack_oauth_callback(
         account = repo.update_settings(account, {GRANTED_SCOPES_SETTING: str(data.get("scope") or "")})
     except Exception as e:
         logger.error(f"Could not record Slack scopes for team {team_id}: {e}")
-    assign_sole_agent(db, account)
+    assign_default_agent(db, account)
     logger.info(f"Connected Slack workspace {team.get('name')} for org {org_id}")
     return _settings_redirect("success")
 

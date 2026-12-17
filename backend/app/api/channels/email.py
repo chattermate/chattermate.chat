@@ -51,7 +51,7 @@ from app.models.schemas.channel import (
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository
 from app.services.channel_access import check_channel_access
-from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_agent_defaults import assign_default_agent
 from app.services.channel_limits import check_account_quota
 from app.services.email_inbox_status import email_status
 from app.core.logger import get_logger
@@ -245,7 +245,7 @@ async def connect_email(
             if created:
                 delete_account_or_500(db, account)
             raise _name_refused(e.check)
-    assign_sole_agent(db, account)
+    assign_default_agent(db, account)
     return to_account_out(db, account)
 
 
