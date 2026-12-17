@@ -4645,6 +4645,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Chat
+         * @description Close a chat you hold; the customer gets the closing message.
+         *
+         *     Answers once the close is stored, with the chat as saved, so the inbox
+         *     never shows a close that didn't happen. A chat that is already closed is
+         *     returned as it is: a retry writes nothing twice.
+         */
+        post: operations["close_chat_api_v1_sessions__session_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/messages/{message_id}": {
         parameters: {
             query?: never;
@@ -6885,6 +6909,17 @@ export interface components {
             /** Permissions Outdated */
             permissions_outdated?: boolean | null;
             email?: components["schemas"]["EmailStatusOut"] | null;
+        };
+        /**
+         * ChatClose
+         * @description Closing a conversation from the inbox.
+         */
+        ChatClose: {
+            /**
+             * Request Rating
+             * @default true
+             */
+            request_rating: boolean;
         };
         /** ChatDetailResponse */
         ChatDetailResponse: {
@@ -20478,6 +20513,43 @@ export interface operations {
             };
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_chat_api_v1_sessions__session_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ChatClose"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

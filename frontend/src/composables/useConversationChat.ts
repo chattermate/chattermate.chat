@@ -21,7 +21,6 @@ import { chatService } from '@/services/chat'
 import { userService } from '@/services/user'
 import { socketService } from '@/services/socket'
 import { toast } from 'vue-sonner'
-import { canRequestRating, endChatMessage as endChatMessageFor } from '@/utils/endChat'
 import { canTakeOverChat, chatHandler } from '@/utils/chatState'
 import { routeChatToHuman } from '@/utils/chatActions'
 import { permissionChecks } from '@/utils/permissions'
@@ -297,73 +296,52 @@ export function useConversationChat(
     }
   }
 
-  /** Ends the chat; true once it is closed */
+  // One close per chat at a time: a second click waits on the first's answer
+  const closingIds = new Set<string>()
+
+  /** Whether this close wrote the closing message, and it asks for a rating */
+  const askedForRating = (closed: ChatDetail, before: Message[]): boolean => {
+    const known = new Set(before.map((message) => message.id))
+    const last = closed.messages[closed.messages.length - 1]
+    return Boolean(last?.attributes?.end_chat && last.attributes.request_rating && last.id != null && !known.has(last.id))
+  }
+
+  /** Closes the chat; true once the server has stored the close */
   const endChat = async (requestRating = true): Promise<boolean> => {
+    const sessionId = chat.value.session_id
+    if (closingIds.has(sessionId)) return false
     try {
+      closingIds.add(sessionId)
       isLoading.value = true
-
-      // Only the web widget can render a rating; on external channels the ask
-      // is dropped and the closing message says nothing about rating.
-      const askRating = requestRating && canRequestRating(chat.value.channel)
-
-      // Create end chat message
-      const timestamp = new Date().toISOString()
-      const clientId = newClientId()
-      const endChatMessage = {
-        message: endChatMessageFor(chat.value.channel),
-        message_type: "system",
-        created_at: timestamp,
-        session_id: chat.value.session_id,
-        client_id: clientId,
-        end_chat: true,
-        request_rating: askRating,
-        end_chat_reason: "AGENT_REQUEST",
-        end_chat_description: "Agent manually ended the chat"
-
+      // Shown closed only from the saved state: a close that never reached the
+      // server used to be reported as done (#614)
+      const before = chat.value.messages
+      const closed = await chatService.closeChat(sessionId, requestRating)
+      toast.success('Chat closed', {
+        description: askedForRating(closed, before) ? 'Customer will be asked for feedback' : undefined,
+        duration: 4000,
+        closeButton: true
+      })
+      // The inbox applies it to that chat wherever it is
+      emit('chatUpdated', closed)
+      // The agent may have opened another chat while it was closing
+      if (chat.value.session_id === sessionId) {
+        chat.value = closed
+        scrollToBottom()
       }
-
-      // Add message locally
-      chat.value.messages.push(endChatMessage)
-
-      // Update chat status locally
-      chat.value.status = 'closed'
-      chat.value.updated_at = timestamp
-
-      // Emit message through socket to end chat
-      socketService.emit('agent_message', {
-        message: endChatMessage.message,
-        session_id: chat.value.session_id,
-        message_type: endChatMessage.message_type,
-        created_at: timestamp,
-        client_id: clientId,
-        end_chat: true,
-        request_rating: askRating,
-        end_chat_reason: "AGENT_REQUEST",
-        end_chat_description: "Agent manually ended the chat"
-      })
-
-      // Show success toast
-      toast.success('Chat ended successfully', {
-        description: askRating ? 'Customer will be asked for feedback' : 'Chat has been closed',
-        duration: 4000,
-        closeButton: true
-      })
-      
-      // Shown closed now; the inbox refetches once the server says it's
-      // stored (room_event 'closed'): a refetch sooner gets it back open
-      emit('chatUpdated', chat.value)
-      
-      scrollToBottom()
       return true
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to end chat:', err)
-      toast.error('Failed to end chat', {
-        description: 'Please try again',
-        duration: 4000,
+      toast.error('The chat is still open', {
+        description: err?.response?.data?.detail || 'Closing it didn’t go through. Check your connection and try again.',
+        duration: 6000,
         closeButton: true
       })
+      // Show what was saved: a close that timed out may still have gone through
+      emit('refresh')
       return false
     } finally {
+      closingIds.delete(sessionId)
       isLoading.value = false
     }
   }

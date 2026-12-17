@@ -15,27 +15,7 @@ limitations under the License.
 */
 
 import { describe, expect, it } from 'vitest'
-import { canRequestRating, endChatMessage, isEndChatMessage } from '@/utils/endChat'
-
-describe('canRequestRating', () => {
-  it('allows rating on widget channels', () => {
-    expect(canRequestRating('web')).toBe(true)
-    expect(canRequestRating('shopify')).toBe(true)
-    expect(canRequestRating(undefined)).toBe(true)
-  })
-
-  it('refuses rating on external channels that cannot render it', () => {
-    expect(canRequestRating('whatsapp')).toBe(false)
-    expect(canRequestRating('telegram')).toBe(false)
-  })
-})
-
-describe('endChatMessage', () => {
-  it('only asks for a rating where one can be given', () => {
-    expect(endChatMessage('web')).toContain('rating')
-    expect(endChatMessage('whatsapp')).not.toContain('rating')
-  })
-})
+import { isEndChatMessage } from '@/utils/endChat'
 
 describe('isEndChatMessage', () => {
   it('is true only when attributes.end_chat is set', () => {

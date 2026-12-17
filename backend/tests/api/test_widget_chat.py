@@ -1861,71 +1861,56 @@ class TestComplexScenarios:
     
     @pytest.mark.asyncio
     async def test_agent_message_with_end_chat(self, db, test_widget, test_customer, test_user, mock_sio, monkeypatch):
-        """Test agent message that ends chat"""
+        """A dashboard from before POST /close still closes over the socket,
+        through the same close: stored, announced, sent and acknowledged once."""
         from app.api import widget_chat
-        from app.services import message_delivery
-        
+        from app.models.chat_history import ChatHistory
+        from app.models.session_to_agent import SessionStatus
+        from app.services import agent_close, message_delivery
+
         monkeypatch.setattr(widget_chat, "sio", mock_sio)
-        
         monkeypatch.setattr(widget_reply, "sio", mock_sio)
-        
         monkeypatch.setattr(host_action_runtime, "sio", mock_sio)
         monkeypatch.setattr(message_delivery, "sio", mock_sio)
         serve_socket_db(monkeypatch, db)
-        
-        # Create a test session
+
         session_id = uuid4()
         from app.repositories.session_to_agent import SessionToAgentRepository
-        session_repo = SessionToAgentRepository(db)
-        session = session_repo.create_session(
-            session_id=session_id,
-            agent_id=test_widget.agent_id,
-            customer_id=test_customer.id,
-            user_id=test_user.id,
-            organization_id=test_widget.organization_id
-        )
-        
-        # Mock session data
+        SessionToAgentRepository(db).create_session(
+            session_id=session_id, agent_id=test_widget.agent_id, customer_id=test_customer.id,
+            user_id=test_user.id, organization_id=test_widget.organization_id)
         mock_sio.get_session.return_value = {
-            "user_id": str(test_user.id),
-            "organization_id": str(test_widget.organization_id)
+            "user_id": str(test_user.id), "organization_id": str(test_widget.organization_id)}
+        data = {
+            "message": "Thank you for contacting us. This chat is now ended.",
+            "session_id": str(session_id),
+            "client_id": "c-close",
+            "end_chat": True,
+            "request_rating": True,
         }
-        
-        # Mock session repository
-        mock_session = MagicMock()
-        mock_session.session_id = session_id
-        mock_session.user_id = str(test_user.id)
-        mock_session.agent_id = str(test_widget.agent_id)
-        mock_session.customer_id = str(test_customer.id)
-        mock_session.organization_id = str(test_widget.organization_id)
-        
-        with patch("app.repositories.session_to_agent.SessionToAgentRepository.get_session", return_value=mock_session), \
-             patch("app.repositories.session_to_agent.SessionToAgentRepository.update_session_status") as mock_update_status, \
-             patch.object(widget_chat, "emit_to_org_inbox", new=AsyncMock()) as announce:
-            
-            data = {
-                "message": "Thank you for contacting us. This chat is now ended.",
-                "session_id": str(session_id),
-                "end_chat": True,
-                "request_rating": True
-            }
-            
+
+        with patch.object(agent_close, "emit_to_org_inbox", new=AsyncMock()) as announce:
             await widget_chat.handle_agent_message("test_sid", data)
-            
-            # Verify session status was updated to closed (session_id is converted to string)
-            mock_update_status.assert_called_with(str(session_id), "CLOSED")
-            # Then the inboxes hear it's closed, so their refresh finds it so
-            announce.assert_awaited_once_with(
-                'room_event', {'type': 'closed', 'session_id': str(session_id)},
-                mock_session.organization_id, mock_session.user_id)
-            
-            # Verify response includes end_chat and request_rating
-            chat_response_calls = [call for call in mock_sio.emit.call_args_list if call[0][0] == 'chat_response']
-            assert len(chat_response_calls) > 0
-            response_data = chat_response_calls[0][0][1]
-            assert response_data['end_chat'] is True
-            assert response_data['request_rating'] is True
-    
+            # The same close sent again (a late, queued emit) changes nothing
+            await widget_chat.handle_agent_message("test_sid", data)
+
+        session = SessionToAgentRepository(db).get_session(str(session_id))
+        db.refresh(session)
+        assert session.status == SessionStatus.CLOSED
+        closing = db.query(ChatHistory).filter_by(session_id=session_id, message_type="system").one()
+        assert closing.message == agent_close.closing_message(True)
+        assert closing.attributes["end_chat"] is True
+        announce.assert_awaited_once_with(
+            'room_event', {'type': 'closed', 'session_id': str(session_id)},
+            test_widget.organization_id, test_user.id)
+
+        responses = [c.args[1] for c in mock_sio.emit.call_args_list if c.args[0] == 'chat_response']
+        assert len(responses) == 1
+        assert responses[0]['end_chat'] is True
+        assert responses[0]['request_rating'] is True
+        acks = [c.args[1] for c in mock_sio.emit.call_args_list if c.args[0] == 'agent_message_stored']
+        assert acks == [{"session_id": str(session_id), "client_id": "c-close", "message_id": closing.id}]
+
     @pytest.mark.asyncio
     async def test_agent_message_with_shopify_output(self, db, test_widget, test_customer, test_user, mock_sio, monkeypatch):
         """Test agent message with Shopify output"""

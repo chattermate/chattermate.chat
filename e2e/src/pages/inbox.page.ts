@@ -158,6 +158,8 @@ export class InboxPage {
   /** Who is answering and the action that changes it (above the thread when yours, else at its foot) */
   get banner(): Locator {
     return this.page.getByRole('status').filter({ hasText: /paused|waiting|answering|handling|closed/ })
+      // why CSS: toasts are status regions too, and "Chat closed" would match
+      .and(this.page.locator(':not([data-sonner-toast])'))
   }
 
   /** Where the AI handed over: who, why and when, then its summary */
@@ -230,6 +232,28 @@ export class InboxPage {
       await this.page.getByRole('button', { name: 'Close conversation', exact: true }).click()
       await this.confirmClose()
     })
+  }
+
+  /**
+   * The dashboard's live connection can't come up, as on a network that drops
+   * it: the socket is refused from now on, across reloads. Call before goto.
+   */
+  async loseLiveConnection(): Promise<void> {
+    await step('The inbox has no live connection', async () => {
+      await this.page.routeWebSocket(/\/socket\.io\//, (ws) => ws.close())
+      // socket.io falls back to long-polling over plain HTTP
+      await this.page.route(/\/socket\.io\//, (route) => route.abort())
+    })
+  }
+
+  /** The next close never reaches the server (the connection drops mid-request) */
+  async failNextClose(): Promise<void> {
+    await this.page.route(/\/sessions\/[^/]+\/close$/, (route) => route.abort('internetdisconnected'), { times: 1 })
+  }
+
+  /** A line in the open thread that isn't a bubble: the closing message, a handover notice */
+  systemLine(text: string): Locator {
+    return this.page.getByLabel('Messages', { exact: true }).getByText(text)
   }
 
   /** Writes a reply and uses Send and close, then confirms the close */

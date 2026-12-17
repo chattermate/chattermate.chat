@@ -234,7 +234,8 @@ const sendAndClose = async () => {
 const confirmClose = async () => {
   confirmingClose.value = false
   const sessionId = props.chat.session_id
-  if (await endChat()) emit('closed', sessionId)
+  // On to the next chat only if the agent is still on this one
+  if (await endChat() && props.chat.session_id === sessionId) emit('closed', sessionId)
 }
 // Held by you again, so you can reply; the customer isn't told
 const reopen = () => run(() => chatService.reopenChat(props.chat.session_id), 'Chat reopened')

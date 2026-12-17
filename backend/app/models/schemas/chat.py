@@ -163,6 +163,12 @@ class ShopifyOutputData(BaseModel):
         # Override json method to ensure proper serialization
         return self.dict()
 
+class ChatClose(BaseModel):
+    """Closing a conversation from the inbox."""
+    # Asked only where the widget can show it
+    request_rating: bool = True
+
+
 class MessageEdit(BaseModel):
     """A sent reply's new text."""
     message: str = Field(min_length=1, max_length=4000)
