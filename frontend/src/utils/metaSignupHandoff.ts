@@ -35,8 +35,10 @@ export const SIGNUP_RESULT_KEY = 'cm.metaSignup.result'
 /** The callback page reads this one too (for its way back); keep the two in step. */
 const PENDING_KEY = 'cm.metaSignup.pending'
 
-/** Meta's login codes last about ten minutes; after that there is nothing to finish. */
-export const SIGNUP_HANDOFF_TTL_MS = 10 * 60 * 1000
+/** How long a login is waited for. Meta's window can take a while (the number is
+ *  verified by SMS or call), and its code lasts about ten minutes once issued.
+ *  The server keeps a login as long (RELAY_TTL_SECONDS in services/meta_signup_relay). */
+export const SIGNUP_HANDOFF_TTL_MS = 30 * 60 * 1000
 
 /** A login the dashboard started and has not finished. */
 export interface PendingSignup {
@@ -119,11 +121,16 @@ export function pendingSignup(): PendingSignup | null {
 const isFor = (pending: PendingSignup, channel?: SignupChannel, accountId?: string | null) =>
   (!channel || pending.channel === channel) && (!accountId || pending.accountId === accountId)
 
+/** The pending login, when it is for this dialog (`channel` and `accountId` as for hasSignupResult). */
+export function pendingSignupFor(channel?: SignupChannel, accountId?: string | null): PendingSignup | null {
+  const pending = pendingSignup()
+  return pending && isFor(pending, channel, accountId) ? pending : null
+}
+
 /** Whether the pending login's result has come back and waits to be finished. */
 export function hasSignupResult(channel?: SignupChannel, accountId?: string | null): boolean {
-  const pending = pendingSignup()
-  if (!pending || !isFor(pending, channel, accountId)) return false
-  return read<SignupResult>(SIGNUP_RESULT_KEY)?.state === pending.state
+  const pending = pendingSignupFor(channel, accountId)
+  return pending !== null && read<SignupResult>(SIGNUP_RESULT_KEY)?.state === pending.state
 }
 
 /**
@@ -134,9 +141,9 @@ export function takeSignupResult(
   channel: SignupChannel,
   accountId?: string | null,
 ): { pending: PendingSignup; result: SignupResult } | null {
-  const pending = pendingSignup()
+  const pending = pendingSignupFor(channel, accountId)
   const result = read<SignupResult>(SIGNUP_RESULT_KEY)
-  if (!pending || !isFor(pending, channel, accountId) || !result || result.state !== pending.state) return null
+  if (!pending || !result || result.state !== pending.state) return null
   clearPendingSignup()
   return { pending, result }
 }

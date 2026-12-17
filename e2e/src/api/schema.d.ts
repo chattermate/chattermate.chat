@@ -460,6 +460,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/meta/signup-results/{state}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deliver Signup Result
+         * @description Keep a login's result for the page that started it.
+         *
+         *     A POST with JSON sent as text/plain needs no CORS preflight, so the
+         *     callback page can send it with keepalive and close at once.
+         */
+        post: operations["deliver_signup_result_api_v1_channels_meta_signup_results__state__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/meta/whatsapp/{account_id}/conversations": {
         parameters: {
             query?: never;
@@ -9960,6 +9983,11 @@ export interface components {
             /** Shop Domain */
             shop_domain: string;
         };
+        /** SignupResultOut */
+        SignupResultOut: {
+            /** Back */
+            back?: string | null;
+        };
         /**
          * SlackSettingsRequest
          * @description Slack workspace options the settings UI can change.
@@ -12155,6 +12183,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deliver_signup_result_api_v1_channels_meta_signup_results__state__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupResultOut"];
                 };
             };
             /** @description Validation Error */

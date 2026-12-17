@@ -319,8 +319,10 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   // A resumed signup that went the extension's way waits until it is restored
-  const handoff = useSignupHandoff(
-    channel, finishPopupSignup, () => !resumingVariant || variantChosen.value, reconnecting?.id ?? null)
+  const handoff = useSignupHandoff(channel, finishPopupSignup, {
+    ready: () => !resumingVariant || variantChosen.value,
+    accountId: reconnecting?.id ?? null,
+  })
 
   /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */
   const chooseVariant = (variant: SignupVariant | null) => {

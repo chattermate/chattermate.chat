@@ -8,7 +8,11 @@
   SIGNUP_RESULT_KEY is the key below), tells the opener if it still has one,
   and closes. On phones the opener is often gone or reloaded, so when the
   window can't close it offers the way back; the dashboard finishes from what
-  was written down. It's a static file (not the SPA) so the popup stays light,
+  was written down. It also leaves them with the server
+  (backend/app/services/meta_signup_relay.py) for a page that can read neither:
+  one framed inside another site (the Shopify app in Shopify admin) reads its
+  own localStorage, and Shopify's mobile app opens this window in another
+  browser. It's a static file (not the SPA) so the popup stays light,
   and it must be registered as a Valid OAuth Redirect URI on the Meta app.
 -->
 <html>
@@ -24,6 +28,8 @@
     </style>
   </head>
   <body>
+    <!-- The API's address (window.APP_CONFIG), replaced at container startup -->
+    <script src="/config.js"></script>
     <p id="status">Connecting…</p>
     <p id="back" hidden>
       Almost done. Go back to ChatterMate to finish.<br />
@@ -35,6 +41,9 @@
         var PENDING_KEY = 'cm.metaSignup.pending'
         // How long a window that should have closed waits before offering the way back
         var STILL_OPEN_MS = 400
+        // The state our pages make (crypto.randomUUID()); the server takes no other
+        // (STATE_PATTERN in backend/app/services/meta_signup_relay.py)
+        var STATE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
         var params = new URLSearchParams(window.location.search)
         var message = {
           source: 'meta-oauth',
@@ -46,15 +55,33 @@
           localStorage.setItem(RESULT_KEY, JSON.stringify({ state: message.state, code: message.code, error: message.error }))
         } catch (e) { /* storage blocked: the message below is the only way back */ }
 
-        // Only a path on this site, never another one
+        // A way back on this site, or into a store's Shopify admin, never anywhere else
+        var SHOPIFY_ADMIN = /^https:\/\/[a-z0-9][a-z0-9-]*\.myshopify\.com\/admin\//i
+        var showBack = function (place) {
+          var path = String(place || '')
+          // '//x' and '/\\x' both lead to another site
+          var onThisSite = path.charAt(0) === '/' && path.charAt(1) !== '/' && path.charAt(1) !== '\\'
+          if (onThisSite || SHOPIFY_ADMIN.test(path)) document.getElementById('back-link').setAttribute('href', path)
+        }
         try {
           var pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null')
-          var path = pending && pending.state === message.state ? String(pending.returnTo || '') : ''
-          // '//x' and '/\\x' both lead to another site
-          if (path.charAt(0) === '/' && path.charAt(1) !== '/' && path.charAt(1) !== '\\') {
-            document.getElementById('back-link').setAttribute('href', path)
-          }
+          if (pending && pending.state === message.state) showBack(pending.returnTo)
         } catch (e) { /* keep the default way back */ }
+
+        // The server's copy (a POST of text, so no preflight; keepalive outlives the close below)
+        // As apiPath() in src/config/api.ts: an API_URL ending in '/' would make '//channels', a 404
+        var api = String((self.APP_CONFIG && self.APP_CONFIG.API_URL) || '').replace(/\/+$/, '')
+        if (api && window.fetch && STATE.test(message.state || '') && (message.code || message.error)) {
+          fetch(api + '/channels/meta/signup-results/' + message.state, {
+            method: 'POST',
+            // The server keeps at most MAX_ERROR_LENGTH (500) characters of Meta's words
+            body: JSON.stringify({ code: message.code, error: message.error && message.error.slice(0, 500) }),
+            keepalive: true,
+          })
+            .then(function (response) { return response.ok ? response.json() : null })
+            .then(function (found) { if (found && found.back) showBack(found.back) })
+            .catch(function () { /* the browser's own ways back remain */ })
+        }
 
         if (window.opener) {
           try { window.opener.postMessage(message, window.location.origin) } catch (e) { /* opener gone */ }

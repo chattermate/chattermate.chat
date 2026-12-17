@@ -20,15 +20,23 @@ limitations under the License.
  * the page coming back into view, or the page loading again with the result
  * already waiting (see utils/metaSignupHandoff). Whichever comes first takes
  * the result, so the code is spent once.
+ *
+ * A page that can hear none of those (framed inside another site, so it reads
+ * another localStorage than the callback page; or the login opened in another
+ * browser) passes `server`: the login is registered there as it starts, the
+ * callback page leaves its result there too, and this page asks for it when it
+ * looks (see backend services/meta_signup_relay).
  */
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { META_OAUTH_CALLBACK_PATH, openLoginPopup, type SignupChannel } from '@/utils/metaSdk'
 import {
+  SIGNUP_HANDOFF_TTL_MS,
   SIGNUP_RESULT_KEY,
   awaitsResultHere,
   clearPendingSignup,
   hasSignupResult,
+  pendingSignupFor,
   startPendingSignup,
   takeSignupResult,
   type PendingSignup,
@@ -37,23 +45,43 @@ import {
 
 /** How often to look whether the popup was closed */
 const POPUP_POLL_MS = 500
+/** How often to ask the server while a login is pending and this page in view */
+export const SERVER_POLL_MS = 3000
 
 export const POPUP_BLOCKED = 'Popup blocked — allow pop-ups for this site and try again'
 
 type StartDetails = Pick<PendingSignup, 'accountId' | 'variant' | 'viaBusiness'>
 
+/** The server's way back, for a page that can't hear the login in the browser. */
+export interface SignupServer {
+  /** Note the login as it starts, so its result is kept for this page */
+  register: (state: string) => Promise<unknown>
+  /** The login's result once the server has it (taken: it is not handed out again), else null */
+  take: (state: string) => Promise<Pick<SignupResult, 'code' | 'error'> | null>
+}
+
+export interface SignupHandoffOptions {
+  /** False while the page can't finish yet (an extension still restoring its choice) */
+  ready?: () => boolean
+  /** The account this dialog reconnects: another account's login is left for its own dialog */
+  accountId?: string | null
+  server?: SignupServer
+}
+
 export function useSignupHandoff(
   channel: SignupChannel,
   finish: (pending: PendingSignup, result: SignupResult) => Promise<void>,
-  /** False while the page can't finish yet (an extension still restoring its choice) */
-  ready: () => boolean = () => true,
-  /** The account this dialog reconnects: another account's login is left for its own dialog */
-  accountId: string | null = null,
+  { ready = () => true, accountId = null, server }: SignupHandoffOptions = {},
 ) {
   /** Our popup is open and nothing has come back from it yet */
   const waiting = ref(false)
   let finishing = false
   let closedTimer: number | undefined
+  let serverTimer: number | undefined
+  // A question to the server is in flight
+  let asking = false
+  // The last login finished, so a late answer for it is never finished again
+  let finishedState: string | null = null
   // The login this page started, for when its result can't be read here and
   // only the popup's message comes back
   let started: PendingSignup | null = null
@@ -65,15 +93,37 @@ export function useSignupHandoff(
     closedTimer = undefined
   }
 
+  const stopAskingServer = () => {
+    window.clearInterval(serverTimer)
+    serverTimer = undefined
+  }
+
+  /** Ask the server now and then until the login is finished or its code has
+   *  run out: a popup cut off from us reads as closed while it is still open,
+   *  and a page that reloaded hears nothing else. Only while in view. */
+  const askServerUntil = (startedAt: number) => {
+    stopAskingServer()
+    if (!server) return
+    serverTimer = window.setInterval(() => {
+      if (Date.now() - startedAt >= SIGNUP_HANDOFF_TTL_MS) stopAskingServer()
+      else if (document.visibilityState === 'visible') void resume()
+    }, SERVER_POLL_MS)
+  }
+
   /** Finish a login whose result has come back, if one has: written down,
-   *  or else (where that can't be read) in the popup's `message`. */
+   *  or else (where that can't be read) in the popup's `message`, or else
+   *  with the server. */
   const resume = async (message?: SignupResult) => {
     if (finishing || !ready()) return
-    const taken = hasSignupResult(channel, accountId) ? takeSignupResult(channel, accountId) : fromMessage(message)
-    if (!taken) return
+    const taken = (hasSignupResult(channel, accountId) ? takeSignupResult(channel, accountId) : fromMessage(message))
+      ?? await fromServer()
+    // Another way back finished it while the server was asked
+    if (!taken || finishing || taken.pending.state === finishedState) return
     finishing = true
+    finishedState = taken.pending.state
     started = null
     stopWatching()
+    stopAskingServer()
     try {
       await finish(taken.pending, taken.result)
     } finally {
@@ -91,6 +141,24 @@ export function useSignupHandoff(
     return { pending: started, result: { state: message.state, code: message.code ?? null, error: message.error ?? null } }
   }
 
+  /** The login's result from the server, when this page passed one and it has it. */
+  const fromServer = async (): Promise<{ pending: PendingSignup; result: SignupResult } | null> => {
+    const login = started ?? pendingSignupFor(channel, accountId)
+    if (!server || !login || asking || login.state === finishedState) return null
+    asking = true
+    try {
+      const found = await server.take(login.state)
+      if (!found) return null
+      if (pendingSignupFor(channel, accountId)?.state === login.state) clearPendingSignup()
+      return { pending: login, result: { state: login.state, code: found.code ?? null, error: found.error ?? null } }
+    } catch {
+      // Unreachable for now: the next look asks again
+      return null
+    } finally {
+      asking = false
+    }
+  }
+
   /** Stop waiting, unless a result has come back meanwhile. */
   const giveUp = () => void resume().finally(() => { if (!finishing) waiting.value = false })
 
@@ -105,11 +173,15 @@ export function useSignupHandoff(
       ...details,
     })
     const popup = openLoginPopup(buildUrl(pending.state, pending.redirectUri))
-    // No window: blocked, or (some in-app browsers) the login replaced this
-    // page instead. The written-down login stays for that second case, so
-    // the page finishes it when it loads again; a new start replaces it
-    if (!popup) return false
     started = pending
+    // Before anything can come back to it; a failure leaves the browser's ways
+    server?.register(pending.state).catch(() => undefined)
+    // No window: blocked, or (some in-app browsers) the login replaced this
+    // page or opened in another browser instead. The login stays for those,
+    // so the page finishes it when it loads again or comes back into view; a
+    // new start replaces it. Nothing to wait for here, so no asking meanwhile
+    if (!popup) return false
+    askServerUntil(pending.startedAt)
     waiting.value = true
     popupGone = false
     stopWatching()
@@ -144,11 +216,15 @@ export function useSignupHandoff(
     window.addEventListener('storage', onStorage)
     window.addEventListener('focus', onVisible)
     document.addEventListener('visibilitychange', onVisible)
+    // A login started before this page loaded (a phone reloaded it)
+    const pending = server ? pendingSignupFor(channel, accountId) : null
+    if (pending) askServerUntil(pending.startedAt)
     void resume()
   })
 
   onBeforeUnmount(() => {
     stopWatching()
+    stopAskingServer()
     window.removeEventListener('message', onMessage)
     window.removeEventListener('storage', onStorage)
     window.removeEventListener('focus', onVisible)

@@ -13,7 +13,7 @@ export { customizeAgent, uploadLauncherLogo } from './api/customization'
 export { connectCrm, disconnectCrm, syncPersonToCrm, type CrmProvider } from './api/crm'
 export {
   connectJira, deliverShopifyWebhook, disconnectJira, fakeJira, installShopify, openShopifyApp, openStorefrontPage, placeShopifyOrder,
-  putBackOnSale, routeTicketsToJira, shopifyOrderNow, storefrontAction, uninstallShopify, useShopForAgent,
+  putBackOnSale, routeTicketsToJira, shopifyOrderNow, shopifySessionToken, storefrontAction, uninstallShopify, useShopForAgent,
 } from './api/integrations'
 export type { FakeShopifyOrder } from './api/integrations'
 export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
