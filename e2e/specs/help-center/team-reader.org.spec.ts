@@ -46,7 +46,9 @@ test('a teammate who cannot edit articles reads them and asks the AI in the dash
   await expect(anonymousPage).toHaveURL(new RegExp(`/help-center/a/${published.slug}$`))
 
   await reader.backToArticles()
-  await reader.ask('How do I reset my router?')
+  // Ask AI runs its own prompt without the agent's script marker, so the fake LLM
+  // finds this agent's script by its unique name in the question.
+  await reader.ask(`How do I reset the ${agent.name} router?`)
   await expect(reader.answer).toHaveText('Hold the reset button for ten seconds.', AI_REPLY)
 
   // The admin gets the way to the editor from the same page
