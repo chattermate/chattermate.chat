@@ -21,7 +21,7 @@ import pytest
 from app.models.agent import AgentType
 from app.repositories.agent import AgentRepository
 from app.repositories.channels import AgentChannelConfigRepository, ChannelAccountRepository
-from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_agent_defaults import assign_default_agent
 
 
 @pytest.fixture
@@ -45,31 +45,38 @@ def _add_agent(db, organization, name):
     return agent
 
 
-class TestAssignSoleAgent:
+class TestAssignDefaultAgent:
     def test_routes_to_the_only_agent(self, db, account, test_agent):
-        config = assign_sole_agent(db, account)
+        config = assign_default_agent(db, account)
 
         assert config is not None
         assert AgentChannelConfigRepository(db).get_active_agent_id(account.id) == test_agent.id
 
-    def test_several_agents_leave_the_choice_to_the_customer(self, db, account, test_agent, test_organization):
+    def test_several_agents_route_to_the_default_one(self, db, account, test_agent, test_organization):
+        default = _add_agent(db, test_organization, "Sales")
+        AgentRepository(db).update_agent(default.id, is_default=True)
+
+        assert assign_default_agent(db, account) is not None
+        assert AgentChannelConfigRepository(db).get_active_agent_id(account.id) == default.id
+
+    def test_several_agents_with_no_default_route_to_the_oldest(self, db, account, test_agent, test_organization):
         _add_agent(db, test_organization, "Sales")
 
-        assert assign_sole_agent(db, account) is None
-        assert AgentChannelConfigRepository(db).get_by_account(account.id) is None
+        assert assign_default_agent(db, account) is not None
+        assert AgentChannelConfigRepository(db).get_active_agent_id(account.id) == test_agent.id
 
     def test_no_agents_assigns_nothing(self, db, account):
-        assert assign_sole_agent(db, account) is None
+        assert assign_default_agent(db, account) is None
         assert AgentChannelConfigRepository(db).get_by_account(account.id) is None
 
     def test_existing_routing_is_kept_even_when_paused(self, db, account, test_agent, test_organization):
         other = _add_agent(db, test_organization, "Sales")
         AgentChannelConfigRepository(db).set_agent(account.id, other.id, is_active=False)
 
-        assert assign_sole_agent(db, account) is None
+        assert assign_default_agent(db, account) is None
         config = AgentChannelConfigRepository(db).get_by_account(account.id)
         assert config.agent_id == other.id and config.is_active is False
 
     def test_a_failed_save_does_not_fail_the_connect(self, db, account, test_agent):
         with patch.object(AgentChannelConfigRepository, "set_agent", side_effect=RuntimeError("db down")):
-            assert assign_sole_agent(db, account) is None
+            assert assign_default_agent(db, account) is None

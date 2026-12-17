@@ -471,6 +471,15 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     return null
   })
 
+  /** Back to the dialog while Meta's window is open (not once its login is being finished). */
+  const canGoBack = computed(() => signingUp.value && !finishingConnection.value)
+  const goBack = () => {
+    if (!canGoBack.value) return
+    // The SDK's window may still answer: its login is then finished as usual
+    busy.value = false
+    handoff.stopWaiting()
+  }
+
   const startSignup = () => {
     if (signingUp.value) return
     signupError.value = ''
@@ -509,6 +518,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     signupVariant,
     copy,
     startSignup,
+    canGoBack,
+    goBack,
     startBusinessSignup,
     canUseBusinessLogin,
     onPageSelected,

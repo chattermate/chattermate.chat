@@ -313,6 +313,14 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
   /** Stop waiting, unless a result has come back meanwhile. */
   const giveUp = () => void resume().finally(() => { waiting.value = false })
 
+  /** The person went back in the dialog: it no longer waits on Meta's window.
+   *  The login goes on: what comes back from it is still finished, and the
+   *  server still finishes one it took on (shown here as it finishes). */
+  const stopWaiting = () => {
+    stopWatching()
+    waiting.value = false
+  }
+
   /** Have the server take the login on, keeping on the login that it did. */
   const register = (pending: PendingSignup): Promise<boolean> => {
     if (!server) return Promise.resolve(false)
@@ -429,5 +437,5 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     stopReturns()
   })
 
-  return { start, resume, tell, waiting, finishing }
+  return { start, resume, tell, stopWaiting, waiting, finishing }
 }

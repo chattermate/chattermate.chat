@@ -161,6 +161,19 @@ export class IntegrationsPage {
     return form.getByRole('list', { name: "What to do in Meta's window" })
   }
 
+  /** The connecting screen's line on what is happening, while Meta's window is open or it finishes. */
+  signupProgress(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('status')
+  }
+
+  /** The connecting screen's way back to the form, while Meta's window is open. */
+  async backFromSignup(form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step('Back from the connecting screen', async () => {
+      await form.getByRole('button', { name: 'Back', exact: true }).click()
+      await expect(form.getByRole('button', { name: 'Continue with Facebook' })).toBeEnabled()
+    })
+  }
+
   async signUpWithMeta(form: Locator = this.whatsAppConnectForm()): Promise<MetaLoginWindow> {
     return step('Continue with Facebook', async () => {
       const opened = this.page.waitForEvent('popup')

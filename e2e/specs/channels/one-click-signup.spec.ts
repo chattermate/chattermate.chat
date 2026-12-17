@@ -60,6 +60,29 @@ test.describe('one-click WhatsApp connect on a phone', () => {
     await cutOffMetaLogin(page.context())
     const integrations = await connectFormFor(adminApi, page)
     const meta = await integrations.signUpWithMeta()
+    // While Meta's window is open the dialog says so, with the steps
+    await expect(integrations.signupProgress()).toContainText('Waiting for Facebook')
+    await expect(integrations.signupSteps()).toBeVisible()
+    await meta.continue()
+    // Cut off from the window: asking the server is how the dialog hears it connected
+    await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
+    const { name, names } = await connectedNumber(integrations, adminApi)
+    expect(names).toContain(name)
+    // It is answered straight away: the default agent is on it, and the picker shows that one
+    const account = (await listChannelAccounts(adminApi)).find((a) => a.display_name === name)
+    expect(account?.agent_id).toBeTruthy()
+    await expect(integrations.noAgentNotice()).toHaveCount(0)
+    await expect(integrations.whatsAppConnectForm().getByLabel('AI agent')).toHaveValue(String(account?.agent_id))
+    await expect(integrations.whatsAppConnectForm().getByRole('button', { name: 'Done' })).toBeVisible()
+  })
+
+  test('still connects, and says so, when the person went back from the connecting screen @channels', async ({ adminApi, page }) => {
+    await cutOffMetaLogin(page.context())
+    const integrations = await connectFormFor(adminApi, page)
+    const meta = await integrations.signUpWithMeta()
+    await integrations.backFromSignup()
+    await expect(integrations.signupProgress()).toHaveCount(0)
+    // Meta's window was finished after all: the dialog keeps asking the server
     await meta.continue()
     await expect(integrations.connectedWhatsAppNumber()).toBeVisible()
     const { name, names } = await connectedNumber(integrations, adminApi)

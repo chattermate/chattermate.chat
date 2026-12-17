@@ -45,7 +45,7 @@ from app.channels.meta_base import (
 from app.api.channels.whatsapp_signup_assets import pick_signup_number, signup_account_numbers
 from app.channels.whatsapp_send_problems import SendProblem, graph_error_code, problem_from_health
 from app.services.channel_access import check_channel_access
-from app.services.channel_agent_defaults import assign_sole_agent
+from app.services.channel_agent_defaults import assign_default_agent
 from app.services.channel_limits import check_account_quota
 from app.services.channel_send_problems import record_send_problem
 from app.services.whatsapp_number_status import read_number_fields, refresh_number_status
@@ -381,7 +381,7 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
     `forget` names stored credentials that no longer apply (an app secret,
     once the account is connected through ChatterMate's own app). `login` is
     who connected it, when Meta's login says (see META_LOGIN_SETTING).
-    `default_agent`: the organization's only agent answers it straight away."""
+    `default_agent`: the organization's default agent (else its oldest) answers it straight away."""
     repo = ChannelAccountRepository(db)
     existing = repo.get_by_external_id(channel_type, external_account_id)
     if existing is not None:
@@ -413,7 +413,7 @@ def _upsert_account(db: Session, organization: Organization, channel_type: str,
             settings={META_LOGIN_SETTING: login} if login else None,
         )
     if default_agent:
-        assign_sole_agent(db, account)
+        assign_default_agent(db, account)
     return account
 
 

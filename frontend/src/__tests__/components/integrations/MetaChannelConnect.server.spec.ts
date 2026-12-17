@@ -93,6 +93,8 @@ const signUp = async (wrapper: Awaited<ReturnType<typeof open>>) => {
 }
 
 const button = (wrapper: Awaited<ReturnType<typeof open>>) => wrapper.find('.meta-signup-btn')
+/** The connecting screen, while Meta's window is open or the login is being finished */
+const progress = (wrapper: Awaited<ReturnType<typeof open>>) => wrapper.find('.signup-progress')
 
 const backInView = async () => {
   document.dispatchEvent(new Event('visibilitychange'))
@@ -128,7 +130,44 @@ describe('One-click connect our server finishes', () => {
     expect(channelsService.startMetaSignup).toHaveBeenCalledWith(state(), expect.objectContaining({
       channel: 'whatsapp', redirect_uri: CALLBACK, account_id: null,
     }))
-    expect(button(wrapper).text()).toContain('Waiting for Meta')
+    expect(progress(wrapper).text()).toContain('Waiting for Facebook')
+  })
+
+  it('shows a connecting screen in place of the form, whose Back returns to it', async () => {
+    const wrapper = await open()
+    expect(progress(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.signup-steps__title').text()).toBe('How it works')
+    await signUp(wrapper)
+    expect(progress(wrapper).text()).toContain("Follow these steps in Facebook's window.")
+    expect(wrapper.find('.meta-signup-start').attributes('style')).toContain('display: none')
+
+    await wrapper.find('.meta-signup-back').trigger('click')
+    expect(progress(wrapper).exists()).toBe(false)
+    expect(wrapper.find('.meta-signup-start').attributes('style') ?? '').not.toContain('display: none')
+    expect(button(wrapper).attributes('disabled')).toBeUndefined()
+  })
+
+  it('still connects a login gone back from once Meta\'s window finishes it', async () => {
+    const wrapper = await open()
+    await signUp(wrapper)
+    await wrapper.find('.meta-signup-back').trigger('click')
+    // Meta's window was finished after all: the server says so
+    vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'finishing' })
+    await backInView()
+    expect(progress(wrapper).text()).toContain('Connecting WhatsApp')
+    vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'connected', account: NUMBER as any })
+    await backInView()
+    expect(wrapper.text()).toContain('Shop')
+  })
+
+  it('has no way back once the connection is being finished', async () => {
+    const wrapper = await open()
+    await signUp(wrapper)
+    expect(wrapper.find('.meta-signup-back').exists()).toBe(true)
+    vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'finishing' })
+    await backInView()
+    expect(wrapper.find('.meta-signup-back').exists()).toBe(false)
+    expect(progress(wrapper).text()).toContain('This takes a few seconds.')
   })
 
   it('says it is finishing the connection, then shows the connected number', async () => {
@@ -136,7 +175,7 @@ describe('One-click connect our server finishes', () => {
     await signUp(wrapper)
     vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'finishing' })
     await backInView()
-    expect(button(wrapper).text()).toContain('Finishing the connection')
+    expect(progress(wrapper).text()).toContain('Connecting WhatsApp')
     expect(button(wrapper).attributes('disabled')).toBeDefined()
 
     vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'connected', account: NUMBER as any })
@@ -165,7 +204,7 @@ describe('One-click connect our server finishes', () => {
     answerLogin(state(), { code: 'CODE', reaches: 'message' })
     await flushPromises()
     expect(channelsService.deliverMetaSignup).toHaveBeenCalledWith(state(), { code: 'CODE', error: null })
-    expect(button(wrapper).text()).toContain('Finishing the connection')
+    expect(progress(wrapper).text()).toContain('Connecting WhatsApp')
     expect(channelsService.connectWhatsAppEmbeddedSignup).not.toHaveBeenCalled()
   })
 
@@ -241,7 +280,7 @@ describe('One-click connect our server finishes', () => {
     vi.mocked(channelsService.metaSignupStatus).mockResolvedValue({ status: 'finishing' })
     const wrapper = await open('whatsapp', NUMBER)
     await flushPromises()
-    expect(button(wrapper).text()).toContain('Finishing the connection')
+    expect(progress(wrapper).text()).toContain('Connecting WhatsApp')
   })
 
   it('asks the server only while the login is under way', async () => {

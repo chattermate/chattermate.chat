@@ -18,10 +18,9 @@ limitations under the License.
 import { ref, computed, onMounted } from 'vue'
 import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount, type EmailStatus, type SmsProviderInfo } from '@/services/channels'
-import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
-import type { Agent } from '@/types/agent'
+import { useChannelAgentPicker } from '@/composables/useChannelAgentPicker'
 import CopyField from './CopyField.vue'
 import EmailInboxSetup from './EmailInboxSetup.vue'
 import EmailAddressNameField from './EmailAddressNameField.vue'
@@ -142,21 +141,15 @@ const activeFields = computed(() => {
   ]
 })
 
-const agents = ref<Agent[]>([])
-const selectedAgentId = ref('')
+const { agents, selectedAgentId, leaveLabel } = useChannelAgentPicker(account)
 const savingAgent = ref(false)
 
 onMounted(async () => {
+  if (props.channel !== 'sms') return
   try {
-    if (props.channel === 'sms') {
-      smsProviders.value = await channelsService.listSmsProviders()
-    }
-    agents.value = await agentService.getOrganizationAgents()
-    // Default the agent selector to the account's current agent, else the first
-    selectedAgentId.value = String(
-      props.existingAccount?.agent_id || agents.value[0]?.id || '')
+    smsProviders.value = await channelsService.listSmsProviders()
   } catch (error) {
-    console.error('Error loading modal data:', error)
+    console.error('Error loading SMS providers:', error)
   }
 })
 
@@ -326,7 +319,7 @@ const saveAgent = async () => {
           <button v-if="isManage && channel !== 'slack'" class="cc-btn cc-btn-secondary" @click="account = null">
             Reconfigure credentials
           </button>
-          <button v-else class="cc-btn cc-btn-secondary" @click="emit('connected', account)">Skip for now</button>
+          <button v-else class="cc-btn cc-btn-secondary" @click="emit('connected', account)">{{ leaveLabel }}</button>
           <button class="cc-btn cc-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">
             {{ savingAgent ? 'Saving…' : 'Assign agent' }}
           </button>

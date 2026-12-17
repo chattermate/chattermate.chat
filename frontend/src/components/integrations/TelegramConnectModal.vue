@@ -15,13 +15,12 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount } from '@/services/channels'
-import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
-import type { Agent } from '@/types/agent'
+import { useChannelAgentPicker } from '@/composables/useChannelAgentPicker'
 
 const props = defineProps<{
   existingAccount?: ChannelAccount | null
@@ -36,19 +35,8 @@ const botToken = ref('')
 const connecting = ref(false)
 const account = ref<ChannelAccount | null>(props.existingAccount ?? null)
 
-const agents = ref<Agent[]>([])
-const selectedAgentId = ref('')
+const { agents, selectedAgentId, leaveLabel } = useChannelAgentPicker(account)
 const savingAgent = ref(false)
-
-onMounted(async () => {
-  try {
-    agents.value = await agentService.getOrganizationAgents()
-    selectedAgentId.value = String(
-      props.existingAccount?.agent_id || agents.value[0]?.id || '')
-  } catch (error) {
-    console.error('Error loading agents:', error)
-  }
-})
 
 const connect = async () => {
   if (!botToken.value.trim()) {
@@ -135,7 +123,7 @@ const saveAgent = async () => {
         </select>
         <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <div class="tg-actions">
-          <button class="tg-btn tg-btn-secondary" @click="emit('connected', account)">Skip for now</button>
+          <button class="tg-btn tg-btn-secondary" @click="emit('connected', account)">{{ leaveLabel }}</button>
           <button class="tg-btn tg-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">
             {{ savingAgent ? 'Saving…' : 'Assign agent' }}
           </button>
