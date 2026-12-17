@@ -561,7 +561,7 @@ class TestConnect:
         with patch("app.api.channels.meta.exchange_signup_code",
                    AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))), \
              patch("app.api.channels.meta.register_phone_number", AsyncMock(return_value=(True, {}))), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=numbers)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=numbers)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)), \
              patch("app.services.meta_own_app.graph_post_json", graph_post):
             response = client.post(f"{BASE}/whatsapp/embedded-signup", json={

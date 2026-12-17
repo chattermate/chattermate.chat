@@ -89,6 +89,8 @@ export interface EmbeddedSignupConfig {
   business_config_id?: string | null
   app_id: string | null
   graph_version: string
+  /** Where Facebook's login dialog is opened */
+  dialog_base?: string
 }
 
 /** A Facebook Page offered in the Messenger signup picker (no token — that
@@ -289,8 +291,11 @@ const channelsService = {
   /** Finish an Embedded Signup: the backend trades the code for the token */
   async connectWhatsAppEmbeddedSignup(payload: {
     code: string
-    waba_id: string
-    phone_number_id: string
+    /** Meta's popup names them when its message reaches us; otherwise the server reads them */
+    waba_id?: string
+    phone_number_id?: string
+    /** The callback of a signup run in our own popup, which the code is bound to */
+    redirect_uri?: string
   }): Promise<ChannelAccount> {
     const response = await api.post('/channels/meta/whatsapp/embedded-signup', payload)
     return response.data

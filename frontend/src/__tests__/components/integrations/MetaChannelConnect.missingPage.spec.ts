@@ -16,8 +16,8 @@ limitations under the License.
 
 // A Page ticked in Meta's popup that Meta won't give a token for (the person has
 // no role on it) must not vanish: the picker stays up and says why.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 
 vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -34,12 +34,14 @@ vi.mock('@/services/channels', () => ({
 vi.mock('@/utils/metaSdk', async (original) => ({
   ...(await original<object>()),
   loadMetaSdk: vi.fn().mockResolvedValue(undefined),
-  runBusinessLogin: vi.fn().mockResolvedValue('login-code'),
 }))
 
 import channelsService from '@/services/channels'
-import { runBusinessLogin } from '@/utils/metaSdk'
 import MetaChannelConnect from '../../../components/integrations/MetaChannelConnect.vue'
+import { fakeMetaLogin } from '../../stubs/metaLoginPopup'
+
+// A dialog left mounted would take the next test's login
+enableAutoUnmount(afterEach)
 
 const NOTICE = 'Page BIZ1 was shared, but your Facebook account has no role on it.'
 
@@ -58,7 +60,11 @@ const connectWithOneClick = async (businessConfigId: string | null = 'BIZCFG') =
 }
 
 describe('MetaChannelConnect: a ticked Page Meta would not hand over', () => {
-  beforeEach(() => vi.clearAllMocks())
+  let login: ReturnType<typeof fakeMetaLogin>
+  beforeEach(() => {
+    vi.clearAllMocks()
+    login = fakeMetaLogin()
+  })
 
   it('keeps the picker for a single Page and shows why the other is missing', async () => {
     vi.mocked(channelsService.listMessengerSignupPages).mockResolvedValue({
@@ -94,7 +100,7 @@ describe('MetaChannelConnect: a ticked Page Meta would not hand over', () => {
     expect(wrapper.find('[role="note"]').text()).toContain('Page BIZ1 was shared')
     await wrapper.find('.page-notice-btn').trigger('click')
     await flushPromises()
-    expect(vi.mocked(runBusinessLogin).mock.calls.map(([config]) => config.configId)).toEqual(['CFG1', 'BIZCFG'])
+    expect(login.urls.map(url => url.searchParams.get('config_id'))).toEqual(['CFG1', 'BIZCFG'])
     expect(channelsService.connectMessengerSignup).toHaveBeenCalledWith({ signup_token: 'sealed2', page_id: 'BIZ1' })
   })
 

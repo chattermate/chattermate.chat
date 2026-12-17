@@ -19,9 +19,10 @@ import type { ChannelAccount } from '@/services/channels'
 const SDK_SRC = 'https://connect.facebook.net/en_US/sdk.js'
 const SDK_SCRIPT_ID = 'facebook-jssdk'
 
-/** Where each provider's OAuth dialog lives. Instagram Login is a different
- * provider, not a Facebook dialog, so it has its own endpoint. */
-const FACEBOOK_DIALOG_BASE = 'https://www.facebook.com'
+/** Where Facebook's OAuth dialog lives, unless the server names another
+ * (the e2e suite's fake). Instagram Login is a different provider, not a
+ * Facebook dialog, so it has its own endpoint. */
+export const FACEBOOK_DIALOG_BASE = 'https://www.facebook.com'
 const INSTAGRAM_AUTHORIZE_URL = 'https://www.instagram.com/oauth/authorize'
 
 /**
@@ -165,8 +166,16 @@ export interface SignupVariant {
   extras: Record<string, unknown>
   /** How the signup went, or null when this message doesn't say */
   read: (message: SignupMessage) => SignupOutcome | null
-  connect: (code: string, session: unknown) => Promise<ChannelAccount>
+  /** `session` is null when Meta's message never arrived (often on phones):
+   *  the server then reads the number from the signup. `redirectUri` is the
+   *  callback a signup in our own popup was bound to. */
+  connect: (code: string, session: unknown | null, redirectUri?: string) => Promise<ChannelAccount>
+  /** What was chosen for it, kept so a reloaded page can finish the signup */
+  saved: () => Record<string, unknown>
 }
+
+/** Embedded Signup's `extras`, with a SignupVariant's beside its own `setup`. */
+const whatsAppExtras = (extras: Record<string, unknown> = {}) => ({ setup: {}, ...extras })
 
 /**
  * Options for the Meta login popup that onboards a channel.
@@ -183,70 +192,56 @@ export const signupLoginOptions = (
   config_id: configId,
   response_type: 'code',
   override_default_response_type: true,
-  ...(channel === 'whatsapp' ? { extras: { setup: {}, ...extras } } : {}),
+  ...(channel === 'whatsapp' ? { extras: whatsAppExtras(extras) } : {}),
 })
 
-export interface BusinessLoginConfig {
+/** What every Meta login popup needs. */
+export interface LoginPopupConfig {
   appId: string
-  configId: string
   graphVersion: string
+  /** FACEBOOK_DIALOG_BASE, unless the server names another */
+  dialogBase: string
   /** window.location.origin + META_OAUTH_CALLBACK_PATH */
   redirectUri: string
 }
 
-export interface InstagramLoginConfig {
-  /** The Instagram app id — not the Meta one; Instagram Login is its own app. */
-  appId: string
-  /** window.location.origin + META_OAUTH_CALLBACK_PATH */
-  redirectUri: string
+export interface BusinessLoginConfig extends LoginPopupConfig {
+  configId: string
+}
+
+export interface WhatsAppSignupConfig extends BusinessLoginConfig {
+  /** Beside `setup`, as for FB.login (a SignupVariant's) */
+  extras?: Record<string, unknown>
 }
 
 /** What Instagram Login must grant us: read the account, and handle its DMs. */
 const INSTAGRAM_SCOPES = 'instagram_business_basic,instagram_business_manage_messages'
 
 /**
- * Run an OAuth authorization in a popup and resolve the code it returns.
+ * Open a login in a popup. It comes back on our own callback page, which
+ * hands the code over through metaSignupHandoff; the caller listens there.
+ * Null when the browser blocked the popup.
  *
  * Why we drive the dialog ourselves rather than use FB.login: the JS SDK binds
  * the code to an internal xd_arbiter redirect that regenerates every login, so
  * it can never be a registered Valid OAuth Redirect URI — fatal once the app
  * enforces Strict Mode (which it does, non-negotiably). Owning the callback URL
  * means the code is bound to a value the server can reproduce at exchange time.
- *
- * `buildUrl` receives the CSRF state to embed; the provider echoes it back on
- * the redirect and we accept only a match. Resolves with the code, rejects on
- * error, popup-block, or the user closing the window ('cancelled').
+ * Must run synchronously in the click handler, or the browser blocks it.
  */
-const runOAuthPopup = (buildUrl: (state: string) => string): Promise<string> =>
-  new Promise((resolve, reject) => {
-    const state = crypto.randomUUID()
-    const popup = window.open(buildUrl(state), 'meta-login', 'width=600,height=720')
-    if (!popup) {
-      reject(new Error('Popup blocked — allow pop-ups for this site and try again'))
-      return
-    }
+export const openLoginPopup = (url: string): Window | null =>
+  window.open(url, 'meta-login', 'width=600,height=720')
 
-    const cleanup = () => {
-      window.removeEventListener('message', onMessage)
-      window.clearInterval(closedTimer)
-    }
-    const onMessage = (event: MessageEvent) => {
-      // The callback page is same-origin, so anything else is not our reply.
-      if (event.origin !== window.location.origin) return
-      const data = event.data
-      if (!data || data.source !== 'meta-oauth') return
-      cleanup()
-      try { popup.close() } catch { /* already closed */ }
-      if (data.state !== state) reject(new Error('Login could not be verified'))
-      else if (data.error) reject(new Error(data.error))
-      else if (!data.code) reject(new Error('Login did not return a code'))
-      else resolve(data.code)
-    }
-    const closedTimer = window.setInterval(() => {
-      if (popup.closed) { cleanup(); reject(new Error('cancelled')) }
-    }, 500)
-    window.addEventListener('message', onMessage)
-  })
+const facebookDialogUrl = (config: LoginPopupConfig, params: Record<string, string>) =>
+  `${config.dialogBase}/${config.graphVersion}/dialog/oauth?` +
+  new URLSearchParams({
+    client_id: config.appId,
+    response_type: 'code',
+    override_default_response_type: 'true',
+    redirect_uri: config.redirectUri,
+    display: 'popup',
+    ...params,
+  }).toString()
 
 /**
  * Facebook Login for Business — used by Messenger, which connects a Page.
@@ -254,34 +249,36 @@ const runOAuthPopup = (buildUrl: (state: string) => string): Promise<string> =>
  * The same redirectUri must go to the token exchange, so the caller passes it
  * on to the server.
  */
-export const runBusinessLogin = (config: BusinessLoginConfig): Promise<string> =>
-  runOAuthPopup((state) =>
-    `${FACEBOOK_DIALOG_BASE}/${config.graphVersion}/dialog/oauth?` +
-    new URLSearchParams({
-      client_id: config.appId,
-      config_id: config.configId,
-      response_type: 'code',
-      override_default_response_type: 'true',
-      redirect_uri: config.redirectUri,
-      state,
-      display: 'popup',
-    }).toString())
+export const businessLoginUrl = (config: BusinessLoginConfig, state: string): string =>
+  facebookDialogUrl(config, { config_id: config.configId, state })
+
+/**
+ * WhatsApp's Embedded Signup without the JS SDK, for phones: the SDK hands its
+ * code only to the page that opened it, which a phone often reloads or loses
+ * on the way. The same configuration and extras as FB.login, but the code
+ * comes back on our callback page, which writes it down for the dashboard.
+ */
+export const whatsAppSignupUrl = (config: WhatsAppSignupConfig, state: string): string =>
+  facebookDialogUrl(config, {
+    config_id: config.configId,
+    state,
+    extras: JSON.stringify(whatsAppExtras(config.extras)),
+  })
 
 /**
  * Instagram Business Login — a different provider entirely, not a Facebook
  * dialog: the business signs in with Instagram, so no Facebook Page is involved
  * and the resulting token is an Instagram user token.
  */
-export const runInstagramLogin = (config: InstagramLoginConfig): Promise<string> =>
-  runOAuthPopup((state) =>
-    `${INSTAGRAM_AUTHORIZE_URL}?` +
-    new URLSearchParams({
-      client_id: config.appId,
-      redirect_uri: config.redirectUri,
-      response_type: 'code',
-      scope: INSTAGRAM_SCOPES,
-      state,
-      // Make the business pick the account deliberately rather than silently
-      // reusing whoever is already signed in on this browser.
-      force_reauth: 'true',
-    }).toString())
+export const instagramLoginUrl = (config: Pick<LoginPopupConfig, 'appId' | 'redirectUri'>, state: string): string =>
+  `${INSTAGRAM_AUTHORIZE_URL}?` +
+  new URLSearchParams({
+    client_id: config.appId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    scope: INSTAGRAM_SCOPES,
+    state,
+    // Make the business pick the account deliberately rather than silently
+    // reusing whoever is already signed in on this browser.
+    force_reauth: 'true',
+  }).toString()

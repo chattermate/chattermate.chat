@@ -1,17 +1,40 @@
 <!doctype html>
 <!--
-  OAuth redirect target for Facebook Login for Business (Messenger/Instagram).
+  OAuth redirect target for Meta's logins (WhatsApp on phones, Messenger,
+  Instagram).
 
-  Meta redirects the login popup here with ?code&state; this relays them to the
-  opener and closes. It's a static file (not the SPA) so the popup stays light,
+  Meta redirects the login popup here with ?code&state. This writes them down
+  for the dashboard (see src/utils/metaSignupHandoff.ts, whose
+  SIGNUP_RESULT_KEY is the key below), tells the opener if it still has one,
+  and closes. On phones the opener is often gone or reloaded, so when the
+  window can't close it offers the way back; the dashboard finishes from what
+  was written down. It's a static file (not the SPA) so the popup stays light,
   and it must be registered as a Valid OAuth Redirect URI on the Meta app.
 -->
 <html>
-  <head><meta charset="utf-8" /><title>Connecting…</title></head>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connecting…</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 32px 20px; text-align: center; color: #1f2937; background: #fff; }
+      a { display: inline-block; margin-top: 16px; padding: 12px 20px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
+      [hidden] { display: none; }
+      @media (prefers-color-scheme: dark) { body { color: #e5e7eb; background: #111827; } }
+    </style>
+  </head>
   <body>
-    Connecting…
+    <p id="status">Connecting…</p>
+    <p id="back" hidden>
+      Almost done. Go back to ChatterMate to finish.<br />
+      <a id="back-link" href="/settings/integrations">Back to ChatterMate</a>
+    </p>
     <script>
       (function () {
+        var RESULT_KEY = 'cm.metaSignup.result'
+        var PENDING_KEY = 'cm.metaSignup.pending'
+        // How long a window that should have closed waits before offering the way back
+        var STILL_OPEN_MS = 400
         var params = new URLSearchParams(window.location.search)
         var message = {
           source: 'meta-oauth',
@@ -19,10 +42,29 @@
           state: params.get('state'),
           error: params.get('error_description') || params.get('error'),
         }
+        try {
+          localStorage.setItem(RESULT_KEY, JSON.stringify({ state: message.state, code: message.code, error: message.error }))
+        } catch (e) { /* storage blocked: the message below is the only way back */ }
+
+        // Only a path on this site, never another one
+        try {
+          var pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null')
+          var path = pending && pending.state === message.state ? String(pending.returnTo || '') : ''
+          // '//x' and '/\\x' both lead to another site
+          if (path.charAt(0) === '/' && path.charAt(1) !== '/' && path.charAt(1) !== '\\') {
+            document.getElementById('back-link').setAttribute('href', path)
+          }
+        } catch (e) { /* keep the default way back */ }
+
         if (window.opener) {
-          window.opener.postMessage(message, window.location.origin)
+          try { window.opener.postMessage(message, window.location.origin) } catch (e) { /* opener gone */ }
         }
         window.close()
+        // Still open: a phone browser that won't close a tab, or the opener is gone
+        window.setTimeout(function () {
+          document.getElementById('status').hidden = true
+          document.getElementById('back').hidden = false
+        }, STILL_OPEN_MS)
       })()
     </script>
   </body>

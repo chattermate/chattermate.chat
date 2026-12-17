@@ -18,13 +18,16 @@ limitations under the License.
  * One-click connect for the Meta channels.
  *
  * Three different logins hide behind one button: WhatsApp uses Meta's Embedded
- * Signup SDK, Messenger uses Facebook Login for Business and then picks a Page,
- * and Instagram uses Instagram Login, which involves no Facebook Page at all.
- * Kept out of the connect modal so that component stays presentation plus the
- * manual credentials form.
+ * Signup SDK (or, on phones, the same signup in our own popup), Messenger uses
+ * Facebook Login for Business and then picks a Page, and Instagram uses
+ * Instagram Login, which involves no Facebook Page at all. Our own popups are
+ * finished through useSignupHandoff, so a phone that reloads the dashboard or
+ * loses the popup on the way still connects. Kept out of the connect modal so
+ * that component stays presentation plus the manual credentials form.
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { POPUP_BLOCKED, useSignupHandoff } from '@/composables/useSignupHandoff'
 import { toast } from 'vue-sonner'
 import { apiErrorMessage } from '@/utils/apiError'
 import { isTestNumberProblem } from '@/utils/sendProblem'
@@ -33,18 +36,20 @@ import channelsService, {
   type MessengerSignupPage,
 } from '@/services/channels'
 import {
+  businessLoginUrl,
+  instagramLoginUrl,
   loadMetaSdk,
   parseSignupMessage,
   readSignupMessage,
-  runBusinessLogin,
-  runInstagramLogin,
   signupLoginOptions,
-  META_OAUTH_CALLBACK_PATH,
+  whatsAppSignupUrl,
+  FACEBOOK_DIALOG_BASE,
   type SignupChannel,
   type SignupOutcome,
   type SignupSession,
   type SignupVariant,
 } from '@/utils/metaSdk'
+import { hasSignupResult, isTouchDevice, pendingSignup, type PendingSignup, type SignupResult } from '@/utils/metaSignupHandoff'
 
 /** Copy for the one-click pane, per channel. */
 const SIGNUP_COPY: Record<SignupChannel, { intro: string; cta: string }> = {
@@ -78,7 +83,8 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   // manual one would flash before one-click replaced it. Manage mode asks only
   // once the customer chooses to reconnect.
   const signupChecked = ref(false)
-  const signingUp = ref(false)
+  /** The SDK's popup is open, or a login is being finished */
+  const busy = ref(false)
   const showManualForm = ref(false)
 
   const configId = ref('')
@@ -87,12 +93,15 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const businessConfigId = ref('')
   const appId = ref('')
   const graphVersion = ref('')
+  const dialogBase = ref(FACEBOOK_DIALOG_BASE)
 
   /** WhatsApp only: its two halves arrive separately and are joined once both land. */
   const signupSession = ref<SignupSession | null>(null)
   /** Another way through it, when the customer chose one */
   const signupVariant = shallowRef<SignupVariant | null>(null)
   const variantOutcome = shallowRef<SignupOutcome | null>(null)
+  /** The extension has said which way (or none), so a resumed signup can go on */
+  const variantChosen = ref(false)
 
   // Facebook Login for Business can grant several Pages; the customer picks one.
   const signupPages = ref<MessengerSignupPage[]>([])
@@ -110,6 +119,12 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   // same number or Page back rather than connect another one beside it
   const reconnecting = existingAccount ?? null
   const reconnectName = () => reconnecting?.display_name || reconnecting?.external_account_id || 'this account'
+
+  // A login of this channel came back while the page wasn't listening (a phone
+  // reloaded it): open on the signup pane and finish it
+  const resuming = hasSignupResult(channel, reconnecting?.id ?? null)
+  // It went the extension's way, which must be restored before it can go on
+  const resumingVariant = resuming && Boolean(pendingSignup()?.variant)
 
   const handleSignupMessage = (event: MessageEvent) => {
     if (signupVariant.value) {
@@ -136,6 +151,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
           businessConfigId.value = config.business_config_id ?? ''
           appId.value = config.app_id
           graphVersion.value = config.graph_version
+          dialogBase.value = config.dialog_base || FACEBOOK_DIALOG_BASE
           signupEnabled.value = true
         }
       } catch (error) {
@@ -145,15 +161,18 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
       }
       // Answered: the button can show while the SDK below loads behind it
       signupChecked.value = true
-      // WhatsApp uses the JS SDK (Embedded Signup, which also reports its
-      // result out of band via postMessage). The other two drive their own
-      // OAuth popup, so they need neither the SDK nor the message listener.
+      // WhatsApp's signup reports the number out of band via postMessage, and
+      // off phones runs through the JS SDK. The other two drive their own
+      // OAuth popup, so they need neither.
       if (signupEnabled.value && channel === 'whatsapp') {
-        try {
-          await loadMetaSdk(appId.value, graphVersion.value)
-          window.addEventListener('message', handleSignupMessage)
-        } catch (error) {
-          console.error('Meta SDK failed to load:', error)
+        window.addEventListener('message', handleSignupMessage)
+        if (!isTouchDevice()) {
+          try {
+            await loadMetaSdk(appId.value, graphVersion.value)
+          } catch (error) {
+            // Our own popup still works without it
+            console.error('Meta SDK failed to load:', error)
+          }
         }
       }
     })()
@@ -161,40 +180,35 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   }
 
   onMounted(() => {
-    if (!existingAccount) void checkSignup()
+    if (!existingAccount || resuming) void checkSignup()
   })
 
   onBeforeUnmount(() => window.removeEventListener('message', handleSignupMessage))
 
-  // Signed in, but Meta never reported which number was set up, so there is
-  // nothing to connect. Say so rather than appearing to do nothing.
-  const NO_NUMBER = 'WhatsApp signup did not complete: no number was set up. Try again, or enter credentials manually.'
-
-  const finishVariantSignup = async (variant: SignupVariant, code: string) => {
-    const outcome = variantOutcome.value
-    if (!outcome || 'error' in outcome) {
-      signupError.value = outcome?.error ?? NO_NUMBER
+  /**
+   * Connect the number a WhatsApp signup set up. Meta's message naming it may
+   * never have arrived (often on phones): the server then reads it from the
+   * signup. `redirectUri` is the callback a signup in our own popup used.
+   */
+  const finishWhatsAppSignup = async (code: string, redirectUri?: string) => {
+    const variant = signupVariant.value
+    if (variant) {
+      const outcome = variantOutcome.value
+      if (outcome && 'error' in outcome) {
+        signupError.value = outcome.error
+        return
+      }
+      whatsAppConnected(await variant.connect(code, outcome?.session ?? null, redirectUri))
       return
     }
-    whatsAppConnected(await variant.connect(code, outcome.session))
-  }
-
-  const finishWhatsAppSignup = async (code: string) => {
     const session = signupSession.value
-    if (!session) {
-      signupError.value = NO_NUMBER
-      return
-    }
     // Reconnecting: only the same number puts that account back to work
-    if (reconnecting && session.phone_number_id !== reconnecting.external_account_id) {
+    if (reconnecting && session && session.phone_number_id !== reconnecting.external_account_id) {
       signupError.value = `That's a different number, not ${reconnectName()}. Sign in again and choose the same number to reconnect it.`
       return
     }
-    const account = await channelsService.connectWhatsAppEmbeddedSignup({
-      code,
-      waba_id: session.waba_id,
-      phone_number_id: session.phone_number_id,
-    })
+    const named = session ?? (reconnecting ? { phone_number_id: reconnecting.external_account_id } : {})
+    const account = await channelsService.connectWhatsAppEmbeddedSignup({ code, redirect_uri: redirectUri, ...named })
     whatsAppConnected(account)
   }
 
@@ -256,65 +270,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     }
   }
 
-  // WhatsApp: the JS SDK's login callback.
-  const completeWhatsAppSignup = async (
-    response: { authResponse?: { code?: string } },
-    variant: SignupVariant | null,
-  ) => {
-    const code = response.authResponse?.code
-    if (!code) {
-      // The popup was dismissed — not an error worth a toast. Unless Meta said
-      // why it couldn't go on, which its popup may have closed over.
-      if (variant && variantOutcome.value && 'error' in variantOutcome.value) {
-        signupError.value = variantOutcome.value.error
-      }
-      signingUp.value = false
-      return
-    }
-    try {
-      if (variant) await finishVariantSignup(variant, code)
-      else await finishWhatsAppSignup(code)
-    } catch (error: any) {
-      signupError.value = apiErrorMessage(error, 'Could not finish connecting')
-    } finally {
-      signingUp.value = false
-    }
-  }
-
-  /** Shared shape of the two popup logins: run it, connect, surface failures. */
-  const runPopupConnect = async (connect: (redirectUri: string) => Promise<void>) => {
-    signingUp.value = true
-    signupError.value = ''
-    const redirectUri = window.location.origin + META_OAUTH_CALLBACK_PATH
-    try {
-      await connect(redirectUri)
-    } catch (error: any) {
-      // The user closing the popup is not an error worth a toast.
-      if (error?.message !== 'cancelled') {
-        signupError.value = apiErrorMessage(error, error?.message || 'Could not finish connecting')
-      }
-    } finally {
-      signingUp.value = false
-    }
-  }
-
-  // Messenger: Facebook Login for Business, then pick a Page. The business
-  // configuration logs the customer's portfolio in rather than the person.
-  const startMessengerLogin = (viaBusiness = false) => runPopupConnect(async (redirectUri) => {
-    signupNotice.value = ''
-    signupPages.value = []
-    const code = await runBusinessLogin({
-      appId: appId.value,
-      configId: viaBusiness ? businessConfigId.value : configId.value,
-      graphVersion: graphVersion.value,
-      redirectUri,
-    })
-    await finishMessengerSignup(code, redirectUri)
-  })
-
-  // Instagram: Instagram Login — one account, so it connects in a single step.
-  const startInstagramLogin = () => runPopupConnect(async (redirectUri) => {
-    const code = await runInstagramLogin({ appId: appId.value, redirectUri })
+  const finishInstagramSignup = async (code: string, redirectUri: string) => {
     const account = await channelsService.connectInstagramLogin(code, redirectUri)
     onConnected(account)
     // Instagram Login names its account only once it's connected: say so if it
@@ -326,22 +282,115 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
       return
     }
     toast.success(`Connected ${account.display_name || 'Instagram'}`)
+  }
+
+  /** Run a login's finishing step, keeping its failure on screen. */
+  const finishing = async (step: () => Promise<void>) => {
+    busy.value = true
+    try {
+      await step()
+    } catch (error: any) {
+      signupError.value = apiErrorMessage(error, 'Could not finish connecting')
+    } finally {
+      busy.value = false
+    }
+  }
+
+  const RESTART = "Setup didn't finish. Please start again."
+
+  // Our own popup came back (see useSignupHandoff)
+  const finishPopupSignup = async (pending: PendingSignup, { code, error }: SignupResult) => {
+    if (!code) {
+      // Meta's own words; the customer dismissing the popup brings none
+      if (error) signupError.value = error
+      return
+    }
+    // Started the extension's way but it couldn't be restored: the ordinary way
+    // registers the number, which would sign the owner's phone app out
+    if (pending.variant && !signupVariant.value) {
+      signupError.value = RESTART
+      return
+    }
+    await finishing(async () => {
+      if (channel === 'messenger') await finishMessengerSignup(code, pending.redirectUri)
+      else if (channel === 'instagram') await finishInstagramSignup(code, pending.redirectUri)
+      else await finishWhatsAppSignup(code, pending.redirectUri)
+    })
+  }
+
+  // A resumed signup that went the extension's way waits until it is restored
+  const handoff = useSignupHandoff(
+    channel, finishPopupSignup, () => !resumingVariant || variantChosen.value, reconnecting?.id ?? null)
+
+  /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */
+  const chooseVariant = (variant: SignupVariant | null) => {
+    signupVariant.value = variant
+    variantChosen.value = true
+    void handoff.resume()
+  }
+
+  // WhatsApp off phones: the JS SDK's login callback.
+  const completeWhatsAppSignup = async (
+    response: { authResponse?: { code?: string } },
+    variant: SignupVariant | null,
+  ) => {
+    const code = response.authResponse?.code
+    if (!code) {
+      // The popup was dismissed — not an error worth a toast. Unless Meta said
+      // why it couldn't go on, which its popup may have closed over.
+      if (variant && variantOutcome.value && 'error' in variantOutcome.value) {
+        signupError.value = variantOutcome.value.error
+      }
+      busy.value = false
+      return
+    }
+    await finishing(() => finishWhatsAppSignup(code))
+  }
+
+  /** Open one of our own login popups; the handoff finishes it. */
+  const startPopup = (buildUrl: (state: string, redirectUri: string) => string, viaBusiness = false) => {
+    const variant = channel === 'whatsapp' ? signupVariant.value : null
+    const opened = handoff.start(buildUrl, {
+      accountId: reconnecting?.id ?? null,
+      variant: variant ? variant.saved() : null,
+      viaBusiness,
+    })
+    if (!opened) signupError.value = POPUP_BLOCKED
+  }
+
+  const popupConfig = (redirectUri: string) => ({
+    appId: appId.value,
+    graphVersion: graphVersion.value,
+    dialogBase: dialogBase.value,
+    redirectUri,
   })
 
-  const startSignup = () => {
-    if (signingUp.value) return
-    signupError.value = ''
+  // Messenger: Facebook Login for Business, then pick a Page. The business
+  // configuration logs the customer's portfolio in rather than the person.
+  const startMessengerLogin = (viaBusiness = false) => {
+    signupNotice.value = ''
+    signupPages.value = []
+    startPopup((state, redirectUri) => businessLoginUrl({
+      ...popupConfig(redirectUri),
+      configId: viaBusiness ? businessConfigId.value : configId.value,
+    }, state), viaBusiness)
+  }
 
-    // Both popups must open synchronously in the click handler or the browser
-    // blocks them.
-    if (channel === 'messenger') { void startMessengerLogin(); return }
-    if (channel === 'instagram') { void startInstagramLogin(); return }
-
-    if (!window.FB) return
+  // WhatsApp: through the JS SDK off phones; on phones (or without the SDK)
+  // in our own popup, whose code can't be lost with the page that opened it.
+  const startWhatsAppSignup = () => {
     signupSession.value = null
     variantOutcome.value = null
-    signingUp.value = true
     const variant = signupVariant.value
+    if (isTouchDevice() || !window.FB) {
+      startPopup((state, redirectUri) => whatsAppSignupUrl({
+        ...popupConfig(redirectUri),
+        configId: configId.value,
+        extras: variant?.extras,
+      }, state))
+      return
+    }
+    busy.value = true
     // The SDK type-checks its callback and rejects an AsyncFunction outright
     // ("Expression is of type asyncfunction, not function"), so hand the async
     // work off from a plain function rather than passing `async` here.
@@ -351,17 +400,32 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     )
   }
 
+  const signingUp = computed(() => busy.value || handoff.waiting.value)
+
+  const startSignup = () => {
+    if (signingUp.value) return
+    signupError.value = ''
+    // Every popup must open synchronously in the click handler or the browser
+    // blocks it.
+    if (channel === 'messenger') startMessengerLogin()
+    else if (channel === 'instagram') startPopup((state, redirectUri) => instagramLoginUrl({ appId: appId.value, redirectUri }, state))
+    else startWhatsAppSignup()
+  }
+
   /** The notice's button: the same login, through the business portfolio. */
   const startBusinessSignup = () => {
     if (signingUp.value || !businessConfigId.value) return
     signupError.value = ''
-    void startMessengerLogin(true)
+    startMessengerLogin(true)
   }
 
   const canUseBusinessLogin = computed(() => channel === 'messenger' && Boolean(businessConfigId.value))
 
   return {
     checkSignup,
+    resuming,
+    resumingVariant,
+    chooseVariant,
     signupChecked,
     signupEnabled,
     signingUp,

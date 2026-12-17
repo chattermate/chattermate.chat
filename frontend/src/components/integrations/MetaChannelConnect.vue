@@ -126,7 +126,9 @@ const {
   signupPages,
   signupNotice,
   signupError,
-  signupVariant,
+  resuming,
+  resumingVariant,
+  chooseVariant: chooseSignupVariant,
   connectingPage,
   copy: signupCopy,
   startSignup,
@@ -138,6 +140,8 @@ const {
   existingAccount: props.existingAccount,
   onConnected: (connected) => { account.value = connected },
 })
+// A login that came back while the page wasn't listening is finished on the signup pane
+if (resuming) account.value = null
 
 onMounted(async () => {
   try {
@@ -199,9 +203,9 @@ const reconnect = () => {
 
 // A number on the owner's phone is reconnected another way than the ordinary
 // one, so the button waits to hear which
-const variantPending = ref(hasEnterpriseModule && !!props.existingAccount?.phone_app)
+const variantPending = ref(hasEnterpriseModule && (!!props.existingAccount?.phone_app || resumingVariant))
 const chooseVariant = (variant: SignupVariant | null) => {
-  signupVariant.value = variant
+  chooseSignupVariant(variant)
   variantPending.value = false
 }
 

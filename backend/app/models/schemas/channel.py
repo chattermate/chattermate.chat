@@ -238,12 +238,18 @@ class OutboundConversationOut(BaseModel):
 
 
 class EmbeddedSignupRequest(BaseModel):
-    """What the Embedded Signup JS SDK hands back: a short-lived code to trade
-    for the customer's business token, plus the assets it created."""
+    """What WhatsApp's Embedded Signup hands back: a short-lived code to trade
+    for the customer's business token, and the assets it created when the
+    browser heard about them. Without them the server reads them from Meta
+    (see whatsapp_signup_assets).
+
+    redirect_uri: the callback a signup run in our own popup used, which the
+    code is bound to; none when it ran through the JS SDK."""
     code: str
-    waba_id: str
-    phone_number_id: str
+    waba_id: Optional[str] = None
+    phone_number_id: Optional[str] = None
     display_name: Optional[str] = None
+    redirect_uri: Optional[str] = None
 
 
 class MessengerSignupRequest(BaseModel):
@@ -304,6 +310,8 @@ class EmbeddedSignupConfigOut(BaseModel):
     business_config_id: Optional[str] = None
     app_id: Optional[str] = None
     graph_version: str
+    # Where Facebook's login dialog is opened
+    dialog_base: str
 
 
 class TemplateOut(BaseModel):

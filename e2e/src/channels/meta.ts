@@ -3,6 +3,7 @@ import { connectInstagram, connectMessenger, connectWhatsApp, connectWhatsAppSig
 import type { ApiClient } from '../api/client'
 import { env } from '../env'
 import { FakeExternals, type RecordedCall } from '../fakes/externals'
+import { sql, uuid } from '../support/db'
 import { unique } from '../support/ids'
 import { step } from '../support/step'
 import { ChatWithButtons, digits, hmac, once, phoneNumber, postWebhook, samePhone, sentWith, type Button, type ButtonChat, type ChannelConnector, type ChatOptions } from './chat'
@@ -120,6 +121,23 @@ export async function signUpWhatsAppNumber(api: ApiClient, phoneNumberId = digit
     const account = await connectWhatsAppSignup(api, token, wabaId, phoneNumberId)
     return { account, phoneNumberId, token }
   })
+}
+
+/**
+ * Meta stopped accepting the account's access, as after a reply Meta refused
+ * (see needs-reconnect.spec.ts for that journey): its dialog offers Reconnect.
+ * `first`: also make it the workspace's oldest account of its channel, so a
+ * card that manages one account at a time (Messenger) opens this one, not
+ * another test's that needs reconnecting too. Only for specs that run alone
+ * (`*.org.spec.ts`): two at once would each make theirs the oldest.
+ */
+export function accessExpired(account: ChannelAccount, { first = false } = {}): void {
+  const failure = JSON.stringify({ auth_failure: { error: 'Session has expired', at: new Date().toISOString() } })
+  // Strictly older than any other, so one a failed run left behind can't tie with it
+  if (!/^[a-z_]+$/.test(account.channel_type)) throw new Error(`not a channel type: ${account.channel_type}`)
+  const oldest = `, created_at = (SELECT MIN(created_at) - interval '1 day' FROM channel_accounts WHERE channel_type = '${account.channel_type}')`
+  sql(`UPDATE channel_accounts SET settings = (COALESCE(settings::jsonb, '{}'::jsonb) || '${failure}'::jsonb)::json`
+    + `${first ? oldest : ''} WHERE id = '${uuid(account.id)}'`)
 }
 
 /** A delivery receipt WhatsApp posts for a message the number sent; `errors` as Meta words a failure.

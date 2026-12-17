@@ -17,7 +17,7 @@ limitations under the License.
 // Reconnecting through one-click must bring the same number or Page back:
 // connecting another one beside it leaves the broken account broken.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 
 vi.mock('@/services/knowledge', () => import('../../stubs/knowledgeService'))
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -34,12 +34,10 @@ vi.mock('@/services/channels', () => ({
     connectInstagramLogin: vi.fn(),
   },
 }))
-// Meta's SDK and popups don't exist in a test: each login answers at once
+// Meta's SDK doesn't exist in a test; its popups answer at once (fakeMetaLogin)
 vi.mock('@/utils/metaSdk', async (original) => ({
   ...(await original<object>()),
   loadMetaSdk: vi.fn().mockResolvedValue(undefined),
-  runBusinessLogin: vi.fn().mockResolvedValue('login-code'),
-  runInstagramLogin: vi.fn().mockResolvedValue('login-code'),
   // Embedded Signup's postMessage, with the number the customer picked
   parseSignupMessage: (event: MessageEvent) => event.data,
 }))
@@ -47,6 +45,10 @@ vi.mock('@/utils/metaSdk', async (original) => ({
 import { toast } from 'vue-sonner'
 import channelsService from '@/services/channels'
 import MetaChannelConnect from '../../../components/integrations/MetaChannelConnect.vue'
+import { fakeMetaLogin } from '../../stubs/metaLoginPopup'
+
+// A dialog left mounted would take the next test's login
+enableAutoUnmount(afterEach)
 import type { ChannelAccount } from '@/services/channels'
 
 type Channel = 'whatsapp' | 'messenger' | 'instagram'
@@ -76,7 +78,10 @@ const PAGES = (...ids: string[]) => ({
 })
 
 describe('MetaChannelConnect one-click reconnect', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fakeMetaLogin()
+  })
   afterEach(() => { delete (window as any).FB })
 
   it('Messenger: connects the same Page straight away, with no picker', async () => {
