@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
@@ -137,6 +138,38 @@ async def test_a_paused_reply_waits_for_the_page(db, sio, socket_session, open_p
     assert agent.get_response.await_count == 1
     open_call = AgentActionCallRepository(db).open_call(UUID(socket_session["session_id"]))
     assert str(open_call.id) == request["call_id"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_after_an_unanswered_action_first_finishes_that_reply(
+        db, sio, socket_session, open_page, monkeypatch):
+    socket_session[host_action_runtime.OFFERED_KEY] = ["open_page"]
+    monkeypatch.setattr(widget_chat, "_own_session", lambda repo, s, active_only=True: MagicMock(
+        session_id=socket_session["session_id"], status=widget_chat.SessionStatus.OPEN,
+        user_id=None, workflow_id=None, agent_id=socket_session["agent_id"]))
+    monkeypatch.setattr(widget_chat, "notify_new_chat", AsyncMock())
+    resumed = AsyncMock()
+    monkeypatch.setattr(host_action_runtime, "resume_reply", resumed)
+    agent = MagicMock()
+    agent.agent.session_id = socket_session["session_id"]
+    agent.safe_cleanup_mcp_tools = AsyncMock()
+    agent.get_response = AsyncMock(return_value=PausedTurn(run_id="r1", calls=[ToolExecution(
+        tool_call_id="c1", tool_name="open_page", tool_args={}, external_execution_required=True)]))
+    monkeypatch.setattr(widget_chat, "create_widget_agent", AsyncMock(return_value=agent))
+    await widget_chat.handle_widget_chat("sid", {"message": "Open billing"})
+
+    # The page never answers, and the visitor writes again once its time is up
+    [call] = AgentActionCallRepository(db).batch("r1")
+    call.created_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    db.commit()
+    agent.get_response.return_value = MagicMock(message="Hi")
+    monkeypatch.setattr(widget_chat, "deliver_ai_reply", AsyncMock())
+    await widget_chat.handle_widget_chat("sid", {"message": "Hello?"})
+
+    assert _emitted(sio, "error") == []
+    assert resumed.await_args.args[2] == "r1" and "c1" in resumed.await_args.args[3]
+    assert [r.status for r in AgentActionCallRepository(db).batch("r1")] == ["abandoned"]
+    assert agent.get_response.await_count == 2
 
 
 @pytest.mark.asyncio

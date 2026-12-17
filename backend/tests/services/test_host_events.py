@@ -235,7 +235,9 @@ def _turn_env(session, may_answer=True, over_limit=False):
          patch.object(host_events, "step_actions_hint", return_value=None), \
          patch.object(host_events, "widget_agent_kwargs", return_value={}) as kwargs, \
          patch.object(host_events, "create_widget_agent", AsyncMock(return_value=agent)), \
-         patch.object(host_events, "deliver_ai_reply", AsyncMock()) as deliver:
+         patch.object(host_events, "deliver_ai_reply", AsyncMock()) as deliver, \
+         patch.object(host_events, "finish_expired_turn", AsyncMock(return_value=False)) as finish:
+        agent.finish_expired_turn = finish
         yield agent, deliver, typing, kwargs
 
 
@@ -253,6 +255,8 @@ async def test_the_turn_runs_the_agent_on_the_fenced_event_and_sends_its_reply()
     # An old page message was answered with its own turn
     assert "host_prompt" not in kwargs.call_args.args[0]
     deliver.assert_awaited_once()
+    # A reply left waiting on an unanswered action is finished before this one
+    assert agent.finish_expired_turn.await_args.args[0] == "sid"
 
 
 @pytest.mark.asyncio

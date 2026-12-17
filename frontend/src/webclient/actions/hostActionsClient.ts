@@ -27,10 +27,14 @@ limitations under the License.
  * Some actions run on the server (runs_on: 'server', such as a store refund):
  * the widget only asks. A yes is sent as 'approved', the server runs it and
  * reports the outcome as action_outcome; the page is never involved.
+ *
+ * Every call the server sends gets an answer: a card nobody answers in time is
+ * reported as 'unanswered', and a page that never previews a call is asked about
+ * it anyway. A call left without one would hold the reply until the server gave up.
  */
 
 export type ConfirmPolicy = 'never' | 'always' | 'when_overwriting'
-export type ActionStatus = 'ok' | 'error' | 'declined' | 'timeout'
+export type ActionStatus = 'ok' | 'error' | 'declined' | 'timeout' | 'unanswered'
 
 export interface ActionRequest {
   call_id: string
@@ -39,6 +43,8 @@ export interface ActionRequest {
   args: Record<string, unknown>
   confirm: ConfirmPolicy
   timeout_s: number
+  /** How long the card waits for the visitor before the widget gives up. */
+  confirm_timeout_s?: number
   /** Who runs it once approved: the page (the default) or the server. */
   runs_on?: 'page' | 'server'
   /** A server-run action's own account of what will happen. */
@@ -175,6 +181,8 @@ export interface HostActionsDeps {
 
 /** Extra time past an action's own timeout before the widget gives up on the page. */
 export const PAGE_GRACE_MS = 2000
+/** How long a card waits for the visitor when the server didn't say (a chip's card). */
+export const CONFIRM_TIMEOUT_DEFAULT_S = 300
 /** How many answered calls the widget remembers, so a late replay of one gets its answer again. */
 export const SETTLED_REMEMBERED = 50
 
@@ -192,6 +200,9 @@ export function createHostActionsClient(deps: HostActionsDeps) {
   // Calls the widget itself started (a journey's action chip): told to a callback, not the server.
   const local = new Map<string, (status: ActionStatus) => void>()
   const previews = new Map<string, ActionRequest>()
+  // Give-up timers: one for the card on screen, one per call the page is previewing.
+  let cardTimer: unknown = null
+  const previewTimers = new Map<string, unknown>()
   // Server-run calls the visitor approved, waiting on the server's outcome: their label.
   const onServer = new Map<string, string>()
   // Calls this widget has answered, with the answer: the server may replay one
@@ -256,8 +267,54 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       local.delete(pending.request.call_id)
       replaced('declined')
     }
+    if (cardTimer !== null) clearTimer(cardTimer)
+    cardTimer = next ? startCardTimer(next.request) : null
     pending = next
     deps.onConfirmChange(next)
+  }
+
+  function startCardTimer(request: ActionRequest) {
+    const seconds = request.confirm_timeout_s ?? CONFIRM_TIMEOUT_DEFAULT_S
+    return setTimer(() => {
+      if (pending?.request.call_id === request.call_id) giveUpOnCard()
+    }, Math.max(1, seconds) * 1000)
+  }
+
+  /** Nobody answered the card in time: it did not run, and the reply is told so. */
+  function giveUpOnCard() {
+    if (!pending) return
+    const { request, preview } = pending
+    cardTimer = null
+    pending = null
+    deps.onConfirmChange(null)
+    forgetPreview(request.call_id)
+    tell(request.label, 'unanswered', preview)
+    const done = local.get(request.call_id)
+    if (done) {
+      local.delete(request.call_id)
+      done('unanswered')
+      return
+    }
+    answer({ call_id: request.call_id, status: 'unanswered' })
+  }
+
+  /** Ask the page what a call would change, and ask the visitor anyway if it never says. */
+  function requestPreview(request: ActionRequest) {
+    previews.set(request.call_id, request)
+    previewTimers.set(request.call_id, setTimer(() => {
+      if (!previews.has(request.call_id)) return
+      forgetPreview(request.call_id)
+      // An always-ask card is already up; any other is shown now, with its arguments
+      if (request.confirm !== 'always') setPending({ request, preview: null, details: null })
+    }, Math.max(1, request.timeout_s) * 1000 + PAGE_GRACE_MS))
+    deps.postToHost({ type: 'ACTION_PREVIEW', callId: request.call_id, name: request.name, args: request.args })
+  }
+
+  function forgetPreview(callId: string) {
+    previews.delete(callId)
+    const timer = previewTimers.get(callId)
+    if (timer !== undefined) clearTimer(timer)
+    previewTimers.delete(callId)
   }
 
   function runOnPage(request: ActionRequest, confirmed: boolean | null, preview: ActionPreview | null = null) {
@@ -311,13 +368,11 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       // The card shows at once; the page may then say what the call will do,
       // which matters most for a chip, whose call carries no arguments.
       setPending({ request, preview: null, details: null })
-      previews.set(request.call_id, request)
-      deps.postToHost({ type: 'ACTION_PREVIEW', callId: request.call_id, name: request.name, args: request.args })
+      requestPreview(request)
       return
     }
     if (request.confirm === 'when_overwriting') {
-      previews.set(request.call_id, request)
-      deps.postToHost({ type: 'ACTION_PREVIEW', callId: request.call_id, name: request.name, args: request.args })
+      requestPreview(request)
       return
     }
     runOnPage(request, null)
@@ -340,7 +395,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       case 'ACTION_PREVIEW_DONE': {
         const request = previews.get(String(data.callId))
         if (!request) return true
-        previews.delete(request.call_id)
+        forgetPreview(request.call_id)
         if (request.confirm === 'always') {
           // Only onto the card still asking about this call; it may be answered already.
           const details = detailsOf(data.preview)
@@ -377,7 +432,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     if (!pending) return
     const { request, preview } = pending
     setPending(null)
-    previews.delete(request.call_id)
+    forgetPreview(request.call_id)
     if (request.runs_on === 'server') {
       onServer.set(request.call_id, request.label)
       deps.emit('action_result', { call_id: request.call_id, status: 'approved', confirmed: true })
@@ -403,7 +458,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     if (!pending) return
     const { request, preview } = pending
     setPending(null)
-    previews.delete(request.call_id)
+    forgetPreview(request.call_id)
     tell(request.label, 'declined', preview)
     const done = local.get(request.call_id)
     if (done) {
@@ -435,6 +490,8 @@ export function createHostActionsClient(deps: HostActionsDeps) {
   function dispose() {
     for (const running of waiting.values()) clearTimer(running.timer)
     waiting.clear()
+    for (const timer of previewTimers.values()) clearTimer(timer)
+    previewTimers.clear()
     previews.clear()
     local.clear()
     onServer.clear()

@@ -30,7 +30,7 @@ server runs it, and the page never does.
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -49,6 +49,7 @@ from app.core.config import settings
 from app.channels.app_hooks import load_extensions
 from app.core.logger import get_logger
 from app.core.socketio import sio
+from app.database import close_session, session_off_loop
 from app.models.agent_action import ActionCallStatus, ActionConfirmPolicy, AgentAction, AgentActionCall
 from app.repositories.agent_action import AgentActionRepository
 from app.repositories.agent_action_call import AgentActionCallRepository
@@ -63,6 +64,9 @@ from app.services.widget_reply import WIDGET_NAMESPACE, build_widget_agent, deli
 
 logger = get_logger(__name__)
 
+# Expired turns being finished after a reconnect, kept so the tasks aren't collected.
+_finishing: Set[asyncio.Task] = set()
+
 # Socket-session keys this module owns.
 OFFERED_KEY = 'host_action_names'
 PAUSES_KEY = 'host_action_pauses'
@@ -75,7 +79,10 @@ PAGE_OUTCOMES = {
     'error': ActionCallStatus.ERROR,
     'declined': ActionCallStatus.DECLINED,
     'timeout': ActionCallStatus.TIMEOUT,
+    'unanswered': ActionCallStatus.UNANSWERED,
 }
+# What the visitor's card can end with when the server runs the action
+CARD_OUTCOMES = ('declined', 'timeout', 'unanswered')
 
 ACTIONS_LIMIT_NOTE = (
     "Do not call any more app actions for this message. Answer the user now "
@@ -149,6 +156,8 @@ def _request_payload(call: AgentActionCall, action: Optional[AgentAction], sessi
         # model's call can't set it.
         'confirm_text': fill_confirm_text(action.confirm_text, session.get('host_context')) if action else None,
         'timeout_s': action.timeout_s if action else settings.ACTION_TIMEOUT_DEFAULT_S,
+        # How long a card may wait for the visitor before the widget gives up
+        'confirm_timeout_s': settings.ACTION_CONFIRM_TIMEOUT_S,
     }
 
 
@@ -205,10 +214,28 @@ async def start_paused_turn(sid: str, session: dict, paused: PausedTurn,
 
 async def replay_open_call(sid: str, session: dict, db: Session) -> None:
     """After a reconnect, send the call the reply is still waiting on again.
-    The page caches results by call id, so a call it already ran is not run twice."""
+    The page caches results by call id, so a call it already ran is not run twice.
+    One that is past its time is not asked again: the reply is finished instead."""
     call = AgentActionCallRepository(db).open_call(_uuid(session['session_id']))
-    if call is not None and not _expired(call, db):
-        await _dispatch(sid, session, call, db)
+    if call is None:
+        return
+    if _past_deadline(call, db):
+        # It needs a model call: don't hold the connection for it
+        task = asyncio.create_task(_finish_after_reconnect(sid, session))
+        _finishing.add(task)
+        task.add_done_callback(_finishing.discard)
+        return
+    await _dispatch(sid, session, call, db)
+
+
+async def _finish_after_reconnect(sid: str, session: dict) -> None:
+    db = await session_off_loop()
+    try:
+        await finish_expired_turn(sid, session, db)
+    except Exception as e:
+        logger.error(f"Could not finish an expired action turn in session {session.get('session_id')}: {e}")
+    finally:
+        close_session(db)
 
 
 async def refresh_confirm_text(sid: str, session: dict, previous_context: Optional[dict], db: Session) -> None:
@@ -224,7 +251,7 @@ async def refresh_confirm_text(sid: str, session: dict, previous_context: Option
     if (fill_confirm_text(action.confirm_text, previous_context)
             == fill_confirm_text(action.confirm_text, session.get('host_context'))):
         return
-    if not _expired(call, db):
+    if not _past_deadline(call, db):
         await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
 
 
@@ -270,6 +297,7 @@ def _server_payload(call: AgentActionCall, approval: Approval) -> dict:
         'args': {},
         'confirm': ActionConfirmPolicy.ALWAYS.value,
         'timeout_s': settings.ACTION_TIMEOUT_DEFAULT_S,
+        'confirm_timeout_s': settings.ACTION_CONFIRM_TIMEOUT_S,
         'runs_on': 'server',
     }
 
@@ -342,7 +370,7 @@ async def _answer_server_action(sid: str, session: dict, call: AgentActionCall,
     a result for it: only a yes (which runs it here), a no, or no answer."""
     if answer == 'approved':
         await _run_server_action(sid, session, call, server, db)
-    elif answer in ('declined', 'timeout'):
+    elif answer in CARD_OUTCOMES:
         status = PAGE_OUTCOMES[answer]
         await _settle(sid, session, call, status, result_text(status),
                       error_code=None, confirmed=False if answer == 'declined' else None, db=db)
@@ -352,36 +380,58 @@ async def _answer_server_action(sid: str, session: dict, call: AgentActionCall,
 
 # --- Expiry ------------------------------------------------------------------
 
-def _deadline(call: AgentActionCall, action: Optional[AgentAction]) -> datetime:
+def _sent_at(call: AgentActionCall, db: Session) -> datetime:
+    """When the page was sent this call. A step's calls are recorded together but
+    sent one at a time, each once the one before it has an outcome, so a later
+    call's time starts then, not while the visitor was still on an earlier card."""
+    sent = _aware(call.created_at)
+    if call.seq:
+        earlier = [c for c in AgentActionCallRepository(db).batch(call.run_id) if c.seq < call.seq]
+        sent = max([sent] + [_aware(c.resolved_at) for c in earlier if c.resolved_at])
+    return sent
+
+
+def _deadline(call: AgentActionCall, action: Optional[AgentAction], sent_at: datetime) -> datetime:
     timeout = action.timeout_s if action else settings.ACTION_TIMEOUT_DEFAULT_S
     seconds = timeout + settings.ACTION_GRACE_S
     if action is None or action.confirm != ActionConfirmPolicy.NEVER.value:
         seconds += settings.ACTION_CONFIRM_TIMEOUT_S
-    return _aware(call.created_at) + timedelta(seconds=seconds)
+    return sent_at + timedelta(seconds=seconds)
 
 
-def _expired(call: AgentActionCall, db: Session) -> bool:
-    """Close a call the page never answered in time, with the rest of its step."""
+def _past_deadline(call: AgentActionCall, db: Session) -> bool:
+    """True once the page has had all its time to answer a call."""
     action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
-    if datetime.now(timezone.utc) < _deadline(call, action):
-        return False
-    repo = AgentActionCallRepository(db)
-    repo.claim(call, ActionCallStatus.ABANDONED)
-    repo.skip_pending(call.run_id)
-    logger.info(f"Abandoned host action call {call.tool_call_id} (run {call.run_id})")
-    return True
+    return datetime.now(timezone.utc) >= _deadline(call, action, _sent_at(call, db))
 
 
 def waiting_on_page(db: Session, session_id: str) -> bool:
     """True while a reply is waiting for the page to answer an action, or for
-    the server to finish one the visitor approved. Stale calls are given up on
-    here, so a page that went away never blocks the chat."""
+    the server to finish one the visitor approved. A call past its time no
+    longer holds the chat: finish_expired_turn closes its reply."""
     repo = AgentActionCallRepository(db)
     call = repo.open_call(_uuid(session_id))
-    if call is not None and not _expired(call, db):
+    if call is not None and not _past_deadline(call, db):
         return True
     running = repo.running_call(_uuid(session_id))
-    return running is not None and datetime.now(timezone.utc) < _deadline(running, None)
+    return running is not None and datetime.now(timezone.utc) < _deadline(running, None, _sent_at(running, db))
+
+
+async def finish_expired_turn(sid: str, session: dict, db: Session) -> bool:
+    """Close a reply whose call the page never answered in time (it went away,
+    or the card got no answer), and resume it so the visitor is told what was
+    not done. It resumes as the turn's last pause, so it ends in a reply and
+    never sends a new call. True when this did; only one worker ever does."""
+    repo = AgentActionCallRepository(db)
+    call = repo.open_call(_uuid(session['session_id']))
+    if call is None or not _past_deadline(call, db):
+        return False
+    text = result_text(ActionCallStatus.ABANDONED)
+    if not repo.claim(call, ActionCallStatus.ABANDONED, result_ciphertext=encrypt_value(text)):
+        return False
+    logger.info(f"Abandoned host action call {call.tool_call_id} (run {call.run_id}); finishing its reply")
+    await _after_outcome(sid, session, call, ActionCallStatus.ABANDONED, db, final=True)
+    return True
 
 
 # --- Results and resuming ----------------------------------------------------
@@ -448,9 +498,9 @@ async def _settle(sid: str, session: dict, call: AgentActionCall, status: Action
 
 
 async def _after_outcome(sid: str, session: dict, call: AgentActionCall, status: ActionCallStatus,
-                         db: Session) -> None:
+                         db: Session, final: bool = False) -> None:
     """Once a call has its outcome: send the step's next call, or resume the
-    reply when every call has one."""
+    reply when every call has one (with no more actions when `final`)."""
     repo = AgentActionCallRepository(db)
     if status == ActionCallStatus.OK:
         # A step can be done by this action succeeding.
@@ -464,28 +514,25 @@ async def _after_outcome(sid: str, session: dict, call: AgentActionCall, status:
         return
 
     results = {c.tool_call_id: decrypt_value(c.result_ciphertext) if c.result_ciphertext else None for c in batch}
-    await resume_reply(sid, session, call.run_id, results, db)
+    await resume_reply(sid, session, call.run_id, results, db, final=final)
 
 
-async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, Optional[str]], db: Session) -> None:
+async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, Optional[str]], db: Session,
+                       final: bool = False) -> None:
     """Continue the paused run with the step's outcomes and deliver the reply.
-    Past ACTION_PAUSES_PER_TURN the model is told to answer without more actions."""
+    Past ACTION_PAUSES_PER_TURN, or when `final`, the model is told to answer
+    without more actions."""
     pause_number = int(session.get(PAUSES_KEY) or 1)
-    at_limit = pause_number >= settings.ACTION_PAUSES_PER_TURN
+    at_limit = final or pause_number >= settings.ACTION_PAUSES_PER_TURN
     if at_limit:
         results = {k: f"{v or ''}\n{ACTIONS_LIMIT_NOTE}".strip() for k, v in results.items()}
 
     await emit_bot_typing(session['session_id'])
     actions = _actions_for_resume(db, session, run_id)
-    agent = await build_widget_agent(session, actions, step_actions_hint(db, session, actions))
-    shows = session.pop(SHOW_KEY, None)
-    if shows:
-        await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
-        events = getattr(agent, 'turn_events', None)
-        if events is not None:
-            for kind in shows:
-                events.add(kind)
+    agent = None
     try:
+        agent = await build_widget_agent(session, actions, step_actions_hint(db, session, actions))
+        await _show_refusals(sid, session, agent)
         with writing_reply(session['session_id']):
             response = await agent.continue_response(
                 run_id, results,
@@ -494,8 +541,15 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
                 agent_id=session['agent_id'],
                 customer_id=session['customer_id'],
             )
+    except Exception as e:
+        # The actions have their outcomes: the visitor still gets an answer
+        logger.error(f"Could not resume host action run {run_id}: {e}")
+        await deliver_ai_reply(sid, session, _store_unfinished_reply(session, db, 'host_action_resume_failed'),
+                               db, chat_agent=None)
+        return
     finally:
-        await agent.safe_cleanup_mcp_tools()
+        if agent is not None:
+            await agent.safe_cleanup_mcp_tools()
 
     if isinstance(response, PausedTurn):
         if not at_limit:
@@ -503,9 +557,21 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
             return
         # The model ignored the limit: close its calls and answer for it.
         logger.warning(f"Host action pause limit reached in session {session['session_id']}")
-        response = _store_unfinished_reply(session, db)
+        response = _store_unfinished_reply(session, db, 'host_action_limit')
         agent = None
     await deliver_ai_reply(sid, session, response, db, chat_agent=agent)
+
+
+async def _show_refusals(sid: str, session: dict, agent: Any) -> None:
+    """Boxes refused server actions asked the resumed reply to show (Refusal.show)."""
+    shows = session.pop(SHOW_KEY, None)
+    if not shows:
+        return
+    await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
+    events = getattr(agent, 'turn_events', None)
+    if events is not None:
+        for kind in shows:
+            events.add(kind)
 
 
 def _actions_for_resume(db: Session, session: dict, run_id: str) -> List[AgentAction]:
@@ -517,9 +583,9 @@ def _actions_for_resume(db: Session, session: dict, run_id: str) -> List[AgentAc
     return AgentActionRepository(db).enabled_by_names(_uuid(session['agent_id']), names)
 
 
-def _store_unfinished_reply(session: dict, db: Session) -> ChatResponse:
-    """The reply when the model kept calling actions past the limit, stored
-    like any other bot turn."""
+def _store_unfinished_reply(session: dict, db: Session, reason: str) -> ChatResponse:
+    """The reply when the model kept calling actions past the limit, or the run
+    couldn't be resumed, stored like any other bot turn."""
     ChatRepository(db).create_message({
         "message": UNFINISHED_REPLY,
         "message_type": "bot",
@@ -527,7 +593,7 @@ def _store_unfinished_reply(session: dict, db: Session) -> ChatResponse:
         "organization_id": session['org_id'],
         "agent_id": session['agent_id'],
         "customer_id": session['customer_id'],
-        "attributes": {"host_action_limit": True},
+        "attributes": {reason: True},
     })
     return ChatResponse(
         message=UNFINISHED_REPLY, transfer_to_human=False, end_chat=False,

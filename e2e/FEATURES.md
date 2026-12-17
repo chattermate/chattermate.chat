@@ -38,6 +38,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | In-app actions | An action's own confirm text shows its links on the card (new tab, noopener), and approving still runs it once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | Confirm text takes its links from the page context (a missing one shows its words only), and a card shown again after a reload keeps them | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | A dropped connection mid-action still runs it exactly once | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
+| In-app actions | Several actions in one reply: an always-ask then an asks-if-overwriting card each show and run; declining the first still asks about the second; a card left unanswered past its time is told to the visitor when they come back, never dropped | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | No actions on a widget not limited to the site, or once turned off | `specs/actions/in-app-actions.spec.ts` | P1 | ✅ |
 | In-app actions | Ask anything agents keep the palette: an always-ask action's card shows and a yes runs it once; a site message keeps its chip; a guide's card, steps, action reply and receipt | `specs/actions/ask-anything.spec.ts` | P1 | ✅ |
 | In-app actions | A site message is answered with a chip; page context reaches the agent as data; a pasted password is held back | `specs/actions/site-messages.spec.ts` | P1 | ✅ |

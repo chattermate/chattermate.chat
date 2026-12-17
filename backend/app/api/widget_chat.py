@@ -69,7 +69,7 @@ from app.services.human_routing import (
     notify_customer,
 )
 from app.services.host_action_runtime import (
-    offered_actions, replay_open_call, start_paused_turn, waiting_on_page,
+    finish_expired_turn, offered_actions, replay_open_call, start_paused_turn, waiting_on_page,
 )
 from app.services.ai_access import acknowledge_form, plan_allows_ai, tell_customer_ai_is_off, workflow_may_run
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
@@ -734,6 +734,9 @@ async def handle_widget_chat(sid, data):
                     'type': 'action_pending',
                 }, to=sid, namespace='/widget')
                 return
+            # A reply whose action got no answer in time is finished first, so
+            # the visitor hears what wasn't done before this one is answered
+            await finish_expired_turn(sid, session, db)
             if await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
             # One reply at a time: one the page asked for (an app event) finishes first

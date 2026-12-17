@@ -51,6 +51,11 @@ describe('describeOutcome', () => {
     expect(describeOutcome(outcome({ status: 'error' })).text).toBe("Set default currency: it didn't work")
     expect(describeOutcome(outcome({ status: 'timeout' })).text).toBe("Set default currency: the page didn't respond")
   })
+
+  it('says a card nobody answered was not done', () => {
+    expect(describeOutcome(outcome({ status: 'unanswered' })))
+      .toEqual({ text: 'Set default currency: not done, no answer', tone: 'skipped' })
+  })
 })
 
 describe('confirmWording', () => {

@@ -16,7 +16,7 @@ limitations under the License.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
-  createHostActionsClient, detailsOf, DETAILS_MAX, DETAIL_MAX_CHARS, PAGE_GRACE_MS, SUMMARY_MAX_CHARS, PROMPT_MAX_SUGGESTIONS, toHostPrompt, type ActionOutcome, type ActionRequest,
+  CONFIRM_TIMEOUT_DEFAULT_S, createHostActionsClient, detailsOf, DETAILS_MAX, DETAIL_MAX_CHARS, PAGE_GRACE_MS, SUMMARY_MAX_CHARS, PROMPT_MAX_SUGGESTIONS, toHostPrompt, type ActionOutcome, type ActionRequest,
 } from '@/webclient/actions/hostActionsClient'
 
 const request = (overrides: Partial<ActionRequest> = {}): ActionRequest => ({
@@ -261,6 +261,90 @@ describe('confirming', () => {
     vi.advanceTimersByTime(60_000)
     expect(emitted).toEqual([])
     expect(confirm).toHaveBeenLastCalledWith(null)
+  })
+})
+
+describe('every call gets an answer', () => {
+  it('gives up on a card nobody answers: told as unanswered, never run', () => {
+    vi.useFakeTimers()
+    const { client, emitted, posted, confirm, outcomes } = setup()
+    client.handleRequest(request({ confirm: 'always', label: 'Lead capture', confirm_timeout_s: 30 }))
+    vi.advanceTimersByTime(29_999)
+    expect(emitted).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(emitted).toEqual([['action_result', { call_id: 'call-1', status: 'unanswered' }]])
+    expect(confirm).toHaveBeenLastCalledWith(null)
+    expect(posted.some((m) => m.type === 'ACTION_RUN')).toBe(false)
+    expect(outcomes.map((o) => o.status)).toEqual(['unanswered'])
+    // Too late now: the card is gone and nothing runs
+    client.approve()
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('waits the default time when the server gave none', () => {
+    vi.useFakeTimers()
+    const { client, emitted } = setup()
+    client.handleRequest(request({ confirm: 'always' }))
+    vi.advanceTimersByTime(CONFIRM_TIMEOUT_DEFAULT_S * 1000 - 1)
+    expect(emitted).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(emitted[0][1].status).toBe('unanswered')
+  })
+
+  it('an answered card stops its timer', () => {
+    vi.useFakeTimers()
+    const { client, emitted } = setup()
+    client.handleRequest(request({ confirm: 'always', confirm_timeout_s: 30 }))
+    client.decline()
+    vi.advanceTimersByTime(60_000)
+    expect(emitted).toEqual([['action_result', { call_id: 'call-1', status: 'declined', confirmed: false }]])
+  })
+
+  it('the second call of a step gets its own card and its own time', () => {
+    vi.useFakeTimers()
+    const { client, emitted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'always', confirm_timeout_s: 30 }))
+    vi.advanceTimersByTime(20_000)
+    client.approve()
+    client.handleHostMessage({ type: 'ACTION_DONE', callId: 'call-1', status: 'ok', result: {} })
+    client.handleRequest(request({ call_id: 'call-2', confirm: 'always', confirm_timeout_s: 30 }))
+    vi.advanceTimersByTime(20_000)
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ call_id: 'call-2' }) }))
+    vi.advanceTimersByTime(10_000)
+    expect(emitted.map(([, d]) => [d.call_id, d.status])).toEqual([['call-1', 'ok'], ['call-2', 'unanswered']])
+  })
+
+  it('asks anyway when the page never previews an asks-if-overwriting call', () => {
+    vi.useFakeTimers()
+    const { client, posted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'when_overwriting', timeout_s: 5 }))
+    expect(confirm).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(5000 + PAGE_GRACE_MS)
+    expect(confirm).toHaveBeenLastCalledWith({ request: expect.objectContaining({ call_id: 'call-1' }), preview: null, details: null })
+    expect(posted.some((m) => m.type === 'ACTION_RUN')).toBe(false)
+    // A late preview changes nothing
+    client.handleHostMessage({ type: 'ACTION_PREVIEW_DONE', callId: 'call-1', preview: null })
+    expect(posted.some((m) => m.type === 'ACTION_RUN')).toBe(false)
+  })
+
+  it('a preview in time stops the preview timer', () => {
+    vi.useFakeTimers()
+    const { client, posted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'when_overwriting', timeout_s: 5 }))
+    client.handleHostMessage({ type: 'ACTION_PREVIEW_DONE', callId: 'call-1', preview: null })
+    vi.advanceTimersByTime(5000 + PAGE_GRACE_MS)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(posted.filter((m) => m.type === 'ACTION_RUN')).toHaveLength(1)
+  })
+
+  it("a chip's card nobody answers ends unanswered at its callback", () => {
+    vi.useFakeTimers()
+    const { client, emitted } = setup()
+    const done = vi.fn()
+    client.runLocal({ label: 'Go live', kind: 'action', value: 'go_live', action: { label: 'Go live', confirm: 'always', timeout_s: 5 } }, done)
+    vi.advanceTimersByTime(CONFIRM_TIMEOUT_DEFAULT_S * 1000)
+    expect(done).toHaveBeenCalledWith('unanswered')
+    expect(emitted).toEqual([])
   })
 })
 

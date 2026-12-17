@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -23,7 +24,7 @@ import pytest
 from agno.models.response import ToolExecution
 
 from app.agents.chat_agent import ChatResponse
-from app.agents.host_actions.turns import PausedTurn
+from app.agents.host_actions.turns import OUTCOME_TEXT, PausedTurn
 from app.core.config import settings
 from app.models.agent_action import ActionCallStatus, AgentActionCall
 from app.models.chat_history import ChatHistory
@@ -126,7 +127,8 @@ async def test_pause_records_calls_and_sends_the_first(db, sio, session, actions
     assert all(r.args_ciphertext and "billing" not in r.args_ciphertext for r in rows)
     [request] = _emitted(sio, "action_request")
     assert request == {"call_id": str(rows[0].id), "name": "open_page", "label": "Go to a page",
-                       "args": {"path": "/billing"}, "confirm": "never", "confirm_text": None, "timeout_s": 10}
+                       "args": {"path": "/billing"}, "confirm": "never", "confirm_text": None, "timeout_s": 10,
+                       "confirm_timeout_s": settings.ACTION_CONFIRM_TIMEOUT_S}
     assert session[runtime.PAUSES_KEY] == 1
 
 
@@ -310,7 +312,8 @@ async def test_waiting_on_page_until_the_deadline(db, sio, session, actions):
     assert runtime.waiting_on_page(db, session["session_id"]) is True
     _age(db, "run-1", 10 + settings.ACTION_GRACE_S + 1)
     assert runtime.waiting_on_page(db, session["session_id"]) is False
-    assert [r.status for r in AgentActionCallRepository(db).batch("run-1")] == ["abandoned", "skipped"]
+    # Closing it is left to whoever can finish the reply (finish_expired_turn)
+    assert [r.status for r in AgentActionCallRepository(db).batch("run-1")] == ["pending", "pending"]
 
 
 @pytest.mark.asyncio
@@ -606,3 +609,140 @@ async def test_a_running_server_action_holds_the_chat(db, sio, session, refund, 
     # A reconnect doesn't ask again for a call that is already running
     await runtime.replay_open_call("sid-new", session, db)
     assert len(_emitted(sio, "action_request")) == 1
+
+
+# --- several calls in one reply: none is dropped without the user hearing -----
+
+@pytest.fixture
+def lead_capture(db, test_agent):
+    """Like the setup assistant's set_lead_capture: always asks."""
+    return AgentActionRepository(db).create(test_agent.organization_id, test_agent.id, AgentActionCreate(
+        name="set_lead_capture", label="Lead capture", description="Turns it on.", confirm="always"))
+
+
+@pytest.fixture
+def behaviour(db, test_agent):
+    """Like set_behaviour: asks when it would change a value already set."""
+    return AgentActionRepository(db).create(test_agent.organization_id, test_agent.id, AgentActionCreate(
+        name="set_behaviour", label="Behaviour", description="Handover.", confirm="when_overwriting"))
+
+
+def _statuses(db, run_id="run-1"):
+    return [r.status for r in AgentActionCallRepository(db).batch(run_id)]
+
+
+@pytest.mark.asyncio
+async def test_a_later_call_gets_its_full_time_from_when_it_was_sent(db, sio, session, actions, resumed):
+    # The visitor took four minutes on the first card: the second call is only
+    # sent now, and must not count those minutes as its own.
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "send_invoice", {}), ("c2", "open_page", {})),
+                                    list(actions.values()), db)
+    _age(db, "run-1", 240)
+    await runtime.handle_page_result("sid", session, _result(db, "c1", "ok", confirmed=True), db)
+    assert [r["name"] for r in _emitted(sio, "action_request")] == ["send_invoice", "open_page"]
+
+    assert runtime.waiting_on_page(db, session["session_id"]) is True
+    await runtime.replay_open_call("sid-new", session, db)
+    assert _emitted(sio, "action_request")[-1]["name"] == "open_page"
+    assert _statuses(db) == ["ok", "pending"]
+
+
+@pytest.mark.asyncio
+async def test_both_calls_asking_each_get_a_card(db, sio, session, lead_capture, actions, resumed):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "set_lead_capture", {}), ("c2", "send_invoice", {})),
+                                    [lead_capture, *actions.values()], db)
+    _age(db, "run-1", settings.ACTION_CONFIRM_TIMEOUT_S - 10)
+    await runtime.handle_page_result("sid", session, _result(db, "c1", "ok", confirmed=True), db)
+    requests = _emitted(sio, "action_request")
+    assert [(r["name"], r["confirm"]) for r in requests] == [("set_lead_capture", "always"), ("send_invoice", "always")]
+    assert all(r["confirm_timeout_s"] == settings.ACTION_CONFIRM_TIMEOUT_S for r in requests)
+    assert runtime.waiting_on_page(db, session["session_id"]) is True
+    await runtime.handle_page_result("sid", session, _result(db, "c2", "ok", confirmed=True), db)
+    assert set(resumed.call_args.args[3]) == {"c1", "c2"}
+    assert _statuses(db) == ["ok", "ok"]
+
+
+@pytest.mark.asyncio
+async def test_declining_the_first_tells_the_model_the_second_was_not_run(db, sio, session, lead_capture, behaviour, resumed):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "set_lead_capture", {}), ("c2", "set_behaviour", {})),
+                                    [lead_capture, behaviour], db)
+    await runtime.handle_page_result("sid", session, _result(db, "c1", "declined", confirmed=False), db)
+    assert [r["name"] for r in _emitted(sio, "action_request")] == ["set_lead_capture"]
+    results = resumed.call_args.args[3]
+    assert "declined" in results["c1"]
+    assert "set_behaviour" not in results["c1"] and results["c2"] is None  # filled as skipped on resume
+    assert _statuses(db) == ["declined", "skipped"]
+
+
+@pytest.mark.asyncio
+async def test_a_card_nobody_answered_is_told_not_dropped(db, sio, session, lead_capture, behaviour, resumed,
+                                                          monkeypatch):
+    # Production, 2026-12-15: set_lead_capture was approved, the run paused again
+    # on set_behaviour, and its card was never answered. The call was later
+    # marked abandoned and the visitor never heard about it.
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "set_behaviour", {})), [lead_capture, behaviour], db)
+    _age(db, "run-1", 20 + settings.ACTION_GRACE_S + settings.ACTION_CONFIRM_TIMEOUT_S + 1)
+    monkeypatch.setattr(runtime, "session_off_loop", AsyncMock(return_value=db))
+    monkeypatch.setattr(runtime, "close_session", lambda _db: None)
+
+    await runtime.replay_open_call("sid-new", session, db)
+    await asyncio.gather(*runtime._finishing)  # finished off the connect handler
+
+    assert len(_emitted(sio, "action_request")) == 1  # not asked again: too late
+    assert _statuses(db) == ["abandoned"]
+    sid, _, run_id, results = resumed.call_args.args[:4]
+    assert (sid, run_id) == ("sid-new", "run-1")
+    assert OUTCOME_TEXT[ActionCallStatus.ABANDONED] in results["c1"]
+    # Its last pause: the reply can't send yet another call
+    assert resumed.call_args.kwargs["final"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_card_the_widget_gave_up_on_is_told_as_unanswered(db, sio, session, lead_capture, behaviour, resumed):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "set_lead_capture", {}), ("c2", "set_behaviour", {})),
+                                    [lead_capture, behaviour], db)
+    await runtime.handle_page_result("sid", session, _result(db, "c1", "unanswered"), db)
+    results = resumed.call_args.args[3]
+    assert OUTCOME_TEXT[ActionCallStatus.UNANSWERED] in results["c1"]
+    assert _statuses(db) == ["unanswered", "skipped"]
+
+
+@pytest.mark.asyncio
+async def test_finishing_an_expired_turn_happens_once(db, sio, session, actions, resumed):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "open_page", {}), ("c2", "send_invoice", {})),
+                                    list(actions.values()), db)
+    assert await runtime.finish_expired_turn("sid", session, db) is False  # still in time
+    _age(db, "run-1", 10 + settings.ACTION_GRACE_S + 1)
+    assert runtime.waiting_on_page(db, session["session_id"]) is False
+    assert await runtime.finish_expired_turn("sid", session, db) is True
+    assert await runtime.finish_expired_turn("sid", session, db) is False
+    assert resumed.await_count == 1
+    assert _statuses(db) == ["abandoned", "skipped"]
+
+
+@pytest.mark.asyncio
+async def test_a_final_resume_tells_the_model_to_stop_and_never_pauses_again(db, sio, session, agent):
+    agent.built.continue_response.return_value = _paused(("c9", "open_page", {}))
+    await runtime.resume_reply("sid", session, "run-0", {"c1": "abandoned"}, db, final=True)
+    assert runtime.ACTIONS_LIMIT_NOTE in agent.built.continue_response.call_args.args[1]["c1"]
+    assert _emitted(sio, "action_request") == []
+    assert agent.delivered.call_args.args[2].message == runtime.UNFINISHED_REPLY
+
+
+@pytest.mark.asyncio
+async def test_a_failed_resume_still_answers_the_visitor(db, sio, session, agent, test_customer):
+    agent.built.continue_response.side_effect = RuntimeError("model down")
+    await runtime.resume_reply("sid", session, "run-1", {"c1": "ok"}, db)
+    assert agent.delivered.call_args.args[2].message == runtime.UNFINISHED_REPLY
+    agent.built.safe_cleanup_mcp_tools.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_after_a_failed_call_the_chat_is_free_again(db, sio, session, actions, resumed):
+    await runtime.start_paused_turn("sid", session, _paused(("c1", "open_page", {}), ("c2", "send_invoice", {})),
+                                    list(actions.values()), db)
+    await runtime.handle_page_result("sid", session, _result(db, "c1", "error", error="boom"), db)
+    assert "boom" in resumed.call_args.args[3]["c1"]
+    assert _statuses(db) == ["error", "skipped"]
+    assert runtime.waiting_on_page(db, session["session_id"]) is False
+    assert await runtime.finish_expired_turn("sid", session, db) is False
