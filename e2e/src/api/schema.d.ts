@@ -8060,6 +8060,18 @@ export interface components {
             /** Url */
             url: string;
         };
+        /**
+         * HelpCenterOpenLinkRequest
+         * @description Where on the site to land. `help_center_id` names the site the member
+         *     was sent from, so a member of another workspace is told so instead of
+         *     being taken to their own help center.
+         */
+        HelpCenterOpenLinkRequest: {
+            /** Help Center Id */
+            help_center_id?: string | null;
+            /** Return To */
+            return_to?: string | null;
+        };
         /** HelpCenterSettingsResponse */
         HelpCenterSettingsResponse: {
             /** Enabled */
@@ -16067,7 +16079,11 @@ export interface operations {
                 access_token?: string | null;
             };
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HelpCenterOpenLinkRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
