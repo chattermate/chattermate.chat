@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import type { InjectionKey, Ref } from 'vue'
+import { nextTick, type InjectionKey, type Ref } from 'vue'
 
 /**
  * What a tool in the composer's tool row (the #tools slot: the enterprise
@@ -35,3 +35,24 @@ export interface ComposerHandle {
 }
 
 export const COMPOSER_HANDLE: InjectionKey<ComposerHandle> = Symbol('composerHandle')
+
+/**
+ * Puts `snippet` into the reply at the caret (in place of any selection), on
+ * lines of its own when other text is before or after it, then leaves the
+ * caret after it with the box focused.
+ */
+export async function insertIntoReply(composer: ComposerHandle, snippet: string): Promise<void> {
+  const el = composer.input.value
+  const text = composer.text.value
+  const start = el?.selectionStart ?? text.length
+  const end = el?.selectionEnd ?? start
+  const before = text.slice(0, start)
+  const after = text.slice(end)
+  const lead = before && !before.endsWith('\n') ? '\n' : ''
+  const trail = after && !after.startsWith('\n') ? '\n' : ''
+  composer.text.value = before + lead + snippet + trail + after
+  const caret = start + lead.length + snippet.length
+  await nextTick()
+  el?.focus()
+  el?.setSelectionRange(caret, caret)
+}

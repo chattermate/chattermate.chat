@@ -36,6 +36,12 @@ vi.mock('@/utils/permissions', () => ({
   permissionChecks: { canViewTickets: () => false, canViewPeople: () => true, canManageOrganization: () => admin.yes },
 }))
 vi.mock('@/services/user', () => ({ userService: { getUserId: () => 'me' } }))
+// The composer's help center button: shown only when the help center has articles
+const helpCenter = vi.hoisted(() => ({ hasArticles: false }))
+vi.mock('@/composables/useHelpCenterArticlesAvailable', async () => {
+  const { ref: vueRef } = await import('vue')
+  return { useHelpCenterArticlesAvailable: () => ({ available: vueRef(helpCenter.hasArticles) }) }
+})
 const screen = vi.hoisted(() => ({ mobile: false, touch: false }))
 vi.mock('@/composables/useBreakpoint', async () => {
   const { ref: vueRef } = await import('vue')
@@ -652,6 +658,18 @@ describe('ThreadComposer tools (#tools)', () => {
 
   it('shows no reply tools while writing a note', () => {
     expect(mountWithTool({ mode: 'note' }).find('.tool').exists()).toBe(false)
+  })
+
+  it('offers help center articles in a reply, not in a note', () => {
+    helpCenter.hasArticles = true
+    try {
+      const article = '[aria-label="Add a help center article"]'
+      expect(mountWithTool().find(article).exists()).toBe(true)
+      expect(mountWithTool({ mode: 'note' }).find(article).exists()).toBe(false)
+      expect(mountWithTool({ canSend: false }).find(article).attributes('disabled')).toBeDefined()
+    } finally {
+      helpCenter.hasArticles = false
+    }
   })
 })
 

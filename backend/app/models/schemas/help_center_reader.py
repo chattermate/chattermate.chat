@@ -52,6 +52,8 @@ class ReaderArticle(BaseModel):
     answer_html: str
     read_time: str
     related: List[ReaderArticleLink]
+    # Its address on the public site while that is live for visitors, else None
+    public_url: Optional[str] = None
 
 
 class ReaderSite(BaseModel):

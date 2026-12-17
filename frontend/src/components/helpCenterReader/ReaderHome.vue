@@ -17,7 +17,7 @@ limitations under the License.
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import type { ReaderTopic } from '@/types/helpCenterReader'
-import { useHelpCenterReader } from '@/composables/useHelpCenterReader'
+import { READER_SEARCH_MAX_CHARS, useHelpCenterReader } from '@/composables/useHelpCenterReader'
 import ReaderArticleList from './ReaderArticleList.vue'
 import ReaderAsk from './ReaderAsk.vue'
 
@@ -59,7 +59,7 @@ onMounted(load)
           v-model="search"
           class="search__input"
           type="search"
-          maxlength="200"
+          :maxlength="READER_SEARCH_MAX_CHARS"
           placeholder="Search articles"
           aria-label="Search help center articles"
         />

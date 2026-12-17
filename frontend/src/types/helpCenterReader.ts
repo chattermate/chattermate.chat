@@ -46,4 +46,6 @@ export interface ReaderArticle {
   answer_html: string
   read_time: string
   related: ReaderArticleLink[]
+  /** Its address on the public site while that is live for visitors */
+  public_url?: string | null
 }

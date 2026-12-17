@@ -9805,6 +9805,8 @@ export interface components {
             read_time: string;
             /** Related */
             related: components["schemas"]["ReaderArticleLink"][];
+            /** Public Url */
+            public_url?: string | null;
         };
         /** ReaderArticleLink */
         ReaderArticleLink: {

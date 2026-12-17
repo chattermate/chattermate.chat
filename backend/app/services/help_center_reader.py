@@ -36,6 +36,7 @@ from app.services.help_center_public import (
     published_faq_groups,
     related_articles,
 )
+from app.services.help_center_seo import article_url
 
 # The dashboard route articles live under; links between articles point here
 READER_PATH = "/help-center"
@@ -60,7 +61,11 @@ def reader_topics(db: Session, row: HelpCenterSettings, search: Optional[str] = 
     ]
 
 
-def reader_article(db: Session, row: HelpCenterSettings, slug: str) -> Optional[ReaderArticle]:
+def reader_article(
+    db: Session, row: HelpCenterSettings, slug: str, site: Optional[str] = None
+) -> Optional[ReaderArticle]:
+    """One published article. `site` is the public site's address while it is
+    live for visitors; the article's own address there comes with it then."""
     faq = get_published_article(db, row, slug)
     if not faq:
         return None
@@ -70,6 +75,7 @@ def reader_article(db: Session, row: HelpCenterSettings, slug: str) -> Optional[
         category=faq.category,
         answer_html=render_article_html(faq.answer, base_path=READER_PATH),
         read_time=read_time_label(faq.answer),
+        public_url=article_url(site, faq) if site else None,
         related=[
             ReaderArticleLink(slug=other.slug, question=other.question)
             for other in related_articles(db, row, faq) if other.slug

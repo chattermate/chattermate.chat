@@ -396,6 +396,49 @@ export class InboxPage {
     })
   }
 
+  /** The reply box's help center button; shown only when the help center has published articles */
+  get helpCenterButton(): Locator {
+    return this.page.getByRole('button', { name: 'Add a help center article' })
+  }
+
+  get articlePicker(): Locator {
+    return this.page.getByRole('dialog', { name: 'Help center articles' })
+  }
+
+  /** What the picker says picking adds: the article's link, or its answer as text */
+  get articlePickerHint(): Locator {
+    return this.articlePicker.getByText(/^Adds the /)
+  }
+
+  articleOption(question: string): Locator {
+    return this.articlePicker.getByRole('option').filter({ hasText: question })
+  }
+
+  async searchHelpCenter(text: string): Promise<void> {
+    await step(`Agent searches the help center for "${text}" from the reply box`, async () => {
+      await this.helpCenterButton.click()
+      await this.articlePicker.getByRole('searchbox', { name: 'Search help center articles' }).fill(text)
+    })
+  }
+
+  /** Picks the highlighted article with Enter, as from the keyboard */
+  async addHighlightedArticle(question: string): Promise<void> {
+    await step(`Agent presses Enter to add "${question}"`, async () => {
+      // The search has settled on this one article
+      await expect(this.articlePicker.getByRole('option')).toHaveCount(1)
+      await expect(this.articleOption(question)).toHaveAttribute('aria-selected', 'true')
+      await this.articlePicker.getByRole('searchbox').press('Enter')
+      await expect(this.articlePicker).toBeHidden()
+    })
+  }
+
+  async addArticle(question: string): Promise<void> {
+    await step(`Agent adds "${question}" to the reply`, async () => {
+      await this.articleOption(question).click()
+      await expect(this.articlePicker).toBeHidden()
+    })
+  }
+
   get messageInput(): Locator {
     return this.page.getByPlaceholder('Type a message or paste a screenshot')
   }
