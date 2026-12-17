@@ -21,6 +21,9 @@ from sqlalchemy.orm import relationship
 from app.core.encryption import EncryptedText
 from app.database import Base
 
+# The inbox's id for a reply it sends: a UUID, with room to spare
+CLIENT_ID_MAX_LENGTH = 64
+
 
 class ChatHistory(Base):
     __tablename__ = "chat_history"
@@ -35,6 +38,10 @@ class ChatHistory(Base):
         Index('ix_chat_history_org_external_message', 'organization_id', 'external_message_id',
               postgresql_where=text('external_message_id IS NOT NULL'),
               sqlite_where=text('external_message_id IS NOT NULL')),
+        # A reply the inbox sends again (Retry) is stored once (agent_reply.py)
+        Index('uq_chat_history_session_client_id', 'session_id', 'client_id', unique=True,
+              postgresql_where=text('client_id IS NOT NULL'),
+              sqlite_where=text('client_id IS NOT NULL')),
     )
 
     id = Column(Integer, primary_key=True, index=True)
@@ -63,6 +70,9 @@ class ChatHistory(Base):
     external_message_id = Column(String, nullable=True)
     channel_status = Column(String(16), nullable=True)
     channel_status_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # The inbox's own id for a reply it sent (a UUID), so sending it again
+    # stores nothing twice
+    client_id = Column(String(CLIENT_ID_MAX_LENGTH), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(),
                         onupdate=func.now())

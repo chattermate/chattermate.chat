@@ -76,8 +76,6 @@ const canManageAll = permissionChecks.canManageAllChats()
 const canEditKnowledge = canAccessPath('/faq') && permissionChecks.canManageKnowledge()
 const canUseNativeTickets = permissionChecks.canManageTickets()
 
-const currentChat = ref(props.chat)
-
 // What the thread's composable reports, passed up (unread is the list's job)
 function onChatEvent(event: 'refresh'): void
 function onChatEvent(event: 'chatUpdated', data: ChatDetail): void
@@ -98,6 +96,8 @@ const {
   handleRouteToHuman,
   replaceChatFromProps,
   applyEditedMessage,
+  sendReply,
+  retryReply,
   endChat,
   templateCanReopen,
   clearTemplateSuggestion,
@@ -114,12 +114,9 @@ const {
   isImageAttachment,
   getDownloadUrl,
   getImageUrl,
-} = useConversationFiles(currentChat, newMessage, canSendMessage, scrollToBottom)
+} = useConversationFiles(newMessage, canSendMessage, sendReply)
 
-watch(() => props.chat, (next) => {
-  currentChat.value = next
-  replaceChatFromProps(next)
-}, { immediate: true })
+watch(() => props.chat, (next) => replaceChatFromProps(next), { immediate: true })
 
 // Keep the reply box above the on-screen keyboard on installed iOS PWAs
 useVisualViewport(() => scrollToBottom())
@@ -226,10 +223,10 @@ const requestClose = () => {
   // E on a chat that isn't yours to close: say so rather than do nothing
   else toast.info(props.chat.status === 'closed' ? 'This conversation is already closed' : 'Only the person handling this chat can close it')
 }
-// The reply goes now; closing still asks, as Close does
+// The reply goes now; closing still asks, as Close does. A reply that
+// didn't get there stays open to retry rather than close behind it.
 const sendAndClose = async () => {
-  await handleSendMessageWithAttachments()
-  requestClose()
+  if (await handleSendMessageWithAttachments()) requestClose()
 }
 const confirmClose = async () => {
   confirmingClose.value = false
@@ -435,6 +432,7 @@ defineExpose({ requestClose })
           :correction-link="correctionLinks[entry.index]"
           :editable="isEditable(formattedMessages[entry.index])"
           :save-edit="(text: string) => saveEdit(formattedMessages[entry.index], text)"
+          :retry="() => retryReply(formattedMessages[entry.index])"
           :is-image="isImageAttachment"
           :image-url="getImageUrl"
           :download-url="getDownloadUrl"

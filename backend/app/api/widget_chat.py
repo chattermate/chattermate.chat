@@ -95,8 +95,6 @@ from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
-from app.services.delivery_failures import report_delivery_failure
-from app.services.message_delivery import deliver_to_customer
 from app.repositories.rating import RatingRepository
 from app.services.ticket_csat import record_conversation_rating
 from app.repositories.jira import JiraRepository
@@ -104,19 +102,17 @@ from app.services.workflow_execution import WorkflowExecutionService
 
 
 from app.utils.sanitize import sanitize_message
+from app.models.chat_history import CLIENT_ID_MAX_LENGTH
+from app.services.agent_reply import ReplyRefused, send_agent_reply
 from app.utils.secret_redaction import redact_secrets
 
 router = APIRouter()
 logger = get_logger(__name__)
 
-# The inbox's own id for a message it sends (a UUID), echoed back on the
-# stored-message ack so it can match the row it became
-MAX_CLIENT_ID_LENGTH = 64
-
-
 def _echoable_client_id(client_id) -> Optional[str]:
-    """Only ever echoed back, but never echo junk."""
-    return client_id if isinstance(client_id, str) and len(client_id) <= MAX_CLIENT_ID_LENGTH else None
+    """The inbox's own id for a message it sends (a UUID): stored with the
+    reply and echoed back on the stored-message ack, but never junk."""
+    return client_id if isinstance(client_id, str) and 0 < len(client_id) <= CLIENT_ID_MAX_LENGTH else None
 
 # Rating feedback comes from an anonymous widget visitor and is stored, shown
 # to agents and copied onto the linked ticket's activity feed — bound it.
@@ -1249,8 +1245,7 @@ async def handle_agent_message(sid, data):
 
         db = await session_off_loop()
         session_repo = SessionToAgentRepository(db)
-        chat_repo = ChatRepository(db)
-        
+
         # Verify session and agent permissions
         session_data = session_repo.get_session(session_id)
         if not session_data or str(session_data.user_id) != session.get('user_id'):
@@ -1270,151 +1265,36 @@ async def handle_agent_message(sid, data):
                 }, to=sid, namespace='/agent')
             return
 
-        # Upload files if provided
-        files = data.get('files', [])
-        uploaded_files = []
-        if files:
-            org_id = session.get('organization_id')
-            user_id = session.get('user_id')
-            
-            # Get agent and allowed attachment types
-            agent_repo = AgentRepository(db)
-            agent = agent_repo.get_agent(session_data.agent_id) if session_data.agent_id else None
-            allowed_types = FileUploadService.get_allowed_types_for_agent(
-                agent.allowed_attachment_types if agent else None
-            )
-            
-            for file_data in files:
-                try:
-                    uploaded_file = await FileUploadService.upload_file(
-                        file_data=file_data,
-                        org_id=org_id,
-                        user_id=user_id,
-                        allowed_types=allowed_types
-                    )
-                    uploaded_files.append(uploaded_file)
-                except ValueError as val_err:
-                    logger.error(f"File validation error: {str(val_err)}")
-                    await sio.emit('error', {
-                        'error': str(val_err),
-                        'type': 'validation_error'
-                    }, to=sid, namespace='/agent')
-                    return
-                except Exception as upload_err:
-                    logger.error(f"Error uploading file: {str(upload_err)}")
-                    await sio.emit('error', {
-                        'error': f"Failed to upload file: {file_data.get('filename', 'unknown')}",
-                        'type': 'upload_error'
-                    }, to=sid, namespace='/agent')
-                    return
-
-        # Store the agent's message
-        original_agent_message = data.get('message', '')
-        
-        # Sanitize message to prevent XSS attacks
-        agent_message = sanitize_message(original_agent_message)
-        
-        # If message was stripped to empty but had content before, it was malicious
-        if original_agent_message and not agent_message.strip():
-            logger.warning(f"Blocked malicious message from agent {session.get('user_id')}")
+        # Dashboards before the REST send still reply here: the same reply,
+        # and a client_id sent twice is stored and sent once
+        try:
+            reply = await send_agent_reply(db, session_data, session.get('user_id'), data.get('message', ''),
+                                           client_id=client_id, files=data.get('files') or [])
+        except ReplyRefused as refused:
             await sio.emit('error', {
-                'error': 'Your message contains unsafe content and cannot be sent.',
+                'error': refused.detail,
                 'type': 'validation_error'
             }, to=sid, namespace='/agent')
             return
-        
-        message_data = {
-            "message": agent_message,
-            "message_type": data.get('message_type', "agent"),
-            "session_id": session_id,
-            "organization_id": session.get('organization_id'),
-            "agent_id": session_data.agent_id if session_data.agent_id else None,
-            "customer_id": session_data.customer_id,
-            "user_id": session_data.user_id,
-            "attributes":{
-                "end_chat": data.get('end_chat', False),
-                "request_rating": data.get('request_rating', False),
-                "end_chat_reason": data.get('end_chat_reason', None),
-                "end_chat_description": data.get('end_chat_description', None),
-                "shopify_output": data.get('shopify_output', None)
-            }
-        }
-        
-        created_message = chat_repo.create_message(message_data)
-        # Tell the sender which row their message became, before delivery, so
-        # the inbox can match delivery receipts and errors to it exactly.
+
+        # Tell the sender which row their message became, so the inbox can
+        # match delivery receipts and errors to it exactly.
         await sio.emit('agent_message_stored', {
             'session_id': session_id,
             'client_id': client_id,
-            'message_id': created_message.id,
+            'message_id': reply.message.id,
         }, to=sid, namespace='/agent')
-
-        # Attach uploaded files to the message
-        if uploaded_files:
-            from app.models import FileAttachment
-            for file_info in uploaded_files:
-                file_attachment = FileAttachment(
-                    file_url=file_info['file_url'],
-                    filename=file_info['filename'],
-                    content_type=file_info['content_type'],
-                    file_size=file_info['size'],
-                    chat_history_id=created_message.id,
-                    organization_id=session.get('organization_id'),
-                    uploaded_by_user_id=session.get('user_id')
-                )
-                db.add(file_attachment)
-            db.commit()
-            logger.info(f"Attached {len(uploaded_files)} files to agent message {created_message.id}")
-        
-        # Emit to widget clients
-        response_payload = {
-            'message': data['message'],
-            # The widget finds the message by it when it's edited
-            'message_id': created_message.id,
-            'type': 'agent_message',
-            'message_type': data.get('message_type', 'agent'),
-            'end_chat': data.get('end_chat', False),
-            'request_rating': data.get('request_rating', False),
-            'end_chat_reason': data.get('end_chat_reason', None),
-            'end_chat_description': data.get('end_chat_description', None),
-            'shopify_output': data.get('shopify_output', False)
-        }
-        
-        # Add individual product fields if shopify_output is true
-        if response_payload['shopify_output']:
-            response_payload.update({
-                'product_id': data.get('product_id'),
-                'product_title': data.get('product_title'),
-                'product_description': data.get('product_description'),
-                'product_handle': data.get('product_handle'),
-                'product_inventory': data.get('product_inventory'),
-                'product_price': data.get('product_price'),
-                'product_currency': data.get('product_currency'),
-                'product_image': data.get('product_image'),
-            })
-        
-        # Add attachments to response if files were uploaded
-        if uploaded_files:
-            response_payload['attachments'] = await _client_attachments(uploaded_files)
-            response_payload['message_id'] = created_message.id
-
-        delivery = await deliver_to_customer(db, session_data, response_payload,
-                                             message_id=created_message.id,
-                                             source=MessageSource.HUMAN)
-        if not delivery.ok:
-            written = await report_delivery_failure(db, created_message.id, delivery)
-            advice = written.get(DELIVERY_ADVICE_ATTRIBUTE) or {}
+        if reply.delivery_error:
             await sio.emit('error', {
-                'error': ' '.join(filter(None, (advice.get('reason'), advice.get('fix'))))
-                or 'Message saved but could not be delivered to the customer.',
+                'error': reply.delivery_error,
                 'type': 'delivery_error',
                 'session_id': session_id,
                 'client_id': client_id,
-                'message_id': created_message.id,
+                'message_id': reply.message.id,
                 # Lets the inbox offer the template action only when sending one
                 # would actually reopen the conversation.
-                'can_template': delivery.can_template,
-                DELIVERY_ADVICE_ATTRIBUTE: advice or None,
+                'can_template': reply.can_template,
+                DELIVERY_ADVICE_ATTRIBUTE: (reply.message.attributes or {}).get(DELIVERY_ADVICE_ATTRIBUTE),
             }, to=sid, namespace='/agent')
 
     except Exception as e:

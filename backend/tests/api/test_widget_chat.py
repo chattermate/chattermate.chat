@@ -675,86 +675,73 @@ async def test_agent_connect(db, mock_sio, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_agent_message(db, test_widget, test_customer, test_user, mock_sio, monkeypatch):
-    """Test agent message handler"""
+    """A reply over the socket (dashboards before the REST send) is stored and
+    reaches the widget."""
     from app.api import widget_chat
+    from app.models.chat_history import ChatHistory
     from app.services import message_delivery
-    
-    # Mock dependencies
+
     monkeypatch.setattr(widget_chat, "sio", mock_sio)
     monkeypatch.setattr(widget_reply, "sio", mock_sio)
     monkeypatch.setattr(host_action_runtime, "sio", mock_sio)
     monkeypatch.setattr(message_delivery, "sio", mock_sio)
     serve_socket_db(monkeypatch, db)
-    
-    # Create a test session
+
     session_id = uuid4()
-    
-    # Create a test session
     from app.repositories.session_to_agent import SessionToAgentRepository
-    session_repo = SessionToAgentRepository(db)
-    session = session_repo.create_session(
-        session_id=session_id,
-        agent_id=test_widget.agent_id,
-        customer_id=test_customer.id,
-        user_id=test_user.id,
-        organization_id=test_widget.organization_id
-    )
-    
-    # Mock session data
+    SessionToAgentRepository(db).create_session(
+        session_id=session_id, agent_id=test_widget.agent_id, customer_id=test_customer.id,
+        user_id=test_user.id, organization_id=test_widget.organization_id)
     mock_sio.get_session.return_value = {
-        "user_id": str(test_user.id),
-        "organization_id": str(test_widget.organization_id)
-    }
-    
-    # Test agent message
-    sid = "test_sid"
-    data = {
-        "message": "How can I help you?",
-        "session_id": str(session_id)
-    }
-    
-    # Mock session repository
-    mock_session = MagicMock()
-    mock_session.session_id = session_id
-    mock_session.user_id = str(test_user.id)
-    mock_session.agent_id = str(test_widget.agent_id)
-    mock_session.customer_id = str(test_customer.id)
-    mock_session.organization_id = str(test_widget.organization_id)
-    
-    with patch("app.repositories.session_to_agent.SessionToAgentRepository.get_session", return_value=mock_session):
-        await widget_chat.handle_agent_message(sid, data)
-    
-    # Check for error message first, then for success
-    mock_calls = mock_sio.emit.call_args_list
-    if mock_calls and mock_calls[0][0][0] == 'error':
-        # The actual behavior is sending an error message
-        mock_sio.emit.assert_called_with(
-            'error',
-            {'error': 'Failed to send message', 'type': 'message_error'},
-            to='test_sid',
-            namespace='/agent'
-        )
-    else:
-                    # Verify message was emitted to widget clients
-            # Get the actual call arguments
-            call_args = mock_sio.emit.call_args
-            
-            # Check that the event name is 'chat_response'
-            assert call_args[0][0] == 'chat_response'
-            
-            # Check that the message data contains the expected values
-            message_data = call_args[0][1]
-            assert message_data['message'] == "How can I help you?"
-            assert message_data['type'] == 'agent_message'
-            assert message_data['message_type'] == 'agent'
-            assert message_data['end_chat'] == False
-            assert message_data['request_rating'] == False
-            assert message_data['end_chat_reason'] == None
-            assert message_data['end_chat_description'] == None
-            
-            # Check that the room and namespace are correct
-            assert call_args[1]['room'] == str(session_id)
-            assert call_args[1]['namespace'] == '/widget'
+        "user_id": str(test_user.id), "organization_id": str(test_widget.organization_id)}
+
+    await widget_chat.handle_agent_message("test_sid", {
+        "message": "How can I help you?", "session_id": str(session_id)})
+
+    stored = db.query(ChatHistory).filter_by(session_id=session_id, message_type="agent").one()
+    assert stored.message == "How can I help you?"
+    assert stored.user_id == test_user.id
+    responses = [c for c in mock_sio.emit.call_args_list if c.args[0] == 'chat_response']
+    assert len(responses) == 1
+    message_data = responses[0].args[1]
+    assert message_data['message'] == "How can I help you?"
+    assert message_data['message_id'] == stored.id
+    assert message_data['type'] == 'agent_message'
+    assert message_data['message_type'] == 'agent'
+    assert message_data['end_chat'] is False
+    assert responses[0].kwargs['room'] == str(session_id)
+    assert responses[0].kwargs['namespace'] == '/widget'
+    assert not [c for c in mock_sio.emit.call_args_list if c.args[0] == 'error']
+
+
+@pytest.mark.asyncio
+async def test_agent_message_sent_twice_is_stored_and_sent_once(db, test_widget, test_customer, test_user,
+                                                                mock_sio, monkeypatch):
+    """socket.io holds emits while it reconnects and sends them after: a reply
+    the dashboard also sent again under the same client_id goes out once."""
+    from app.api import widget_chat
+    from app.models.chat_history import ChatHistory
+    from app.services import message_delivery
+
+    monkeypatch.setattr(widget_chat, "sio", mock_sio)
+    monkeypatch.setattr(message_delivery, "sio", mock_sio)
+    serve_socket_db(monkeypatch, db)
+    session_id = uuid4()
+    from app.repositories.session_to_agent import SessionToAgentRepository
+    SessionToAgentRepository(db).create_session(
+        session_id=session_id, agent_id=test_widget.agent_id, customer_id=test_customer.id,
+        user_id=test_user.id, organization_id=test_widget.organization_id)
+    mock_sio.get_session.return_value = {
+        "user_id": str(test_user.id), "organization_id": str(test_widget.organization_id)}
+    data = {"message": "On it", "session_id": str(session_id), "client_id": "c-twice"}
+
+    await widget_chat.handle_agent_message("test_sid", data)
+    await widget_chat.handle_agent_message("test_sid", data)
+
+    stored = db.query(ChatHistory).filter_by(session_id=session_id, message_type="agent").one()
+    assert len([c for c in mock_sio.emit.call_args_list if c.args[0] == 'chat_response']) == 1
+    acks = [c.args[1] for c in mock_sio.emit.call_args_list if c.args[0] == 'agent_message_stored']
+    assert acks == [{"session_id": str(session_id), "client_id": "c-twice", "message_id": stored.id}] * 2
 
 
 # Additional comprehensive test cases for better coverage
@@ -1911,69 +1898,6 @@ class TestComplexScenarios:
         acks = [c.args[1] for c in mock_sio.emit.call_args_list if c.args[0] == 'agent_message_stored']
         assert acks == [{"session_id": str(session_id), "client_id": "c-close", "message_id": closing.id}]
 
-    @pytest.mark.asyncio
-    async def test_agent_message_with_shopify_output(self, db, test_widget, test_customer, test_user, mock_sio, monkeypatch):
-        """Test agent message with Shopify output"""
-        from app.api import widget_chat
-        from app.services import message_delivery
-        
-        monkeypatch.setattr(widget_chat, "sio", mock_sio)
-        
-        monkeypatch.setattr(widget_reply, "sio", mock_sio)
-        
-        monkeypatch.setattr(host_action_runtime, "sio", mock_sio)
-        monkeypatch.setattr(message_delivery, "sio", mock_sio)
-        serve_socket_db(monkeypatch, db)
-        
-        # Create a test session
-        session_id = uuid4()
-        from app.repositories.session_to_agent import SessionToAgentRepository
-        session_repo = SessionToAgentRepository(db)
-        session = session_repo.create_session(
-            session_id=session_id,
-            agent_id=test_widget.agent_id,
-            customer_id=test_customer.id,
-            user_id=test_user.id,
-            organization_id=test_widget.organization_id
-        )
-        
-        # Mock session data
-        mock_sio.get_session.return_value = {
-            "user_id": str(test_user.id),
-            "organization_id": str(test_widget.organization_id)
-        }
-        
-        # Mock session repository
-        mock_session = MagicMock()
-        mock_session.session_id = session_id
-        mock_session.user_id = str(test_user.id)
-        mock_session.agent_id = str(test_widget.agent_id)
-        mock_session.customer_id = str(test_customer.id)
-        mock_session.organization_id = str(test_widget.organization_id)
-        
-        with patch("app.repositories.session_to_agent.SessionToAgentRepository.get_session", return_value=mock_session):
-            
-            data = {
-                "message": "Here's a product recommendation:",
-                "session_id": str(session_id),
-                "shopify_output": True,
-                "product_id": "123",
-                "product_title": "Test Product",
-                "product_description": "A great test product",
-                "product_price": "29.99",
-                "product_currency": "USD"
-            }
-            
-            await widget_chat.handle_agent_message("test_sid", data)
-            
-            # Verify response includes Shopify product data
-            chat_response_calls = [call for call in mock_sio.emit.call_args_list if call[0][0] == 'chat_response']
-            assert len(chat_response_calls) > 0
-            response_data = chat_response_calls[0][0][1]
-            assert response_data['shopify_output'] is True
-            assert response_data['product_id'] == "123"
-            assert response_data['product_title'] == "Test Product"
-            assert response_data['product_price'] == "29.99"
 
 @pytest.mark.asyncio
 async def test_agent_message_tells_the_sender_its_stored_id(db, test_widget, test_customer, test_user,

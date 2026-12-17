@@ -20,11 +20,35 @@ import { isEmbeddedShopify } from '@/utils/shopifyEmbed'
 import emitter from '@/utils/emitter'
 
 /**
- * How long a close may take before the inbox says it didn't go through. The
- * close sends the closing message before answering, and a channel send can
+ * How long a reply or a close may take before the inbox says it didn't go
+ * through. Both send to the customer before answering, and a channel send can
  * take 20s (email, then again through the fallback relay).
  */
-export const CLOSE_CHAT_TIMEOUT_MS = 60_000
+export const CUSTOMER_SEND_TIMEOUT_MS = 60_000
+
+/** A file sent with a reply, base64 */
+export interface ReplyFile {
+  content: string
+  filename: string
+  content_type: string
+  size: number
+}
+
+/** A reply from the inbox; the same client_id sent again stores nothing twice */
+export interface ReplyPayload {
+  message: string
+  client_id: string
+  files?: ReplyFile[]
+}
+
+/** The reply as stored, and whether it reached the customer */
+export interface SentReply {
+  message: Message
+  /** Stored but not delivered: why, and the fix */
+  delivery_error?: string | null
+  /** A WhatsApp template would reopen the conversation */
+  can_template: boolean
+}
 
 interface ChatParams {
   skip?: number
@@ -137,9 +161,19 @@ export const chatService = {
    */
   async closeChat(sessionId: string, requestRating = true): Promise<ChatDetail> {
     const response = await api.post(`/sessions/${sessionId}/close`, { request_rating: requestRating },
-      { timeout: CLOSE_CHAT_TIMEOUT_MS })
+      { timeout: CUSTOMER_SEND_TIMEOUT_MS })
     inboxChanged()
     return response.data as ChatDetail
+  },
+
+  /**
+   * Reply to the customer in a chat you hold. Answers once it's stored; sent
+   * again with the same client_id it answers with the reply already stored.
+   */
+  async sendReply(sessionId: string, payload: ReplyPayload): Promise<SentReply> {
+    const response = await api.post(`/sessions/${sessionId}/messages`, payload,
+      { timeout: CUSTOMER_SEND_TIMEOUT_MS })
+    return response.data as SentReply
   },
 
   /** Open a closed chat again, held by you: you reply next. */

@@ -2,6 +2,9 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 import { PushNotices } from '../components/push-notices'
 
+/** The inbox sending a reply: POST /sessions/{id}/messages */
+const REPLY_SEND = /\/sessions\/[^/]+\/messages$/
+
 /** /conversations — where human agents pick up chats. */
 export class InboxPage {
   readonly page: Page
@@ -249,6 +252,32 @@ export class InboxPage {
   /** The next close never reaches the server (the connection drops mid-request) */
   async failNextClose(): Promise<void> {
     await this.page.route(/\/sessions\/[^/]+\/close$/, (route) => route.abort('internetdisconnected'), { times: 1 })
+  }
+
+  /** The next reply never reaches the server (the connection drops mid-request) */
+  async failNextReply(): Promise<void> {
+    await this.page.route(REPLY_SEND, (route) => route.abort('internetdisconnected'), { times: 1 })
+  }
+
+  /** The next reply reaches the server and is sent, but its answer never comes back */
+  async loseNextReplyAnswer(): Promise<void> {
+    await this.page.route(REPLY_SEND, async (route) => {
+      await route.fetch()
+      await route.abort('internetdisconnected')
+    }, { times: 1 })
+  }
+
+  /** Under one of your replies the server never stored: says so */
+  notSent(text: string): Locator {
+    return this.agentMessage(text).getByRole('status').filter({ hasText: 'Not sent' })
+  }
+
+  /** Sends an unsent reply again */
+  async retryReply(text: string): Promise<void> {
+    await step(`Agent retries "${text}"`, async () => {
+      await this.agentMessage(text).getByRole('button', { name: 'Retry' }).click()
+      await expect(this.notSent(text)).toBeHidden()
+    })
   }
 
   /** A line in the open thread that isn't a bubble: the closing message, a handover notice */
