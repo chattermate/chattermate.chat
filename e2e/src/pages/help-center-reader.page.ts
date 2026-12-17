@@ -53,6 +53,11 @@ export class HelpCenterReaderPage {
     await this.page.getByRole('link', { name: '← All articles' }).click()
   }
 
+  /** For people who may edit the help center: opens the editor on its Customization tab */
+  get customize(): Locator {
+    return this.page.getByRole('link', { name: 'Customize' })
+  }
+
   /** For people who may edit the help center */
   get editArticles(): Locator {
     return this.page.getByRole('link', { name: 'Edit articles' })

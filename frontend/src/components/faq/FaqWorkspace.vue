@@ -19,7 +19,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
 import type { FaqImportMode, FaqItem, FaqStatus } from '@/types/faq'
-import { useFaqWorkspace } from '@/composables/useFaqWorkspace'
+import { CUSTOMIZATION_TAB, useFaqWorkspace } from '@/composables/useFaqWorkspace'
 import { useHelpCenterSettings } from '@/composables/useHelpCenterSettings'
 import FaqGenerateBar from './FaqGenerateBar.vue'
 import FaqEmptyState from './FaqEmptyState.vue'
@@ -120,9 +120,12 @@ const publishSite = () => saveNow({ enabled: true })
 
 defineExpose({ settings, publishSite })
 
+const route = useRoute()
+const router = useRouter()
+
 // Tabs keep the (potentially long) FAQ list and the settings on separate
-// panes so neither forces the other into a long scroll.
-const tab = ref<'faqs' | 'settings'>('faqs')
+// panes so neither forces the other into a long scroll. ?tab=customization opens the settings.
+const tab = ref<'faqs' | 'settings'>(route.query.tab === CUSTOMIZATION_TAB ? 'settings' : 'faqs')
 
 // Import modal state.
 const importOpen = ref(false)
@@ -289,8 +292,6 @@ const newFaqStub = computed<FaqItem>(() => ({
 
 // The inbox's "Add the answer to knowledge" lands here with the customer's
 // question and the answer given (?question=&answer=): a new FAQ holding both
-const route = useRoute()
-const router = useRouter()
 function startFromQuestion(): void {
   const question = route.query.question
   if (typeof question !== 'string' || !question.trim()) return

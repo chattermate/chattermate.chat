@@ -23,6 +23,9 @@ import type { FaqGenerationJob, FaqImportMode, FaqItem, FaqStatus, GenerateEstim
 
 export type WorkspacePhase = 'loading' | 'empty' | 'generating' | 'populated'
 
+/** `?tab=` that opens the editor on its Customization tab (linked from the dashboard reader). */
+export const CUSTOMIZATION_TAB = 'customization'
+
 // Fast tick while a job is running; relaxed tick while a domain/SSL state is
 // pending. Idle = no requests at all.
 const ACTIVE_POLL_MS = 3000

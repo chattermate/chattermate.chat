@@ -39,6 +39,7 @@ test('a teammate who cannot edit articles reads them and asks the AI in the dash
   await expect(reader.articles).toHaveCount(1)
   await expect(reader.article(question)).toBeVisible()
   await expect(reader.editArticles).toHaveCount(0)
+  await expect(reader.customize).toHaveCount(0)
   await expect(reader.publicSite).toHaveCount(0)
 
   await reader.open(question)
@@ -51,11 +52,15 @@ test('a teammate who cannot edit articles reads them and asks the AI in the dash
   await reader.ask(`How do I reset the ${agent.name} router?`)
   await expect(reader.answer).toHaveText('Hold the reset button for ten seconds.', AI_REPLY)
 
-  // The admin gets the way to the editor from the same page
+  // The admin gets the way to the editor and its customization from the same page
   const adminReader = new HelpCenterReaderPage(page)
+  const editor = new FaqPage(page)
+  await adminReader.goto()
+  await adminReader.customize.click()
+  await expect(editor.customizationTab).toHaveAttribute('aria-selected', 'true')
   await adminReader.goto()
   await adminReader.editArticles.click()
-  await expect(new FaqPage(page).notPublicYet).toBeVisible()
+  await expect(editor.notPublicYet).toBeVisible()
 })
 
 test('the widget offers the help center only while it is public and the agent shows it @help-center @widget', async ({ adminApi, agent, widget, customizationPage }) => {

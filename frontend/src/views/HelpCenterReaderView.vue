@@ -17,6 +17,7 @@ limitations under the License.
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
+import { CUSTOMIZATION_TAB } from '@/composables/useFaqWorkspace'
 import { canAccessPath } from '@/router/routePermissions'
 import { helpCenterReaderService } from '@/services/helpCenterReader'
 
@@ -25,6 +26,7 @@ const KEPT_ALIVE = ['ReaderHome']
 // Editors get the way to the editor; everyone else only reads
 const canEdit = canAccessPath('/faq')
 const siteUrl = ref<string | null>(null)
+const customizeLink = { path: '/faq', query: { tab: CUSTOMIZATION_TAB } }
 
 onMounted(async () => {
   try {
@@ -49,6 +51,10 @@ onMounted(async () => {
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><path d="M15 3h6v6" /><path d="M10 14 21 3" /></svg>
             Public site
           </a>
+          <RouterLink v-if="canEdit" class="page-header__link" :to="customizeLink">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7" /><path d="M4 10V3" /><path d="M12 21v-9" /><path d="M12 8V3" /><path d="M20 21v-5" /><path d="M20 12V3" /><path d="M1 14h6" /><path d="M9 8h6" /><path d="M17 16h6" /></svg>
+            Customize
+          </RouterLink>
           <RouterLink v-if="canEdit" class="page-header__link" to="/faq">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>
             Edit articles

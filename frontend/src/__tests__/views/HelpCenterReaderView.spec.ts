@@ -93,11 +93,14 @@ describe('HelpCenterReaderView', () => {
     expect(getSiteUrl).toHaveBeenCalledTimes(1)
   })
 
-  it('gives editors the way to the editor, and no one else', async () => {
-    expect((await mountAt('/help-center')).wrapper.find('a[href="/faq"]').exists()).toBe(false)
+  it('gives editors the way to the editor and its customization, and no one else', async () => {
+    const reader = (await mountAt('/help-center')).wrapper
+    expect(reader.find('a[href="/faq"]').exists()).toBe(false)
+    expect(reader.find('a[href="/faq?tab=customization"]').exists()).toBe(false)
     currentUser.value = userWithPermissions(['manage_knowledge'])
-    const editor = (await mountAt('/help-center')).wrapper.find('a[href="/faq"]')
-    expect(editor.text()).toBe('Edit articles')
+    const editor = (await mountAt('/help-center')).wrapper
+    expect(editor.find('a[href="/faq"]').text()).toBe('Edit articles')
+    expect(editor.find('a[href="/faq?tab=customization"]').text()).toBe('Customize')
   })
 
   it('links the public site only while it is live', async () => {
