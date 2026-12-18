@@ -26,12 +26,12 @@ import { answerLogin } from '../stubs/metaLoginPopup'
 
 enableAutoUnmount(afterEach)
 
-const page = (dialogOpen = false, server?: SignupsOnServer) => {
+const page = (dialogOpen = false, server?: SignupsOnServer, openWhileWaiting?: (pending: PendingSignup) => boolean) => {
   const open = vi.fn()
   let resumed: ReturnType<typeof useResumedSignupDialog> | null = null
   mount(defineComponent({
     setup: () => {
-      resumed = useResumedSignupDialog(open, () => dialogOpen, server)
+      resumed = useResumedSignupDialog(open, () => dialogOpen, server, openWhileWaiting)
       return () => h('div')
     },
   }))
@@ -143,6 +143,30 @@ describe('reopening a Meta dialog for a login the server finishes', () => {
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ state: pending.state, accountId: 'acc1' }))
+  })
+
+  it('on a phone, once for a login still waiting, then again at its end', async () => {
+    vi.useFakeTimers()
+    const pending = onServer()
+    const found = server()
+    const { open, accountsLoaded } = page(false, found, () => true)
+    accountsLoaded()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ state: pending.state }))
+    // Closed again while it still waits: left closed
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS * 3)
+    expect(open).toHaveBeenCalledTimes(1)
+    found.status.mockResolvedValue({ status: 'connected' })
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(open).toHaveBeenCalledTimes(2)
+  })
+
+  it('on a phone, not for a login still waiting that isn\'t its kind', async () => {
+    onServer()
+    const { open, accountsLoaded } = page(false, server(), (pending) => pending.channel === 'whatsapp')
+    accountsLoaded()
+    await flushPromises()
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('looks now and then while its dialog is closed', async () => {

@@ -49,6 +49,8 @@ export const env = {
   /** Where the setup project writes the org contract (see src/org-state.ts). */
   authDir: fileURLToPath(new URL('../.auth/', import.meta.url)),
   /** App-wide webhook signing secrets; the same values are set in .env.e2e. */
+  /** Our Meta app; the same META_APP_ID is set in .env.e2e. */
+  metaAppId: 'e2e-chattermate-app',
   channelSecrets: {
     meta: 'e2e-meta-app-secret',
     slack: 'e2e-slack-signing-secret',

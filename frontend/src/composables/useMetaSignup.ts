@@ -431,6 +431,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     server: dashboardSignupServer(channel, () => signupVariant.value),
     settled: settleOnServer,
     nothingBack: whatsAppNothingBackHere,
+    onePageAtATime: isTouchDevice(),
   })
 
   /** The extension's choice of way through WhatsApp's signup (null: the ordinary one). */

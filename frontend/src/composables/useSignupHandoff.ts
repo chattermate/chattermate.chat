@@ -101,6 +101,10 @@ export interface SignupHandoffOptions<S extends ServerSignupStatus> {
    *  it (Back on Meta's last page closes a phone's tab before it sends any).
    *  Whatever comes back later is still finished. */
   nothingBack?: () => void
+  /** Only one page shows at a time (a phone): a page that reloaded while its
+   *  login was under way and is in front again has left Meta's window, so a
+   *  login still waiting then has had nothing back either */
+  onePageAtATime?: boolean
 }
 
 /** A login the server took on for this page, once it says so. */
@@ -112,7 +116,7 @@ interface ServerLogin {
 export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStatus>(
   channel: SignupChannel,
   finish: (pending: PendingSignup, result: SignupResult) => Promise<void>,
-  { ready = () => true, accountId = null, server, settled, nothingBack }: SignupHandoffOptions<S> = {},
+  { ready = () => true, accountId = null, server, settled, nothingBack, onePageAtATime = false }: SignupHandoffOptions<S> = {},
 ) {
   /** Our popup is open and nothing has come back from it yet */
   const waiting = ref(false)
@@ -137,6 +141,9 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
   let undelivered: { state: string; result: Pick<SignupResult, 'code' | 'error'> } | null = null
   // The popup reads as closed: the waiting ends once this page is in front
   let popupGone = false
+  // Following a login started before this page loaded, whose window can't be
+  // watched from here: whether it has nothing back is still to be said
+  let unwatched = false
 
   const isForThisPage = (pending: PendingSignup) =>
     pending.channel === channel && (!accountId || pending.accountId === accountId)
@@ -158,6 +165,7 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     if (onServer?.pending.state === state) onServer = null
     if (undelivered?.state === state) undelivered = null
     if (started?.state === state) started = null
+    unwatched = false
     stopWatching()
     stopAskingServer()
     waiting.value = false
@@ -187,8 +195,14 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     }
     if (UNDER_WAY.includes(found.status)) {
       if (found.status === 'finishing') {
+        unwatched = false
         finishing.value = true
         waiting.value = false
+      } else if (unwatched && document.visibilityState === 'visible' && !resultHere(login.pending)
+        && undelivered?.state !== login.pending.state) {
+        // Left Meta's window with nothing sent back; it is still finished if something comes
+        unwatched = false
+        nothingBack?.()
       } else if (undelivered?.state === login.pending.state) {
         // It never got what came back here: hand it over again
         await deliver(login.pending.state, undelivered.result)
@@ -366,6 +380,7 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
     })
     const popup = openLoginPopup(buildUrl(pending.state, pending.redirectUri))
     started = pending
+    unwatched = false
     finishedState = null
     finishing.value = false
     // Before anything can come back to it; the page finishes it itself if it can't
@@ -403,6 +418,7 @@ export function useSignupHandoff<S extends ServerSignupStatus = ServerSignupStat
   const followKnownLogin = async () => {
     if (!server) return
     const pending = pendingSignupFor(channel, accountId)
+    unwatched = onePageAtATime && !started
     if (pending?.onServer) {
       followOnServer({ pending, registered: Promise.resolve(true) })
       return

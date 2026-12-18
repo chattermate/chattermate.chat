@@ -60,14 +60,14 @@ const fakeServer = () => {
   }
 }
 
-const page = (server?: SignupServer<Outcome>, channel: 'whatsapp' | 'messenger' = 'whatsapp') => {
+const page = (server?: SignupServer<Outcome>, channel: 'whatsapp' | 'messenger' = 'whatsapp', onePageAtATime = false) => {
   const finish = vi.fn(async () => undefined)
   const settled = vi.fn()
   const nothingBack = vi.fn()
   let handoff: ReturnType<typeof useSignupHandoff<Outcome>> | null = null
   const wrapper = mount(defineComponent({
     setup: () => {
-      handoff = useSignupHandoff<Outcome>(channel, finish, { server, settled, nothingBack })
+      handoff = useSignupHandoff<Outcome>(channel, finish, { server, settled, nothingBack, onePageAtATime })
       return () => h('div')
     },
   }))
@@ -371,12 +371,71 @@ describe('a Meta login the server finishes', () => {
     first.start()
     await vi.advanceTimersByTimeAsync(0)
     first.wrapper.unmount()
-    const { settled } = page(server)
+    const { settled, nothingBack } = page(server)
     await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
     expect(settled).not.toHaveBeenCalled()
+    // Beside the popup on a computer: it may still be open
+    expect(nothingBack).not.toHaveBeenCalled()
     ended(stateOf(meta))
     await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
     expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  /** On a phone: the page reloaded while Meta's window was in front. */
+  const reloadedOnAPhone = async () => {
+    const meta = fakeMetaLogin({ hold: true })
+    const fake = fakeServer()
+    const first = page(fake.server, 'whatsapp', true)
+    first.start()
+    await vi.advanceTimersByTimeAsync(0)
+    first.wrapper.unmount()
+    return { meta, fake }
+  }
+
+  it('a page a phone reloaded says nothing came back once in front, and still settles a late end', async () => {
+    vi.useFakeTimers()
+    const { meta, fake } = await reloadedOnAPhone()
+    const { settled, nothingBack } = page(fake.server, 'whatsapp', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(nothingBack).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS * 3)
+    expect(nothingBack).toHaveBeenCalledTimes(1)
+    fake.ended(stateOf(meta))
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(settled).toHaveBeenCalledTimes(1)
+  })
+
+  it('a page a phone reloaded says so only once it is in front', async () => {
+    vi.useFakeTimers()
+    const { fake } = await reloadedOnAPhone()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const { nothingBack } = page(fake.server, 'whatsapp', true)
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS)
+    expect(nothingBack).not.toHaveBeenCalled()
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    await backInView()
+    expect(nothingBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('a page a phone reloaded says nothing of the kind once the server has the code', async () => {
+    vi.useFakeTimers()
+    const { meta, fake } = await reloadedOnAPhone()
+    fake.delivered(stateOf(meta))
+    const { nothingBack, finishing } = page(fake.server, 'whatsapp', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(finishing()).toBe(true)
+    expect(nothingBack).not.toHaveBeenCalled()
+  })
+
+  it('a page a phone reloaded says nothing of the kind for a login it starts itself', async () => {
+    vi.useFakeTimers()
+    fakeMetaLogin({ hold: true })
+    const { server } = fakeServer()
+    const { nothingBack, start } = page(server, 'whatsapp', true)
+    await vi.advanceTimersByTimeAsync(0)
+    start()
+    await vi.advanceTimersByTimeAsync(SERVER_POLL_MS * 2)
+    expect(nothingBack).not.toHaveBeenCalled()
   })
 
   it('a page opened again where storage is blocked finds the login with the server', async () => {
