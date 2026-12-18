@@ -2,11 +2,12 @@ import {
   test, expect, askForAPerson, createArticle, enableHelpCenter, setArticleStatus, unique, unpublishHelpCenter,
 } from '@e2e'
 
-// An agent replying in the inbox finds a help center article from the reply box
-// and adds it to the reply. While the help center is public the customer gets
-// the article's link; while it is kept for the team they get the answer as text,
-// since the link would not open for them. Publishing is org-wide, so this runs
-// in the serial `org` project.
+// An agent replying in the inbox opens the help center in the details panel,
+// reads an article in full, and adds it to the reply to edit before sending.
+// While the help center is kept for the team they add the answer as text, and
+// there is no link to add, since it would not open for the customer; while it
+// is public they may add the article's link. Publishing is org-wide, so this
+// runs in the serial `org` project.
 
 test.use({ agentSettings: { transferToHuman: true } })
 
@@ -15,7 +16,7 @@ async function publishArticle(adminApi: Parameters<typeof createArticle>[0], que
   return setArticleStatus(adminApi, article.id, 'published')
 }
 
-test('an agent adds a team-only article to a reply as plain text, by keyboard @help-center @inbox', async ({ adminApi, agent, widget, inbox, llm }) => {
+test('an agent reads a team-only article in the details panel and adds it to a reply as plain text @help-center @inbox', async ({ adminApi, agent, widget, inbox, llm }) => {
   await unpublishHelpCenter(adminApi)
   const code = unique('HCI')
   const question = `How do I restart my router ${code}?`
@@ -28,11 +29,15 @@ test('an agent adds a team-only article to a reply as plain text, by keyboard @h
   await inbox.takeOver()
 
   await inbox.searchHelpCenter(code)
-  await expect(inbox.articlePickerHint).toHaveText('Adds the answer as text. Your help center is team-only.')
-  await inbox.addHighlightedArticle(question)
+  await inbox.readTopArticleByKeyboard(question)
+  await expect(inbox.helpCenter).toContainText(`Wait for ${code}`)
+  await expect(inbox.helpCenterAction('Add link')).toHaveCount(0)
+  // Reading adds nothing until asked
+  await expect(inbox.messageInput).toHaveValue('')
+
+  await inbox.addArticleToReply('Add to reply')
   await expect(inbox.messageInput).toHaveValue(
     `Hold the reset button for ten seconds.\n\n- Unplug the router\n- Wait for ${code}\n\nSee our guide (https://example.com/guide).`)
-  await expect(inbox.messageInput).toBeFocused()
 
   await inbox.sendTyped()
   await expect(widget.lastAgentMessage()).toContainText('Hold the reset button for ten seconds.')
@@ -52,8 +57,9 @@ test('an agent adds a public article to a reply as its title and link @help-cent
 
   await inbox.messageInput.fill('Here you go:')
   await inbox.searchHelpCenter(code)
-  await expect(inbox.articlePickerHint).toHaveText('Adds the article’s link.')
-  await inbox.addArticle(question)
+  await inbox.readArticle(question)
+  await expect(inbox.helpCenter).toContainText('Open Billing and pick a month.')
+  await inbox.addArticleToReply('Add link')
   const link = `${site}/a/${article.slug}`
   await expect(inbox.messageInput).toHaveValue(`Here you go:\n${question}\n${link}`)
 

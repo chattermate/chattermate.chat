@@ -77,12 +77,7 @@ export function articleHtmlToText(html: string): string {
     .trim()
 }
 
-/**
- * What picking an article adds to a reply. While the help center is public the
- * customer gets the article's title and link; while it is kept for the team
- * they get the answer itself, since a link would not open for them.
- */
-export function articleReplyText(article: ReaderArticle): string {
-  if (article.public_url) return `${article.question}\n${article.public_url}`
-  return articleHtmlToText(article.answer_html)
+/** An article as a link for the customer: its title, then its public address. */
+export function articleLinkText(article: ReaderArticle & { public_url: string }): string {
+  return `${article.question}\n${article.public_url}`
 }

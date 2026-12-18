@@ -16,44 +16,24 @@ limitations under the License.
 
 
 
-import { computed, ref } from 'vue'
-import { helpCenterReaderService } from '@/services/helpCenterReader'
+import { computed } from 'vue'
 import type { ReaderArticleSummary } from '@/types/helpCenterReader'
 import { useHelpCenterReader } from './useHelpCenterReader'
 
-/** The most articles the picker lists at once; searching narrows the rest. */
-export const PICKER_MAX_ARTICLES = 50
+/** The most articles listed at once in the inbox; searching narrows the rest. */
+export const INBOX_MAX_ARTICLES = 20
 
 /**
- * The help center's published articles as one list to pick from, searched as
- * you type (the reader's own debounced search), and whether picking one
- * adds a link (the public site is live) or the answer as text.
+ * The help center's published articles as one list (not by topic), searched as
+ * you type with the reader's own debounced search.
  */
 export function useArticleSearch() {
-  const { home, search, searched, loading, error, load } = useHelpCenterReader()
-  /** The public site's address, null while it is kept for the team, undefined until known */
-  const siteUrl = ref<string | null | undefined>(undefined)
+  const { home, search, loading, error, load } = useHelpCenterReader()
 
-  /** The list on screen answers what is typed (no search is waiting or running) */
-  const settled = computed(() => !loading.value && searched.value?.trim() === search.value.trim())
+  const matching = computed<ReaderArticleSummary[]>(() => (home.value?.topics ?? []).flatMap((topic) => topic.articles))
+  const articles = computed(() => matching.value.slice(0, INBOX_MAX_ARTICLES))
+  /** How many more match than are listed */
+  const hidden = computed(() => Math.max(0, matching.value.length - INBOX_MAX_ARTICLES))
 
-  const articles = computed<ReaderArticleSummary[]>(() =>
-    (home.value?.topics ?? []).flatMap((topic) => topic.articles).slice(0, PICKER_MAX_ARTICLES)
-  )
-
-  async function loadSite() {
-    try {
-      siteUrl.value = await helpCenterReaderService.getSiteUrl()
-    } catch {
-      // Only the hint under the list depends on it
-      siteUrl.value = undefined
-    }
-  }
-
-  function start() {
-    void load()
-    void loadSite()
-  }
-
-  return { articles, search, settled, loading, error, siteUrl, load, start }
+  return { articles, hidden, search, loading, error, load }
 }

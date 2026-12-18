@@ -16,8 +16,9 @@ limitations under the License.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
-import { defineComponent, h, inject, nextTick, ref } from 'vue'
+import { defineComponent, h, inject, nextTick, ref, shallowRef } from 'vue'
 import { COMPOSER_HANDLE } from '@/components/inbox/composerHandle'
+import { INBOX_HELP_CENTER, provideInboxHelpCenter, type InboxHelpCenter } from '@/components/inbox/inboxHelpCenter'
 import ThreadHeader from '@/components/inbox/ThreadHeader.vue'
 import ThreadBanner from '@/components/inbox/ThreadBanner.vue'
 import HandoverSummaryCard from '@/components/inbox/HandoverSummaryCard.vue'
@@ -540,6 +541,17 @@ describe('DetailsPanel', () => {
     await drawer.find('[aria-label="Close details"]').trigger('click')
     expect(drawer.emitted('close')).toHaveLength(1)
   })
+
+  it('ends with the help center, and gets out of the way of the reply once an article goes in', async () => {
+    const stubs = { HelpCenterSection: defineComponent({ name: 'HelpCenterSection', emits: ['inserted'], render: () => h('section', { class: 'hc' }) }) }
+    const inline = mount(DetailsPanel, { props: { chat: chat(), overlay: false }, global: { stubs } })
+    expect(inline.find('aside > :last-child').classes()).toContain('hc')
+    inline.findComponent({ name: 'HelpCenterSection' }).vm.$emit('inserted')
+    expect(inline.emitted('close')).toBeUndefined()
+    const drawer = mount(DetailsPanel, { props: { chat: chat(), overlay: true }, global: { stubs } })
+    drawer.findComponent({ name: 'HelpCenterSection' }).vm.$emit('inserted')
+    expect(drawer.emitted('close')).toHaveLength(1)
+  })
 })
 
 describe('ThreadComposer', () => {
@@ -660,16 +672,54 @@ describe('ThreadComposer tools (#tools)', () => {
     expect(mountWithTool({ mode: 'note' }).find('.tool').exists()).toBe(false)
   })
 
-  it('offers help center articles in a reply, not in a note', () => {
+  it('offers the help center in a reply, not in a note', () => {
     helpCenter.hasArticles = true
     try {
-      const article = '[aria-label="Add a help center article"]'
-      expect(mountWithTool().find(article).exists()).toBe(true)
-      expect(mountWithTool({ mode: 'note' }).find(article).exists()).toBe(false)
-      expect(mountWithTool({ canSend: false }).find(article).attributes('disabled')).toBeDefined()
+      const button = '[aria-label="Find a help center article"]'
+      const inInbox = (props: Record<string, unknown> = {}) =>
+        mount(ThreadComposer, {
+          props: {
+            modelValue: '', mode: 'reply', canReply: true, canTakeOver: false, canSend: true, hasFiles: false,
+            showTemplateNotice: false, teammates: [], ...props,
+          },
+          global: { provide: { [INBOX_HELP_CENTER as symbol]: { reply: shallowRef(null), focusRequested: ref(false), open: () => {} } } },
+        })
+      expect(inInbox().find(button).exists()).toBe(true)
+      expect(inInbox({ mode: 'note' }).find(button).exists()).toBe(false)
+      // Outside the inbox there is no details panel to open
+      expect(mountWithTool().find(button).exists()).toBe(false)
     } finally {
       helpCenter.hasArticles = false
     }
+  })
+
+  it('takes an article from the details panel into the reply, leaving a note for it', async () => {
+    let target!: InboxHelpCenter
+    const text = ref('Started a note')
+    const mode = ref<'reply' | 'note'>('note')
+    const canSend = ref(false)
+    const Host = defineComponent({
+      setup() {
+        target = provideInboxHelpCenter(() => {})
+        return () => h(ThreadComposer, {
+          modelValue: text.value, 'onUpdate:modelValue': (v: string) => { text.value = v },
+          mode: mode.value, 'onUpdate:mode': (v: 'reply' | 'note') => { mode.value = v },
+          canReply: true, canTakeOver: false, canSend: canSend.value, hasFiles: false,
+          showTemplateNotice: false, teammates: [],
+        })
+      },
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    const reply = target.reply.value!
+    expect(reply.ready.value).toBe(false)
+    canSend.value = true
+    await nextTick()
+    expect(reply.ready.value).toBe(true)
+    await reply.insert('Open Billing.')
+    expect(mode.value).toBe('reply')
+    expect(text.value).toBe('Started a note\nOpen Billing.')
+    wrapper.unmount()
+    expect(target.reply.value).toBeNull()
   })
 })
 

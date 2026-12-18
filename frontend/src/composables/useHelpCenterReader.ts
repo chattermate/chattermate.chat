@@ -34,20 +34,16 @@ export function useHelpCenterReader() {
   const search = ref('')
   const loading = ref(true)
   const error = ref('')
-  /** The search the shown articles answer; differs from `search` while one is pending */
-  const searched = ref<string | null>(null)
   let latest = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
   async function load() {
     const request = ++latest
-    const query = search.value
     loading.value = true
     try {
-      const found = await helpCenterReaderService.getHome(query)
+      const found = await helpCenterReaderService.getHome(search.value)
       if (request !== latest) return
       home.value = found
-      searched.value = query
       error.value = ''
     } catch (failure) {
       if (request !== latest) return
@@ -65,5 +61,5 @@ export function useHelpCenterReader() {
   })
   onBeforeUnmount(() => clearTimeout(timer))
 
-  return { home, search, searched, loading, error, load }
+  return { home, search, loading, error, load }
 }

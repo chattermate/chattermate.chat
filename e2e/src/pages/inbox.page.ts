@@ -398,44 +398,58 @@ export class InboxPage {
 
   /** The reply box's help center button; shown only when the help center has published articles */
   get helpCenterButton(): Locator {
-    return this.page.getByRole('button', { name: 'Add a help center article' })
+    return this.page.getByRole('button', { name: 'Find a help center article' })
   }
 
-  get articlePicker(): Locator {
-    return this.page.getByRole('dialog', { name: 'Help center articles' })
+  /** The details panel's help center section */
+  get helpCenter(): Locator {
+    return this.details.getByRole('region', { name: 'Help center' })
   }
 
-  /** What the picker says picking adds: the article's link, or its answer as text */
-  get articlePickerHint(): Locator {
-    return this.articlePicker.getByText(/^Adds the /)
+  helpCenterArticle(question: string): Locator {
+    return this.helpCenter.getByRole('list', { name: 'Help center articles' }).getByRole('button').filter({ hasText: question })
   }
 
-  articleOption(question: string): Locator {
-    return this.articlePicker.getByRole('option').filter({ hasText: question })
+  /** The open article's actions */
+  helpCenterAction(name: 'Add to reply' | 'Add link' | 'Copy text' | 'Copied' | '← All articles'): Locator {
+    return this.helpCenter.getByRole('button', { name, exact: true })
   }
 
+  /** From the reply box: opens the details panel at its help center and searches it */
   async searchHelpCenter(text: string): Promise<void> {
     await step(`Agent searches the help center for "${text}" from the reply box`, async () => {
       await this.helpCenterButton.click()
-      await this.articlePicker.getByRole('searchbox', { name: 'Search help center articles' }).fill(text)
+      const search = this.helpCenter.getByRole('searchbox', { name: 'Search help center articles' })
+      await expect(search).toBeFocused()
+      await search.fill(text)
     })
   }
 
-  /** Picks the highlighted article with Enter, as from the keyboard */
-  async addHighlightedArticle(question: string): Promise<void> {
-    await step(`Agent presses Enter to add "${question}"`, async () => {
+  /** Opens the article from the list to read it */
+  async readArticle(question: string): Promise<void> {
+    await step(`Agent opens "${question}" to read it`, async () => {
+      await this.helpCenterArticle(question).click()
+      await expect(this.helpCenter.getByRole('heading', { name: question })).toBeFocused()
+    })
+  }
+
+  /** Opens the only article the search found, from the keyboard */
+  async readTopArticleByKeyboard(question: string): Promise<void> {
+    await step(`Agent tabs to "${question}" and presses Enter`, async () => {
       // The search has settled on this one article
-      await expect(this.articlePicker.getByRole('option')).toHaveCount(1)
-      await expect(this.articleOption(question)).toHaveAttribute('aria-selected', 'true')
-      await this.articlePicker.getByRole('searchbox').press('Enter')
-      await expect(this.articlePicker).toBeHidden()
+      await expect(this.helpCenter.getByRole('list', { name: 'Help center articles' }).getByRole('button')).toHaveCount(1)
+      await expect(this.helpCenterArticle(question)).toBeVisible()
+      await this.page.keyboard.press('Tab')
+      await expect(this.helpCenterArticle(question)).toBeFocused()
+      await this.page.keyboard.press('Enter')
+      await expect(this.helpCenter.getByRole('heading', { name: question })).toBeFocused()
     })
   }
 
-  async addArticle(question: string): Promise<void> {
-    await step(`Agent adds "${question}" to the reply`, async () => {
-      await this.articleOption(question).click()
-      await expect(this.articlePicker).toBeHidden()
+  async addArticleToReply(how: 'Add to reply' | 'Add link'): Promise<void> {
+    await step(`Agent presses ${how}`, async () => {
+      await this.helpCenterAction(how).click()
+      await expect(this.messageInput).toBeFocused()
     })
   }
 

@@ -17,7 +17,7 @@ limitations under the License.
 
 
 import { describe, expect, it } from 'vitest'
-import { articleHtmlToText, articleReplyText } from '@/utils/articleText'
+import { articleHtmlToText, articleLinkText } from '@/utils/articleText'
 import type { ReaderArticle } from '@/types/helpCenterReader'
 
 const article = (fields: Partial<ReaderArticle> = {}): ReaderArticle => ({
@@ -65,13 +65,9 @@ describe('articleHtmlToText', () => {
   })
 })
 
-describe('articleReplyText', () => {
-  it('links to the article while the help center is public', () => {
-    expect(articleReplyText(article({ public_url: 'https://help.acme.com/a/reset-password' })))
+describe('articleLinkText', () => {
+  it('gives the article title and its public link', () => {
+    expect(articleLinkText({ ...article(), public_url: 'https://help.acme.com/a/reset-password' }))
       .toBe('How do I reset my password?\nhttps://help.acme.com/a/reset-password')
-  })
-
-  it('gives the answer as text while it is kept for the team', () => {
-    expect(articleReplyText(article())).toBe('Open Settings.')
   })
 })

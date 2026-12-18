@@ -18,7 +18,7 @@ limitations under the License.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h, provide, ref } from 'vue'
+import { computed, defineComponent, h, ref, type Ref } from 'vue'
 import type { ReaderArticle, ReaderHome } from '@/types/helpCenterReader'
 
 const service = vi.hoisted(() => ({ getHome: vi.fn(), getArticle: vi.fn(), getSiteUrl: vi.fn() }))
@@ -26,9 +26,12 @@ vi.mock('@/services/helpCenterReader', () => ({ helpCenterReaderService: service
 const toast = vi.hoisted(() => ({ error: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast }))
 
-import ArticlePicker from '@/components/inbox/ArticlePicker.vue'
-import HelpCenterArticleTool from '@/components/inbox/HelpCenterArticleTool.vue'
-import { COMPOSER_HANDLE, insertIntoReply, type ComposerHandle } from '@/components/inbox/composerHandle'
+import HelpCenterSection from '@/components/inbox/HelpCenterSection.vue'
+import HelpCenterButton from '@/components/inbox/HelpCenterButton.vue'
+import { insertIntoReply } from '@/components/inbox/composerHandle'
+import { provideInboxHelpCenter, useReplyTarget, type InboxHelpCenter } from '@/components/inbox/inboxHelpCenter'
+import { INBOX_MAX_ARTICLES } from '@/composables/useArticleSearch'
+import { COPIED_FOR_MS } from '@/composables/useCopyFeedback'
 import { ARTICLES_CHECK_TTL_MS, forgetHelpCenterArticles, helpCenterHasArticles } from '@/composables/useHelpCenterArticlesAvailable'
 import { READER_SEARCH_DELAY_MS } from '@/composables/useHelpCenterReader'
 
@@ -49,14 +52,16 @@ const ARTICLE: ReaderArticle = {
   slug: 'invoices',
   question: 'Where are invoices?',
   category: 'Billing',
-  answer_html: '<p>Open <a href="/help-center/a/billing">Billing</a>.</p><ul><li>Pick a month</li><li>Download</li></ul>',
+  answer_html: '<p>Open <a href="/help-center/a/billing">Billing</a>.</p><ul><li>Pick a month</li><li>Download</li></ul><img src="x" onerror="alert(1)">',
   read_time: '1 min read',
   related: [],
   public_url: null,
 }
+const ARTICLE_TEXT = 'Open Billing.\n\n- Pick a month\n- Download'
 
 const mounted: VueWrapper[] = []
 const track = <T extends VueWrapper>(wrapper: T) => { mounted.push(wrapper); return wrapper }
+const clipboard = { writeText: vi.fn() }
 
 beforeEach(() => {
   forgetHelpCenterArticles()
@@ -64,6 +69,8 @@ beforeEach(() => {
   service.getArticle.mockReset().mockResolvedValue(ARTICLE)
   service.getSiteUrl.mockReset().mockResolvedValue(null)
   toast.error.mockReset()
+  clipboard.writeText.mockReset().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true })
 })
 
 afterEach(() => {
@@ -71,249 +78,265 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const options = (wrapper: VueWrapper) => wrapper.findAll('[role="option"]')
+interface Inbox {
+  wrapper: VueWrapper
+  helpCenter: InboxHelpCenter
+  inserted: string[]
+  ready: Ref<boolean>
+  openDetails: ReturnType<typeof vi.fn>
+}
 
-describe('ArticlePicker', () => {
-  const mountPicker = (busySlug: string | null = null) =>
-    track(mount(ArticlePicker, { props: { busySlug }, attachTo: document.body }))
-
-  it('lists every published article and focuses its search', async () => {
-    const wrapper = mountPicker()
-    expect(wrapper.find('.empty').text()).toBe('Loading…')
-    await flushPromises()
-    expect(options(wrapper).map((o) => o.find('.title').text())).toEqual([
-      'How do I reset my password?', 'Can I change my email?', 'Where are invoices?'])
-    expect(document.activeElement).toBe(wrapper.find('input').element)
-    expect(service.getHome).toHaveBeenCalledWith('')
+/** The section and the button as the inbox has them: InboxShell provides, a stand-in reply registers. */
+function mountInbox({ ready: isReady = true, withReply = true } = {}): Inbox {
+  const inserted: string[] = []
+  const ready = ref(isReady)
+  const openDetails = vi.fn()
+  let helpCenter!: InboxHelpCenter
+  const Reply = defineComponent({
+    setup() {
+      useReplyTarget({ ready: computed(() => ready.value), insert: async (text) => { inserted.push(text) } })
+      return () => h('div', { class: 'reply' })
+    },
   })
-
-  it('is picked by keyboard: arrows move, Enter picks, Escape closes', async () => {
-    const wrapper = mountPicker()
-    await flushPromises()
-    const search = wrapper.find('input')
-    await search.trigger('keydown', { key: 'ArrowDown' })
-    await search.trigger('keydown', { key: 'ArrowDown' })
-    await search.trigger('keydown', { key: 'ArrowDown' })
-    await search.trigger('keydown', { key: 'ArrowUp' })
-    expect(options(wrapper)[2].attributes('aria-selected')).toBe('true')
-    expect(search.attributes('aria-activedescendant')).toBe('help-article-2')
-    await search.trigger('keydown', { key: 'Enter' })
-    expect(wrapper.emitted('pick')![0][0]).toMatchObject({ slug: 'invoices' })
-    await search.trigger('keydown', { key: 'Escape' })
-    expect(wrapper.emitted('close')).toHaveLength(1)
-  })
-
-  it('searches as you type', async () => {
-    vi.useFakeTimers()
-    const wrapper = mountPicker()
-    await flushPromises()
-    service.getHome.mockResolvedValueOnce({ can_ask: false, topics: [HOME.topics[1]] })
-    await wrapper.find('input').setValue('invoice')
-    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
-    await flushPromises()
-    expect(service.getHome).toHaveBeenLastCalledWith('invoice')
-    expect(options(wrapper)).toHaveLength(1)
-  })
-
-  it('on Enter during a search, picks the top result of that search once it lands', async () => {
-    vi.useFakeTimers()
-    const wrapper = mountPicker()
-    await flushPromises()
-    let answer!: (home: ReaderHome) => void
-    service.getHome.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
-    const search = wrapper.find('input')
-    await search.setValue('invoice')
-    // The full list is still showing: Enter must not add "How do I reset my password?"
-    await search.trigger('keydown', { key: 'Enter' })
-    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
-    expect(wrapper.emitted('pick')).toBeUndefined()
-    answer({ can_ask: false, topics: [HOME.topics[1]] })
-    await flushPromises()
-    expect(wrapper.emitted('pick')).toHaveLength(1)
-    expect(wrapper.emitted('pick')![0][0]).toMatchObject({ slug: 'invoices' })
-  })
-
-  it('drops a waiting Enter once an arrow key moves the highlight', async () => {
-    vi.useFakeTimers()
-    const wrapper = mountPicker()
-    await flushPromises()
-    const search = wrapper.find('input')
-    await search.setValue('a')
-    await search.trigger('keydown', { key: 'Enter' })
-    await search.trigger('keydown', { key: 'ArrowDown' })
-    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
-    await flushPromises()
-    expect(wrapper.emitted('pick')).toBeUndefined()
-  })
-
-  it('says when nothing matches, and when there is nothing yet', async () => {
-    vi.useFakeTimers()
-    service.getHome.mockResolvedValue({ can_ask: false, topics: [] })
-    const wrapper = mountPicker()
-    await flushPromises()
-    expect(wrapper.find('.empty').text()).toBe('No published articles yet.')
-    await wrapper.find('input').setValue('  refund ')
-    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
-    await flushPromises()
-    expect(wrapper.find('.empty').text()).toBe('No article matches “refund”.')
-    // Enter with nothing to pick does nothing
-    await wrapper.find('input').trigger('keydown', { key: 'Enter' })
-    expect(wrapper.emitted('pick')).toBeUndefined()
-  })
-
-  it('shows why the articles could not load, and loads them on Try again', async () => {
-    service.getHome.mockRejectedValueOnce({ response: { data: { detail: 'Upgrade to use the help center.' } } })
-    const wrapper = mountPicker()
-    await flushPromises()
-    expect(wrapper.find('[role="alert"]').text()).toContain('Upgrade to use the help center.')
-    // Escape closes it from Try again too, without reaching the inbox's own Escape
-    const outside = vi.fn()
-    document.addEventListener('keydown', outside)
-    await wrapper.find('.retry').trigger('keydown', { key: 'Escape' })
-    document.removeEventListener('keydown', outside)
-    expect(wrapper.emitted('close')).toHaveLength(1)
-    expect(outside).not.toHaveBeenCalled()
-    await wrapper.find('.retry').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(options(wrapper)).toHaveLength(3)
-  })
-
-  it('says what picking adds: the link while public, the text while team-only', async () => {
-    const team = mountPicker()
-    await flushPromises()
-    expect(team.find('.hint').text()).toBe('Adds the answer as text. Your help center is team-only.')
-    service.getSiteUrl.mockResolvedValueOnce('https://help.acme.com')
-    const pub = mountPicker()
-    await flushPromises()
-    expect(pub.find('.hint').text()).toBe('Adds the article’s link.')
-    service.getSiteUrl.mockRejectedValueOnce(new Error('offline'))
-    const unknown = mountPicker()
-    await flushPromises()
-    expect(unknown.find('.hint').exists()).toBe(false)
-  })
-
-  it('marks the article being added', async () => {
-    const wrapper = mountPicker('invoices')
-    await flushPromises()
-    expect(options(wrapper)[2].find('.adding').text()).toBe('Adding…')
-    expect(options(wrapper)[0].attributes('aria-disabled')).toBe('true')
-  })
-})
-
-/** The tool inside a stand-in composer that provides COMPOSER_HANDLE, as ThreadComposer does. */
-function mountTool(initial = '', caret?: number, disabled = false) {
-  const text = ref(initial)
   const Host = defineComponent({
     setup() {
-      const input = ref<HTMLTextAreaElement | null>(null)
-      const handle: ComposerHandle = { text, input, onKeydown: () => () => {} }
-      provide(COMPOSER_HANDLE, handle)
-      return () => h('div', { class: 'composer' }, [
-        h('textarea', {
-          ref: input,
-          value: text.value,
-          onInput: (e: Event) => { text.value = (e.target as HTMLTextAreaElement).value },
-        }),
-        h(HelpCenterArticleTool, { disabled }),
-      ])
+      helpCenter = provideInboxHelpCenter(openDetails)
+      return () => h('div', [withReply ? h(Reply) : null, h(HelpCenterButton), h(HelpCenterSection)])
     },
   })
   const wrapper = track(mount(Host, { attachTo: document.body }))
-  const box = wrapper.find('textarea').element as HTMLTextAreaElement
-  box.setSelectionRange(caret ?? initial.length, caret ?? initial.length)
-  return { wrapper, text, box }
+  return { wrapper, helpCenter, inserted, ready, openDetails }
 }
 
-async function pickInvoices(wrapper: VueWrapper) {
-  await wrapper.find('button.tool').trigger('click')
-  await flushPromises()
-  await options(wrapper)[2].trigger('mousedown')
+const listed = (wrapper: VueWrapper) =>
+  wrapper.findAll('[aria-label="Help center articles"] .question').map((q) => q.text())
+const button = (wrapper: VueWrapper, label: string) =>
+  wrapper.findAll('button').find((b) => b.text() === label)
+
+async function openInvoices(wrapper: VueWrapper) {
+  await wrapper.findAll('button.article')[2].trigger('click')
   await flushPromises()
 }
 
-describe('HelpCenterArticleTool', () => {
-  it('is shown only when the help center has published articles', async () => {
+describe('HelpCenterSection', () => {
+  it('lists every published article in the details panel', async () => {
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    expect(wrapper.find('h3, h2, h4').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Help center')
+    expect(listed(wrapper)).toEqual(['How do I reset my password?', 'Can I change my email?', 'Where are invoices?'])
+    expect(service.getHome).toHaveBeenCalledWith('')
+  })
+
+  it('is not there when the help center has no published articles, or cannot be read', async () => {
     service.getHome.mockResolvedValue({ can_ask: false, topics: [] })
-    const { wrapper } = mountTool()
+    const empty = mountInbox()
     await flushPromises()
-    expect(wrapper.find('button.tool').exists()).toBe(false)
-  })
-
-  it('is hidden when the help center cannot be read (no plan, offline)', async () => {
+    expect(empty.wrapper.text()).not.toContain('Help center')
+    expect(empty.wrapper.find('[aria-label="Find a help center article"]').exists()).toBe(false)
+    forgetHelpCenterArticles()
     service.getHome.mockRejectedValue(new Error('403'))
-    const { wrapper } = mountTool()
+    const locked = mountInbox()
     await flushPromises()
-    expect(wrapper.find('button.tool').exists()).toBe(false)
+    expect(locked.wrapper.text()).not.toContain('Help center')
   })
 
-  it('adds the answer as plain text while the help center is team-only', async () => {
-    const { wrapper, text, box } = mountTool()
+  it('searches as you type, and says when nothing matches', async () => {
+    vi.useFakeTimers()
+    const { wrapper } = mountInbox()
     await flushPromises()
-    await pickInvoices(wrapper)
+    service.getHome.mockResolvedValueOnce({ can_ask: false, topics: [HOME.topics[1]] })
+    await wrapper.find('input[type="search"]').setValue('invoice')
+    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
+    await flushPromises()
+    expect(service.getHome).toHaveBeenLastCalledWith('invoice')
+    expect(listed(wrapper)).toEqual(['Where are invoices?'])
+    service.getHome.mockResolvedValueOnce({ can_ask: false, topics: [] })
+    await wrapper.find('input[type="search"]').setValue('  refund ')
+    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
+    await flushPromises()
+    expect(wrapper.find('.note').text()).toBe('No article matches “refund”.')
+  })
+
+  it('lists a page of articles and says how many more a search finds', async () => {
+    const many = Array.from({ length: INBOX_MAX_ARTICLES + 3 }, (_, i) => ({ slug: `a-${i}`, question: `Q ${i}`, excerpt: '' }))
+    service.getHome.mockResolvedValue({ can_ask: false, topics: [{ name: 'All', color: '#000', articles: many }] })
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    expect(listed(wrapper)).toHaveLength(INBOX_MAX_ARTICLES)
+    expect(wrapper.text()).toContain('3 more. Search to find them.')
+  })
+
+  it('shows why the articles could not load, and loads them on Try again', async () => {
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    service.getHome.mockRejectedValueOnce({ response: { data: { detail: 'Upgrade to use the help center.' } } })
+    vi.useFakeTimers()
+    await wrapper.find('input[type="search"]').setValue('x')
+    await vi.advanceTimersByTimeAsync(READER_SEARCH_DELAY_MS)
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('Upgrade to use the help center.')
+    await wrapper.find('.retry').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(listed(wrapper)).toHaveLength(3)
+  })
+
+  it('opens an article to read in full, safely, and goes back to the list', async () => {
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    await openInvoices(wrapper)
     expect(service.getArticle).toHaveBeenCalledWith('invoices')
-    expect(text.value).toBe('Open Billing.\n\n- Pick a month\n- Download')
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(box)
-    expect(box.selectionStart).toBe(text.value.length)
+    expect(wrapper.find('.title').text()).toBe('Where are invoices?')
+    // The list item that opened it is gone: focus lands on the article
+    expect(document.activeElement).toBe(wrapper.find('.title').element)
+    expect(wrapper.find('.meta').text()).toBe('Billing · 1 min read')
+    const body = wrapper.find('.article-body')
+    expect(body.findAll('li').map((li) => li.text())).toEqual(['Pick a month', 'Download'])
+    expect(body.html()).not.toContain('onerror')
+    await button(wrapper, '← All articles')!.trigger('click')
+    await flushPromises()
+    expect(listed(wrapper)).toHaveLength(3)
+    expect(document.activeElement).toBe(wrapper.find('input[type="search"]').element)
   })
 
-  it('adds the title and public link at the caret while the help center is public', async () => {
+  it('follows a link to another article inside the panel', async () => {
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    await openInvoices(wrapper)
+    service.getArticle.mockResolvedValueOnce({ ...ARTICLE, slug: 'billing', question: 'Billing basics' })
+    await wrapper.find('.article-body a').trigger('click', { button: 0 })
+    await flushPromises()
+    expect(service.getArticle).toHaveBeenLastCalledWith('billing')
+    expect(wrapper.find('.title').text()).toBe('Billing basics')
+  })
+
+  it('says when the article is gone, and tries again', async () => {
+    service.getArticle.mockRejectedValueOnce({ response: { status: 404 } })
+    const { wrapper } = mountInbox()
+    await flushPromises()
+    await openInvoices(wrapper)
+    expect(wrapper.find('[role="alert"]').text()).toContain('This article is not published, or it was removed.')
+    await button(wrapper, 'Try again')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.title').text()).toBe('Where are invoices?')
+  })
+
+  it('adds the answer to the reply as plain text, with no link while the help center is team-only', async () => {
+    const { wrapper, inserted } = mountInbox()
+    await flushPromises()
+    await openInvoices(wrapper)
+    expect(button(wrapper, 'Add link')).toBeUndefined()
+    await button(wrapper, 'Add to reply')!.trigger('click')
+    await flushPromises()
+    expect(inserted).toEqual([ARTICLE_TEXT])
+    expect(wrapper.findComponent(HelpCenterSection).emitted('inserted')).toHaveLength(1)
+  })
+
+  it('adds the title and public link while the help center is public', async () => {
     service.getArticle.mockResolvedValue({ ...ARTICLE, public_url: 'https://help.acme.com/a/invoices' })
-    const { wrapper, text, box } = mountTool('Hi Maya, see: thanks!', 14)
+    const { wrapper, inserted } = mountInbox()
     await flushPromises()
-    await pickInvoices(wrapper)
-    expect(text.value).toBe('Hi Maya, see: \nWhere are invoices?\nhttps://help.acme.com/a/invoices\nthanks!')
-    expect(box.selectionStart).toBe('Hi Maya, see: \nWhere are invoices?\nhttps://help.acme.com/a/invoices'.length)
+    await openInvoices(wrapper)
+    await button(wrapper, 'Add link')!.trigger('click')
+    await flushPromises()
+    expect(inserted).toEqual(['Where are invoices?\nhttps://help.acme.com/a/invoices'])
   })
 
-  it('keeps the draft and the picker when the article fails to load', async () => {
-    service.getArticle.mockRejectedValue({ response: { data: { detail: 'Article not found' } } })
-    const { wrapper, text } = mountTool('Draft')
+  it('reads but adds nothing until the agent may reply', async () => {
+    service.getArticle.mockResolvedValue({ ...ARTICLE, public_url: 'https://help.acme.com/a/invoices' })
+    const { wrapper, inserted, ready } = mountInbox({ ready: false })
     await flushPromises()
-    await pickInvoices(wrapper)
-    expect(text.value).toBe('Draft')
-    expect(toast.error).toHaveBeenCalledWith('Article not found')
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+    await openInvoices(wrapper)
+    expect(button(wrapper, 'Add to reply')!.attributes('disabled')).toBeDefined()
+    expect(button(wrapper, 'Add link')!.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Take over the chat to add it to your reply.')
+    expect(button(wrapper, 'Copy text')!.attributes('disabled')).toBeUndefined()
+    ready.value = true
+    await flushPromises()
+    expect(button(wrapper, 'Add to reply')!.attributes('disabled')).toBeUndefined()
+    expect(wrapper.text()).not.toContain('Take over the chat')
+    expect(inserted).toEqual([])
   })
 
-  it('adds nothing once the chat is left while the article loads', async () => {
-    let resolve!: (a: ReaderArticle) => void
-    service.getArticle.mockReturnValue(new Promise((r) => { resolve = r }))
-    const { wrapper, text } = mountTool()
+  it('adds nothing with no reply box open', async () => {
+    const { wrapper } = mountInbox({ withReply: false })
     await flushPromises()
-    await wrapper.find('button.tool').trigger('click')
-    await flushPromises()
-    await options(wrapper)[0].trigger('mousedown')
-    // A second pick while the first loads is ignored
-    await options(wrapper)[1].trigger('mousedown')
-    expect(service.getArticle).toHaveBeenCalledTimes(1)
-    wrapper.unmount()
-    mounted.splice(mounted.indexOf(wrapper), 1)
-    resolve(ARTICLE)
-    await flushPromises()
-    expect(text.value).toBe('')
+    await openInvoices(wrapper)
+    expect(button(wrapper, 'Add to reply')!.attributes('disabled')).toBeDefined()
   })
 
-  it('closes on a click outside and on Escape, back in the reply box', async () => {
-    const { wrapper, box } = mountTool()
+  it('copies the text and says so for a moment', async () => {
+    vi.useFakeTimers()
+    const { wrapper } = mountInbox()
     await flushPromises()
-    await wrapper.find('button.tool').trigger('click')
-    expect(wrapper.find('button.tool').attributes('aria-expanded')).toBe('true')
-    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await openInvoices(wrapper)
+    await button(wrapper, 'Copy text')!.trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    await wrapper.find('button.tool').trigger('click')
-    await flushPromises()
-    await wrapper.find('[role="dialog"] input').trigger('keydown', { key: 'Escape' })
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-    expect(document.activeElement).toBe(box)
+    expect(clipboard.writeText).toHaveBeenCalledWith(ARTICLE_TEXT)
+    expect(button(wrapper, 'Copied')).toBeDefined()
+    expect(wrapper.find('[aria-live="polite"].sr-only').text()).toBe('Copied to the clipboard')
+    await vi.advanceTimersByTimeAsync(COPIED_FOR_MS)
+    expect(button(wrapper, 'Copy text')).toBeDefined()
   })
 
-  it('is disabled while the reply box is', async () => {
-    const { wrapper } = mountTool('', 0, true)
+  it('says when the clipboard refuses', async () => {
+    clipboard.writeText.mockRejectedValue(new Error('denied'))
+    const { wrapper } = mountInbox()
     await flushPromises()
-    expect(wrapper.find('button.tool').attributes('disabled')).toBeDefined()
+    await openInvoices(wrapper)
+    await button(wrapper, 'Copy text')!.trigger('click')
+    await flushPromises()
+    expect(toast.error).toHaveBeenCalled()
+    expect(button(wrapper, 'Copied')).toBeUndefined()
+  })
+})
+
+describe('HelpCenterButton', () => {
+  it('opens the details panel at the help center, back on the list with its search focused', async () => {
+    const { wrapper, openDetails, helpCenter } = mountInbox()
+    await flushPromises()
+    await openInvoices(wrapper)
+    await wrapper.find('[aria-label="Find a help center article"]').trigger('click')
+    await flushPromises()
+    expect(openDetails).toHaveBeenCalledTimes(1)
+    expect(helpCenter.focusRequested.value).toBe(false)
+    expect(listed(wrapper)).toHaveLength(3)
+    expect(document.activeElement).toBe(wrapper.find('input[type="search"]').element)
+  })
+
+  it('is not shown outside the inbox', async () => {
+    const wrapper = track(mount(HelpCenterButton))
+    await flushPromises()
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+})
+
+describe('useReplyTarget', () => {
+  it('leaves the newer chat’s reply in place when the old one unmounts', async () => {
+    let helpCenter!: InboxHelpCenter
+    const show = ref<'a' | 'b' | 'both'>('a')
+    const targets = { a: { ready: ref(true), insert: vi.fn() }, b: { ready: ref(true), insert: vi.fn() } }
+    const Reply = (key: 'a' | 'b') => defineComponent({ setup() { useReplyTarget(targets[key]); return () => h('i') } })
+    const A = Reply('a')
+    const B = Reply('b')
+    const Host = defineComponent({
+      setup() {
+        helpCenter = provideInboxHelpCenter(() => {})
+        return () => h('div', [show.value !== 'b' ? h(A) : null, show.value !== 'a' ? h(B) : null])
+      },
+    })
+    track(mount(Host))
+    expect(helpCenter.reply.value).toBe(targets.a)
+    show.value = 'both'
+    await flushPromises()
+    expect(helpCenter.reply.value).toBe(targets.b)
+    show.value = 'b'
+    await flushPromises()
+    expect(helpCenter.reply.value).toBe(targets.b)
+    show.value = 'a'
+    await flushPromises()
+    expect(helpCenter.reply.value).toBe(targets.a)
   })
 })
 
@@ -326,7 +349,7 @@ describe('helpCenterHasArticles', () => {
     expect(service.getHome).toHaveBeenCalledTimes(2)
   })
 
-  it('asks again after a failed check instead of hiding the button for minutes', async () => {
+  it('asks again after a failed check instead of hiding the help center for minutes', async () => {
     service.getHome.mockRejectedValueOnce(new Error('offline'))
     expect(await helpCenterHasArticles(1000)).toBe(false)
     expect(await helpCenterHasArticles(2000)).toBe(true)
@@ -335,7 +358,7 @@ describe('helpCenterHasArticles', () => {
 })
 
 describe('insertIntoReply', () => {
-  it('replaces the selected text', async () => {
+  it('replaces the selected text, on lines of its own, with the caret after it', async () => {
     const box = document.createElement('textarea')
     document.body.appendChild(box)
     box.value = 'Hello OLD there'
@@ -343,6 +366,8 @@ describe('insertIntoReply', () => {
     const text = ref('Hello OLD there')
     await insertIntoReply({ text, input: ref(box), onKeydown: () => () => {} }, 'NEW')
     expect(text.value).toBe('Hello \nNEW\n there')
+    expect(document.activeElement).toBe(box)
+    expect(box.selectionStart).toBe('Hello \nNEW'.length)
     box.remove()
   })
 

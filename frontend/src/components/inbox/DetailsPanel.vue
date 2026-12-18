@@ -19,7 +19,8 @@ limitations under the License.
  * Beside the thread: who the customer is, the facts of this conversation and
  * its linked ticket. The enterprise module adds to it (customer history,
  * Shopify orders, previous conversations); in open source those slots are
- * empty. Scrolls on its own; below 1440px it opens over the thread as a
+ * empty. Last comes the help center, to read an article and add it to the
+ * reply. Scrolls on its own; below 1440px it opens over the thread as a
  * drawer (InboxShell).
  */
 import { computed, nextTick, ref, watch } from 'vue'
@@ -36,6 +37,7 @@ import { formatShortDate } from '@/utils/shortDate'
 import { navIconSvg } from '@/components/layout/navIcons'
 import LinkedTicketCard from '@/components/tickets/LinkedTicketCard.vue'
 import DetailsFacts from './DetailsFacts.vue'
+import HelpCenterSection from './HelpCenterSection.vue'
 import { avatarTone, customerName, transferReasonLabel, type DetailsFact } from './inboxPresentation'
 
 const props = defineProps<{
@@ -216,6 +218,9 @@ function jumpToHandover() {
     </section>
 
     <InboxDetailsSections :chat="chat" @open-conversation="emit('open-conversation', $event)" />
+
+    <!-- Over the thread (a drawer, or a phone's own page): get out of the way of the reply -->
+    <HelpCenterSection @inserted="overlay && emit('close')" />
   </aside>
 </template>
 
