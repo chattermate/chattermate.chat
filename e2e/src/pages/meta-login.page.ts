@@ -80,3 +80,12 @@ export async function cutOffMetaLogin(context: BrowserContext): Promise<void> {
 export async function pickInMeta(context: BrowserContext, nodes: string[]): Promise<void> {
   await context.addCookies([{ name: 'e2e_meta_owns', value: encodeURIComponent(nodes.join(',')), url: env.fakeExternalsUrl }])
 }
+
+/**
+ * From now on the number set up in Meta's window is one linked from the
+ * WhatsApp Business app on the owner's phone, as Meta's coexistence flow
+ * does, rather than a new number. Only this test's browser is affected.
+ */
+export async function linkFromBusinessAppInMeta(context: BrowserContext): Promise<void> {
+  await context.addCookies([{ name: 'e2e_meta_on_business_app', value: '1', url: env.fakeExternalsUrl }])
+}
