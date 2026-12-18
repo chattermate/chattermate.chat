@@ -123,6 +123,36 @@ export async function signUpWhatsAppNumber(api: ApiClient, phoneNumberId = digit
   })
 }
 
+/** A business on Meta with a new WhatsApp number and its WhatsApp Business Account (see fake-externals). */
+export interface MetaBusiness {
+  id: string
+  phoneNumberId: string
+  wabaId: string
+}
+
+/** A business whose number and account are set up in Meta's window (pickInMeta them). */
+export function metaBusiness(): MetaBusiness {
+  const phoneNumberId = digits(15)
+  const wabaId = digits(15)
+  return { id: `biz.${phoneNumberId}.${wabaId}`, phoneNumberId, wabaId }
+}
+
+/** Meta's word that the business just shared its WhatsApp account with ChatterMate
+ *  (account_update PARTNER_ADDED), as of `at`: it names no login of ours. */
+export async function metaSaysAccountShared(request: APIRequestContext, business: MetaBusiness, at: Date): Promise<void> {
+  await step(`Meta says business ${business.id} shared its WhatsApp account`, async () => {
+    await deliverMeta(request, {
+      object: 'whatsapp_business_account',
+      entry: [{
+        id: business.id,
+        time: Math.floor(at.getTime() / 1000),
+        changes: [{ field: 'account_update', value: {
+          event: 'PARTNER_ADDED', waba_info: { waba_id: business.wabaId, owner_business_id: business.id } } }],
+      }],
+    })
+  })
+}
+
 /**
  * Meta stopped accepting the account's access, as after a reply Meta refused
  * (see needs-reconnect.spec.ts for that journey): its dialog offers Reconnect.

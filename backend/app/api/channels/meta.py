@@ -616,7 +616,11 @@ def check_number_may_connect(db: Session, organization: Organization, phone_numb
 async def signup_access_token(code: str, redirect_uri: str | None = None) -> str:
     """The customer's business token, from the code Meta's signup gave them.
     `redirect_uri` is the callback the signup ran with, if it ran in our own
-    popup rather than through the JS SDK: the code is bound to it."""
+    popup rather than through the JS SDK: the code is bound to it. A code the
+    server holds a token for (meta_signup_relay.hold_token) is that token."""
+    held = relay.held_token(code)
+    if held:
+        return held
     ok, data = await exchange_signup_code(code, redirect_uri=redirect_uri)
     access_token = data.get("access_token") if ok else None
     if not access_token:

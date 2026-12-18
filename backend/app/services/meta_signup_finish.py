@@ -102,6 +102,23 @@ async def finish(state: str) -> None:
     relay.save_outcome(state, await _run(state, login, result["code"], relay.session_for(state)))
 
 
+async def finish_with_token(state: str, token: str) -> bool:
+    """Finish a login with a token the server got itself, as though its window
+    had come back with a code. False when the login has already heard back
+    (from its window, or this) or the token can't be held."""
+    if relay.result_for(state) or relay.outcome_for(state):
+        return False
+    code = relay.hold_token(token)
+    if code is None:
+        return False
+    relay.deliver(state, code, None)
+    if (relay.result_for(state) or {}).get("code") != code:
+        relay.held_token(code)  # dropped: its window came back meanwhile, and that code finishes it
+        return False
+    await finish(state)
+    return True
+
+
 def _awaits_session(login: dict, state: str) -> bool:
     """A WhatsApp signup whose number the page hasn't named (yet): it may still,
     and it decides which number connects, and how."""
