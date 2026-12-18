@@ -49,7 +49,7 @@ export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {
-  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaBusiness, metaSaysAccountShared, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
+  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaBusiness, metaSaysAccountShared, metaSaysAppInstalled, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
   signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaBusiness, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
 export {

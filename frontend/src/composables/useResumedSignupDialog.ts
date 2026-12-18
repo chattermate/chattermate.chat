@@ -60,6 +60,10 @@ export function useResumedSignupDialog(
   /** A Meta dialog is open already, and finishes it itself */
   isOpen: () => boolean,
   server?: SignupsOnServer,
+  /** Also open, once, on a login still waiting on Meta's window: where only
+   *  one page shows at a time (a phone), being in front means it was left
+   *  without sending anything back, and the dialog says so */
+  openWhileWaiting: (pending: PendingSignup) => boolean = () => false,
 ) {
   // Not before the page knows its accounts: a reconnect reopens on its account
   let loaded = false
@@ -67,6 +71,8 @@ export function useResumedSignupDialog(
   let timer: number | undefined
   // Logins the server said it doesn't keep: never taken on, or run out
   const notKept = new Set<string>()
+  // Logins opened while still waiting: not again, though their end still opens it
+  const openedWaiting = new Set<string>()
 
   const inFront = () => loaded && !isOpen() && document.visibilityState === 'visible'
 
@@ -101,6 +107,10 @@ export function useResumedSignupDialog(
       const found = await ask(() => server.status(pending.state))
       if (found === null) notKept.add(pending.state)
       else if (doneWithMeta(found) && inFront()) open(pending)
+      else if (found && !openedWaiting.has(pending.state) && openWhileWaiting(pending) && inFront()) {
+        openedWaiting.add(pending.state)
+        open(pending)
+      }
       return
     }
     // Nothing kept here because nothing can be (storage blocked): a page that
