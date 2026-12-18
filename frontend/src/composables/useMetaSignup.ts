@@ -37,7 +37,9 @@ import channelsService, {
   type MessengerSignupPage,
   type MessengerSignupPages,
   type MetaSignupStatus,
+  type WhatsAppNumberChoice,
 } from '@/services/channels'
+import { numberChoiceIn } from '@/utils/whatsappNumberChoice'
 import {
   businessLoginUrl,
   instagramLoginUrl,
@@ -125,6 +127,10 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const signupNotice = ref('')
   const signupToken = ref('')
   const connectingPage = ref(false)
+
+  // A WhatsApp signup that can be for several numbers: the customer chooses one
+  const numberChoice = shallowRef<WhatsAppNumberChoice | null>(null)
+  const connectingNumber = ref(false)
 
   // The last login failure, kept on screen: a toast is gone before it is read,
   // and the next click on the button is all the customer has to go on.
@@ -221,7 +227,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
         signupError.value = outcome.error
         return
       }
-      whatsAppConnected(await variant.connect(code, outcome?.session ?? null, redirectUri))
+      await offeringNumbers(async () => whatsAppConnected(await variant.connect(code, outcome?.session ?? null, redirectUri)))
       return
     }
     const session = signupSession.value
@@ -231,8 +237,45 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
       return
     }
     const named = session ?? (reconnecting ? { phone_number_id: reconnecting.external_account_id } : {})
-    const account = await channelsService.connectWhatsAppEmbeddedSignup({ code, redirect_uri: redirectUri, ...named })
-    whatsAppConnected(account)
+    await offeringNumbers(async () => whatsAppConnected(
+      await channelsService.connectWhatsAppEmbeddedSignup({ code, redirect_uri: redirectUri, ...named })))
+  }
+
+  /** Run a WhatsApp connect; a signup that can be for several numbers offers them instead. */
+  const offeringNumbers = async (connect: () => Promise<void>) => {
+    try {
+      await connect()
+    } catch (error) {
+      const choice = numberChoiceIn(error)
+      if (!choice) throw error
+      numberChoice.value = choice
+    }
+  }
+
+  /** The number the customer chose — its own loading state, since the login is long gone. */
+  const onNumberSelected = async (phoneNumberId: string) => {
+    const choice = numberChoice.value
+    if (!choice) return
+    try {
+      connectingNumber.value = true
+      signupError.value = ''
+      const account = await channelsService.connectPickedWhatsAppNumber({ pick_id: choice.pick_id, phone_number_id: phoneNumberId })
+      numberChoice.value = null
+      whatsAppConnected(account)
+    } catch (error: any) {
+      const reason = apiErrorMessage(error, 'Could not connect that number')
+      const status = error?.response?.status
+      if (status === 400 || status === 409) {
+        // The choice is gone (expired or used): the signup pane says why, by its button
+        numberChoice.value = null
+        signupError.value = reason
+      } else {
+        // Offline, or the server failed: the same choice can be tried again
+        toast.error(reason)
+      }
+    } finally {
+      connectingNumber.value = false
+    }
   }
 
   const whatsAppConnected = (account: ChannelAccount) => {
@@ -360,6 +403,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const settleOnServer = (_pending: PendingSignup, outcome: MetaSignupStatus) => {
     if (outcome.status === 'failed') signupError.value = outcome.error
     else if (outcome.status === 'pick_page') offerPages(outcome)
+    else if (outcome.status === 'pick_number') numberChoice.value = { pick_id: outcome.pick_id, numbers: outcome.numbers }
     else if (outcome.status === 'connected') connectedOnServer(outcome.account)
   }
 
@@ -436,6 +480,7 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
   const startWhatsAppSignup = () => {
     signupSession.value = null
     variantOutcome.value = null
+    numberChoice.value = null
     const variant = signupVariant.value
     if (isTouchDevice() || !window.FB) {
       startPopup((state, redirectUri) => whatsAppSignupUrl({
@@ -514,6 +559,9 @@ export function useMetaSignup({ channel, existingAccount, onConnected }: MetaSig
     signupPages,
     signupNotice,
     connectingPage,
+    numberChoice,
+    connectingNumber,
+    onNumberSelected,
     signupError,
     signupVariant,
     copy,

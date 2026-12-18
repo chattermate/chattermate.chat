@@ -42,13 +42,16 @@ from app.channels.meta_base import (
     subscribe_instagram_app,
     GRAPH_INSTAGRAM_BASE,
 )
-from app.api.channels.whatsapp_signup_assets import pick_signup_number, signup_account_numbers
+from app.api.channels.whatsapp_signup_assets import SeveralNumbers, pick_signup_number, signup_account_numbers
 from app.channels.whatsapp_send_problems import SendProblem, graph_error_code, problem_from_health
 from app.services.channel_access import check_channel_access
 from app.services.channel_agent_defaults import assign_default_agent
 from app.services.channel_limits import check_account_quota
 from app.services.channel_send_problems import record_send_problem
 from app.services.whatsapp_number_status import read_number_fields, refresh_number_status
+from app.services import meta_signup_relay as relay
+from app.services import whatsapp_number_pick as number_pick
+from app.services.meta_signup_log import logged
 from app.services.meta_own_app import (
     APP_SECRET_KEY,
     AppCheckUnavailable,
@@ -76,6 +79,7 @@ from app.models.schemas.channel import (
     EmbeddedSignupConfigOut,
     EmbeddedSignupRequest,
     WhatsAppConnectRequest,
+    WhatsAppNumberPickRequest,
     MessengerConnectRequest,
     MessengerSignupConnectRequest,
     MessengerSignupPagesOut,
@@ -90,6 +94,10 @@ from app.repositories.channels.accounts import META_LOGIN_SETTING, PHONE_APP_SET
 from app.core.logger import get_logger
 
 router = APIRouter()
+
+CODE_REFUSED = "That sign-in expired or was already used. Run the setup again."
+# The connector the dashboard's ordinary WhatsApp signup picks numbers with (services/whatsapp_number_pick)
+PICK_CONNECTOR = ChannelType.WHATSAPP.value
 logger = get_logger(__name__)
 
 def _whatsapp_display_name(profile: dict, phone_number_id: str) -> str:
@@ -362,10 +370,9 @@ async def _signup_user_token(request: MessengerSignupRequest) -> str:
     ok, data = await exchange_signup_code(request.code, redirect_uri=request.redirect_uri)
     user_token = data.get("access_token") if ok else None
     if not user_token:
-        # The code is short-lived (~10 minutes) and single-use, so a stale or
-        # replayed one lands here rather than on a Graph error later.
-        raise HTTPException(status_code=400, detail=graph_detail(
-            data, "Could not complete signup — please try connecting again"))
+        # As signup_access_token: Meta's own words are for the log
+        logger.warning(f"Meta login code refused: {graph_detail(data, 'no reason given')}")
+        raise HTTPException(status_code=400, detail=CODE_REFUSED)
 
     ok, extended = await exchange_for_long_lived_token(user_token)
     if ok and extended.get("access_token"):
@@ -516,22 +523,28 @@ async def connect_whatsapp(
     return to_account_out(db, account)
 
 
-async def complete_whatsapp_signup(db: Session, organization: Organization,
-                                   request: EmbeddedSignupRequest) -> ChannelAccount:
+async def complete_whatsapp_signup(db: Session, organization: Organization, request: EmbeddedSignupRequest, *,
+                                   pick_as: str = PICK_CONNECTOR, pick_params: dict | None = None) -> ChannelAccount:
     """Finish an Embedded Signup for an organization: trade the code for the
     customer's business token, register the number and connect it. Shared by
     the dashboard's connect and other places a customer signs up from (the
     Shopify app); who may do it is the caller's check. Raises HTTPException
-    with the customer's reason.
+    with the customer's reason, or NumberChoice when the person must choose
+    the number (`pick_as` names the connector that then connects it, with
+    `pick_params`).
     """
     if request.phone_number_id:
         check_number_may_connect(db, organization, request.phone_number_id)
     access_token = await signup_access_token(request.code, request.redirect_uri)
     # The browser's ids prove nothing (any org could claim another's number):
     # they must be among the numbers this signup's token can read
-    waba_id, profile = pick_signup_number(
-        await signup_account_numbers(access_token, request.waba_id), request.phone_number_id,
-        lambda number: number_connected_here(db, organization, number))
+    try:
+        waba_id, profile = pick_signup_number(
+            await signup_account_numbers(access_token, request.waba_id), request.phone_number_id,
+            lambda number: number_taken(db, number))
+    except SeveralNumbers as several:
+        raise await number_pick.offer(db, organization, access_token, several.found, connector=pick_as,
+                                      params={"display_name": request.display_name, **(pick_params or {})})
     previous = check_number_may_connect(db, organization, str(profile["id"]))
     return await register_signup_number(db, organization, access_token, waba_id, profile, previous,
                                         display_name=request.display_name)
@@ -569,6 +582,21 @@ async def register_signup_number(db: Session, organization: Organization, access
     return account
 
 
+async def _connect_dashboard_pick(db: Session, organization: Organization, access_token: str, waba_id: str,
+                                  number: dict, params: dict) -> ChannelAccount:
+    previous = check_number_may_connect(db, organization, str(number["id"]))
+    return await register_signup_number(db, organization, access_token, waba_id, number, previous,
+                                        display_name=params.get("display_name"))
+
+
+number_pick.register_connector(PICK_CONNECTOR, _connect_dashboard_pick)
+
+
+def number_taken(db: Session, number: dict) -> bool:
+    """Whether the number is connected to any workspace: never the new one a signup set up."""
+    return ChannelAccountRepository(db).get_by_external_id(ChannelType.WHATSAPP.value, str(number.get("id"))) is not None
+
+
 def number_connected_here(db: Session, organization: Organization, number: dict) -> bool:
     """Whether this organization already has that number connected."""
     account = ChannelAccountRepository(db).get_by_external_id(ChannelType.WHATSAPP.value, str(number.get("id")))
@@ -593,11 +621,10 @@ async def signup_access_token(code: str, redirect_uri: str | None = None) -> str
     access_token = data.get("access_token") if ok else None
     if not access_token:
         # The code is short-lived (~10 minutes) and single-use, so a stale or
-        # replayed one lands here rather than on a Graph error later.
-        raise HTTPException(
-            status_code=400,
-            detail=graph_detail(data, "Could not complete signup — please try connecting again"),
-        )
+        # replayed one lands here rather than on a Graph error later. Meta's
+        # own words ("This authorization code has been used") are for the log
+        logger.warning(f"Meta signup code refused: {graph_detail(data, 'no reason given')}")
+        raise HTTPException(status_code=400, detail=CODE_REFUSED)
 
     return access_token
 
@@ -664,8 +691,29 @@ async def connect_whatsapp_embedded_signup(
     everything after that is the same upsert and webhook subscribe.
     """
     check_signup_access(ChannelType.WHATSAPP.value, current_user)
-    account = await complete_whatsapp_signup(db, organization, request)
+    async with logged(organization.id, ChannelType.WHATSAPP.value, "dashboard"):
+        account = await complete_whatsapp_signup(db, organization, request)
     return to_account_out(db, account)
+
+
+@router.post("/whatsapp/signup/number", response_model=ChannelAccountOut)
+async def connect_picked_whatsapp_number(
+    request: WhatsAppNumberPickRequest,
+    current_user: User = Depends(require_permissions("manage_organization")),
+    organization: Organization = Depends(get_current_organization),
+    db: Session = Depends(get_db),
+):
+    """Connect the number the person chose from their signup's numbers (see
+    services/whatsapp_number_pick). The id is a selector into the list the
+    server read itself, so no number outside the signup can be connected."""
+    check_signup_access(ChannelType.WHATSAPP.value, current_user)
+    async with logged(organization.id, ChannelType.WHATSAPP.value, "dashboard:pick"):
+        taken = await number_pick.take(db, organization, request.pick_id, request.phone_number_id)
+    out = to_account_out(db, taken.account)
+    if taken.state:
+        relay.settle_choice(taken.state, {"status": relay.CONNECTED, "account": out.model_dump(mode="json")},
+                            number_pick.PICK_NUMBER)
+    return out
 
 
 @router.post("/messenger", response_model=ChannelAccountOut)
@@ -730,7 +778,8 @@ async def list_messenger_signup_pages(
     only the ids and names come back for the picker.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
-    return await messenger_signup_pages(organization, request)
+    async with logged(organization.id, ChannelType.MESSENGER.value, "dashboard"):
+        return await messenger_signup_pages(organization, request)
 
 
 async def messenger_signup_pages(organization: Organization,
@@ -774,7 +823,8 @@ async def connect_messenger_signup(
     webhooks resolve accounts by external id with no org scoping.
     """
     check_signup_access(ChannelType.MESSENGER.value, current_user)
-    account = await connect_signup_page(db, organization, request)
+    async with logged(organization.id, ChannelType.MESSENGER.value, "dashboard:pick"):
+        account = await connect_signup_page(db, organization, request)
     return to_account_out(db, account)
 
 
@@ -818,7 +868,8 @@ async def connect_instagram_login(
     graph.instagram.com rather than the Facebook graph.
     """
     check_signup_access(ChannelType.INSTAGRAM.value, current_user)
-    account = await complete_instagram_login(db, organization, request)
+    async with logged(organization.id, ChannelType.INSTAGRAM.value, "dashboard"):
+        account = await complete_instagram_login(db, organization, request)
     return to_account_out(db, account)
 
 

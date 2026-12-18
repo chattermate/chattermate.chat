@@ -194,6 +194,16 @@ def save_outcome(state: str, outcome: dict) -> None:
         logger.error(f"Could not keep a Meta signup's outcome: {e}")
 
 
+def settle_choice(state: str, outcome: dict, choosing: str) -> None:
+    """A login that ended on a choice for the person (`choosing`, its status)
+    ends again once they made it: the page's other views see how."""
+    try:
+        if (outcome_for(state) or {}).get("status") == choosing:
+            store_state(_OUTCOME, state, json.dumps(outcome), ttl_seconds=RELAY_TTL_SECONDS)
+    except Exception as e:
+        logger.error(f"Could not keep a Meta signup's outcome: {e}")
+
+
 def status(state: str, owner: str) -> Optional[dict]:
     """How the login is going, for whoever registered it; None for anyone else
     or once it has been forgotten."""

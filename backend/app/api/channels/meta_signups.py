@@ -35,7 +35,7 @@ from app.core.auth import get_current_organization, require_permissions
 from app.core.config import is_throwaway_environment
 from app.database import get_db
 from app.models.organization import Organization
-from app.models.schemas.channel import ChannelAccountOut, MessengerPageOut, SignupSessionIn
+from app.models.schemas.channel import ChannelAccountOut, MessengerPageOut, SignupSessionIn, WhatsAppNumberOption
 from app.models.user import User
 from app.services import meta_signup_relay
 from app.services.meta_signup_finish import finish, finisher_for
@@ -100,13 +100,16 @@ class SignupStartIn(BaseModel):
 
 class SignupStatusOut(BaseModel):
     """waiting (Meta's window is open), finishing, connected (with the account),
-    failed (with why), or pick_page (Messenger: the Pages to choose from)."""
+    failed (with why), pick_page (Messenger: the Pages to choose from) or
+    pick_number (WhatsApp: the numbers to choose from, by pick_id)."""
     status: str
     account: Optional[ChannelAccountOut] = None
     error: Optional[str] = None
     pages: Optional[list[MessengerPageOut]] = None
     signup_token: Optional[str] = None
     unavailable_notice: Optional[str] = None
+    pick_id: Optional[str] = None
+    numbers: Optional[list[WhatsAppNumberOption]] = None
 
 
 class LatestSignupOut(SignupStatusOut):

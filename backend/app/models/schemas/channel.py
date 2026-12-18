@@ -261,6 +261,24 @@ class SignupSessionIn(BaseModel):
     ordinary: bool = False
 
 
+class WhatsAppNumberOption(BaseModel):
+    """A number a signup can be for, as the picker shows it (services/whatsapp_number_pick)."""
+    id: str
+    number: str
+    name: str
+    # Its WhatsApp Business Account's name, to tell numbers on several apart
+    account: str
+    # ready, connected (here: choosing it reconnects it), elsewhere (another workspace's), not_verified
+    status: str
+    name_in_review: bool = False
+
+
+class WhatsAppNumberPickRequest(BaseModel):
+    """The number the person chose from a signup's (services/whatsapp_number_pick)."""
+    pick_id: str = Field(..., pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    phone_number_id: str = Field(..., pattern=r"^\d{1,32}$")
+
+
 class MessengerSignupRequest(BaseModel):
     """The code Facebook Login for Business hands back. Unlike WhatsApp's
     Embedded Signup it names no assets — the Pages are ours to look up.

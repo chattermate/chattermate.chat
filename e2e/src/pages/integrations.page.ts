@@ -184,6 +184,27 @@ export class IntegrationsPage {
     })
   }
 
+  /** "Which number should ChatterMate answer?": a signup that can be for several numbers. */
+  whatsAppNumberChoice(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByTestId('whatsapp-number-picker')
+  }
+
+  /** One number's row in that choice, by its number as Meta shows it. */
+  whatsAppNumberOption(number: string, form: Locator = this.whatsAppConnectForm()): Locator {
+    return this.whatsAppNumberChoice(form).getByRole('button').filter({ hasText: number })
+  }
+
+  async chooseWhatsAppNumber(number: string, form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step(`Choose ${number}`, async () => {
+      await this.whatsAppNumberOption(number, form).click()
+    })
+  }
+
+  /** Why a one-click connect didn't go through, as the form says it. */
+  signupError(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('alert')
+  }
+
   /** "Reconnect" in a connect form whose account Meta stopped accepting: back to its signup. */
   async reconnectInForm(form: Locator = this.whatsAppConnectForm()): Promise<void> {
     await step('Reconnect', async () => {

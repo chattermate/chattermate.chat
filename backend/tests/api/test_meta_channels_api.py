@@ -35,7 +35,7 @@ from app.core.application import app
 from app.core.auth import get_current_user, get_current_organization
 from app.core.config import settings
 from app.database import get_db
-from app.api.channels.meta import _seal_signup_pages
+from app.api.channels.meta import CODE_REFUSED, _seal_signup_pages
 from app.channels.base import SendResult
 from app.channels import app_hooks
 from app.repositories.channels import ChannelAccountRepository
@@ -905,7 +905,7 @@ class TestEmbeddedSignupConnect:
             r = client.post(self.ES, json=self.PAYLOAD)
 
         assert r.status_code == 400
-        assert r.json()["detail"] == "Code expired"
+        assert r.json()["detail"] == CODE_REFUSED
 
     def test_exchange_without_token_is_400(self, client):
         """A 200 that carries no token must not connect a tokenless account."""
@@ -1257,7 +1257,7 @@ class TestMessengerSignup:
             r = client.post(self.PAGES, json={
                 "code": "FB-code", "redirect_uri": "https://app.test/meta-oauth-callback.html"})
         assert r.status_code == 400
-        assert r.json()["detail"] == "Code expired"
+        assert r.json()["detail"] == CODE_REFUSED
 
     def test_signup_uses_the_long_lived_token_for_page_lookup(self, client):
         """Page tokens inherit the user token's life, so the lookup must use the

@@ -108,12 +108,33 @@ export interface MessengerSignupPages {
   unavailable_notice?: string | null
 }
 
+/** ready; connected (here: choosing it reconnects it); elsewhere (another workspace's); not_verified */
+export type WhatsAppNumberState = 'ready' | 'connected' | 'elsewhere' | 'not_verified'
+
+/** A number a WhatsApp signup can be for (backend services/whatsapp_number_pick). */
+export interface WhatsAppNumberOption {
+  id: string
+  number: string
+  name: string
+  /** Its WhatsApp Business Account's name, to tell numbers on several apart */
+  account: string
+  status: WhatsAppNumberState
+  name_in_review: boolean
+}
+
+/** A signup that can be for several numbers: the customer chooses one, by pick_id. */
+export interface WhatsAppNumberChoice {
+  pick_id: string
+  numbers: WhatsAppNumberOption[]
+}
+
 /** How a one-click login the server finishes is going (backend api/channels/meta_signups). */
 export type MetaSignupStatus =
   | { status: 'waiting' | 'finishing' }
   | { status: 'connected'; account: ChannelAccount }
   | { status: 'failed'; error: string }
   | ({ status: 'pick_page' } & MessengerSignupPages)
+  | ({ status: 'pick_number' } & WhatsAppNumberChoice)
 
 /** The person's last login, for a page that kept nothing (a phone reloaded it). */
 export type LatestMetaSignup = MetaSignupStatus & {
@@ -349,6 +370,12 @@ const channelsService = {
   },
 
   /** Step 2: connect the picked Page; the backend uses the token it sealed, not ours */
+  /** Connect the number chosen from a WhatsApp signup's (only one it offered). */
+  async connectPickedWhatsAppNumber(payload: { pick_id: string; phone_number_id: string }): Promise<ChannelAccount> {
+    const response = await api.post('/channels/meta/whatsapp/signup/number', payload)
+    return response.data
+  },
+
   async connectMessengerSignup(payload: { signup_token: string; page_id: string }): Promise<ChannelAccount> {
     const response = await api.post('/channels/meta/messenger/signup/connect', payload)
     return response.data
