@@ -26,6 +26,16 @@ export class MetaLoginWindow {
     })
   }
 
+  /**
+   * Back on Meta's last page instead of its "Continue to feature setup": a
+   * phone's tab with nothing to go back to closes, sending nothing back.
+   */
+  async closeWithoutContinuing(): Promise<void> {
+    await step("Back out of Meta's window without continuing", async () => {
+      await this.page.close()
+    })
+  }
+
   /** What the callback page says when it couldn't close itself: how the server's finish went. */
   callbackSays(): Locator {
     return this.page.getByRole('status')
