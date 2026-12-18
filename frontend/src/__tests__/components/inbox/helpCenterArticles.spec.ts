@@ -26,7 +26,7 @@ vi.mock('@/services/helpCenterReader', () => ({ helpCenterReaderService: service
 const toast = vi.hoisted(() => ({ error: vi.fn() }))
 vi.mock('vue-sonner', () => ({ toast }))
 
-import HelpCenterSection from '@/components/inbox/HelpCenterSection.vue'
+import HelpCenterPanel from '@/components/inbox/HelpCenterPanel.vue'
 import HelpCenterButton from '@/components/inbox/HelpCenterButton.vue'
 import { insertIntoReply } from '@/components/inbox/composerHandle'
 import { provideInboxHelpCenter, useReplyTarget, type InboxHelpCenter } from '@/components/inbox/inboxHelpCenter'
@@ -101,7 +101,7 @@ function mountInbox({ ready: isReady = true, withReply = true } = {}): Inbox {
   const Host = defineComponent({
     setup() {
       helpCenter = provideInboxHelpCenter(openDetails)
-      return () => h('div', [withReply ? h(Reply) : null, h(HelpCenterButton), h(HelpCenterSection)])
+      return () => h('div', [withReply ? h(Reply) : null, h(HelpCenterButton), h(HelpCenterPanel)])
     },
   })
   const wrapper = track(mount(Host, { attachTo: document.body }))
@@ -118,27 +118,24 @@ async function openInvoices(wrapper: VueWrapper) {
   await flushPromises()
 }
 
-describe('HelpCenterSection', () => {
-  it('lists every published article in the details panel', async () => {
+describe('HelpCenterPanel', () => {
+  it('lists every published article', async () => {
     const { wrapper } = mountInbox()
     await flushPromises()
-    expect(wrapper.find('h3, h2, h4').exists()).toBe(true)
-    expect(wrapper.text()).toContain('Help center')
     expect(listed(wrapper)).toEqual(['How do I reset my password?', 'Can I change my email?', 'Where are invoices?'])
     expect(service.getHome).toHaveBeenCalledWith('')
   })
 
-  it('is not there when the help center has no published articles, or cannot be read', async () => {
+  it('has no reply box button when the help center has no published articles, or cannot be read', async () => {
     service.getHome.mockResolvedValue({ can_ask: false, topics: [] })
     const empty = mountInbox()
     await flushPromises()
-    expect(empty.wrapper.text()).not.toContain('Help center')
     expect(empty.wrapper.find('[aria-label="Find a help center article"]').exists()).toBe(false)
     forgetHelpCenterArticles()
     service.getHome.mockRejectedValue(new Error('403'))
     const locked = mountInbox()
     await flushPromises()
-    expect(locked.wrapper.text()).not.toContain('Help center')
+    expect(locked.wrapper.find('[aria-label="Find a help center article"]').exists()).toBe(false)
   })
 
   it('searches as you type, and says when nothing matches', async () => {
@@ -230,7 +227,7 @@ describe('HelpCenterSection', () => {
     await button(wrapper, 'Add to reply')!.trigger('click')
     await flushPromises()
     expect(inserted).toEqual([ARTICLE_TEXT])
-    expect(wrapper.findComponent(HelpCenterSection).emitted('inserted')).toHaveLength(1)
+    expect(wrapper.findComponent(HelpCenterPanel).emitted('inserted')).toHaveLength(1)
   })
 
   it('adds the title and public link while the help center is public', async () => {
@@ -241,6 +238,20 @@ describe('HelpCenterSection', () => {
     await button(wrapper, 'Add link')!.trigger('click')
     await flushPromises()
     expect(inserted).toEqual(['Where are invoices?\nhttps://help.acme.com/a/invoices'])
+  })
+
+  it('puts Add to reply on its own row, and Copy text alone below it when there is no link', async () => {
+    const team = mountInbox()
+    await flushPromises()
+    await openInvoices(team.wrapper)
+    expect(team.wrapper.findAll('.actions button').map((b) => [b.text(), b.classes('primary') || b.classes('wide')]))
+      .toEqual([['Add to reply', true], ['Copy text', true]])
+    service.getArticle.mockResolvedValue({ ...ARTICLE, public_url: 'https://help.acme.com/a/invoices' })
+    const pub = mountInbox()
+    await flushPromises()
+    await openInvoices(pub.wrapper)
+    expect(pub.wrapper.findAll('.actions button').map((b) => [b.text(), b.classes('primary') || b.classes('wide')]))
+      .toEqual([['Add to reply', true], ['Add link', false], ['Copy text', false]])
   })
 
   it('reads but adds nothing until the agent may reply', async () => {
@@ -293,13 +304,15 @@ describe('HelpCenterSection', () => {
 })
 
 describe('HelpCenterButton', () => {
-  it('opens the details panel at the help center, back on the list with its search focused', async () => {
+  it('opens the details panel at its Help center tab, back on the list with its search focused', async () => {
     const { wrapper, openDetails, helpCenter } = mountInbox()
     await flushPromises()
+    expect(helpCenter.tab.value).toBe('details')
     await openInvoices(wrapper)
     await wrapper.find('[aria-label="Find a help center article"]').trigger('click')
     await flushPromises()
     expect(openDetails).toHaveBeenCalledTimes(1)
+    expect(helpCenter.tab.value).toBe('help-center')
     expect(helpCenter.focusRequested.value).toBe(false)
     expect(listed(wrapper)).toHaveLength(3)
     expect(document.activeElement).toBe(wrapper.find('input[type="search"]').element)

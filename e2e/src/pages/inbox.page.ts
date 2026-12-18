@@ -401,9 +401,18 @@ export class InboxPage {
     return this.page.getByRole('button', { name: 'Find a help center article' })
   }
 
-  /** The details panel's help center section */
+  /** The details panel's Help center tab, shown when the help center has published articles */
+  get helpCenterTab(): Locator {
+    return this.details.getByRole('tab', { name: 'Help center' })
+  }
+
+  get detailsTab(): Locator {
+    return this.details.getByRole('tab', { name: 'Details' })
+  }
+
+  /** What the Help center tab shows */
   get helpCenter(): Locator {
-    return this.details.getByRole('region', { name: 'Help center' })
+    return this.details.getByRole('tabpanel', { name: 'Help center' })
   }
 
   helpCenterArticle(question: string): Locator {
@@ -415,13 +424,27 @@ export class InboxPage {
     return this.helpCenter.getByRole('button', { name, exact: true })
   }
 
-  /** From the reply box: opens the details panel at its help center and searches it */
+  get helpCenterSearch(): Locator {
+    return this.helpCenter.getByRole('searchbox', { name: 'Search help center articles' })
+  }
+
+  /** From the reply box: opens the details panel at its Help center tab and searches it */
   async searchHelpCenter(text: string): Promise<void> {
     await step(`Agent searches the help center for "${text}" from the reply box`, async () => {
       await this.helpCenterButton.click()
-      const search = this.helpCenter.getByRole('searchbox', { name: 'Search help center articles' })
-      await expect(search).toBeFocused()
-      await search.fill(text)
+      await expect(this.helpCenterTab).toHaveAttribute('aria-selected', 'true')
+      await expect(this.helpCenterSearch).toBeFocused()
+      await this.helpCenterSearch.fill(text)
+    })
+  }
+
+  /** From the details panel: opens it if closed, then its Help center tab, and searches it */
+  async searchHelpCenterTab(text: string): Promise<void> {
+    await step(`Agent opens the Help center tab and searches for "${text}"`, async () => {
+      if (!(await this.details.isVisible())) await this.detailsToggle.click()
+      await expect(this.detailsTab).toHaveAttribute('aria-selected', 'true')
+      await this.helpCenterTab.click()
+      await this.helpCenterSearch.fill(text)
     })
   }
 

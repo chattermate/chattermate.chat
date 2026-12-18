@@ -2,7 +2,7 @@ import {
   test, expect, askForAPerson, createArticle, enableHelpCenter, setArticleStatus, unique, unpublishHelpCenter,
 } from '@e2e'
 
-// An agent replying in the inbox opens the help center in the details panel,
+// An agent replying in the inbox opens the details panel's Help center tab,
 // reads an article in full, and adds it to the reply to edit before sending.
 // While the help center is kept for the team they add the answer as text, and
 // there is no link to add, since it would not open for the customer; while it
@@ -44,7 +44,7 @@ test('an agent reads a team-only article in the details panel and adds it to a r
   await expect(widget.lastAgentMessage()).toContainText(`Wait for ${code}`)
 })
 
-test('an agent adds a public article to a reply as its title and link @help-center @inbox', async ({ adminApi, agent, widget, inbox, llm }) => {
+test('an agent opens the Help center tab and adds a public article to a reply as its title and link @help-center @inbox', async ({ adminApi, agent, widget, inbox, llm }) => {
   const site = await enableHelpCenter(adminApi)
   const code = unique('HCP')
   const question = `Where are my invoices ${code}?`
@@ -56,7 +56,7 @@ test('an agent adds a public article to a reply as its title and link @help-cent
   await inbox.takeOver()
 
   await inbox.messageInput.fill('Here you go:')
-  await inbox.searchHelpCenter(code)
+  await inbox.searchHelpCenterTab(code)
   await inbox.readArticle(question)
   await expect(inbox.helpCenter).toContainText('Open Billing and pick a month.')
   await inbox.addArticleToReply('Add link')

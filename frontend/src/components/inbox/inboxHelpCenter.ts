@@ -26,6 +26,9 @@ export interface ReplyTarget {
   insert: (text: string) => Promise<void>
 }
 
+/** The details panel's tabs; the help center one shows only when it has articles */
+export type DetailsTab = 'details' | 'help-center'
+
 /**
  * The inbox's link between the reply box and the help center in the details
  * panel, which are not parent and child. InboxShell provides it; the composer
@@ -34,9 +37,11 @@ export interface ReplyTarget {
  */
 export interface InboxHelpCenter {
   reply: ShallowRef<ReplyTarget | null>
+  /** The details panel's open tab, kept while the agent moves between chats */
+  tab: Ref<DetailsTab>
   /** The section should come into view with its search focused */
   focusRequested: Ref<boolean>
-  /** Opens the details panel at the help center */
+  /** Opens the details panel at its Help center tab */
   open: () => void
 }
 
@@ -44,13 +49,14 @@ export const INBOX_HELP_CENTER: InjectionKey<InboxHelpCenter> = Symbol('inboxHel
 
 /** For InboxShell: `openDetails` shows the details panel if it is closed. */
 export function provideInboxHelpCenter(openDetails: () => void): InboxHelpCenter {
-  const focusRequested = ref(false)
   const helpCenter: InboxHelpCenter = {
     reply: shallowRef(null),
-    focusRequested,
+    tab: ref<DetailsTab>('details'),
+    focusRequested: ref(false),
     open() {
       openDetails()
-      focusRequested.value = true
+      helpCenter.tab.value = 'help-center'
+      helpCenter.focusRequested.value = true
     },
   }
   provide(INBOX_HELP_CENTER, helpCenter)

@@ -19,9 +19,10 @@ limitations under the License.
  * Beside the thread: who the customer is, the facts of this conversation and
  * its linked ticket. The enterprise module adds to it (customer history,
  * Shopify orders, previous conversations); in open source those slots are
- * empty. Last comes the help center, to read an article and add it to the
- * reply. Scrolls on its own; below 1440px it opens over the thread as a
- * drawer (InboxShell).
+ * empty. While the help center has published articles, a Help center tab
+ * beside Details finds and reads one to add to the reply; without articles
+ * there is no tab bar. Scrolls on its own; below 1440px it opens over the
+ * thread as a drawer (InboxShell).
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -37,7 +38,11 @@ import { formatShortDate } from '@/utils/shortDate'
 import { navIconSvg } from '@/components/layout/navIcons'
 import LinkedTicketCard from '@/components/tickets/LinkedTicketCard.vue'
 import DetailsFacts from './DetailsFacts.vue'
-import HelpCenterSection from './HelpCenterSection.vue'
+import DetailsTabs from './DetailsTabs.vue'
+import HelpCenterPanel from './HelpCenterPanel.vue'
+import { detailsPanelId, detailsTabId } from './detailsTabs'
+import { useInboxHelpCenter, type DetailsTab } from './inboxHelpCenter'
+import { useHelpCenterArticlesAvailable } from '@/composables/useHelpCenterArticlesAvailable'
 import { avatarTone, customerName, transferReasonLabel, type DetailsFact } from './inboxPresentation'
 
 const props = defineProps<{
@@ -59,6 +64,16 @@ const canViewTickets = permissionChecks.canViewTickets()
 const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const InboxCustomerFacts = enterpriseComponent(moduleImports.inboxCustomerFacts)
 const InboxDetailsSections = enterpriseComponent(moduleImports.inboxDetailsSections)
+
+// The tab is the inbox's (InboxShell), so it holds while the agent moves between chats
+const { available: hasHelpCenter } = useHelpCenterArticlesAvailable()
+const chosenTab = useInboxHelpCenter()?.tab ?? ref<DetailsTab>('details')
+const tab = computed<DetailsTab>(() => (hasHelpCenter.value ? chosenTab.value : 'details'))
+// Its articles load the first time the tab opens, not with every chat's details
+const helpCenterOpened = ref(false)
+watch(tab, (open) => { if (open === 'help-center') helpCenterOpened.value = true }, { immediate: true })
+const tabPanel = (id: DetailsTab) =>
+  hasHelpCenter.value ? { id: detailsPanelId(id), role: 'tabpanel', 'aria-labelledby': detailsTabId(id) } : {}
 
 const name = computed(() => customerName(props.chat.customer))
 const contact = computed(() => {
@@ -194,33 +209,39 @@ function jumpToHandover() {
       <InboxCustomerFacts :chat="chat" />
     </div>
 
-    <section class="section">
-      <h3 class="section-heading">
-        <button
-          type="button"
-          class="section-toggle"
-          :aria-expanded="conversationOpen"
-          aria-controls="details-conversation"
-          @click="conversationOpen = !conversationOpen"
-        >
-          Conversation
-          <span class="chevron" :class="{ open: conversationOpen }" aria-hidden="true" v-html="navIconSvg('chevronDown', 12)"></span>
-        </button>
-      </h3>
-      <div v-show="conversationOpen" id="details-conversation" class="section-body">
-        <DetailsFacts :facts="conversationFacts" />
-        <button v-if="hasHandover" type="button" class="link-btn" @click="jumpToHandover">Jump to handover summary</button>
-      </div>
-    </section>
+    <DetailsTabs v-if="hasHelpCenter" v-model="chosenTab" />
 
-    <section v-if="canViewTickets" class="section ticket-section">
-      <LinkedTicketCard :session-id="chat.session_id" />
-    </section>
+    <div v-show="tab === 'details'" class="tab-body" v-bind="tabPanel('details')">
+      <section class="section">
+        <h3 class="section-heading">
+          <button
+            type="button"
+            class="section-toggle"
+            :aria-expanded="conversationOpen"
+            aria-controls="details-conversation"
+            @click="conversationOpen = !conversationOpen"
+          >
+            Conversation
+            <span class="chevron" :class="{ open: conversationOpen }" aria-hidden="true" v-html="navIconSvg('chevronDown', 12)"></span>
+          </button>
+        </h3>
+        <div v-show="conversationOpen" id="details-conversation" class="section-body">
+          <DetailsFacts :facts="conversationFacts" />
+          <button v-if="hasHandover" type="button" class="link-btn" @click="jumpToHandover">Jump to handover summary</button>
+        </div>
+      </section>
 
-    <InboxDetailsSections :chat="chat" @open-conversation="emit('open-conversation', $event)" />
+      <section v-if="canViewTickets" class="section ticket-section">
+        <LinkedTicketCard :session-id="chat.session_id" />
+      </section>
 
-    <!-- Over the thread (a drawer, or a phone's own page): get out of the way of the reply -->
-    <HelpCenterSection @inserted="overlay && emit('close')" />
+      <InboxDetailsSections :chat="chat" @open-conversation="emit('open-conversation', $event)" />
+    </div>
+
+    <div v-if="hasHelpCenter" v-show="tab === 'help-center'" v-bind="tabPanel('help-center')">
+      <!-- Over the thread (a drawer, or a phone's own page): get out of the way of the reply -->
+      <HelpCenterPanel v-if="helpCenterOpened" @inserted="overlay && emit('close')" />
+    </div>
   </aside>
 </template>
 
@@ -237,6 +258,11 @@ function jumpToHandover() {
 
 .details.overlay {
   box-shadow: var(--shadow-lg, -12px 0 32px rgba(0, 0, 0, 0.35));
+}
+
+.tab-body {
+  display: flex;
+  flex-direction: column;
 }
 
 .customer {

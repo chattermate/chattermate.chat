@@ -18,17 +18,15 @@ limitations under the License.
 
 <script setup lang="ts">
 /**
- * The help center in the inbox's details panel: search the published articles,
- * open one to read it in full, then add it to the reply, add its link or copy
- * it (HelpCenterArticle). Shown only when the help center has published
- * articles. The reply box's help center button opens the panel here, with the
- * search focused.
+ * The details panel's Help center tab: search the published articles, open
+ * one to read it in full, then add it to the reply, add its link or copy it
+ * (HelpCenterArticle). DetailsPanel shows the tab only when the help center
+ * has published articles. The reply box's help center button opens it, with
+ * the search focused.
  */
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useArticleSearch } from '@/composables/useArticleSearch'
-import { useHelpCenterArticlesAvailable } from '@/composables/useHelpCenterArticlesAvailable'
 import { READER_SEARCH_MAX_CHARS } from '@/composables/useHelpCenterReader'
-import DetailsSection from './DetailsSection.vue'
 import HelpCenterArticle from './HelpCenterArticle.vue'
 import { useInboxHelpCenter } from './inboxHelpCenter'
 
@@ -37,19 +35,12 @@ const emit = defineEmits<{
   (e: 'inserted'): void
 }>()
 
-const { available } = useHelpCenterArticlesAvailable()
 const { articles, hidden, search, loading, error, load } = useArticleSearch()
 const helpCenter = useInboxHelpCenter()
 const openSlug = ref<string | null>(null)
 const searchBox = ref<HTMLInputElement | null>(null)
-let loaded = false
 
-watch(available, (isAvailable) => {
-  if (isAvailable && !loaded) {
-    loaded = true
-    void load()
-  }
-}, { immediate: true })
+onMounted(load)
 
 async function focusSearch() {
   await nextTick()
@@ -63,7 +54,7 @@ function backToList() {
 
 // The reply box's button asked for the help center
 watch(
-  () => !!helpCenter?.focusRequested.value && available.value,
+  () => !!helpCenter?.focusRequested.value,
   (requested) => {
     if (!requested || !helpCenter) return
     helpCenter.focusRequested.value = false
@@ -75,7 +66,7 @@ watch(
 </script>
 
 <template>
-  <DetailsSection v-if="available" heading="Help center">
+  <div class="hc-panel">
     <HelpCenterArticle
       v-if="openSlug"
       :slug="openSlug"
@@ -112,10 +103,14 @@ watch(
       </p>
       <p v-if="hidden && articles.length" class="note">{{ hidden }} more. Search to find them.</p>
     </div>
-  </DetailsSection>
+  </div>
 </template>
 
 <style scoped>
+.hc-panel {
+  padding: 12px 16px 16px;
+}
+
 .hc-list {
   display: flex;
   flex-direction: column;

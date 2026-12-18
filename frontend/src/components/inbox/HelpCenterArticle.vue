@@ -104,7 +104,7 @@ function follow(path: string) {
           @click="addToReply(plainText)"
         >Add to reply</button>
         <button v-if="publicUrl" type="button" class="action" :disabled="!canAdd" @click="addLink">Add link</button>
-        <button type="button" class="action" :disabled="!plainText" @click="copy(plainText)">
+        <button type="button" class="action" :class="{ wide: !publicUrl }" :disabled="!plainText" @click="copy(plainText)">
           {{ copied ? 'Copied' : 'Copy text' }}
         </button>
       </div>
@@ -182,14 +182,21 @@ function follow(path: string) {
   background: var(--surface);
 }
 
+/* Add to reply on its own row; Add link and Copy text share the next one (Copy text alone when there is no link) */
 .actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 
+.action.primary,
+.action.wide {
+  grid-column: 1 / -1;
+}
+
 .action {
-  height: 30px;
+  min-width: 0;
+  height: 32px;
   padding: 0 12px;
   border: 1px solid var(--o12);
   border-radius: 8px;
