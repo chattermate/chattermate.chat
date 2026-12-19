@@ -22,6 +22,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.help_center import HelpCenterSettings, SSLStatus
+from app.models.agent import Agent
 from app.repositories.help_center import HelpCenterRepository
 from app.services.help_center_access import help_center_allowed
 from app.services.help_center_seo import site_url
@@ -47,3 +48,16 @@ def _reachable_url(row: HelpCenterSettings) -> str:
     if row.domain_verified and row.ssl_status != SSLStatus.ACTIVE:
         return slug_url(row).rstrip("/")
     return site_url(row)
+
+
+def offers_help_center(agent: Agent) -> bool:
+    """The agent's widget switch for the help center (on unless turned off)."""
+    customization = getattr(agent, "customization", None)
+    return getattr(customization, "show_help_center_link", True) is not False
+
+
+def widget_help_center_url(db: Session, agent: Agent) -> Optional[str]:
+    """What the agent's widget links to: the live site, unless its switch is off."""
+    if not offers_help_center(agent):
+        return None
+    return help_center_url(db, agent.organization_id)

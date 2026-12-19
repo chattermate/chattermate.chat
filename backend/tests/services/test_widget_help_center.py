@@ -14,13 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.services import widget_help_center
-from app.services.widget_help_center import help_center_url
+from app.services.widget_help_center import help_center_url, offers_help_center, widget_help_center_url
 
 
 @pytest.fixture
@@ -93,3 +94,22 @@ def _mode(mode):
     stack.enter_context(patch("app.services.help_center_settings.settings.HELP_CENTER_BASE_DOMAIN", "help.example"))
     stack.enter_context(patch("app.services.help_center_settings.settings.BACKEND_URL", "https://api.acme.example/"))
     return stack
+
+
+class TestTheWidgetsSwitch:
+    def test_on_by_default(self):
+        assert offers_help_center(SimpleNamespace(customization=None))
+        assert offers_help_center(SimpleNamespace(customization=SimpleNamespace(show_help_center_link=True)))
+
+    def test_off_links_nothing(self, db, test_organization_id, allowed):
+        _site(db, test_organization_id, enabled=True, slug="acme")
+        agent = SimpleNamespace(organization_id=test_organization_id,
+                                customization=SimpleNamespace(show_help_center_link=False))
+        assert widget_help_center_url(db, agent) is None
+
+    def test_on_links_the_live_site(self, db, test_organization_id, allowed):
+        _site(db, test_organization_id, enabled=True, slug="acme")
+        agent = SimpleNamespace(organization_id=test_organization_id,
+                                customization=SimpleNamespace(show_help_center_link=True))
+        with _mode("subdomain"):
+            assert widget_help_center_url(db, agent) == "https://acme.help.example"

@@ -19,16 +19,26 @@ every-page quick actions; at most three, no repeats, icons by source.
 """
 
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
 from app.models.faq import FAQ
+from app.services import page_suggestions
 from app.services.page_suggestions import _matches, every_page_labels, keyword_icon, normalise_url, suggestions_for
 
 
-def _agent(actions):
-    return SimpleNamespace(customization=SimpleNamespace(quick_actions=actions))
+def _agent(actions, show_help_center_link=True):
+    return SimpleNamespace(customization=SimpleNamespace(quick_actions=actions,
+                                                         show_help_center_link=show_help_center_link))
+
+
+@pytest.fixture(autouse=True)
+def live_help_center():
+    """The org's help center is live for visitors unless a test says otherwise."""
+    with patch.object(page_suggestions, "help_center_url", return_value="https://help.example") as url:
+        yield url
 
 
 def _faq(db, org_id, question, url, status="published", yes=0, no=0, category="General"):
@@ -90,6 +100,19 @@ class TestSuggestions:
         assert [i["label"] for i in result["items"]] == ["Do you ship to Canada?", "How long is delivery?"]
         assert result["items"][1]["icon"] == "shipping" and result["items"][0]["icon"] == "article"
         assert result["heading"] == "page"
+
+    def test_no_articles_while_the_help_center_is_not_live(self, db, test_organization_id, live_help_center):
+        # Off, unpublished or off the plan: kept for the team, its titles stay hidden
+        page = "https://shop.example/pages/shipping"
+        _faq(db, test_organization_id, "Do you ship to Canada?", page)
+        live_help_center.return_value = None
+        assert suggestions_for(db, test_organization_id, _agent([]), page)["items"] == []
+
+    def test_no_articles_when_the_widget_hides_the_help_center(self, db, test_organization_id):
+        page = "https://shop.example/pages/shipping"
+        _faq(db, test_organization_id, "Do you ship to Canada?", page)
+        agent = _agent(["Track my order"], show_help_center_link=False)
+        assert [i["label"] for i in suggestions_for(db, test_organization_id, agent, page)["items"]] == ["Track my order"]
 
     def test_another_orgs_faqs_never_show(self, db, test_organization_id):
         page = "https://shop.example/pages/shipping"

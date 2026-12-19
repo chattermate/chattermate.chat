@@ -70,6 +70,8 @@ const asyncNoop = async () => {}
 const startStateFields = (c: Partial<AgentCustomization>) => JSON.stringify([
     c.welcome_title || '', c.welcome_subtitle || '', c.welcome_message || '',
     (c.quick_actions || []).filter(action => !!action),
+    // The help center row; unset is on
+    c.show_help_center_link !== false,
 ])
 
 /**

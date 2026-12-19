@@ -14,10 +14,11 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
-import { defineComponent, h, inject, nextTick, ref } from 'vue'
+import { defineComponent, h, inject, nextTick, ref, shallowRef } from 'vue'
 import { COMPOSER_HANDLE } from '@/components/inbox/composerHandle'
+import { INBOX_HELP_CENTER, provideInboxHelpCenter, type InboxHelpCenter } from '@/components/inbox/inboxHelpCenter'
 import ThreadHeader from '@/components/inbox/ThreadHeader.vue'
 import ThreadBanner from '@/components/inbox/ThreadBanner.vue'
 import HandoverSummaryCard from '@/components/inbox/HandoverSummaryCard.vue'
@@ -36,6 +37,12 @@ vi.mock('@/utils/permissions', () => ({
   permissionChecks: { canViewTickets: () => false, canViewPeople: () => true, canManageOrganization: () => admin.yes },
 }))
 vi.mock('@/services/user', () => ({ userService: { getUserId: () => 'me' } }))
+// The composer's help center button: shown only when the help center has articles
+const helpCenter = vi.hoisted(() => ({ hasArticles: false }))
+vi.mock('@/composables/useHelpCenterArticlesAvailable', async () => {
+  const { ref: vueRef } = await import('vue')
+  return { useHelpCenterArticlesAvailable: () => ({ available: vueRef(helpCenter.hasArticles) }) }
+})
 const screen = vi.hoisted(() => ({ mobile: false, touch: false }))
 vi.mock('@/composables/useBreakpoint', async () => {
   const { ref: vueRef } = await import('vue')
@@ -534,6 +541,107 @@ describe('DetailsPanel', () => {
     await drawer.find('[aria-label="Close details"]').trigger('click')
     expect(drawer.emitted('close')).toHaveLength(1)
   })
+
+  describe('Help center tab', () => {
+    const HelpCenterPanel = defineComponent({ name: 'HelpCenterPanel', emits: ['inserted'], render: () => h('div', { class: 'hc' }, 'articles') })
+    const mountTabbed = (overlay = false, helpCenter?: InboxHelpCenter) =>
+      mount(DetailsPanel, {
+        props: { chat: chat(), overlay },
+        attachTo: document.body,
+        global: {
+          stubs: { HelpCenterPanel },
+          provide: helpCenter ? { [INBOX_HELP_CENTER as symbol]: helpCenter } : {},
+        },
+      })
+    const inbox = (): InboxHelpCenter => ({ reply: shallowRef(null), tab: ref('details'), focusRequested: ref(false), open: () => {} })
+    const tabs = (wrapper: ReturnType<typeof mountTabbed>) =>
+      wrapper.findAll('[role="tab"]').map((t) => `${t.text()}:${t.attributes('aria-selected')}:${t.attributes('tabindex')}`)
+
+    beforeEach(() => { helpCenter.hasArticles = true })
+    afterEach(() => { helpCenter.hasArticles = false })
+
+    it('is not there without published articles: the panel is as it always was', () => {
+      helpCenter.hasArticles = false
+      const wrapper = mountTabbed()
+      expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+      expect(wrapper.find('[role="tabpanel"]').exists()).toBe(false)
+      expect(wrapper.find('#details-conversation').isVisible()).toBe(true)
+      expect(wrapper.findComponent(HelpCenterPanel).exists()).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('opens on Details, under the customer, and loads the articles only once its tab is chosen', async () => {
+      const wrapper = mountTabbed()
+      expect(wrapper.find('.customer + [role="tablist"]').exists()).toBe(true)
+      expect(tabs(wrapper)).toEqual(['Details:true:0', 'Help center:false:-1'])
+      const details = wrapper.find('#details-panel-details')
+      expect(details.attributes('role')).toBe('tabpanel')
+      expect(details.attributes('aria-labelledby')).toBe('details-tab-details')
+      expect(details.find('#details-conversation').isVisible()).toBe(true)
+      expect(wrapper.findComponent(HelpCenterPanel).exists()).toBe(false)
+
+      await wrapper.find('#details-tab-help-center').trigger('click')
+      expect(tabs(wrapper)).toEqual(['Details:false:-1', 'Help center:true:0'])
+      expect(details.isVisible()).toBe(false)
+      expect(wrapper.find('#details-panel-help-center').isVisible()).toBe(true)
+      expect(wrapper.findComponent(HelpCenterPanel).exists()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('moves between the tabs with the arrow keys, Home and End', async () => {
+      const wrapper = mountTabbed()
+      const list = wrapper.find('[role="tablist"]')
+      await list.trigger('keydown', { key: 'ArrowRight' })
+      await nextTick()
+      expect(tabs(wrapper)[1]).toBe('Help center:true:0')
+      expect(document.activeElement).toBe(wrapper.find('#details-tab-help-center').element)
+      await list.trigger('keydown', { key: 'ArrowRight' })
+      await nextTick()
+      expect(tabs(wrapper)[0]).toBe('Details:true:0')
+      await list.trigger('keydown', { key: 'End' })
+      expect(tabs(wrapper)[1]).toBe('Help center:true:0')
+      await list.trigger('keydown', { key: 'Home' })
+      expect(tabs(wrapper)[0]).toBe('Details:true:0')
+      await list.trigger('keydown', { key: 'ArrowLeft' })
+      expect(tabs(wrapper)[1]).toBe('Help center:true:0')
+      wrapper.unmount()
+    })
+
+    it('keeps the chosen tab from chat to chat, and in the next drawer', async () => {
+      const shared = inbox()
+      const first = mountTabbed(true, shared)
+      await first.find('#details-tab-help-center').trigger('click')
+      await first.setProps({ chat: chat({ session_id: 'other' }) })
+      expect(tabs(first)[1]).toBe('Help center:true:0')
+      first.unmount()
+      const next = mountTabbed(true, shared)
+      expect(tabs(next)[1]).toBe('Help center:true:0')
+      expect(next.findComponent(HelpCenterPanel).exists()).toBe(true)
+      next.unmount()
+    })
+
+    it('shows Details when a remembered Help center tab has no articles any more', () => {
+      const shared = inbox()
+      shared.tab.value = 'help-center'
+      helpCenter.hasArticles = false
+      const wrapper = mountTabbed(false, shared)
+      expect(wrapper.find('#details-conversation').isVisible()).toBe(true)
+      wrapper.unmount()
+    })
+
+    it('gets out of the way of the reply once an article goes in, as a drawer only', async () => {
+      const shared = inbox()
+      shared.tab.value = 'help-center'
+      const inline = mountTabbed(false, shared)
+      inline.findComponent(HelpCenterPanel).vm.$emit('inserted')
+      expect(inline.emitted('close')).toBeUndefined()
+      const drawer = mountTabbed(true, shared)
+      drawer.findComponent(HelpCenterPanel).vm.$emit('inserted')
+      expect(drawer.emitted('close')).toHaveLength(1)
+      inline.unmount()
+      drawer.unmount()
+    })
+  })
 })
 
 describe('ThreadComposer', () => {
@@ -652,6 +760,56 @@ describe('ThreadComposer tools (#tools)', () => {
 
   it('shows no reply tools while writing a note', () => {
     expect(mountWithTool({ mode: 'note' }).find('.tool').exists()).toBe(false)
+  })
+
+  it('offers the help center in a reply, not in a note', () => {
+    helpCenter.hasArticles = true
+    try {
+      const button = '[aria-label="Find a help center article"]'
+      const inInbox = (props: Record<string, unknown> = {}) =>
+        mount(ThreadComposer, {
+          props: {
+            modelValue: '', mode: 'reply', canReply: true, canTakeOver: false, canSend: true, hasFiles: false,
+            showTemplateNotice: false, teammates: [], ...props,
+          },
+          global: { provide: { [INBOX_HELP_CENTER as symbol]: { reply: shallowRef(null), tab: ref('details'), focusRequested: ref(false), open: () => {} } } },
+        })
+      expect(inInbox().find(button).exists()).toBe(true)
+      expect(inInbox({ mode: 'note' }).find(button).exists()).toBe(false)
+      // Outside the inbox there is no details panel to open
+      expect(mountWithTool().find(button).exists()).toBe(false)
+    } finally {
+      helpCenter.hasArticles = false
+    }
+  })
+
+  it('takes an article from the details panel into the reply, leaving a note for it', async () => {
+    let target!: InboxHelpCenter
+    const text = ref('Started a note')
+    const mode = ref<'reply' | 'note'>('note')
+    const canSend = ref(false)
+    const Host = defineComponent({
+      setup() {
+        target = provideInboxHelpCenter(() => {})
+        return () => h(ThreadComposer, {
+          modelValue: text.value, 'onUpdate:modelValue': (v: string) => { text.value = v },
+          mode: mode.value, 'onUpdate:mode': (v: 'reply' | 'note') => { mode.value = v },
+          canReply: true, canTakeOver: false, canSend: canSend.value, hasFiles: false,
+          showTemplateNotice: false, teammates: [],
+        })
+      },
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    const reply = target.reply.value!
+    expect(reply.ready.value).toBe(false)
+    canSend.value = true
+    await nextTick()
+    expect(reply.ready.value).toBe(true)
+    await reply.insert('Open Billing.')
+    expect(mode.value).toBe('reply')
+    expect(text.value).toBe('Started a note\nOpen Billing.')
+    wrapper.unmount()
+    expect(target.reply.value).toBeNull()
   })
 })
 

@@ -17,7 +17,7 @@ limitations under the License.
 <script setup lang="ts" name="BottomNav">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { useNavItems, navIconSvg, formatBadgeCount } from './navItems'
+import { useNavItems, navIconSvg, navItemCovers, formatBadgeCount, type NavItem } from './navItems'
 
 const props = defineProps<{
     unreadCount?: number
@@ -33,11 +33,12 @@ const emit = defineEmits<{
 const route = useRoute()
 const { primaryNavItems, moreNavItems } = useNavItems()
 
-const isActive = (path?: string) => !!path && route.path.startsWith(path)
+// The sidebar's rule, so a link is active on the pages it stands for too (Help center on /faq)
+const isActive = (item: NavItem) => navItemCovers(item, route.path)
 
 // More is "active" while its sheet is open or when the current page lives in it
 const moreActive = computed(() =>
-    props.moreOpen || moreNavItems.value.some(item => isActive(item.to))
+    props.moreOpen || moreNavItems.value.some(item => isActive(item))
 )
 
 const badgeText = computed(() => formatBadgeCount(props.unreadCount))
@@ -50,7 +51,7 @@ const badgeText = computed(() => formatBadgeCount(props.unreadCount))
             :key="item.to"
             :to="item.to!"
             class="bottom-nav-item"
-            :class="{ active: isActive(item.to) }"
+            :class="{ active: isActive(item) }"
         >
             <span class="bottom-nav-icon" v-html="navIconSvg(item.icon, 24)"></span>
             <span class="bottom-nav-label">{{ item.label }}</span>

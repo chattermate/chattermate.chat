@@ -35,7 +35,7 @@ vi.mock('@/composables/useEnterpriseFeatures', () => ({
   useEnterpriseFeatures: () => ({ hasEnterpriseModule: false }),
 }))
 
-const routes = ['/conversations', '/people', '/ai-agents', '/analytics', '/knowledge'].map(
+const routes = ['/conversations', '/people', '/ai-agents', '/analytics', '/knowledge', '/help-center', '/faq'].map(
   (path) => ({ path, component: { template: '<div />' } })
 )
 routes.push({ path: '/', component: { template: '<div />' } })
@@ -65,6 +65,14 @@ describe('BottomNav', () => {
 
   it('marks More active when on an overflow route', async () => {
     const wrapper = await mountNav({}, '/knowledge')
+    const active = wrapper.findAll('.bottom-nav-item.active')
+    expect(active).toHaveLength(1)
+    expect(active[0].text()).toContain('More')
+  })
+
+  // The help center editor sits behind the Help center link, in the sheet
+  it('marks More active on the help center editor too', async () => {
+    const wrapper = await mountNav({}, '/faq')
     const active = wrapper.findAll('.bottom-nav-item.active')
     expect(active).toHaveLength(1)
     expect(active[0].text()).toContain('More')

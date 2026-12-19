@@ -40,7 +40,8 @@ vi.mock('@/composables/useFeatureLock', () => ({
 }))
 
 import AgentChatPreviewPanel from '@/components/agent/AgentChatPreviewPanel.vue'
-import { PREVIEW_SAMPLE_COPY } from '@/webclient/copy'
+import api from '@/services/api'
+import { PANEL_COPY, PREVIEW_SAMPLE_COPY } from '@/webclient/copy'
 
 const LOOK = { chat_style: 'SUNRISE', chat_background_color: '#ffffff' }
 
@@ -60,6 +61,7 @@ describe('AgentChatPreviewPanel', () => {
     state.currentPlan = null
     state.hasEnterpriseModule = true
     state.quickActionsLocked = false
+    vi.mocked(api.get).mockReset().mockResolvedValue({ data: { url: null } })
   })
 
   it('previews the panel with the sample conversation', async () => {
@@ -122,5 +124,54 @@ describe('AgentChatPreviewPanel', () => {
     expect(wrapper.text()).not.toContain('Hello?')
     expect((box.element as HTMLTextAreaElement).value).toBe('Hello?')
     wrapper.unmount()
+  })
+
+  describe('the help center row', () => {
+    const START = { ...LOOK, quick_actions: ['Track my order'] }
+    const liveSite = () => vi.mocked(api.get).mockResolvedValue({ data: { url: 'https://help.acme.test' } })
+    // The row is on the start state; editing quick actions brings the preview there
+    const atStart = async (customization: Record<string, unknown> = START) => {
+      const wrapper = render()
+      await flushPromises()
+      await wrapper.setProps({ customization: customization as never })
+      return wrapper
+    }
+
+    it('shows while the help center is public and the switch is on', async () => {
+      liveSite()
+      const wrapper = await atStart()
+      expect(api.get).toHaveBeenCalledWith('/help-center/reader/site')
+      expect(wrapper.text()).toContain('Track my order')
+      expect(wrapper.text()).toContain(PANEL_COPY.helpCenter)
+      wrapper.unmount()
+    })
+
+    it('goes as soon as the switch is turned off, and turning it off shows where', async () => {
+      liveSite()
+      const wrapper = render()
+      await flushPromises()
+      // From the sample conversation: switching it off brings the start state up
+      await wrapper.setProps({ customization: { ...LOOK, show_help_center_link: false } as never })
+      expect(wrapper.text()).not.toContain(PREVIEW_SAMPLE_COPY.question)
+      expect(wrapper.text()).not.toContain(PANEL_COPY.helpCenter)
+      await wrapper.setProps({ customization: { ...LOOK, show_help_center_link: true } as never })
+      expect(wrapper.text()).toContain(PANEL_COPY.helpCenter)
+      wrapper.unmount()
+    })
+
+    it('is never shown for a help center that is not public', async () => {
+      const wrapper = await atStart()
+      expect(wrapper.text()).toContain('Track my order')
+      expect(wrapper.text()).not.toContain(PANEL_COPY.helpCenter)
+      wrapper.unmount()
+    })
+
+    it('is left out when the address cannot be fetched', async () => {
+      vi.mocked(api.get).mockRejectedValue(new Error('offline'))
+      const wrapper = await atStart()
+      expect(wrapper.text()).toContain('Track my order')
+      expect(wrapper.text()).not.toContain(PANEL_COPY.helpCenter)
+      wrapper.unmount()
+    })
   })
 })

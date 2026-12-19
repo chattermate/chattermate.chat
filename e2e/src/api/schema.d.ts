@@ -2649,6 +2649,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/help-center/reader": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reader Home */
+        get: operations["reader_home_api_v1_help_center_reader_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reader Site
+         * @description The public site's address when it is live for visitors, else null (the
+         *     widget preview shows its help center row from this).
+         */
+        get: operations["reader_site_api_v1_help_center_reader_site_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/articles/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reader Article Page */
+        get: operations["reader_article_page_api_v1_help_center_reader_articles__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reader Ask */
+        post: operations["reader_ask_api_v1_help_center_reader_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/knowledge/upload/pdf": {
         parameters: {
             query?: never;
@@ -7436,6 +7508,11 @@ export interface components {
              * @default false
              */
             allow_new_chat: boolean | null;
+            /**
+             * Show Help Center Link
+             * @default true
+             */
+            show_help_center_link: boolean | null;
         };
         /** CustomizationResponse */
         CustomizationResponse: {
@@ -7514,6 +7591,11 @@ export interface components {
              * @default false
              */
             allow_new_chat: boolean | null;
+            /**
+             * Show Help Center Link
+             * @default true
+             */
+            show_help_center_link: boolean | null;
             /** Id */
             id: number;
             /**
@@ -9916,6 +9998,70 @@ export interface components {
              * @default false
              */
             mark_reviewed: boolean;
+        };
+        /** ReaderAnswer */
+        ReaderAnswer: {
+            /** Answer */
+            answer: string;
+        };
+        /** ReaderArticle */
+        ReaderArticle: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+            /** Category */
+            category?: string | null;
+            /** Answer Html */
+            answer_html: string;
+            /** Read Time */
+            read_time: string;
+            /** Related */
+            related: components["schemas"]["ReaderArticleLink"][];
+            /** Public Url */
+            public_url?: string | null;
+        };
+        /** ReaderArticleLink */
+        ReaderArticleLink: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+        };
+        /** ReaderArticleSummary */
+        ReaderArticleSummary: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+            /** Excerpt */
+            excerpt: string;
+        };
+        /** ReaderAskRequest */
+        ReaderAskRequest: {
+            /** Question */
+            question: string;
+        };
+        /** ReaderHome */
+        ReaderHome: {
+            /** Topics */
+            topics: components["schemas"]["ReaderTopic"][];
+            /** Can Ask */
+            can_ask: boolean;
+        };
+        /** ReaderSite */
+        ReaderSite: {
+            /** Url */
+            url?: string | null;
+        };
+        /** ReaderTopic */
+        ReaderTopic: {
+            /** Name */
+            name: string;
+            /** Color */
+            color: string;
+            /** Articles */
+            articles: components["schemas"]["ReaderArticleSummary"][];
         };
         /**
          * RefreshTokenRequest
@@ -16708,6 +16854,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelpCenterOpenLink"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_home_api_v1_help_center_reader_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_site_api_v1_help_center_reader_site_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSite"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_article_page_api_v1_help_center_reader_articles__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderArticle"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_ask_api_v1_help_center_reader_ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderAskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderAnswer"];
                 };
             };
             /** @description Validation Error */

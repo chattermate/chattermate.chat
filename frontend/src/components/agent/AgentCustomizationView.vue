@@ -113,6 +113,7 @@ const customization = ref<AgentCustomization>({
     show_citations: props.agent.customization?.show_citations ?? false,
     collect_email: props.agent.customization?.collect_email ?? false,
     show_ai_disclaimer: props.agent.customization?.show_ai_disclaimer ?? true,
+    show_help_center_link: props.agent.customization?.show_help_center_link ?? true,
 })
 
 // The chat styles, the original looks first (all on every plan)
@@ -312,6 +313,7 @@ const BEHAVIOUR_SWITCHES: { key: keyof AgentCustomization; label: string }[] = [
     { key: 'show_citations', label: 'Citations' },
     { key: 'collect_email', label: 'Email first' },
     { key: 'show_ai_disclaimer', label: 'AI disclaimer' },
+    { key: 'show_help_center_link', label: 'Help center link' },
 ]
 
 const countOf = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
@@ -435,6 +437,7 @@ watch(() => props.agent.customization, (newCustomization) => {
             show_citations: newCustomization.show_citations ?? false,
             collect_email: newCustomization.collect_email ?? false,
             show_ai_disclaimer: newCustomization.show_ai_disclaimer ?? true,
+            show_help_center_link: newCustomization.show_help_center_link ?? true,
         }
         nextTick(() => {
             isInternalUpdate.value = false
@@ -1150,6 +1153,15 @@ const loadDefaultQuickActions = () => {
                             <span class="citations-toggle-desc">Shows “{{ AI_DISCLAIMER_TEXT }}” under the chat while the AI answers.</span>
                         </span>
                     </label>
+
+                    <label class="citations-toggle">
+                        <input type="checkbox" v-model="customization.show_help_center_link">
+                        <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
+                        <span class="citations-toggle-text">
+                            <span class="citations-toggle-title">Show help center link</span>
+                            <span class="citations-toggle-desc">Shows “Browse the help center” and its articles in the chat while your help center is public. Turn off to keep it for your team.</span>
+                        </span>
+                    </label>
                 </div>
             </CustomizationSection>
 
@@ -1430,8 +1442,20 @@ const loadDefaultQuickActions = () => {
     border-radius: 12px;
     background: var(--bg);
     cursor: pointer;
+    position: relative;
 }
-.citations-toggle input { display: none; }
+/* Visually hidden, not display:none: keyboards and screen readers still reach the switch */
+.citations-toggle input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.citations-toggle input:focus-visible + .citations-toggle-track {
+    outline: 2px solid var(--accent-solid);
+    outline-offset: 2px;
+}
 .citations-toggle-track {
     position: relative;
     flex-shrink: 0;

@@ -114,6 +114,21 @@ export class AgentCustomizationPage {
     return this.page.getByRole('region', { name: 'Widget preview' })
   }
 
+  /** A Behaviour switch, named by its title ("Show help center link"). */
+  behaviourSwitch(title: string): Locator {
+    return this.section('Behaviour').getByRole('checkbox', { name: new RegExp(`^${title}`) })
+  }
+
+  async setBehaviourSwitch(title: string, on: boolean): Promise<void> {
+    await step(`Turn ${on ? 'on' : 'off'} "${title}"`, async () => {
+      await this.openSection('Behaviour')
+      const box = this.behaviourSwitch(title)
+      // The checkbox is visually hidden behind its track: click the label
+      if ((await box.isChecked()) !== on) await this.section('Behaviour').getByText(title, { exact: true }).click()
+      await expect(box).toBeChecked({ checked: on })
+    })
+  }
+
   async save(): Promise<void> {
     await step('Save the customization', async () => {
       await this.page.getByRole('button', { name: 'Save Changes' }).click()

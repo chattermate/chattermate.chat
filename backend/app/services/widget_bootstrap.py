@@ -34,7 +34,7 @@ from app.models.agent import Agent
 from app.models.widget import Widget
 from app.repositories.widget import WidgetRepository
 from app.services import conversation_token, launcher, widget_plan, widget_ui
-from app.services.widget_help_center import help_center_url
+from app.services.widget_help_center import widget_help_center_url
 from app.services.widget_presence import widget_presence
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 
@@ -224,7 +224,7 @@ async def initial_data(db: Session, session: WidgetSession) -> dict:
         "workflow": session.runs_workflow,
         "allowAttachments": bool(agent.allow_attachments),
         "presence": session.presence,
-        "helpCenterUrl": help_center_url(db, agent.organization_id),
+        "helpCenterUrl": widget_help_center_url(db, agent),
         # What the page hides on this plan (the server refuses it as well)
         "planFeatures": widget_plan.features(db, agent.organization_id, widget_plan.PAGE_FEATURES),
     }

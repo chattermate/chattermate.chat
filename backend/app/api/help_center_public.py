@@ -33,14 +33,12 @@ from app.utils.client_ip import forwarded_client_ip
 from app.api.help_center_images import router as help_center_images_router
 from app.core.brand import BRAND_COLORS
 from app.core.config import settings
-from app.core.error_handlers import ClientSafeHTTPException, install_error_handlers
-from app.database import get_db, release_connection
+from app.core.error_handlers import install_error_handlers
+from app.database import get_db
 from app.models.faq import FAQ
 from app.models.help_center import HelpCenterSettings
-from app.repositories.ai_config import AIConfigRepository
 from app.repositories.faq import FAQRepository
 from app.services import help_center_gate
-from app.services.ai_access import plan_allows_ai
 from app.services.file_storage import resolve_public_url
 from app.services.help_center_content import (
     excerpt,
@@ -48,9 +46,9 @@ from app.services.help_center_content import (
     render_article_html,
     to_plain_text,
 )
+from app.services.help_center_ask import ask_help_center
 from app.services.help_center_public import (
     MAX_QUESTION_CHARS,
-    answer_question,
     ask_available,
     category_colors,
     contrast_ink,
@@ -107,9 +105,6 @@ PAGE_CACHE_CONTROL = "public, max-age=60"
 # lists it.
 PRIVATE_CACHE_CONTROL = "private, no-store"
 PRIVATE_ROBOTS_TAG = "noindex, nofollow"
-ASK_LIMIT_PER_MINUTE = 10
-ASK_LIMIT_PER_DAY = 100
-ASK_AI_PAUSED = "AI answers are paused right now. Please contact the team, or browse the articles here."
 
 # Paths robots.txt keeps crawlers off. The articles themselves stay fully
 # crawlable ("Allow: /"); these are the non-content paths only:
@@ -379,24 +374,8 @@ async def _render_article(
 @public_app.post("/ask")
 async def ask(payload: AskRequest, request: Request, db: Session = Depends(get_db)):
     row = _resolve_or_404(request, db)
-    if not ask_available(row):
-        raise HTTPException(status_code=404, detail="AI answers are not enabled")
-    ip = forwarded_client_ip(request)
-    if not allow_request(f"ask:{ip}:1m", ASK_LIMIT_PER_MINUTE, 60) or not allow_request(
-        f"ask:{ip}:1d", ASK_LIMIT_PER_DAY, 86400
-    ):
-        raise HTTPException(status_code=429, detail="Too many questions — please try again later.")
-    # answer_question manages its own short sessions around the slow LLM call; this
-    # request's session let its connection go first, or it would hold one for the
-    # whole wait for a slot and the answer (anyone can ask, no sign-in)
-    organization_id, agent_id = row.organization_id, row.agent_id
-    ai_config = AIConfigRepository(db).get_active_config(organization_id)
-    if ai_config and not plan_allows_ai(db, organization_id, ai_config.model_type):
-        return {"answer": ASK_AI_PAUSED}
-    release_connection(db)
-    answer = await answer_question(organization_id, agent_id, payload.question)
-    if not answer:
-        raise ClientSafeHTTPException(status_code=503, detail="Could not answer right now — please try again.")
+    # Anyone can ask, no sign-in: the rate limit is per visitor IP
+    answer = await ask_help_center(db, row, payload.question, forwarded_client_ip(request))
     return {"answer": answer}
 
 

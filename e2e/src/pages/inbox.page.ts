@@ -437,6 +437,86 @@ export class InboxPage {
     })
   }
 
+  /** The reply box's help center button; shown only when the help center has published articles */
+  get helpCenterButton(): Locator {
+    return this.page.getByRole('button', { name: 'Find a help center article' })
+  }
+
+  /** The details panel's Help center tab, shown when the help center has published articles */
+  get helpCenterTab(): Locator {
+    return this.details.getByRole('tab', { name: 'Help center' })
+  }
+
+  get detailsTab(): Locator {
+    return this.details.getByRole('tab', { name: 'Details' })
+  }
+
+  /** What the Help center tab shows */
+  get helpCenter(): Locator {
+    return this.details.getByRole('tabpanel', { name: 'Help center' })
+  }
+
+  helpCenterArticle(question: string): Locator {
+    return this.helpCenter.getByRole('list', { name: 'Help center articles' }).getByRole('button').filter({ hasText: question })
+  }
+
+  /** The open article's actions */
+  helpCenterAction(name: 'Add to reply' | 'Add link' | 'Copy text' | 'Copied' | '← All articles'): Locator {
+    return this.helpCenter.getByRole('button', { name, exact: true })
+  }
+
+  get helpCenterSearch(): Locator {
+    return this.helpCenter.getByRole('searchbox', { name: 'Search help center articles' })
+  }
+
+  /** From the reply box: opens the details panel at its Help center tab and searches it */
+  async searchHelpCenter(text: string): Promise<void> {
+    await step(`Agent searches the help center for "${text}" from the reply box`, async () => {
+      await this.helpCenterButton.click()
+      await expect(this.helpCenterTab).toHaveAttribute('aria-selected', 'true')
+      await expect(this.helpCenterSearch).toBeFocused()
+      await this.helpCenterSearch.fill(text)
+    })
+  }
+
+  /** From the details panel: opens it if closed, then its Help center tab, and searches it */
+  async searchHelpCenterTab(text: string): Promise<void> {
+    await step(`Agent opens the Help center tab and searches for "${text}"`, async () => {
+      if (!(await this.details.isVisible())) await this.detailsToggle.click()
+      await expect(this.detailsTab).toHaveAttribute('aria-selected', 'true')
+      await this.helpCenterTab.click()
+      await this.helpCenterSearch.fill(text)
+    })
+  }
+
+  /** Opens the article from the list to read it */
+  async readArticle(question: string): Promise<void> {
+    await step(`Agent opens "${question}" to read it`, async () => {
+      await this.helpCenterArticle(question).click()
+      await expect(this.helpCenter.getByRole('heading', { name: question })).toBeFocused()
+    })
+  }
+
+  /** Opens the only article the search found, from the keyboard */
+  async readTopArticleByKeyboard(question: string): Promise<void> {
+    await step(`Agent tabs to "${question}" and presses Enter`, async () => {
+      // The search has settled on this one article
+      await expect(this.helpCenter.getByRole('list', { name: 'Help center articles' }).getByRole('button')).toHaveCount(1)
+      await expect(this.helpCenterArticle(question)).toBeVisible()
+      await this.page.keyboard.press('Tab')
+      await expect(this.helpCenterArticle(question)).toBeFocused()
+      await this.page.keyboard.press('Enter')
+      await expect(this.helpCenter.getByRole('heading', { name: question })).toBeFocused()
+    })
+  }
+
+  async addArticleToReply(how: 'Add to reply' | 'Add link'): Promise<void> {
+    await step(`Agent presses ${how}`, async () => {
+      await this.helpCenterAction(how).click()
+      await expect(this.messageInput).toBeFocused()
+    })
+  }
+
   get messageInput(): Locator {
     return this.page.getByPlaceholder('Type a message or paste a screenshot')
   }
