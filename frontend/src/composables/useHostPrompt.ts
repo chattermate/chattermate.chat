@@ -81,7 +81,7 @@ export function useHostPrompt({
     }
     // Each action leaves a line in the chat saying what it did.
     const { receipts, addReceipt, receiptsAfter } = useActionReceipts(messages)
-    const { pendingConfirm, approveAction, declineAction, runLocalAction } = useHostActions(
+    const { pendingConfirm, approveAction, declineAction, passOverCard, runLocalAction } = useHostActions(
         { on, emit },
         showHostPrompt,
         addReceipt,
@@ -180,6 +180,13 @@ export function useHostPrompt({
         return answeredPrompt ? { host_prompt: answeredPrompt.message, host_prompt_source: answeredPrompt.source } : {}
     }
 
+    // A message sent while a confirm card waits answers it: what it asked about
+    // doesn't run, and the server is told which card so the message isn't held.
+    const takePassedCard = (): Record<string, unknown> => {
+        const callId = passOverCard()
+        return callId ? { passed_card: callId } : {}
+    }
+
     return {
         hostPrompt,
         receipts,
@@ -196,5 +203,6 @@ export function useHostPrompt({
         shownPrompt,
         promptPlace,
         takeAnsweredPrompt,
+        takePassedCard,
     }
 }
