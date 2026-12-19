@@ -29,7 +29,8 @@ const emit = defineEmits<{
   (e: 'ai-setup-complete'): void
 }>()
 
-const { hasEnterpriseModule, moduleImports, loadModule } = useEnterpriseFeatures()
+const { hasEnterpriseModule, moduleImports, loadModule, enterpriseComponent } = useEnterpriseFeatures()
+const AIReplyFallback = enterpriseComponent(moduleImports.aiReplyFallback)
 const subscriptionStorage = useSubscriptionStorage()
 
 // Only import subscription store if enterprise module is available
@@ -466,6 +467,9 @@ const subtitle = computed(() =>
                   Upgrade to {{ nextPlanName }}
                 </button>
               </div>
+
+              <!-- What happens when the included replies run out (hosted editions only) -->
+              <AIReplyFallback v-if="usingChatterMate" />
 
               <div v-if="!usingChatterMate" class="action-area">
                 <button class="continue-button" @click="setupChatterMateAI">

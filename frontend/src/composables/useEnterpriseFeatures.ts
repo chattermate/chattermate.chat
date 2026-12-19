@@ -161,6 +161,8 @@ const moduleImports = {
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // Replies on the org's own key once included replies run out, in AI settings (nothing in open source)
+  aiReplyFallback: '/src/modules/enterprise/components/ai/AIReplyFallback.vue',
   // Which emails the user gets, on their settings page (nothing in open source)
   userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
   // Counts a dashboard visit that came from one of our emails (nothing in open source)

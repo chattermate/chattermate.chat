@@ -49,6 +49,7 @@ from app.repositories.agent import AgentRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import reply_limits
 from app.services.ai_access import plan_allows_ai
+from app.services.reply_model import session_for_reply
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 from app.services.host_action_runtime import (
     finish_expired_turn, offered_actions, start_paused_turn, waiting_on_page,
@@ -308,6 +309,7 @@ async def answer_app_events(sid: str, events: Dict[str, Optional[dict]]) -> None
     session_id = session['session_id']
     db = await session_off_loop()
     try:
+        session = session_for_reply(db, session['org_id'], session)
         if not _ai_may_answer(db, session) or await _over_reply_limit(session):
             return
         # An earlier reply whose action got no answer in time is finished first
