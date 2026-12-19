@@ -124,6 +124,17 @@ class AgentActionCallRepository:
             return True
         return False
 
+    def mark_confirmed(self, call: AgentActionCall) -> None:
+        """The visitor approved a page action's card; the page now runs it.
+        Its outcome still comes from the page (claim)."""
+        self.db.execute(
+            update(AgentActionCall)
+            .where(AgentActionCall.id == call.id, AgentActionCall.status == ActionCallStatus.PENDING.value)
+            .values(confirmed=True)
+        )
+        self.db.commit()
+        self.db.refresh(call)
+
     def skip_pending(self, run_id: str, status: ActionCallStatus = ActionCallStatus.SKIPPED) -> None:
         """Close every call of the run that is still waiting."""
         self.db.execute(

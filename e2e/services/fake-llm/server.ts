@@ -149,14 +149,15 @@ function jsonToolCall(reply: Reply): ToolCall {
 
 // ---------- completion ----------
 
-function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number, groq: boolean) {
+function toolCallMessage(req: ChatRequest, call: ToolCall | ToolCall[], hop: number, groq: boolean) {
+  const calls = Array.isArray(call) ? call : [call]
   return {
     content: null,
-    tool_calls: [{
-      id: `call_e2e_${Date.now()}_${hop}`,
+    tool_calls: calls.map((one, index) => ({
+      id: `call_e2e_${Date.now()}_${hop}_${index}`,
       type: 'function',
-      function: { name: call.name, arguments: checkedToolArguments(req, call, groq) },
-    }],
+      function: { name: one.name, arguments: checkedToolArguments(req, one, groq) },
+    })),
   }
 }
 
@@ -239,13 +240,14 @@ function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: str
   const usage = rule?.reply.usage
   const calls = rule?.toolCalls ?? (rule?.toolCall ? [rule.toolCall] : [])
   const hops = toolResultsSinceLastUser(req.messages)
-  const nextCall = hops < calls.length ? calls[hops] : null
-  if (nextCall) {
-    if (!tools.includes(nextCall.name)) {
-      throw new HttpError(422, `scenario '${scenarioId}' wants tool '${nextCall.name}' but the request only offers [${tools.join(', ')}]`)
+  const nextCalls = rule?.atOnce ? (hops === 0 ? calls : []) : calls.slice(hops, hops + 1)
+  if (nextCalls.length) {
+    const missing = nextCalls.find((call) => !tools.includes(call.name))
+    if (missing) {
+      throw new HttpError(422, `scenario '${scenarioId}' wants tool '${missing.name}' but the request only offers [${tools.join(', ')}]`)
     }
-    record.answeredWith = `tool_call:${nextCall.name}`
-    return completion(req, toolCallMessage(req, nextCall, hops, groq))
+    record.answeredWith = `tool_call:${nextCalls.map((call) => call.name).join('+')}`
+    return completion(req, toolCallMessage(req, nextCalls, hops, groq))
   }
   if (!format && tools.includes(JSON_TOOL)) {
     record.answeredWith = `tool_call:${JSON_TOOL}`

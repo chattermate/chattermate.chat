@@ -172,11 +172,12 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         isAskAnythingStyle,
         uploadedAttachments: files.uploadedAttachments,
         authorize: () => auth.checkAuthorization(),
-        beforeSend: hostPrompt.takeAnsweredPrompt,
+        beforeSend: () => ({ ...hostPrompt.takePassedCard(), ...hostPrompt.takeAnsweredPrompt() }),
         afterSend: () => view.afterSend(),
         isWorkflowAgent,
         holdForEmail: awaitingEmail,
         askForEmail: () => { void emailGate.submitEmailOnce() },
+        cardWaiting: computed(() => !!hostPrompt.pendingConfirm.value),
     })
 
     const endChat = useEndChat({

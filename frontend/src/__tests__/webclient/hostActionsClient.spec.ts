@@ -151,8 +151,10 @@ describe('running', () => {
     client.handleRequest(request({ confirm: 'always' }))
     expect(confirm).toHaveBeenLastCalledWith(null)
     expect(posted.filter((m) => m.type === 'ACTION_RUN')).toHaveLength(1)
-    expect(emitted).toHaveLength(2)
-    expect(emitted[1]).toEqual(emitted[0])
+    // The yes, the result, then the same result again for the replay
+    expect(emitted).toHaveLength(3)
+    expect(emitted[0][1]).toEqual({ call_id: 'call-1', status: 'approved', confirmed: true })
+    expect(emitted[2]).toEqual(emitted[1])
   })
 
   it('answers a late replay of a declined call again', () => {
@@ -181,7 +183,9 @@ describe('confirming', () => {
     client.approve()
     expect(confirm).toHaveBeenLastCalledWith(null)
     client.handleHostMessage({ type: 'ACTION_DONE', callId: 'call-1', status: 'ok' })
-    expect(emitted[0][1]).toMatchObject({ status: 'ok', confirmed: true })
+    // The server hears the yes first, so a call that then never reports back may have run
+    expect(emitted[0][1]).toEqual({ call_id: 'call-1', status: 'approved', confirmed: true })
+    expect(emitted[1][1]).toMatchObject({ status: 'ok', confirmed: true })
   })
 
   it('reports a decline without running anything', () => {
@@ -291,6 +295,42 @@ describe('every call gets an answer', () => {
     expect(emitted[0][1].status).toBe('unanswered')
   })
 
+  it('a message written past the card closes it: not run, and its id goes with the message', () => {
+    vi.useFakeTimers()
+    const { client, emitted, posted, confirm, outcomes } = setup()
+    client.handleRequest(request({ confirm: 'when_overwriting', label: 'Change how the agent behaves', confirm_timeout_s: 30 }))
+    client.handleHostMessage({ type: 'ACTION_PREVIEW_DONE', callId: 'call-1', preview: { before: 'Off', after: 'On' } })
+
+    expect(client.passOver()).toBe('call-1')
+
+    expect(confirm).toHaveBeenLastCalledWith(null)
+    expect(outcomes.map((o) => o.status)).toEqual(['unanswered'])
+    // The message tells the server; no separate answer, and its timer is gone
+    vi.advanceTimersByTime(60_000)
+    expect(emitted).toEqual([])
+    expect(posted.some((m) => m.type === 'ACTION_RUN')).toBe(false)
+    client.approve()
+    expect(posted.some((m) => m.type === 'ACTION_RUN')).toBe(false)
+  })
+
+  it('a replay of a passed-over card is answered, not asked again', () => {
+    const { client, emitted, confirm } = setup()
+    client.handleRequest(request({ confirm: 'always' }))
+    client.passOver()
+    client.handleRequest(request({ confirm: 'always' }))
+    expect(confirm).toHaveBeenLastCalledWith(null)
+    expect(emitted).toEqual([['action_result', { call_id: 'call-1', status: 'unanswered' }]])
+  })
+
+  it('passing over with no card, or a chip\'s card, names no server call', () => {
+    const { client } = setup()
+    expect(client.passOver()).toBeNull()
+    const done = vi.fn()
+    client.runLocal({ label: 'Go', kind: 'action', value: 'open_page', action: { label: 'Go', confirm: 'always', timeout_s: 5 } }, done)
+    expect(client.passOver()).toBeNull()
+    expect(done).toHaveBeenCalledWith('unanswered')
+  })
+
   it('an answered card stops its timer', () => {
     vi.useFakeTimers()
     const { client, emitted } = setup()
@@ -311,7 +351,7 @@ describe('every call gets an answer', () => {
     vi.advanceTimersByTime(20_000)
     expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ call_id: 'call-2' }) }))
     vi.advanceTimersByTime(10_000)
-    expect(emitted.map(([, d]) => [d.call_id, d.status])).toEqual([['call-1', 'ok'], ['call-2', 'unanswered']])
+    expect(emitted.map(([, d]) => [d.call_id, d.status])).toEqual([['call-1', 'approved'], ['call-1', 'ok'], ['call-2', 'unanswered']])
   })
 
   it('asks anyway when the page never previews an asks-if-overwriting call', () => {
