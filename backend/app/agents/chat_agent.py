@@ -1897,7 +1897,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         """The reply when a turn fails: logged, stored and returned."""
         traceback.print_exc()
         logger.error(f"Chat agent error: {str(e)}")
-        note_reply_failure(org_id or self.org_id, self.model_type)
+        note_reply_failure(org_id or self.org_id, self.model_type, e)
         error_message = GENERIC_ERROR_MESSAGE
         
         # Create error response

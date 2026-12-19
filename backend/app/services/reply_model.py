@@ -20,6 +20,7 @@ reply that failed. Without one, or if it errors, every reply uses the org's
 own setup, exactly as before.
 """
 
+import asyncio
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -62,12 +63,21 @@ def session_for_reply(db: Session, organization_id: UUID | str, session: dict) -
     return session if chosen is config else {**session, SESSION_CONFIG_KEY: chosen}
 
 
-def note_reply_failure(organization_id: UUID | str | None, model_type) -> None:
-    """A reply on `model_type` failed. Never raises: the failed reply is
-    already being handled."""
+def _report_failure(organization_id: UUID | str, model_type, error: Exception | None) -> None:
+    try:
+        _note_failure(organization_id, model_type, error)
+    except Exception as e:
+        logger.error(f"Could not record a failed reply for org {organization_id}: {e}")
+
+
+def note_reply_failure(organization_id: UUID | str | None, model_type, error: Exception | None = None) -> None:
+    """A reply on `model_type` failed with `error`. Never raises, and never
+    holds up the event loop: the extension may read the database."""
     if _note_failure is None or organization_id is None:
         return
     try:
-        _note_failure(organization_id, model_type)
-    except Exception as e:
-        logger.error(f"Could not record a failed reply for org {organization_id}: {e}")
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _report_failure(organization_id, model_type, error)
+        return
+    loop.run_in_executor(None, _report_failure, organization_id, model_type, error)

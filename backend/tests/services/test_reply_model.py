@@ -20,6 +20,8 @@ socket's stored setup is never replaced, a failed reply is reported, and
 without an extension (or if it errors) nothing changes.
 """
 
+import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -80,10 +82,26 @@ class TestHook:
     def test_a_failure_is_reported_and_never_raises(self, monkeypatch):
         reported = MagicMock(side_effect=RuntimeError("down"))
         monkeypatch.setattr(reply_model, "_note_failure", reported)
-        reply_model.note_reply_failure("org", "OPENAI")
-        reported.assert_called_once_with("org", "OPENAI")
-        reply_model.note_reply_failure(None, "OPENAI")
+        error = ValueError("401")
+        reply_model.note_reply_failure("org", "OPENAI", error)
+        reported.assert_called_once_with("org", "OPENAI", error)
+        reply_model.note_reply_failure(None, "OPENAI", error)
         assert reported.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_on_the_event_loop_the_report_runs_on_a_thread(self, monkeypatch):
+        loop_thread = threading.get_ident()
+        done = threading.Event()
+        ran_on = []
+
+        def reported(*_args):
+            ran_on.append(threading.get_ident())
+            done.set()
+
+        monkeypatch.setattr(reply_model, "_note_failure", reported)
+        reply_model.note_reply_failure("org", "OPENAI", ValueError("401"))
+        assert await asyncio.to_thread(done.wait, 5)
+        assert ran_on and ran_on[0] != loop_thread
 
 
 def test_a_failed_turn_is_reported_with_its_model(monkeypatch):
@@ -92,8 +110,9 @@ def test_a_failed_turn_is_reported_with_its_model(monkeypatch):
     reported = MagicMock()
     monkeypatch.setattr("app.agents.chat_agent.note_reply_failure", reported)
     monkeypatch.setattr("app.agents.chat_agent.SessionLocal", MagicMock())
-    agent._error_turn(RuntimeError("401 invalid key"), "s", None, "a", "c")
-    reported.assert_called_once_with("org-1", "OPENAI")
+    error = RuntimeError("401 invalid key")
+    agent._error_turn(error, "s", None, "a", "c")
+    reported.assert_called_once_with("org-1", "OPENAI", error)
 
 
 @pytest.mark.asyncio
