@@ -31,6 +31,7 @@ import os
 
 from app.models.ai_config import AIModelType
 from app.core.model_catalog import DEFAULT_CHATTERMATE_MODEL, is_known_provider, list_providers, requires_base_url
+from app.core.local_model_hint import warn_if_local_model_needs_json_tool
 from app.core.outbound_policy import OutboundTargetBlocked, check_outbound_target
 
 # Try to import enterprise modules
@@ -195,6 +196,8 @@ async def setup_ai(
                 }
             )
 
+
+        warn_if_local_model_needs_json_tool(config_data.model_type, config_data.base_url)
 
         # Create AI configuration
         ai_config_repo = AIConfigRepository(db)

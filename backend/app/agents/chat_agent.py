@@ -22,6 +22,7 @@ from agno.agent import Agent
 from app.utils.agno_utils import create_model
 from app.core.logger import get_logger
 from app.core.model_catalog import DEFAULT_CHATTERMATE_MODEL, min_output_tokens, structured_output_via_tool
+from app.core.local_model_hint import warn_if_local_model_needs_json_tool
 from app.channels.constants import MessageSource, is_widget_channel
 from app.agents import agent_extensions
 from app.services import reply_ui
@@ -1092,6 +1093,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         # See build_groq_response_tool above.
         self._json_tool_capture = {}
         self._use_json_tool_output = structured_output_via_tool(model_type)
+        warn_if_local_model_needs_json_tool(model_type, base_url)
         if self._use_json_tool_output:
             all_tools.append(build_groq_response_tool(self._json_tool_capture, choice_limits is not None))
             system_message = (system_message or "") + _GROQ_JSON_INSTRUCTION
