@@ -808,6 +808,11 @@ export class ChatWidget {
     return this.agentMessages.last()
   }
 
+  /** The replies whose text includes `text`. */
+  agentMessage(text: string): Locator {
+    return this.agentMessages.filter({ hasText: text })
+  }
+
   /** The last person's reply as it reads on screen, one entry per line */
   async lastAgentMessageLines(): Promise<string[]> {
     const text = await this.lastAgentMessage().innerText()

@@ -8,7 +8,7 @@ Tested on Coolify 4.7.11.
 
 - A server running Coolify with at least **4 GB RAM**, 2 vCPU and 40 GB disk. ChatterMate uses about 1.6 GB at idle and more while it reads a website; Coolify needs the rest.
 - Two domains pointed at the server: one for the dashboard (e.g. `chat.example.com`) and one for the API (e.g. `api.chat.example.com`).
-- An API key for your AI provider (OpenAI, Anthropic, Gemini and others), or a local model through Ollama. You add it in the dashboard after setup.
+- An API key for your AI provider (OpenAI, Anthropic, Gemini and others), or a local model through Ollama. You add it in the dashboard after setup. For a local model, also set the `JSON_TOOL_OUTPUT_PROVIDERS` variable to `OPENAI_COMPATIBLE` in Coolify, or the model won't search your knowledge base.
 
 ## Deploy
 

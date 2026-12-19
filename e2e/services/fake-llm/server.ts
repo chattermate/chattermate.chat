@@ -147,11 +147,18 @@ function jsonToolCall(reply: Reply): ToolCall {
   return { name: JSON_TOOL, arguments: { message: reply.message ?? DEFAULT_REPLY.message, ...reply.fields } }
 }
 
+/** The rule's narration, written the way the request asks replies to be written. */
+function narrationOf(req: ChatRequest, rule: ScenarioRule | undefined): string | null {
+  if (!rule?.narration) return null
+  const format = req.response_format
+  return format && format.type !== 'text' ? structuredContent(req, { message: rule.narration }) : rule.narration
+}
+
 // ---------- completion ----------
 
-function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number, groq: boolean) {
+function toolCallMessage(req: ChatRequest, call: ToolCall, hop: number, groq: boolean, content: string | null = null) {
   return {
-    content: null,
+    content,
     tool_calls: [{
       id: `call_e2e_${Date.now()}_${hop}`,
       type: 'function',
@@ -240,12 +247,18 @@ function reply(req: ChatRequest, rule: ScenarioRule | undefined, scenarioId: str
   const calls = rule?.toolCalls ?? (rule?.toolCall ? [rule.toolCall] : [])
   const hops = toolResultsSinceLastUser(req.messages)
   const nextCall = hops < calls.length ? calls[hops] : null
-  if (nextCall) {
+  if (rule?.quietAfterTools && calls.length && hops === calls.length) {
+    record.answeredWith = 'nothing'
+    return completion(req, { content: null }, usage)
+  }
+  // Asked again with no tools to call: the quiet model answers this time
+  const askedAgain = rule?.quietAfterTools && tools.length === 0
+  if (nextCall && !askedAgain) {
     if (!tools.includes(nextCall.name)) {
       throw new HttpError(422, `scenario '${scenarioId}' wants tool '${nextCall.name}' but the request only offers [${tools.join(', ')}]`)
     }
     record.answeredWith = `tool_call:${nextCall.name}`
-    return completion(req, toolCallMessage(req, nextCall, hops, groq))
+    return completion(req, toolCallMessage(req, nextCall, hops, groq, hops === 0 ? narrationOf(req, rule) : null))
   }
   if (!format && tools.includes(JSON_TOOL)) {
     record.answeredWith = `tool_call:${JSON_TOOL}`

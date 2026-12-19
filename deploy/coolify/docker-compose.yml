@@ -33,6 +33,8 @@ x-backend-env: &backend-env
   HF_HUB_CACHE: /app/.cache/huggingface/hub
   HF_HUB_DISABLE_TELEMETRY: "1"
   EMBEDDING_MAX_WORKERS: "2"
+  # OPENAI_COMPATIBLE when the AI model is a local Ollama, llama.cpp or LM Studio server
+  JSON_TOOL_OUTPUT_PROVIDERS: ${JSON_TOOL_OUTPUT_PROVIDERS:-}
   KB_MAX_WORKERS: "2"
   EMBEDDING_SINGLE_THREADED: "true"
   EMBEDDING_SEQUENTIAL_FALLBACK: "true"
