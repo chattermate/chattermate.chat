@@ -18,22 +18,29 @@ class RuleBuilder {
   private readonly match: ScenarioRule['match']
   private readonly delayMs?: number
   private readonly usage?: Reply['usage']
+  private readonly narration?: string
 
-  constructor(script: Script, match: ScenarioRule['match'], delayMs?: number, usage?: Reply['usage']) {
+  constructor(script: Script, match: ScenarioRule['match'], delayMs?: number, usage?: Reply['usage'], narration?: string) {
     this.script = script
     this.match = match
     this.delayMs = delayMs
     this.usage = usage
+    this.narration = narration
   }
 
   /** Answer only after `ms` — past AGENT_RUN_TIMEOUT (.env.e2e) to make the backend give up. */
   after(ms: number): RuleBuilder {
-    return new RuleBuilder(this.script, this.match, ms, this.usage)
+    return new RuleBuilder(this.script, this.match, ms, this.usage, this.narration)
   }
 
   /** Report these token counts with the answer, as a real provider's `usage` would. */
   costing(promptTokens: number, completionTokens: number): RuleBuilder {
-    return new RuleBuilder(this.script, this.match, this.delayMs, { prompt_tokens: promptTokens, completion_tokens: completionTokens })
+    return new RuleBuilder(this.script, this.match, this.delayMs, { prompt_tokens: promptTokens, completion_tokens: completionTokens }, this.narration)
+  }
+
+  /** The model announces its lookup ("One moment, let me check") alongside its first tool call. */
+  saying(narration: string): RuleBuilder {
+    return new RuleBuilder(this.script, this.match, this.delayMs, this.usage, narration)
   }
 
   /** A normal answer. `fields` sets any other reply field, e.g. { end_chat: true }. */
@@ -53,6 +60,10 @@ class RuleBuilder {
 
   private fault(): Pick<ScenarioRule, 'fault'> {
     return this.delayMs ? { fault: { delayMs: this.delayMs } } : {}
+  }
+
+  private extras(): Pick<ScenarioRule, 'fault' | 'narration'> {
+    return { ...this.fault(), ...(this.narration && { narration: this.narration }) }
   }
 
   /** The agent decides to hand the chat to a human. */
@@ -106,7 +117,10 @@ class RuleBuilder {
   callTools(calls: ToolCall[]) {
     return {
       thenReply: (message: string, fields?: Record<string, unknown>): Script =>
-        this.script.add({ match: this.match, toolCalls: calls, reply: { message, fields, usage: this.usage }, ...this.fault() }),
+        this.script.add({ match: this.match, toolCalls: calls, reply: { message, fields, usage: this.usage }, ...this.extras() }),
+      /** After the results the model writes nothing; it answers `message` only when asked again. */
+      thenSaysNothing: (message: string): Script =>
+        this.script.add({ match: this.match, toolCalls: calls, reply: { message, usage: this.usage }, quietAfterTools: true, ...this.extras() }),
     }
   }
 }

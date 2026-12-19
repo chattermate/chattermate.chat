@@ -52,6 +52,16 @@ export interface ScenarioRule {
   toolCalls?: ToolCall[]
   reply: Reply
   fault?: Fault
+  /**
+   * Text the model writes in the same message as its first tool call ("One moment,
+   * let me check"), as Claude often does. Structured when the request asks for JSON.
+   */
+  narration?: string
+  /**
+   * After the tool results the model writes nothing, and `reply` comes only when the
+   * backend asks again without offering tools.
+   */
+  quietAfterTools?: boolean
 }
 
 export interface ScenarioSpec {

@@ -55,6 +55,7 @@ from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
+from app.agents.final_reply import ask_for_reply, final_answer_text, reply_source
 from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
 from app.agents.guardrail_policy import (
@@ -232,6 +233,23 @@ _EMPTY_TURN_FALLBACK = (
 )
 
 
+def needs_a_reply(response_content: ChatResponse) -> bool:
+    """No message and no action: the visitor would get nothing. A turn that
+    carries an action (transfer, end, rating, ticket, contact/lead capture,
+    shopify) leaves the message to that action's handler."""
+    if (response_content.message or "").strip():
+        return False
+    return not any([
+        response_content.transfer_to_human,
+        response_content.end_chat,
+        response_content.request_rating,
+        response_content.create_ticket,
+        getattr(response_content, 'request_contact', False),
+        getattr(response_content, 'request_lead_capture', False),
+        getattr(response_content, 'shopify_output', None),
+    ])
+
+
 def ensure_nonempty_message(response_content: ChatResponse) -> ChatResponse:
     """Guarantee a user-facing message for a turn that produced none.
 
@@ -244,40 +262,23 @@ def ensure_nonempty_message(response_content: ChatResponse) -> ChatResponse:
     rating, ticket, contact/lead capture, shopify) are left untouched — their
     own handlers own the message.
     """
-    if (response_content.message or "").strip():
-        return response_content
-    has_action = any([
-        response_content.transfer_to_human,
-        response_content.end_chat,
-        response_content.request_rating,
-        response_content.create_ticket,
-        getattr(response_content, 'request_contact', False),
-        getattr(response_content, 'request_lead_capture', False),
-        getattr(response_content, 'shopify_output', None),
-    ])
-    if not has_action:
+    if needs_a_reply(response_content):
         logger.warning("Empty model turn with no action — using fallback reply so the chat unblocks")
         response_content.message = _EMPTY_TURN_FALLBACK
     return response_content
 
 
 def _salvage_groq_answer_text(response) -> str | None:
-    """The last assistant text produced during the run.
+    """The answer text the run ended with.
 
     When Groq ends a turn without calling the `json` tool, its answer often
     still exists as the final assistant message even though response.content is
-    empty (reasoning models leave `content` blank). Recover that text; skip the
-    tool-call turns (empty content) and never surface reasoning_content, which
-    is the model's internal chain-of-thought, not a visitor reply.
+    empty (reasoning models leave `content` blank). Recover that text. Text
+    written alongside a tool call ("let me check") is not the answer, nor is a
+    reply replayed from history, and reasoning_content (the model's internal
+    chain-of-thought) is never surfaced.
     """
-    messages = getattr(response, 'messages', None) or []
-    for msg in reversed(messages):
-        if getattr(msg, 'role', None) != 'assistant':
-            continue
-        content = getattr(msg, 'content', None)
-        if isinstance(content, str) and content.strip():
-            return content.strip()
-    return None
+    return final_answer_text(response)
 
 
 def recover_groq_no_capture(response) -> ChatResponse:
@@ -292,7 +293,7 @@ def recover_groq_no_capture(response) -> ChatResponse:
         logger.warning("Model ended without the `json` tool; recovered the assistant's answer text")
         return parse_response_content(salvaged)
     logger.warning("Model ended without the `json` tool and produced no answer text")
-    return parse_response_content(response)
+    return parse_response_content(reply_source(response))
 
 
 # Add a function to remove URLs from message content
@@ -1135,7 +1136,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         if is_field_residue(recovered.message, _GROQ_JSON_TOOL_SCHEMA):
             # The model began writing the tool call as text ("transfer_to_human:")
             logger.warning(f"json-tool path: the reply was only field names ({recovered.message!r}); not shown")
-            recovered.message = _EMPTY_TURN_FALLBACK
+            recovered.message = ""
         visitor_message = last_visitor_message(response)
         if not draft or not visitor_message:
             return recovered
@@ -1162,6 +1163,26 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return recovered
         logger.info(f"json-tool re-ask recovered the turn's actions: {sorted(k for k, v in fields.items() if v)}")
         return _build_chat_response_from_capture({**fields, "message": recovered.message}, self._response_model)
+
+    async def _reply_if_missing(self, response, response_content: ChatResponse) -> ChatResponse:
+        """The run ended with nothing for the visitor (no text after its tool
+        calls, or no text at all): ask the model once more for its reply,
+        which also keeps it in the visitor's language. The fixed fallback in
+        ensure_nonempty_message is left for when that fails too."""
+        if not needs_a_reply(response_content):
+            return response_content
+        timeout = self._reask_budget()
+        if timeout < _REASK_MIN_SECONDS:
+            return response_content
+        text = await ask_for_reply(self._make_model, response, timeout)
+        if not text:
+            return response_content
+        reply = parse_response_content(text, self._response_model)
+        if not (reply.message or "").strip() or is_field_residue(reply.message, _GROQ_JSON_TOOL_SCHEMA):
+            logger.warning("Follow-up for a turn without a reply gave no usable text")
+            return response_content
+        logger.info("Turn ended without a reply; the follow-up call wrote it")
+        return reply
 
     def _lead_pending(self) -> bool:
         """Lead capture is on and this visitor's lead isn't recorded yet."""
@@ -1261,7 +1282,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     # The model finished without the `json` tool — recover its answer text.
                     response_content = await self._recover_without_json_tool(response)
                 else:
-                    response_content = parse_response_content(response, self._response_model)
+                    response_content = parse_response_content(reply_source(response), self._response_model)
+                response_content = await self._reply_if_missing(response, response_content)
 
             place_lead_question(response_content, self._lead_pending())
             response_content = ensure_nonempty_message(response_content)
@@ -1748,7 +1770,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # The model finished without the `json` tool — recover its answer text.
             response_content = await self._recover_without_json_tool(response)
         else:
-            response_content = parse_response_content(response, self._response_model)
+            response_content = parse_response_content(reply_source(response), self._response_model)
+        if response is not None:
+            response_content = await self._reply_if_missing(response, response_content)
 
         # Attach knowledge-base citations gathered during this turn (overrides any
         # value the LLM may have produced — this field is system-managed).
