@@ -79,7 +79,8 @@ def reader_article_page(
     slug: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
     row = _help_center(db, current_user)
-    article = reader_article(db, row, slug) if row else None
+    site = help_center_url(db, current_user.organization_id) if row else None
+    article = reader_article(db, row, slug, site) if row else None
     if article is None:
         raise HTTPException(status_code=404, detail="Article not found")
     return article

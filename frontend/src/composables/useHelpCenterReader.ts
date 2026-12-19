@@ -22,6 +22,8 @@ import { apiErrorMessage } from '@/utils/apiError'
 
 /** Typing pauses this long before the articles are searched. */
 export const READER_SEARCH_DELAY_MS = 300
+/** The longest search the server takes (SEARCH_MAX_CHARS in api/help_center/reader.py). */
+export const READER_SEARCH_MAX_CHARS = 200
 
 /**
  * The reader's articles and search. A reply that arrives after a newer search

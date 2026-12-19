@@ -145,6 +145,20 @@ def test_an_article(client, db, site, test_organization):
     assert body["related"] == [{"slug": "change-email", "question": "Can I change my email?"}]
 
 
+def test_an_article_links_to_the_public_site_only_while_it_is_live(client, db, site, test_organization):
+    _faq(db, test_organization.id, "How do I reset my password?", "reset-password")
+    moved = _faq(db, test_organization.id, "Where are invoices?", "invoices")
+    moved.url_path = "/docs/billing invoices"
+    db.commit()
+    # Kept for the team: no link a customer could not open
+    assert client.get(f"{BASE}/articles/reset-password").json()["public_url"] is None
+    site.enabled = True
+    db.commit()
+    assert client.get(f"{BASE}/articles/reset-password").json()["public_url"].endswith("/help/acme/a/reset-password")
+    # An article that kept its old address is linked there
+    assert client.get(f"{BASE}/articles/invoices").json()["public_url"].endswith("/help/acme/docs/billing%20invoices")
+
+
 @pytest.mark.parametrize("slug,status,org", [
     ("missing", FAQStatus.PUBLISHED, None),
     ("a-draft", FAQStatus.DRAFT, None),
