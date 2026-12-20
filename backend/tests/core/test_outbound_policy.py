@@ -157,3 +157,87 @@ class TestCheckedAgainBeforeConnecting:
 def test_first_hop_picks_the_bastion_only_when_tunnelling():
     assert first_hop(False, "bastion", "db") == ("db", "Database host")
     assert first_hop(True, "bastion", "db") == ("bastion", "SSH host")
+
+
+# Every spelling of an internal address that public_only must refuse.
+BLOCKED_FORMS = [
+    "http://2130706433/v1",              # decimal 127.0.0.1
+    "http://0x7f000001/v1",              # hex 127.0.0.1
+    "http://0177.0.0.1/v1",              # octal 127.0.0.1
+    "http://0xa9fea9fe/latest/meta-data",  # hex 169.254.169.254
+    "http://100.64.0.1/v1",              # carrier-grade NAT
+    "http://172.16.0.1/v1",
+    "http://[::ffff:169.254.169.254]/",  # IPv4-mapped metadata
+    "http://[fd00:ec2::254]/",           # AWS IMDS over IPv6
+    "http://[fe80::1]/",                 # IPv6 link-local
+    "http://0.0.0.0:8000/",
+]
+
+
+class TestBlockedForms:
+    @pytest.mark.parametrize("target", BLOCKED_FORMS)
+    def test_refused(self, public_only, target):
+        with pytest.raises(OutboundTargetBlocked, match="must be a public address"):
+            check_outbound_target(target, "Base URL")
+
+    @pytest.mark.parametrize("target", BLOCKED_FORMS)
+    def test_allowed_under_any(self, policy_any, target):
+        check_outbound_target(target, "Base URL")
+
+    @pytest.mark.parametrize("address", ["169.254.169.254", "fd00:ec2::254", "127.0.0.1"])
+    def test_metadata_name_resolving_inside_is_refused(self, public_only, address):
+        with _resolves_to(address), pytest.raises(OutboundTargetBlocked):
+            check_outbound_target("http://metadata.google.internal/computeMetadata/v1", "Base URL")
+
+    @pytest.mark.parametrize("target", [
+        "file:///etc/passwd", "gopher://127.0.0.1:6379/_", "ftp://example.com/",
+        "ws://example.com/mcp", "dict://example.com:11211/",
+    ])
+    def test_non_http_scheme_is_refused(self, public_only, target):
+        with _resolves_to("93.184.216.34"), \
+                pytest.raises(OutboundTargetBlocked, match="must start with http:// or https://"):
+            check_outbound_target(target, "Base URL")
+
+    def test_https_and_http_are_allowed(self, public_only):
+        with _resolves_to("93.184.216.34"):
+            check_outbound_target("HTTPS://api.example.com/v1", "Base URL")
+            check_outbound_target("http://api.example.com/v1", "Base URL")
+
+
+class TestAllowedHosts:
+    @pytest.fixture
+    def allow_db(self, monkeypatch, public_only):
+        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", " DB , ollama.")
+
+    def test_listed_host_passes_save_check(self, allow_db):
+        with _resolves_to("172.18.0.4"):
+            check_outbound_target("db", "Database host")
+            check_outbound_target("http://ollama:11434/v1", "Base URL")
+
+    def test_listed_host_is_dialled(self, allow_db):
+        from app.core.outbound_policy import pin_outbound_target
+        with patch("app.core.outbound_policy.socket.getaddrinfo",
+                   return_value=[(2, 1, 6, "", ("172.18.0.4", 0))]):
+            assert pin_outbound_target("db", "Database host") == "172.18.0.4"
+
+    def test_other_internal_hosts_stay_refused(self, allow_db):
+        from app.core.outbound_policy import vetted_addresses
+        with pytest.raises(OutboundTargetBlocked):
+            check_outbound_target("http://127.0.0.1:6379", "Base URL")
+        with patch("app.core.outbound_policy.socket.getaddrinfo",
+                   return_value=[(2, 1, 6, "", ("172.18.0.5", 0))]), \
+                pytest.raises(OutboundTargetBlocked):
+            vetted_addresses("redis", 6379, "Base URL")
+
+    def test_allowed_host_is_matched_exactly(self, allow_db):
+        with _resolves_to("10.0.0.9"), pytest.raises(OutboundTargetBlocked):
+            check_outbound_target("http://db.evil.example.com/", "Base URL")
+
+    def test_allowed_host_still_needs_http(self, allow_db):
+        with pytest.raises(OutboundTargetBlocked, match="http"):
+            check_outbound_target("gopher://db:5432/", "Base URL")
+
+    def test_empty_list_allows_nothing(self, public_only, monkeypatch):
+        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "")
+        from app.core.outbound_policy import allowed_hosts
+        assert allowed_hosts() == frozenset()

@@ -17,6 +17,7 @@ limitations under the License.
 """Shared SSRF guards for the crawler / sitemap fetchers."""
 
 import ipaddress
+import re
 import socket
 from contextlib import contextmanager
 from typing import Optional, Union
@@ -41,6 +42,8 @@ IPAddress = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # Deprecated IPv4-compatible IPv6 (::a.b.c.d): ::7f00:1 is 127.0.0.1
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+# inet_aton's legacy spellings: 1-4 dotted parts, each decimal, 0-octal or 0x-hex
+_NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|0[0-7]*|[1-9][0-9]*)$")
 
 
 def is_public_ip(ip: IPAddress) -> bool:
@@ -73,6 +76,29 @@ def _embedded_ipv4(ip: IPAddress) -> Optional[ipaddress.IPv4Address]:
     return None
 
 
+def _numeric_part(part: str) -> int:
+    if part.startswith("0x"):
+        return int(part[2:] or "0", 16)
+    return int(part, 8) if part.startswith("0") else int(part)
+
+
+def legacy_ipv4(host: str) -> Optional[ipaddress.IPv4Address]:
+    """The address a legacy numeric host means to inet_aton ("2130706433",
+    "0x7f.1", "0177.0.0.1" are all 127.0.0.1), or None if it isn't one. Parsed
+    here, not by the resolver, because C libraries disagree on octal."""
+    parts = host.lower().split(".")
+    if not 1 <= len(parts) <= 4 or not all(_NUMERIC_PART.match(p) for p in parts):
+        return None
+    values = [_numeric_part(p) for p in parts]
+    *head, last = values
+    if any(v > 0xFF for v in head) or last >= 1 << (8 * (5 - len(values))):
+        return None
+    number = last
+    for index, value in enumerate(head):
+        number |= value << (8 * (3 - index))
+    return ipaddress.IPv4Address(number)
+
+
 def is_blocked_host(url: str) -> bool:
     """True if the URL targets a literal private/loopback/link-local IP host.
 
@@ -82,6 +108,9 @@ def is_blocked_host(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
     if host in ("localhost", "localhost.localdomain"):
         return True
+    legacy = legacy_ipv4(host)
+    if legacy is not None:
+        return not is_public_ip(legacy)
     try:
         return not is_public_ip(ipaddress.ip_address(host))
     except ValueError:
