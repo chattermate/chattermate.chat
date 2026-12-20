@@ -175,3 +175,15 @@ def test_verify_without_domain_400(client):
 def test_set_domain_rejects_invalid_hostnames(client):
     assert client.post(f"{BASE}/domain", json={"domain": "not a domain"}).status_code == 422
     assert client.post(f"{BASE}/domain", json={"domain": "x.chattermate.help"}).status_code == 400
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "10.0.0.5", "100.64.0.1"])
+def test_probe_ssl_never_dials_a_non_public_address(address):
+    """The custom domain's A record is the tenant's: it must not aim the probe inside."""
+    from unittest.mock import MagicMock
+    resolver = MagicMock()
+    resolver.resolve.return_value = [address]
+    with patch.object(dv, "_resolver", return_value=resolver), \
+         patch("socket.create_connection") as connect:
+        assert dv.probe_ssl("help.example.com") is False
+    connect.assert_not_called()
