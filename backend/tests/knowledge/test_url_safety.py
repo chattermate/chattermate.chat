@@ -150,6 +150,7 @@ class TestLegacyNumericHosts:
 
     @pytest.mark.parametrize("url", [
         "http://2130706433/", "http://0177.0.0.1/", "http://0x7f.1/", "http://0xa9fea9fe/latest",
+        "http://127.0.0.1./", "http://localhost./",
     ])
     def test_blocked_without_resolving(self, url):
         with patch.object(url_safety.socket, "getaddrinfo") as resolver:

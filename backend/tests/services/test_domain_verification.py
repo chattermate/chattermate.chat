@@ -178,12 +178,28 @@ def test_set_domain_rejects_invalid_hostnames(client):
 
 
 @pytest.mark.parametrize("address", ["127.0.0.1", "169.254.169.254", "10.0.0.5", "100.64.0.1"])
-def test_probe_ssl_never_dials_a_non_public_address(address):
-    """The custom domain's A record is the tenant's: it must not aim the probe inside."""
+def test_probe_ssl_never_dials_a_non_public_address(address, monkeypatch):
+    """The custom domain's A record is the tenant's: under public_only it must
+    not aim the probe inside."""
     from unittest.mock import MagicMock
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", "public_only")
     resolver = MagicMock()
     resolver.resolve.return_value = [address]
     with patch.object(dv, "_resolver", return_value=resolver), \
          patch("socket.create_connection") as connect:
         assert dv.probe_ssl("help.example.com") is False
     connect.assert_not_called()
+
+
+def test_probe_ssl_dials_a_private_address_under_policy_any(monkeypatch):
+    """A self-hosted help center on a private address keeps working."""
+    from unittest.mock import MagicMock
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", "any")
+    resolver = MagicMock()
+    resolver.resolve.return_value = ["10.0.0.20"]
+    with patch.object(dv, "_resolver", return_value=resolver), \
+         patch("socket.create_connection", side_effect=OSError("no route")) as connect:
+        assert dv.probe_ssl("help.example.com") is False
+    connect.assert_called_once()

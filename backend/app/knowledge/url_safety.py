@@ -105,7 +105,7 @@ def is_blocked_host(url: str) -> bool:
     Catches the obvious internal targets given as an IP literal (cloud metadata
     ``169.254.169.254``, ``127.0.0.1``, RFC1918 ranges) plus ``localhost``.
     """
-    host = (urlparse(url).hostname or "").lower()
+    host = (urlparse(url).hostname or "").lower().rstrip(".")
     if host in ("localhost", "localhost.localdomain"):
         return True
     legacy = legacy_ipv4(host)
