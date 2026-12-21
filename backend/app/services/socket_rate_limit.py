@@ -85,7 +85,7 @@ def seconds_phrase(seconds):
     return f"{seconds} second" if seconds == 1 else f"{seconds} seconds"
 
 
-def socket_rate_limit(namespace='/widget', read_only=False):
+def socket_rate_limit(namespace='/widget'):
     """
     Socket rate limiting decorator for socketio event handlers
     
@@ -96,9 +96,10 @@ def socket_rate_limit(namespace='/widget', read_only=False):
     1. Daily limit: Maximum number of requests allowed per IP address per day (overall_limit_per_ip)
     2. Rate limit: Maximum requests per second (requests_per_sec)
     
+    Only for what a visitor does in the chat. Events the widget sends by itself as they browse
+    have their own limit (widget_event_limit), so page loads never use up their messages.
+    
     :param namespace: The socketio namespace to use (default: '/widget')
-    :param read_only: Read-only events (history, state lookups) skip the per-second counter so
-        they don't use up the budget for chat messages; the daily per-IP limit still applies.
     """
     def decorator(func):
         @functools.wraps(func)
@@ -208,29 +209,28 @@ def socket_rate_limit(namespace='/widget', read_only=False):
                         )
                     
                     # Check rate limit (requests per second)
-                    if not read_only:
-                        window_seconds, max_requests = rate_window(requests_per_sec)
-                        rate_key = f"rate:{agent_id}:{client_ip}"
-                    
-                        rate_count = await asyncio.wait_for(
-                            loop.run_in_executor(None, hit_counter, rate_key, window_seconds),
+                    window_seconds, max_requests = rate_window(requests_per_sec)
+                    rate_key = f"rate:{agent_id}:{client_ip}"
+
+                    rate_count = await asyncio.wait_for(
+                        loop.run_in_executor(None, hit_counter, rate_key, window_seconds),
+                        timeout=5.0
+                    )
+
+                    if rate_count > max_requests:
+                        ttl = await asyncio.wait_for(
+                            loop.run_in_executor(None, redis_client.ttl, rate_key),
                             timeout=5.0
                         )
+                        ttl = max(ttl, 1)
 
-                        if rate_count > max_requests:
-                            ttl = await asyncio.wait_for(
-                                loop.run_in_executor(None, redis_client.ttl, rate_key),
-                                timeout=5.0
-                            )
-                            ttl = max(ttl, 1)
+                        logger.warning(f"Rate limit exceeded for {client_ip} - frequency limit of {requests_per_sec} req/sec")
+                        await sio.emit('error', {
+                            'error': f"You're sending messages too quickly. Please wait {seconds_phrase(ttl)} before sending another message.",
+                            'type': 'rate_limit_error'
+                        }, to=sid, namespace=namespace)
+                        return None
 
-                            logger.warning(f"Rate limit exceeded for {client_ip} - frequency limit of {requests_per_sec} req/sec")
-                            await sio.emit('error', {
-                                'error': f"You're sending messages too quickly. Please wait {seconds_phrase(ttl)} before sending another message.",
-                                'type': 'rate_limit_error'
-                            }, to=sid, namespace=namespace)
-                            return None
-                
                 except asyncio.TimeoutError:
                     logger.error("Redis operation timed out; rate limit failing open")
                 except (redis.ConnectionError, redis.TimeoutError) as e:

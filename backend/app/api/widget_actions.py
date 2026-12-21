@@ -40,6 +40,7 @@ from app.services.host_action_runtime import (
     OFFERED_KEY, handle_page_result, page_may_offer_actions, refresh_confirm_text, register_page_actions,
 )
 from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import PAGE_ACTIONS_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event
 from app.services.widget_journeys import EVENT_NAME, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -63,10 +64,9 @@ def _names(data) -> list:
 
 
 @sio.on('actions_available', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_actions_available(sid, data):
     session = await authenticated_session(sid)
-    if session is None:
+    if session is None or not allow_widget_event(session, PAGE_ACTIONS_EVENTS):
         return
     db = await session_off_loop()
     try:
@@ -86,10 +86,9 @@ async def handle_actions_available(sid, data):
 
 
 @sio.on('set_context', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_set_context(sid, data):
     session = await authenticated_session(sid)
-    if session is None:
+    if session is None or not allow_widget_event(session, PAGE_CONTEXT_EVENTS):
         return
     previous = session.get('host_context')
     session['host_context'] = clean_host_context((data or {}).get('context') if isinstance(data, dict) else None)

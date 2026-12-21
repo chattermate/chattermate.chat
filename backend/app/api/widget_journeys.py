@@ -20,6 +20,8 @@ The widget sends:
   journey_skip / journey_dismiss
   journey_start {key}                    ChatterMate.startJourney(key)
 The server answers each with journey_state {view} (view is None: show nothing).
+The page sends these as the visitor browses, so they have a limit of their own and
+never use up the visitor's chat messages.
 """
 
 from app.api.widget_actions import authenticated_session
@@ -27,7 +29,7 @@ from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.database import close_session, session_off_loop
 from app.services.journey_runtime import JourneyRunner
-from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import JOURNEY_EVENTS, allow_widget_event
 from app.services.widget_journeys import EVENT_NAME, emit_journey_state, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -42,10 +44,9 @@ def _name(data, field: str) -> list:
 
 
 @sio.on('journey_sync', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_journey_sync(sid, data):
     session = await authenticated_session(sid)
-    if session is None:
+    if session is None or not allow_widget_event(session, JOURNEY_EVENTS):
         return
     url = data.get('url') if isinstance(data, dict) else None
     if isinstance(url, str) and url.startswith(('http://', 'https://')):
@@ -60,7 +61,7 @@ async def handle_journey_sync(sid, data):
 
 async def _run(sid, method: str, *args) -> None:
     session = await authenticated_session(sid)
-    if session is None:
+    if session is None or not allow_widget_event(session, JOURNEY_EVENTS):
         return
     db = await session_off_loop()
     try:
@@ -74,19 +75,16 @@ async def _run(sid, method: str, *args) -> None:
 
 
 @sio.on('journey_skip', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_journey_skip(sid, data=None):
     await _run(sid, 'skip')
 
 
 @sio.on('journey_dismiss', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_journey_dismiss(sid, data=None):
     await _run(sid, 'dismiss')
 
 
 @sio.on('journey_start', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_journey_start(sid, data):
     keys = _name(data, 'key')
     if keys:

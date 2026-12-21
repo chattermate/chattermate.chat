@@ -46,6 +46,7 @@ from app.repositories.chat import ChatRepository
 from app.repositories.customer import CustomerRepository
 import uuid
 from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import CHAT_LOAD_EVENTS, WORKFLOW_LOAD_EVENTS, allow_widget_event
 from app.utils.keyed_lock import KeyedLock
 from app.services import conversation_token as conversation_token_service
 from app.services.workflow_chat import WorkflowChatService
@@ -1026,7 +1027,6 @@ async def handle_widget_chat(sid, data):
 
 
 @sio.on('get_chat_history', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def get_widget_chat_history(sid):
     db = None
     try:
@@ -1038,6 +1038,8 @@ async def get_widget_chat_history(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, CHAT_LOAD_EVENTS):
             return
 
         db = await session_off_loop()
@@ -1512,7 +1514,6 @@ _workflow_starts = KeyedLock()
 
 
 @sio.on('get_workflow_state', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def handle_get_workflow_state(sid):
     """Get current workflow state and execute next node if no chat history"""
     db = None
@@ -1526,6 +1527,8 @@ async def handle_get_workflow_state(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, WORKFLOW_LOAD_EVENTS):
             return
 
         session_id = session['session_id']
