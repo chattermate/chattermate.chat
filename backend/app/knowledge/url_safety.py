@@ -43,7 +43,8 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # Deprecated IPv4-compatible IPv6 (::a.b.c.d): ::7f00:1 is 127.0.0.1
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 # inet_aton's legacy spellings: 1-4 dotted parts, each decimal, 0-octal or 0x-hex
-_NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|0[0-7]*|[1-9][0-9]*)$")
+# (decimal is capped at the 10 digits of 2**32: int() refuses huge strings).
+_NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|0[0-7]*|[1-9][0-9]{0,9})$")
 
 
 def is_public_ip(ip: IPAddress) -> bool:
@@ -99,12 +100,28 @@ def legacy_ipv4(host: str) -> Optional[ipaddress.IPv4Address]:
     return ipaddress.IPv4Address(number)
 
 
+def has_ambiguous_host(url: str) -> bool:
+    """True if a browser could open a different host than urlparse reports.
+
+    Browsers read a backslash as a slash, decode a percent-encoded host and
+    skip extra or missing slashes, so ``http://127.0.0.1\\@example.com/`` and
+    ``http:///127.0.0.1/`` both open 127.0.0.1.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return not parsed.hostname or "\\" in parsed.netloc or "%" in parsed.hostname
+
+
 def is_blocked_host(url: str) -> bool:
-    """True if the URL targets a literal private/loopback/link-local IP host.
+    """True if the URL targets a literal private/loopback/link-local IP host,
+    or its host can't be read reliably (see :func:`has_ambiguous_host`).
 
     Catches the obvious internal targets given as an IP literal (cloud metadata
     ``169.254.169.254``, ``127.0.0.1``, RFC1918 ranges) plus ``localhost``.
     """
+    if has_ambiguous_host(url):
+        return True
     host = (urlparse(url).hostname or "").lower().rstrip(".")
     if host in ("localhost", "localhost.localdomain"):
         return True

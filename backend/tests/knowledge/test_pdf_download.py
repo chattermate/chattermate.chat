@@ -41,7 +41,7 @@ def served(monkeypatch):
 
     real_client = httpx.Client
     monkeypatch.setattr(
-        pdf_download.httpx, "Client",
+        pdf_download, "crawler_http_client",
         lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
     )
     return routes, requested

@@ -29,17 +29,19 @@ itself is then pinned: the address that passed the check is the one dialled
 so a hostname that re-resolves elsewhere (DNS rebinding) or a redirect to an
 internal host is refused at connect time too.
 
-Under public_only a URL target must also be http(s), and OUTBOUND_ALLOWED_HOSTS
-names the few hosts (such as the deployment's own database) still allowed.
+Under public_only a URL target must also be http(s). OUTBOUND_ALLOWED_DATABASES
+names internal databases that one organization's ticket connector may still reach.
 """
 
 import ipaddress
 import socket
-from typing import FrozenSet, List, Optional
+from typing import List, Optional
 from urllib.parse import urlparse
+from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.core.allowed_databases import AllowedDatabase, normalize_host, parse_allowed_databases
 from app.core.config import settings
 from app.knowledge.url_safety import is_public_ip, resolves_to_blocked_host
 
@@ -56,16 +58,13 @@ def public_only() -> bool:
     return settings.OUTBOUND_URL_POLICY == POLICY_PUBLIC_ONLY
 
 
-def allowed_hosts() -> FrozenSet[str]:
-    """OUTBOUND_ALLOWED_HOSTS as a set of lowercase hostnames."""
-    return frozenset(
-        host.strip().lower().rstrip(".")
-        for host in settings.OUTBOUND_ALLOWED_HOSTS.split(",") if host.strip()
-    )
-
-
-def _is_allowed_host(host: Optional[str]) -> bool:
-    return bool(host) and host.strip().lower().rstrip(".") in allowed_hosts()
+def is_allowed_database(organization_id: Optional[UUID], host: Optional[str], port: int) -> bool:
+    """Whether the operator lets this organization's connector reach this
+    internal database (OUTBOUND_ALLOWED_DATABASES)."""
+    if not organization_id or not host:
+        return False
+    target = AllowedDatabase(organization_id, normalize_host(host), port)
+    return target in parse_allowed_databases(settings.OUTBOUND_ALLOWED_DATABASES)
 
 
 def _blocked(label: str) -> OutboundTargetBlocked:
@@ -99,8 +98,6 @@ def check_outbound_target(target: Optional[str], label: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme and parsed.scheme.lower() not in ALLOWED_SCHEMES:
         raise OutboundTargetBlocked(f"{label} must start with http:// or https://.")
-    if _is_allowed_host(parsed.hostname):
-        return
     if resolves_to_blocked_host(url):
         raise _blocked(label)
 
@@ -115,8 +112,6 @@ def vetted_addresses(host: str, port: Optional[int], label: str) -> List[str]:
     addresses = list(dict.fromkeys(info[4][0] for info in infos))
     if not addresses:
         raise socket.gaierror(f"{host} did not resolve to any address")
-    if _is_allowed_host(host):
-        return addresses
     for address in addresses:
         try:
             public = is_public_ip(ipaddress.ip_address(address))
