@@ -26,7 +26,9 @@ address. TLS SNI, certificate checks and the Host header still use the
 hostname: httpcore passes it to start_tls and the request separately.
 
 Under policy "any" the factories return None, so callers keep their clients
-exactly as before.
+exactly as before. crawler_http_client is the exception: the crawler never
+reads internal addresses, whatever the policy, so its connections are always
+pinned.
 """
 
 from typing import Any, Optional
@@ -37,6 +39,7 @@ import httpx
 
 from app.core.logger import get_logger
 from app.core.outbound_policy import OutboundTargetBlocked, public_only, vetted_addresses
+from app.knowledge.url_safety import BlockedHostError
 
 logger = get_logger(__name__)
 
@@ -81,6 +84,17 @@ class GuardedBackend(httpcore.NetworkBackend):
 
     def sleep(self, seconds: float) -> None:
         self._inner.sleep(seconds)
+
+
+class CrawlerBackend(GuardedBackend):
+    """GuardedBackend for the crawler, which already treats BlockedHostError
+    as final. As a plain connect error it would retry in the browser."""
+
+    def connect_tcp(self, *args, **kwargs):
+        try:
+            return super().connect_tcp(*args, **kwargs)
+        except OutboundConnectRefused as e:
+            raise BlockedHostError(str(e)) from e
 
 
 class AsyncGuardedBackend(httpcore.AsyncNetworkBackend):
@@ -137,3 +151,13 @@ def guarded_async_http_client(**kwargs: Any) -> Optional[httpx.AsyncClient]:
     return httpx.AsyncClient(
         transport=_guard(httpx.AsyncHTTPTransport(), AsyncGuardedBackend), **kwargs
     )
+
+
+def crawler_http_client(**kwargs: Any) -> httpx.Client:
+    """An httpx.Client for fetching pages a user named, dialling only public
+    addresses under every policy. Requests that an HTTP(S)_PROXY carries are
+    dialled by the proxy, so only callers' url_safety checks cover those."""
+    client = httpx.Client(**kwargs)
+    # The direct transport; httpx mounts env proxies separately.
+    _guard(client._transport, CrawlerBackend)
+    return client

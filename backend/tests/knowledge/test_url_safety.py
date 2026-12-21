@@ -159,3 +159,30 @@ class TestLegacyNumericHosts:
 
     def test_public_numeric_host_is_not_blocked(self):
         assert url_safety.is_blocked_host("http://134744072/") is False  # 8.8.8.8
+
+    @pytest.mark.parametrize("host", ["1" * 5000, "0x" + "f" * 5000, "07" * 3000, "1.1.1." + "9" * 5000])
+    def test_a_huge_numeric_host_is_not_an_address(self, host):
+        assert url_safety.legacy_ipv4(host) is None
+        assert url_safety.resolves_to_blocked_host(f"http://{host}/") is False
+
+
+class TestAmbiguousHosts:
+    """URLs a browser opens at a different host than urlparse reports."""
+
+    @pytest.mark.parametrize("url", [
+        "http://127.0.0.1\\@example.com/", "http://127.0.0.1\\.example.com/", "http://\\127.0.0.1/",
+        "http:\\\\127.0.0.1/", "http://%31%32%37.0.0.1/", "HTTP:/127.0.0.1/", "https:///127.0.0.1/",
+        "http:127.0.0.1", "http://",
+    ])
+    def test_refused_without_resolving(self, url):
+        with patch.object(url_safety.socket, "getaddrinfo") as resolver, \
+                pytest.raises(url_safety.BlockedHostError):
+            url_safety.guard_url(url)
+        resolver.assert_not_called()
+
+    @pytest.mark.parametrize("url", [
+        "https://example.com/a%20b?q=100%25", "https://example.com/a\\b", "https://us%40er:p@example.com/",
+        "https://b\u00fccher.example/", "//example.com", "example.com",
+    ])
+    def test_ordinary_urls_are_not_refused(self, url):
+        assert url_safety.is_blocked_host(url) is False

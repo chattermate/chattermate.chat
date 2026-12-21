@@ -16,14 +16,17 @@ limitations under the License.
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.outbound_policy import (
     OutboundTargetBlocked,
     check_outbound_target,
+    is_allowed_database,
+    pin_outbound_target,
     require_public_target,
 )
 from app.knowledge import url_safety
@@ -204,40 +207,65 @@ class TestBlockedForms:
             check_outbound_target("http://api.example.com/v1", "Base URL")
 
 
-class TestAllowedHosts:
+ORG = uuid4()
+
+
+class TestAllowedDatabases:
     @pytest.fixture
     def allow_db(self, monkeypatch, public_only):
-        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", " DB , ollama.")
+        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_DATABASES", f" {ORG}@DB:5432 , {ORG}@[fd00::1]:3306")
 
-    def test_listed_host_passes_save_check(self, allow_db):
+    def test_only_the_named_org_host_and_port_match(self, allow_db):
+        assert is_allowed_database(ORG, "db", 5432)
+        assert is_allowed_database(ORG, " Db. ", 5432)
+        assert is_allowed_database(ORG, "fd00::1", 3306)
+        assert not is_allowed_database(uuid4(), "db", 5432)
+        assert not is_allowed_database(None, "db", 5432)
+        assert not is_allowed_database(ORG, "db", 6379)
+        assert not is_allowed_database(ORG, "db.evil.example.com", 5432)
+        assert not is_allowed_database(ORG, "", 5432)
+
+    def test_empty_setting_allows_nothing(self, public_only, monkeypatch):
+        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_DATABASES", "")
+        assert not is_allowed_database(ORG, "db", 5432)
+
+    def test_other_features_cannot_use_it(self, allow_db):
         with _resolves_to("172.18.0.4"):
-            check_outbound_target("db", "Database host")
-            check_outbound_target("http://ollama:11434/v1", "Base URL")
+            for target in ("http://db:5432/v1", "db"):
+                with pytest.raises(OutboundTargetBlocked):
+                    check_outbound_target(target, "Base URL")
+            with pytest.raises(OutboundTargetBlocked):
+                pin_outbound_target("db", "SMTP server")
 
-    def test_listed_host_is_dialled(self, allow_db):
-        from app.core.outbound_policy import pin_outbound_target
-        with patch("app.core.outbound_policy.socket.getaddrinfo",
-                   return_value=[(2, 1, 6, "", ("172.18.0.4", 0))]):
-            assert pin_outbound_target("db", "Database host") == "172.18.0.4"
+    @pytest.mark.parametrize("entry", [
+        "db", "db:5432", f"{ORG}@db", "not-a-uuid@db:5432", f"{ORG}@:5432",
+        f"http://{ORG}@db:5432", f"{ORG}@db:99999", f"{ORG}@db:5432/x",
+    ])
+    def test_a_malformed_entry_is_refused_at_startup(self, entry):
+        with pytest.raises(ValueError, match="OUTBOUND_ALLOWED_DATABASES entry"):
+            Settings(OUTBOUND_ALLOWED_DATABASES=entry)
 
-    def test_other_internal_hosts_stay_refused(self, allow_db):
-        from app.core.outbound_policy import vetted_addresses
-        with pytest.raises(OutboundTargetBlocked):
-            check_outbound_target("http://127.0.0.1:6379", "Base URL")
-        with patch("app.core.outbound_policy.socket.getaddrinfo",
-                   return_value=[(2, 1, 6, "", ("172.18.0.5", 0))]), \
+    def _config(self, **overrides):
+        values = dict(id=None, organization_id=ORG, name="c", engine="postgresql",
+                      host="db", port=5432, database="d", username="u", password="p")
+        return DBConnectorConfig(**{**values, **overrides})
+
+    def test_the_named_org_connects(self, allow_db):
+        config = self._config()
+        with patch.object(db_connector_service, "_driver_connect") as driver:
+            with db_connector_service._connection(config):
+                pass
+        driver.assert_called_once_with(config, "db", 5432, None)
+
+    @pytest.mark.parametrize("overrides", [
+        {"organization_id": uuid4()},
+        {"port": 6379},
+        {"ssh_enabled": True, "ssh_host": "db", "ssh_port": 5432, "ssh_username": "u"},
+    ])
+    def test_anything_else_is_refused(self, allow_db, overrides):
+        with _resolves_to("172.18.0.4"), \
+                patch.object(db_connector_service, "_driver_connect") as driver, \
                 pytest.raises(OutboundTargetBlocked):
-            vetted_addresses("redis", 6379, "Base URL")
-
-    def test_allowed_host_is_matched_exactly(self, allow_db):
-        with _resolves_to("10.0.0.9"), pytest.raises(OutboundTargetBlocked):
-            check_outbound_target("http://db.evil.example.com/", "Base URL")
-
-    def test_allowed_host_still_needs_http(self, allow_db):
-        with pytest.raises(OutboundTargetBlocked, match="http"):
-            check_outbound_target("gopher://db:5432/", "Base URL")
-
-    def test_empty_list_allows_nothing(self, public_only, monkeypatch):
-        monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_HOSTS", "")
-        from app.core.outbound_policy import allowed_hosts
-        assert allowed_hosts() == frozenset()
+            with db_connector_service._connection(self._config(**overrides)):
+                pass
+        driver.assert_not_called()

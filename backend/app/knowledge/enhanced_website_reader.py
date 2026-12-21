@@ -37,6 +37,7 @@ import httpx
 from agno.document.base import Document
 from agno.document.reader.website_reader import WebsiteReader
 from app.core.logger import get_logger
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.chunking import chunk_page
 from app.knowledge.crawl4ai_fallback import get_crawl4ai_fallback
 from app.knowledge.content_summarizer import get_content_summarizer
@@ -292,7 +293,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         Reads no body. Every hop goes through the SSRF guard like a real fetch."""
         try:
             timeout = min(self.timeout, STATUS_CHECK_TIMEOUT_SECONDS)
-            with httpx.Client(timeout=timeout, headers=self.headers, verify=self.verify_ssl) as client:
+            with crawler_http_client(timeout=timeout, headers=self.headers, verify=self.verify_ssl) as client:
                 with safe_stream(client, url) as response:
                     return response.status_code
         except Exception as e:
@@ -847,7 +848,7 @@ class EnhancedWebsiteReader(WebsiteReader):
                     logger.warning(f"⚠️  SSL verification is disabled for {current_url} - This may pose security risks")
                 
                 # Make the request
-                with httpx.Client(
+                with crawler_http_client(
                     timeout=self.timeout, 
                     follow_redirects=True, 
                     headers=self.headers,
