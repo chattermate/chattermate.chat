@@ -29,7 +29,7 @@ from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.database import close_session, session_off_loop
 from app.services.journey_runtime import JourneyRunner
-from app.services.widget_event_limit import JOURNEY_EVENTS, allow_widget_event
+from app.services.widget_event_limit import JOURNEY_STEP_EVENTS, JOURNEY_SYNC_EVENTS, allow_widget_event
 from app.services.widget_journeys import EVENT_NAME, emit_journey_state, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -46,22 +46,25 @@ def _name(data, field: str) -> list:
 @sio.on('journey_sync', namespace=WIDGET_NAMESPACE)
 async def handle_journey_sync(sid, data):
     session = await authenticated_session(sid)
-    if session is None or not allow_widget_event(session, JOURNEY_EVENTS):
+    if session is None:
         return
     url = data.get('url') if isinstance(data, dict) else None
     if isinstance(url, str) and url.startswith(('http://', 'https://')):
         session['host_url'] = url[:URL_MAX]
         await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
+    events, actions = _name(data, 'event'), _name(data, 'action')
+    if not allow_widget_event(session, JOURNEY_STEP_EVENTS if events or actions else JOURNEY_SYNC_EVENTS):
+        return
     db = await session_off_loop()
     try:
-        await sync_journey(sid, session, db, events=_name(data, 'event'), actions=_name(data, 'action'))
+        await sync_journey(sid, session, db, events=events, actions=actions)
     finally:
         close_session(db)
 
 
 async def _run(sid, method: str, *args) -> None:
     session = await authenticated_session(sid)
-    if session is None or not allow_widget_event(session, JOURNEY_EVENTS):
+    if session is None or not allow_widget_event(session, JOURNEY_STEP_EVENTS):
         return
     db = await session_off_loop()
     try:

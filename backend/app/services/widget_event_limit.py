@@ -26,7 +26,10 @@ WINDOW_SECONDS = 60
 # low enough that a loop can't flood the database.
 EVENTS_PER_MINUTE = 120
 
-JOURNEY_EVENTS = 'journey'
+# Pages syncing where the visitor is, apart from what moves a journey on: a page
+# that syncs often must not cost the visitor a finished step or a Skip
+JOURNEY_SYNC_EVENTS = 'journey_sync'
+JOURNEY_STEP_EVENTS = 'journey_step'
 PAGE_ACTIONS_EVENTS = 'page_actions'
 PAGE_CONTEXT_EVENTS = 'page_context'
 CHAT_LOAD_EVENTS = 'chat_load'

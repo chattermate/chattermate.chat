@@ -21,7 +21,7 @@ import pytest
 from app.api import widget_actions, widget_chat, widget_feedback, widget_history, widget_journeys, widget_suggestions
 from app.core.socketio import sio
 from app.services import public_rate_limit, socket_rate_limit, widget_event_limit
-from app.services.widget_event_limit import EVENTS_PER_MINUTE, JOURNEY_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event
+from app.services.widget_event_limit import EVENTS_PER_MINUTE, JOURNEY_SYNC_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event
 from app.services.widget_reply import WIDGET_NAMESPACE
 
 VISITOR_IP = "203.0.113.7"
@@ -109,8 +109,8 @@ def socket(monkeypatch):
     return mock
 
 
-async def _send(event):
-    data = BROWSING_EVENTS[event]
+async def _send(event, data=None):
+    data = data or BROWSING_EVENTS[event]
     args = ("sid",) if data is None else ("sid", data)
     try:
         await sio.handlers[WIDGET_NAMESPACE][event](*args)
@@ -170,15 +170,32 @@ async def test_every_page_event_has_a_limit_and_no_error(redis, socket, event):
     socket.emit.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_page_syncs_over_their_limit_never_cost_a_finished_step(redis, socket):
+    for _ in range(EVENTS_PER_MINUTE + 1):
+        await _send("journey_sync")
+    socket.no_database.reset_mock()
+    for event, data in (("journey_sync", {"event": "invoice_sent"}), ("journey_skip", None)):
+        await _send(event, data)
+    assert socket.no_database.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_newest_page_context_is_kept_over_the_limit(redis, socket):
+    with patch.object(widget_event_limit, "allow_request", return_value=False):
+        await _send("set_context", {"context": {"step": "last"}})
+    assert socket.save_session.await_args.args[1]["host_context"] == {"step": "last"}
+
+
 def test_limits_are_per_conversation_and_per_kind_of_event(redis):
-    assert allow_widget_event({"session_id": "one"}, JOURNEY_EVENTS, 1)
-    assert not allow_widget_event({"session_id": "one"}, JOURNEY_EVENTS, 1)
+    assert allow_widget_event({"session_id": "one"}, JOURNEY_SYNC_EVENTS, 1)
+    assert not allow_widget_event({"session_id": "one"}, JOURNEY_SYNC_EVENTS, 1)
     assert allow_widget_event({"session_id": "one"}, PAGE_CONTEXT_EVENTS, 1)
-    assert allow_widget_event({"session_id": "two"}, JOURNEY_EVENTS, 1)
+    assert allow_widget_event({"session_id": "two"}, JOURNEY_SYNC_EVENTS, 1)
 
 
 def test_the_limit_holds_without_redis(monkeypatch):
     monkeypatch.setattr(public_rate_limit, "_redis_client", lambda: None)
     monkeypatch.setattr(public_rate_limit, "_local_counts", {})
-    assert allow_widget_event({"session_id": "one"}, JOURNEY_EVENTS, 1)
-    assert not allow_widget_event({"session_id": "one"}, JOURNEY_EVENTS, 1)
+    assert allow_widget_event({"session_id": "one"}, JOURNEY_SYNC_EVENTS, 1)
+    assert not allow_widget_event({"session_id": "one"}, JOURNEY_SYNC_EVENTS, 1)
