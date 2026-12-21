@@ -123,3 +123,39 @@ def test_guard_url_raises_on_blocked():
 ])
 def test_is_public_ip(address, public):
     assert is_public_ip(ipaddress.ip_address(address)) is public
+
+
+class TestLegacyNumericHosts:
+    """inet_aton spellings are judged by the address they mean, the same on
+    every C library (macOS reads 0177.0.0.1 as 177.0.0.1, glibc as 127.0.0.1)."""
+
+    @pytest.mark.parametrize("host, address", [
+        ("2130706433", "127.0.0.1"),
+        ("0x7f000001", "127.0.0.1"),
+        ("0177.0.0.1", "127.0.0.1"),
+        ("0x7f.1", "127.0.0.1"),
+        ("127.1", "127.0.0.1"),
+        ("0xa9fea9fe", "169.254.169.254"),
+        ("0300.0250.1.1", "192.168.1.1"),
+        ("0x", "0.0.0.0"),
+    ])
+    def test_parsed(self, host, address):
+        assert str(url_safety.legacy_ipv4(host)) == address
+
+    @pytest.mark.parametrize("host", [
+        "example.com", "256.1.1.1", "08.1.1.1", "1.2.3.4.5", "1..1", "4294967296", "",
+    ])
+    def test_not_numeric(self, host):
+        assert url_safety.legacy_ipv4(host) is None
+
+    @pytest.mark.parametrize("url", [
+        "http://2130706433/", "http://0177.0.0.1/", "http://0x7f.1/", "http://0xa9fea9fe/latest",
+        "http://127.0.0.1./", "http://localhost./",
+    ])
+    def test_blocked_without_resolving(self, url):
+        with patch.object(url_safety.socket, "getaddrinfo") as resolver:
+            assert url_safety.is_blocked_host(url) is True
+        resolver.assert_not_called()
+
+    def test_public_numeric_host_is_not_blocked(self):
+        assert url_safety.is_blocked_host("http://134744072/") is False  # 8.8.8.8

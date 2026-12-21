@@ -28,11 +28,15 @@ itself is then pinned: the address that passed the check is the one dialled
 (app.core.outbound_http for HTTP clients, pin_outbound_target for databases),
 so a hostname that re-resolves elsewhere (DNS rebinding) or a redirect to an
 internal host is refused at connect time too.
+
+Under public_only a URL target must also be http(s), and OUTBOUND_ALLOWED_HOSTS
+names the few hosts (such as the deployment's own database) still allowed.
 """
 
 import ipaddress
 import socket
-from typing import List, Optional
+from typing import FrozenSet, List, Optional
+from urllib.parse import urlparse
 
 from fastapi import HTTPException, status
 
@@ -41,6 +45,7 @@ from app.knowledge.url_safety import is_public_ip, resolves_to_blocked_host
 
 POLICY_ANY = "any"
 POLICY_PUBLIC_ONLY = "public_only"
+ALLOWED_SCHEMES = ("http", "https")
 
 
 class OutboundTargetBlocked(ValueError):
@@ -49,6 +54,18 @@ class OutboundTargetBlocked(ValueError):
 
 def public_only() -> bool:
     return settings.OUTBOUND_URL_POLICY == POLICY_PUBLIC_ONLY
+
+
+def allowed_hosts() -> FrozenSet[str]:
+    """OUTBOUND_ALLOWED_HOSTS as a set of lowercase hostnames."""
+    return frozenset(
+        host.strip().lower().rstrip(".")
+        for host in settings.OUTBOUND_ALLOWED_HOSTS.split(",") if host.strip()
+    )
+
+
+def _is_allowed_host(host: Optional[str]) -> bool:
+    return bool(host) and host.strip().lower().rstrip(".") in allowed_hosts()
 
 
 def _blocked(label: str) -> OutboundTargetBlocked:
@@ -78,7 +95,13 @@ def check_outbound_target(target: Optional[str], label: str) -> None:
     link-local or reserved address. ``label`` names the field in the error."""
     if not public_only() or not target:
         return
-    if resolves_to_blocked_host(_as_url(target.strip())):
+    url = _as_url(target.strip())
+    parsed = urlparse(url)
+    if parsed.scheme and parsed.scheme.lower() not in ALLOWED_SCHEMES:
+        raise OutboundTargetBlocked(f"{label} must start with http:// or https://.")
+    if _is_allowed_host(parsed.hostname):
+        return
+    if resolves_to_blocked_host(url):
         raise _blocked(label)
 
 
@@ -92,6 +115,8 @@ def vetted_addresses(host: str, port: Optional[int], label: str) -> List[str]:
     addresses = list(dict.fromkeys(info[4][0] for info in infos))
     if not addresses:
         raise socket.gaierror(f"{host} did not resolve to any address")
+    if _is_allowed_host(host):
+        return addresses
     for address in addresses:
         try:
             public = is_public_ip(ipaddress.ip_address(address))

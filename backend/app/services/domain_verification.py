@@ -23,6 +23,7 @@ host dispatcher will ever serve the domain. SSL turns active once an HTTPS
 probe against /healthz succeeds with a valid certificate.
 """
 
+import ipaddress
 import os
 import secrets
 from datetime import datetime, timezone
@@ -31,6 +32,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.outbound_policy import public_only
+from app.knowledge.url_safety import is_public_ip
 from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.repositories.help_center import HelpCenterRepository
 
@@ -128,6 +131,9 @@ def probe_ssl(domain: str) -> bool:
         ip = str(_resolver().resolve(domain, "A")[0])
     except Exception as e:
         logger.info(f"SSL probe DNS for {domain} not ready: {e}")
+        return False
+    if public_only() and not is_public_ip(ipaddress.ip_address(ip)):
+        logger.warning(f"SSL probe refused {domain}: it points at a non-public address")
         return False
     try:
         ctx = ssl.create_default_context()
