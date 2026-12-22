@@ -20,6 +20,7 @@ domain API endpoints.
 
 from unittest.mock import patch
 
+import dns.resolver
 import pytest
 from fastapi.testclient import TestClient
 
@@ -203,3 +204,22 @@ def test_probe_ssl_dials_a_private_address_under_policy_any(monkeypatch):
          patch("socket.create_connection", side_effect=OSError("no route")) as connect:
         assert dv.probe_ssl("help.example.com") is False
     connect.assert_called_once()
+
+
+def _txt_answer(*values):
+    return [type("Record", (), {"strings": [v.encode()]})() for v in values]
+
+
+def test_has_txt_record_matches_the_exact_value():
+    resolver = type("Resolver", (), {"resolve": lambda self, host, kind: _txt_answer("other", " cm-sso=abc ")})()
+    with patch.object(dv, "_resolver", return_value=resolver):
+        assert dv.has_txt_record("_chattermate-sso.acme.example", "cm-sso=abc") is True
+        assert dv.has_txt_record("_chattermate-sso.acme.example", "cm-sso=abcd") is False
+
+
+def test_has_txt_record_is_false_when_the_name_does_not_exist():
+    def missing(self, host, kind):
+        raise dns.resolver.NXDOMAIN()
+
+    with patch.object(dv, "_resolver", return_value=type("Resolver", (), {"resolve": missing})()):
+        assert dv.has_txt_record("_chattermate-sso.nowhere.example", "cm-sso=abc") is False

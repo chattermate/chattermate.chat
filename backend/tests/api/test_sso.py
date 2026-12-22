@@ -48,7 +48,8 @@ from app.models.user_identity import UserIdentity
 from app.services import profile_pictures
 from app.services import sso as sso_service
 from app.core.enterprise_hooks import EnterpriseHookBroken
-from app.services import sign_in_policy, sso_signup, sso_state
+from app.services import sign_in_policy, sso_connections, sso_signup, sso_state
+from app.services.sso_providers import MicrosoftProvider, SsoError
 from app.services.auth_sessions import issue_tokens, session_id_of
 from app.services.sign_in_policy import SignInRefused
 
@@ -73,8 +74,10 @@ PHOTO_URL = "/api/v1/uploads/user/org/u/profile.png"
 @pytest.fixture(autouse=True)
 def community_edition(monkeypatch):
     """No enterprise signup handler unless a test installs one (signup_handler),
-    whether or not an enterprise module is checked out next to the tests."""
+    whether or not an enterprise module is checked out next to the tests. No
+    organization sign-in either, unless a test sets one up (connection)."""
     monkeypatch.setattr(sso_signup, "enterprise_hook", lambda module, name: None)
+    monkeypatch.setattr(sso_connections, "enterprise_hook", lambda module, name: None)
 
 
 @pytest.fixture
@@ -614,7 +617,7 @@ def test_sso_only_mode_signs_in_and_ends_the_users_password_sessions(client: Tes
 
 
 def test_an_enterprise_policy_refusal_reaches_the_login_page(client: TestClient, db, gmail_user: User, google_only, monkeypatch):
-    def enterprise(db_, user, method, identity):
+    def enterprise(db_, user, method, identity, session_id=None):
         raise SignInRefused("SSO is not allowed for this organization")
     monkeypatch.setattr(sign_in_policy, "_enterprise_rules", lambda: enterprise)
     _provider_says(monkeypatch, _google_claims(gmail_user.email))
@@ -890,3 +893,209 @@ def test_a_signup_that_took_too_long_returns_to_the_signup_page(client: TestClie
     response = _callback(client, query)
     assert urlparse(response.headers["location"]).path == "/signup"
     assert _query_of(response) == {"sso_error": "invalid_state", "shop_id": "7"}
+
+
+# --- an organization's own sign-in (app.services.sso_connections) -----------------
+
+CONNECTION_ID = "6f1c2a1e-0d7b-4c55-9a51-2f6b9b1d0c11"
+TENANT = "11111111-2222-4333-8444-555555555555"
+TENANT_ISSUER = f"https://login.microsoftonline.com/{TENANT}/v2.0"
+TENANT_DISCOVERY = {
+    "issuer": TENANT_ISSUER,
+    "authorization_endpoint": f"https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/authorize",
+    "token_endpoint": f"https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/token",
+    "jwks_uri": f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys",
+}
+
+
+def _tenant_claims(email: str, oid: str = "o-acme-1", **extra) -> dict:
+    return {"iss": TENANT_ISSUER, "tid": TENANT, "sub": "pairwise", "oid": oid, "email": email, **extra}
+
+
+@pytest.fixture
+def connection(monkeypatch):
+    """An installed enterprise module with one organization's Microsoft
+    directory set up, the operator's own Microsoft sign-in switched off.
+    Records what admit() was asked; set `refuse` to make it say no."""
+    _common_settings(monkeypatch)
+    _no_providers(monkeypatch)
+    provider = MicrosoftProvider(
+        key="microsoft", label="Acme", scopes="openid email profile User.Read",
+        discovery_url=f"https://login.microsoftonline.com/{TENANT}/v2.0/.well-known/openid-configuration",
+        client_id="org-client", client_secret="org-secret", trusts_directory_email=True,
+    )
+    state = {"admitted": [], "refuse": None, "domains": []}
+
+    def discover(db_, domain):
+        state["domains"].append(domain)
+        return sso_connections.ConnectionOffer(CONNECTION_ID, "microsoft", "Acme") if domain == "acme.example" else None
+
+    def provider_for(db_, connection_id):
+        return provider if connection_id == CONNECTION_ID else None
+
+    def admit(db_, connection_id, user, identity):
+        state["admitted"].append((connection_id, user.id, identity.issuer))
+        if state["refuse"]:
+            raise SsoError(state["refuse"], "not this directory")
+
+    hooks = {"discover": discover, "provider_for": provider_for, "admit": admit}
+    monkeypatch.setattr(sso_connections, "enterprise_hook", lambda module, name: hooks[name])
+    monkeypatch.setattr(sso_service, "discovery", AsyncMock(return_value=TENANT_DISCOVERY))
+    return state
+
+
+def _begin_connection(client: TestClient, connection_id: str = CONNECTION_ID) -> dict:
+    return _begin(client, f"?connection={connection_id}", provider="microsoft")
+
+
+def test_discover_names_the_sign_in_a_domain_uses(client: TestClient, connection):
+    response = client.post("/api/v1/sso/discover", json={"domain": "ACME.example"})
+    assert response.json() == {"provider": {"key": "microsoft", "label": "Acme", "connection": CONNECTION_ID}}
+    assert connection["domains"] == ["acme.example"]
+
+
+def test_discover_answers_nothing_for_other_domains(client: TestClient, connection):
+    assert client.post("/api/v1/sso/discover", json={"domain": "other.example"}).json() == {"provider": None}
+
+
+@pytest.mark.parametrize("domain", ["", "localhost", "a@b.example", "-bad.example", "acme.example/x", "x" * 254])
+def test_discover_never_asks_about_something_that_is_not_a_domain(client: TestClient, connection, domain):
+    response = client.post("/api/v1/sso/discover", json={"domain": domain})
+    assert response.status_code in (200, 422)
+    if response.status_code == 200:
+        assert response.json() == {"provider": None}
+    assert connection["domains"] == []
+
+
+def test_discover_is_rate_limited_per_client(client: TestClient, connection, monkeypatch):
+    counts = {}
+
+    class FakeRedis:
+        def get(self, key):
+            return counts.get(key)
+
+        def setex(self, key, window, value):
+            counts[key] = value
+
+        def incr(self, key):
+            counts[key] += 1
+
+        def ttl(self, key):
+            return 60
+
+    monkeypatch.setattr(sso_api.settings, "REDIS_ENABLED", True)
+    monkeypatch.setattr(sso_api, "get_redis", lambda: FakeRedis())
+    monkeypatch.setattr(sso_api.RateLimitConfig, "SSO_DISCOVER_LIMIT", 2)
+    statuses = [client.post("/api/v1/sso/discover", json={"domain": "acme.example"}).status_code for _ in range(3)]
+    assert statuses == [200, 200, 429]
+    assert len(connection["domains"]) == 2
+
+
+def test_discover_without_an_enterprise_module_offers_nothing(client: TestClient):
+    assert client.post("/api/v1/sso/discover", json={"domain": "acme.example"}).json() == {"provider": None}
+
+
+def test_a_broken_lookup_offers_nothing_rather_than_failing(client: TestClient, monkeypatch):
+    def broken(module, name):
+        raise EnterpriseHookBroken("No module named 'some_sdk'")
+    monkeypatch.setattr(sso_connections, "enterprise_hook", broken)
+    assert client.post("/api/v1/sso/discover", json={"domain": "acme.example"}).json() == {"provider": None}
+
+
+def test_a_connection_starts_at_its_own_directory(client: TestClient, connection):
+    query = _begin_connection(client)
+    assert query["client_id"] == "org-client"
+    assert query["redirect_uri"] == "https://api.example.test/api/v1/sso/microsoft/callback"
+    assert _started(client, query["state"])["connection"] == CONNECTION_ID
+
+
+@pytest.mark.parametrize("connection_id", ["9b0f7f5e-1111-4222-8333-444455556666", "not-a-uuid", "' or 1=1 --"])
+def test_an_unknown_connection_does_not_start(client: TestClient, connection, connection_id):
+    response = client.get("/api/v1/sso/microsoft/start", params={"connection": connection_id}, follow_redirects=False)
+    assert response.status_code == 404
+
+
+def test_a_connection_starts_only_under_its_own_provider(client: TestClient, connection):
+    response = client.get(f"/api/v1/sso/google/start?connection={CONNECTION_ID}", follow_redirects=False)
+    assert response.status_code == 404
+
+
+def test_a_connection_signs_in_a_team_member_its_rules_admit(client: TestClient, db, test_user: User, connection, monkeypatch):
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    response = _callback(client, query, provider="microsoft")
+    assert response.headers["location"] == SSO_OK
+    assert connection["admitted"] == [(CONNECTION_ID, test_user.id, TENANT_ISSUER)]
+    link = db.query(UserIdentity).one()
+    assert (link.user_id, link.issuer, link.subject) == (test_user.id, TENANT_ISSUER, "o-acme-1")
+    session = db.query(AuthSession).one()
+    assert (session.auth_method, session.identity_id) == ("sso", link.id)
+
+
+def test_a_connection_refusal_links_nothing_and_opens_no_session(client: TestClient, db, test_user: User, connection, monkeypatch):
+    connection["refuse"] = "sign_in_refused"
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    response = _callback(client, query, provider="microsoft")
+    assert _error_of(response) == "sign_in_refused"
+    assert "access_token" not in response.cookies
+    assert db.query(UserIdentity).count() == 0
+    assert db.query(AuthSession).count() == 0
+
+
+def _personal_link(db, user: User) -> UserIdentity:
+    link = UserIdentity(user_id=user.id, provider="microsoft", issuer="https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
+                        subject="personal-1", email=user.email)
+    db.add(link)
+    db.commit()
+    return link
+
+
+def test_the_directory_account_replaces_another_microsoft_account(client: TestClient, db, test_user: User, connection, monkeypatch):
+    _personal_link(db, test_user)
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    assert _callback(client, query, provider="microsoft").headers["location"] == SSO_OK
+    link = db.query(UserIdentity).one()
+    assert (link.user_id, link.issuer, link.subject) == (test_user.id, TENANT_ISSUER, "o-acme-1")
+
+
+def test_a_refused_directory_account_leaves_the_other_one_linked(client: TestClient, db, test_user: User, connection, monkeypatch):
+    _personal_link(db, test_user)
+    connection["refuse"] = "sign_in_refused"
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    assert _error_of(_callback(client, query, provider="microsoft")) == "sign_in_refused"
+    db.expire_all()
+    assert [link.subject for link in db.query(UserIdentity).all()] == ["personal-1"]
+
+
+def test_a_connection_is_never_a_way_to_sign_up(client: TestClient, connection, signup_handler, monkeypatch):
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims("stranger@acme.example"))
+    assert _error_of(_callback(client, query, provider="microsoft")) == "no_account"
+    assert signup_handler == []
+    assert connection["admitted"] == []
+
+
+def test_a_connection_removed_mid_sign_in_lands_on_the_login_page(client: TestClient, test_user: User, connection, monkeypatch):
+    query = _begin_connection(client)
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    gone = {"provider_for": lambda db_, connection_id: None}
+    monkeypatch.setattr(sso_connections, "enterprise_hook", lambda module, name: gone.get(name))
+    assert _error_of(_callback(client, query, provider="microsoft")) == "provider_error"
+
+
+def test_a_plain_microsoft_sign_in_cannot_borrow_a_connection(client: TestClient, connection):
+    """Without ?connection the operator's provider is used, and it is off here."""
+    assert client.get("/api/v1/sso/microsoft/start", follow_redirects=False).status_code == 404
+
+
+def test_rules_that_fail_to_load_admit_no_one(db, test_user: User, monkeypatch):
+    def broken(module, name):
+        raise EnterpriseHookBroken("No module named 'some_sdk'")
+    monkeypatch.setattr(sso_connections, "enterprise_hook", broken)
+    identity = sso_service.SsoIdentity(issuer=TENANT_ISSUER, subject="o", email=test_user.email, email_trusted=True, name="")
+    with pytest.raises(SsoError) as refused:
+        sso_connections.admit(db, CONNECTION_ID, test_user, identity)
+    assert refused.value.code == "sign_in_refused"

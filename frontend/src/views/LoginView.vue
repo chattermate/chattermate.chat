@@ -23,6 +23,7 @@ import { isInternalPath } from '@/utils/validators'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useForgotPassword } from '@/composables/useForgotPassword'
 import { useSsoSignIn } from '@/composables/useSsoSignIn'
+import { useCompanySignIn } from '@/composables/useCompanySignIn'
 import { useLoginSignupOffer } from '@/composables/useLoginSignupOffer'
 import { SSO_NO_ACCOUNT_SIGNUP_MESSAGE } from '@/services/sso'
 import InstallPrompt from '@/components/pwa/InstallPrompt.vue'
@@ -53,7 +54,7 @@ const { noAccount, referred, offerAfterSsoError, dismiss: dismissSignupOffer } =
 // Declared before useSsoSignIn: a sign-in coming back with an error sets it on mount.
 const {
     providers: ssoProviders, passwordLogin, configLoaded: ssoConfigLoaded, available: ssoAvailable,
-    leads: ssoFirst, redirecting: ssoRedirecting, completing: ssoCompleting, start: startSso,
+    leads: ssoFirst, redirecting: ssoRedirecting, completing: ssoCompleting, start: startSso, embeddedOrFramed,
 } = useSsoSignIn({
     onSignedIn: () => {
         trackLogin('sso')
@@ -61,6 +62,18 @@ const {
     },
     onError: (message, code) => { error.value = offerAfterSsoError(code) ? '' : message },
 })
+// The organization's own sign-in, found from the address's domain
+const {
+    offer: companyOffer, leads: companyLeads, fromMemory: companyFromMemory,
+    usePassword: useCompanyPassword, remember: rememberCompany, forget: forgetCompany,
+} = useCompanySignIn({ email, enabled: !embeddedOrFramed })
+const companyProviders = computed(() => (companyOffer.value ? [companyOffer.value] : []))
+const startCompanySignIn = () => {
+    if (!companyOffer.value) return
+    rememberCompany()
+    startSso(companyOffer.value)
+}
+
 const passwordFormOpened = ref(false)
 const showPasswordForm = computed(() => passwordLogin.value || passwordFormOpened.value || !ssoAvailable.value)
 const emailInput = ref<HTMLInputElement | null>(null)
@@ -213,6 +226,11 @@ const continueAfterLogin = () => {
 }
 
 const handleLogin = async () => {
+    // Enter in the address field, with the company sign-in offered
+    if (companyLeads.value) {
+        startCompanySignIn()
+        return
+    }
     try {
         isLoading.value = true
         error.value = ''
@@ -326,8 +344,16 @@ const handleVerifyAndResetPassword = async () => {
                         <span class="status-spinner" aria-hidden="true"></span>Completing sign-in…
                     </p>
 
+                    <!-- The company sign-in used last time on this device -->
+                    <template v-if="companyFromMemory">
+                        <SsoButtons :providers="companyProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="stack" @select="startCompanySignIn" />
+                        <button type="button" class="password-toggle" :disabled="busy" @click="forgetCompany">
+                            Use another account
+                        </button>
+                    </template>
+
                     <!-- SSO-first: the providers lead, the password stays one click away -->
-                    <template v-if="ssoFirst">
+                    <template v-else-if="ssoFirst && !companyLeads">
                         <SsoButtons :providers="ssoProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="stack" @select="startSso" />
                         <button v-if="!passwordFormOpened" type="button" class="password-toggle" :disabled="busy" @click="openPasswordForm">
                             <font-awesome-icon :icon="['fas', 'envelope']" class="password-toggle-icon" aria-hidden="true" />
@@ -335,15 +361,24 @@ const handleVerifyAndResetPassword = async () => {
                         </button>
                     </template>
 
-                    <div v-if="showPasswordForm" class="password-block" :class="{ 'is-revealed': passwordFormOpened }">
-                        <div v-if="ssoFirst" class="auth-divider" aria-hidden="true"><span>or</span></div>
+                    <div v-if="showPasswordForm && !companyFromMemory" class="password-block" :class="{ 'is-revealed': passwordFormOpened }">
+                        <div v-if="ssoFirst && !companyLeads" class="auth-divider" aria-hidden="true"><span>or</span></div>
                         <form @submit.prevent="handleLogin" class="auth-form">
                             <div class="field">
                                 <label for="email">Email</label>
                                 <input id="email" ref="emailInput" v-model="email" type="email" required placeholder="you@company.com" autocomplete="email" />
                             </div>
 
-                            <div class="field">
+                            <!-- The address is on a company sign-in's domain: it replaces the password -->
+                            <template v-if="companyLeads">
+                                <SsoButtons :providers="companyProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="stack" @select="startCompanySignIn" />
+                                <button type="button" class="password-toggle" :disabled="busy" @click="useCompanyPassword">
+                                    <font-awesome-icon :icon="['fas', 'envelope']" class="password-toggle-icon" aria-hidden="true" />
+                                    Use password instead
+                                </button>
+                            </template>
+
+                            <div v-else class="field">
                                 <div class="field-row">
                                     <label for="password">Password</label>
                                     <a v-if="hasEnterpriseModule" href="#" @click.prevent="openForgotPasswordModal" class="forgot-link">Forgot password?</a>
@@ -351,7 +386,7 @@ const handleVerifyAndResetPassword = async () => {
                                 <input id="password" v-model="password" type="password" required placeholder="••••••••" autocomplete="current-password" />
                             </div>
 
-                            <button type="submit" class="auth-submit" :disabled="busy">
+                            <button v-if="!companyLeads" type="submit" class="auth-submit" :disabled="busy">
                                 <span v-if="isLoading">{{ router.currentRoute.value.query.embedded === 'true' ? 'Connecting…' : 'Signing in…' }}</span>
                                 <span v-else>Sign In</span>
                             </button>
@@ -359,7 +394,7 @@ const handleVerifyAndResetPassword = async () => {
                     </div>
 
                     <!-- Password-first: the providers follow the form -->
-                    <template v-if="ssoAvailable && !ssoFirst">
+                    <template v-if="ssoAvailable && !ssoFirst && !companyLeads && !companyFromMemory">
                         <div class="auth-divider" aria-hidden="true"><span>or</span></div>
                         <SsoButtons :providers="ssoProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="row" @select="startSso" />
                     </template>

@@ -26,7 +26,8 @@ from sqlalchemy.orm import Session
 from app.core.cors import is_first_party_origin, origin_of
 from app.models.widget import Widget
 from app.repositories.customer import CustomerRepository
-from app.services.auth_sessions import ACCESS, REFRESH, issue_tokens, live_payload
+from app.services.auth_sessions import ACCESS, REFRESH, issue_tokens, live_payload, revoke_session, session_method
+from app.services.sign_in_policy import SignInRefused, check_sign_in
 
 logger = get_logger(__name__)
 
@@ -47,6 +48,16 @@ async def refresh_access_token(refresh_token: str, db: Session) -> str | None:
         # Verify user exists and is active
         user = db.query(User).filter(User.id == UUID(user_id)).first()
         if not user or not user.is_active:
+            return None
+
+        # The sign-in policy may have changed since this session opened, as
+        # on the dashboard's own refresh (app.api.users)
+        sid = payload.get("sid")
+        try:
+            check_sign_in(db, user, session_method(db, sid), session_id=sid)
+        except SignInRefused:
+            revoke_session(db, sid)
+            db.commit()
             return None
 
         # Generate new access token for the same session (a legacy token

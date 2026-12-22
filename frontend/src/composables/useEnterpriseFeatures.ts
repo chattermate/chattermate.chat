@@ -161,6 +161,9 @@ const moduleImports = {
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // Signing the team in with the organization's own directory, on the
+  // organization settings page (nothing in open source)
+  companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',
   // Which emails the user gets, on their settings page (nothing in open source)
   userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
   // Counts a dashboard visit that came from one of our emails (nothing in open source)

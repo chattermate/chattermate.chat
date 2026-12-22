@@ -39,9 +39,12 @@ const SSO_MESSAGES: Record<string, string> = vi.hoisted(() => ({
 // SSO: no providers unless a test configures some
 const ssoProviders = vi.hoisted(() => ({ value: [] as { key: string; label: string }[] }))
 const passwordLogin = vi.hoisted(() => ({ value: true }))
+// Company sign-ins by e-mail domain: none unless a test sets one up
+const companySignIns = vi.hoisted(() => ({ value: {} as Record<string, { key: string; label: string; connection: string }> }))
 vi.mock('@/services/sso', () => ({
   ssoService: {
     getConfig: vi.fn(async () => ({ providers: ssoProviders.value, passwordLogin: passwordLogin.value })),
+    discover: vi.fn(async (domain: string) => companySignIns.value[domain] ?? null),
     startUrl: vi.fn((provider: string, query: Record<string, string>) => `http://api.test/api/v1/sso/${provider}/start?${new URLSearchParams(query)}`),
     completeSignIn: vi.fn(),
     errorMessage: vi.fn((code: string | null) => SSO_MESSAGES[code ?? ''] ?? 'Single sign-on failed.'),
@@ -144,7 +147,9 @@ describe('LoginView', () => {
     // A user with no grants unless a test says otherwise
     currentUser.value = userWithPermissions([])
     ssoProviders.value = []
+    companySignIns.value = {}
     sessionStorage.clear()
+    localStorage.clear()
     enterprise.value = false
     loadModule.mockImplementation(async (path: string) =>
       enterprise.value && path.endsWith('/useSignupAttribution.ts') ? { captureSignupAttribution } : null)
@@ -330,7 +335,7 @@ describe('LoginView', () => {
     try {
       await buttons[1].trigger('click')
       // The login page's own query goes along; the backend hands it back.
-      expect(ssoService.startUrl).toHaveBeenCalledWith('microsoft', { redirect: '/conversations' })
+      expect(ssoService.startUrl).toHaveBeenCalledWith('microsoft', { redirect: '/conversations' }, undefined)
       expect(assign).toHaveBeenCalledWith('http://api.test/api/v1/sso/microsoft/start?redirect=%2Fconversations')
     } finally {
       Object.defineProperty(window, 'location', { value: original, writable: true, configurable: true })
@@ -814,6 +819,107 @@ describe('LoginView', () => {
       await nextTick()
 
       expect((wrapper.find('#email').element as HTMLInputElement).value).toBe('typed@example.com')
+    })
+  })
+  // --- company sign-in (an organization's own directory, by e-mail domain) ----
+
+  describe('company sign-in', () => {
+    const ACME = { key: 'microsoft', label: 'Microsoft', connection: '6f1c2a1e-0d7b-4c55-9a51-2f6b9b1d0c11' }
+
+    const typeAddress = async (address: string) => {
+      await wrapper.find('#email').setValue(address)
+      // The lookup waits for typing to stop
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      await flushPromises()
+    }
+
+    beforeEach(() => {
+      companySignIns.value = { 'acme.example': ACME }
+      ssoProviders.value = [{ key: 'google', label: 'Google' }]
+    })
+
+    it('replaces the password and the other buttons once the address is on its domain', async () => {
+      await remountAt('/')
+      expect(wrapper.find('#password').exists()).toBe(true)
+
+      await typeAddress('ana@acme.example')
+
+      expect(ssoService.discover).toHaveBeenCalledWith('acme.example')
+      expect(wrapper.find('#password').exists()).toBe(false)
+      expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Microsoft'])
+    })
+
+    it('sends only the domain, once per domain', async () => {
+      await remountAt('/')
+      await typeAddress('ana@acme.example')
+      await typeAddress('bo@acme.example')
+      expect((ssoService.discover as any).mock.calls).toEqual([['acme.example']])
+    })
+
+    it('leaves other domains as they were', async () => {
+      await remountAt('/')
+      await typeAddress('ana@other.example')
+      expect(wrapper.find('#password').exists()).toBe(true)
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Google'])
+    })
+
+    it('starts the sign-in with the connection, and remembers it on this device', async () => {
+      const { assign, restore } = await remountCapturingNavigation('/?redirect=/conversations')
+      try {
+        await typeAddress('ana@acme.example')
+        await wrapper.find('.sso-btn').trigger('click')
+        expect(ssoService.startUrl).toHaveBeenCalledWith('microsoft', { redirect: '/conversations' }, ACME.connection)
+        expect(assign).toHaveBeenCalled()
+        expect(JSON.parse(localStorage.getItem('company_sign_in')!)).toEqual({ domain: 'acme.example' })
+      } finally {
+        restore()
+      }
+    })
+
+    it('starts it on Enter in the address field too', async () => {
+      const { restore } = await remountCapturingNavigation('/')
+      try {
+        await typeAddress('ana@acme.example')
+        await wrapper.find('form').trigger('submit')
+        expect(authService.login).not.toHaveBeenCalled()
+        expect(ssoService.startUrl).toHaveBeenCalledWith('microsoft', {}, ACME.connection)
+      } finally {
+        restore()
+      }
+    })
+
+    it('keeps the password one click away', async () => {
+      await remountAt('/')
+      await typeAddress('admin@acme.example')
+      await wrapper.findAll('button').find((b) => b.text() === 'Use password instead')!.trigger('click')
+      expect(wrapper.find('#password').exists()).toBe(true)
+      expect(wrapper.find('button[type="submit"]').exists()).toBe(true)
+    })
+
+    it('leads with the remembered sign-in on the next visit, if it is still there', async () => {
+      localStorage.setItem('company_sign_in', JSON.stringify({ domain: 'acme.example' }))
+      await remountAt('/')
+      expect(ssoService.discover).toHaveBeenCalledWith('acme.example')
+      expect(wrapper.find('#email').exists()).toBe(false)
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Microsoft'])
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Use another account')!.trigger('click')
+      expect(localStorage.getItem('company_sign_in')).toBeNull()
+      expect(wrapper.find('#email').exists()).toBe(true)
+    })
+
+    it('forgets a remembered sign-in that was removed', async () => {
+      localStorage.setItem('company_sign_in', JSON.stringify({ domain: 'gone.example' }))
+      await remountAt('/')
+      expect(wrapper.find('#email').exists()).toBe(true)
+      expect(localStorage.getItem('company_sign_in')).toBeNull()
+    })
+
+    it('is not offered in a frame, where the provider cannot load', async () => {
+      await remountAt('/?embedded=true')
+      await typeAddress('ana@acme.example')
+      expect(wrapper.find('#password').exists()).toBe(true)
     })
   })
 })

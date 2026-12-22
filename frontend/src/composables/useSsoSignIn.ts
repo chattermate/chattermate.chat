@@ -133,7 +133,7 @@ export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) 
     // Shopify flows) through the provider and hands them back with ?sso=ok.
     const query = intent ? { ...router.currentRoute.value.query, intent } : router.currentRoute.value.query
     saveRedirect(query)
-    window.location.href = ssoService.startUrl(provider.key, query)
+    window.location.href = ssoService.startUrl(provider.key, query, provider.connection)
   }
 
   // Drops the return markers, and puts back a ?redirect= the backend couldn't carry
@@ -177,5 +177,5 @@ export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) 
   })
   onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
 
-  return { providers, passwordLogin, configLoaded, available, leads, redirecting, completing, start }
+  return { providers, passwordLogin, configLoaded, available, leads, redirecting, completing, start, embeddedOrFramed }
 }

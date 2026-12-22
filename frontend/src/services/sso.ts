@@ -33,6 +33,9 @@ import type { User } from '../types/user'
 export interface SsoProvider {
   key: string
   label: string
+  /** An organization's own sign-in (its company directory), found by e-mail
+   * domain: the sign-in starts with it, so it runs against that directory. */
+  connection?: string
 }
 
 export interface SsoConfig {
@@ -73,16 +76,31 @@ export const ssoService = {
     }
   },
 
+  /** The company sign-in people with an address on `domain` use, if their
+   * organization set one up. Only the domain is sent, never the address.
+   * Rejects when the lookup fails, so a failure isn't taken for "none". */
+  async discover(domain: string): Promise<SsoProvider | null> {
+    const { data } = await api.post<{ provider?: { key?: string; label?: string; connection?: string } | null }>(
+      '/sso/discover', { domain },
+    )
+    const found = data?.provider
+    if (!found?.key || !found.label || !found.connection) return null
+    return { key: found.key, label: found.label, connection: found.connection }
+  },
+
   /** Where the browser goes to sign in with `provider`. `loginQuery` is the
    * login page's query; the backend keeps the parameters it knows
-   * (?redirect=, the Shopify flows) and returns them with `?sso=ok`. */
-  startUrl(provider: string, loginQuery: LocationQuery = {}): string {
+   * (?redirect=, the Shopify flows) and returns them with `?sso=ok`.
+   * `connection`: a company sign-in's id (see discover). */
+  startUrl(provider: string, loginQuery: LocationQuery = {}, connection?: string): string {
     const params = new URLSearchParams()
     for (const [name, value] of Object.entries(loginQuery)) {
+      if (name === 'connection') continue
       for (const item of Array.isArray(value) ? value : [value]) {
         if (typeof item === 'string') params.append(name, item)
       }
     }
+    if (connection) params.set('connection', connection)
     const query = params.toString()
     return `${getApiUrl().replace(/\/+$/, '')}/sso/${encodeURIComponent(provider)}/start${query ? `?${query}` : ''}`
   },

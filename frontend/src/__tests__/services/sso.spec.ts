@@ -16,7 +16,7 @@ limitations under the License.
 import { describe, it, expect, vi } from 'vitest'
 
 vi.mock('@/config/api', () => ({ getApiUrl: () => 'http://api.test/api/v1/' }))
-vi.mock('@/services/api', () => ({ default: { get: vi.fn() } }))
+vi.mock('@/services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('@/services/user', () => ({ userService: { setCurrentUser: vi.fn() } }))
 
 import api from '@/services/api'
@@ -95,5 +95,32 @@ describe('ssoService.getConfig', () => {
     const google = { key: 'google', label: 'Google' }
     ;(api.get as any).mockResolvedValueOnce({ data: { providers: [google], password_login: false } })
     expect(await ssoService.getConfig()).toEqual({ providers: [google], passwordLogin: false })
+  })
+})
+
+describe('ssoService company sign-in', () => {
+  it('starts with the connection, and never with one from the page query', () => {
+    expect(ssoService.startUrl('microsoft', { redirect: '/inbox', connection: 'planted' }, 'abc'))
+      .toBe('http://api.test/api/v1/sso/microsoft/start?redirect=%2Finbox&connection=abc')
+    expect(ssoService.startUrl('microsoft', { connection: 'planted' }))
+      .toBe('http://api.test/api/v1/sso/microsoft/start')
+  })
+
+  it('looks a domain up', async () => {
+    ;(api.post as any).mockResolvedValue({ data: { provider: { key: 'microsoft', label: 'Acme', connection: 'c1' } } })
+    expect(await ssoService.discover('acme.example')).toEqual({ key: 'microsoft', label: 'Acme', connection: 'c1' })
+    expect(api.post).toHaveBeenCalledWith('/sso/discover', { domain: 'acme.example' })
+  })
+
+  it('finds nothing when the domain has none or the answer is odd', async () => {
+    ;(api.post as any).mockResolvedValueOnce({ data: { provider: null } })
+    expect(await ssoService.discover('other.example')).toBeNull()
+    ;(api.post as any).mockResolvedValueOnce({ data: { provider: { key: 'microsoft' } } })
+    expect(await ssoService.discover('odd.example')).toBeNull()
+  })
+
+  it('rejects when the lookup fails, so a failure is not taken for none', async () => {
+    ;(api.post as any).mockRejectedValueOnce(new Error('offline'))
+    await expect(ssoService.discover('acme.example')).rejects.toThrow('offline')
   })
 })
