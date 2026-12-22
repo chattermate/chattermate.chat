@@ -96,6 +96,7 @@ from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
+from app.services.takeover_notice import takeover_notice
 from app.repositories.rating import RatingRepository
 from app.services.ticket_csat import record_conversation_rating
 from app.repositories.jira import JiraRepository
@@ -1418,8 +1419,22 @@ async def handle_leave_room(sid, data):
 
 @sio.on('taken_over', namespace='/agent')
 async def handle_taken_over(sid, data):
-    logger.info(f"Agent {data['user_name']} has taken over chat {data['session_id']}")
-    await sio.emit('handle_taken_over', data, room=data['session_id'] , namespace='/widget')
+    db = None
+    try:
+        session = await sio.get_session(sid, namespace='/agent')
+        session_id = data.get('session_id') if isinstance(data, dict) else None
+        db = await session_off_loop()
+        notice = takeover_notice(db, session, session_id)
+        if notice is None:
+            logger.warning(f"Refused taken_over from sid {sid} for chat {str(session_id)[:64]!r}")
+            return
+        logger.info(f"Agent {session.get('user_id')} has taken over chat {notice['session_id']}")
+        await sio.emit('handle_taken_over', notice, room=notice['session_id'], namespace='/widget')
+    except Exception as e:
+        logger.error(f"Error announcing takeover for sid {sid}: {str(e)}")
+    finally:
+        if db:
+            close_session(db)
 
 @sio.on('submit_rating', namespace='/widget')
 @socket_rate_limit(namespace='/widget')

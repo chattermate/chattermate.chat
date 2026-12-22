@@ -57,7 +57,7 @@ export {
   type SlackPerson, type SlackRequest, type SlackWorkspace,
 } from './channels/slack'
 export { login, signedInClient } from './api/auth'
-export { agentSocketOverPolling, agentSocketOverWebSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
+export { agentSocketOverPolling, agentSocketOverWebSocket, sendOnAgentSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
 export { prepareOrg, type PreparedOrg } from './org-setup'
 export { readOrgState, writeOrgState, storageStatePath, type OrgState } from './org-state'
 export { AgentActionsTab, type ActionForm } from './pages/agent-actions.page'

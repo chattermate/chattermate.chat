@@ -75,7 +75,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Widget chat | Scoping keeps a visitor's own conversation: a second tab joins it; a visitor the site signed in finds it in another browser, and after `ChatterMate.identify()` | `specs/widget/conversation-ownership.spec.ts` | P1 | ✅ |
 | Widget chat | Provider error, provider timeout and malformed reply each end in an apology; the next message works | `specs/widget/ai-failures.spec.ts` | P1 | ✅ |
 | Widget chat | Rate limiting on: loading more pages than the daily limit leaves every message to the visitor; the message past the limit is refused with the reason (`@redis`) | `specs/widget/rate-limit.spec.ts` | P1 | ✅ (nightly) |
-| Human handover | AI hands over → contact form → agent takes over → two-way messages → the AI stays silent | `specs/handover/handover.spec.ts` | P1 | ✅ |
+| Human handover | AI hands over → contact form → agent takes over (the widget shows their own name joining) → two-way messages → the AI stays silent | `specs/handover/handover.spec.ts` | P1 | ✅ |
 | Human handover | Hand to my team asks the visitor for the name and email we lack, and the team sees them | `specs/handover/hand-to-team.spec.ts` | P1 | ✅ |
 | Human handover | After hours, or nobody online: the chat waits in the team's queue with a reply that says so | `specs/handover/after-hours.org.spec.ts`, `nobody-online.spec.ts` | P1 | ✅ |
 | Human handover | A visitor's attachment reaches the teammate through a signed link | `specs/handover/attachments.spec.ts` | P2 | ✅ |
@@ -163,6 +163,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Security basics | HttpOnly/Secure sign-in cookies; no CORS for other origins | `specs/security` | P2 | ✅ |
 | Org website and API access | Changing the org's website allows the new site and revokes the old one; it never gets the sign-in cookies | `specs/security/org-domain-cors.org.spec.ts` | P2 | ✅ |
 | Live-chat socket origin | The dashboard's socket signs in with its cookies; an org's website, or a `<script>`-tag (JSONP) handshake, never does (JSONP case `@one-worker`) | `specs/security/agent-socket-origin.spec.ts` | P2 | ✅ |
+| Takeover note | The widget names the teammate a chat is assigned to, from their own account; a teammate it isn't assigned to, or a made-up name or picture sent over the socket, never shows | `specs/security/takeover-notice.spec.ts` | P1 | ✅ |
 | Widget frame host | A signed-in dashboard user chats on a customer site with the widget framed on the cookieless frame host: its start and socket requests carry no Cookie; a frame request hopped back to a cookie host gets 421 and no widget (skipped when `E2E_WIDGET_FRAME_URL` is empty) | `specs/security/widget-frame-host.spec.ts` | P2 | ✅ |
 
 Enterprise journeys are tracked privately in `enterprise_frontend/e2e/FEATURES.md`.
