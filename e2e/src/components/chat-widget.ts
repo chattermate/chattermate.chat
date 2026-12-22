@@ -218,6 +218,14 @@ export class ChatWidget {
     }
   }
 
+  /**
+   * The visitor's address, as a proxy reports it. The backend never rate limits its
+   * own machine, which is where every test browser is. Call before embed().
+   */
+  async visitFrom(ip: string): Promise<void> {
+    await this.page.setExtraHTTPHeaders({ 'X-Forwarded-For': ip })
+  }
+
   /** Opens the pretend customer site (services/customer-site) with this widget embedded. */
   async embed(options: EmbedOptions = {}): Promise<void> {
     await step('Customer opens a site with the widget', async () => {
@@ -681,6 +689,11 @@ export class ChatWidget {
   /** Whether the message list has picked up a sideways scrollbar. */
   async scrollsSideways(): Promise<boolean> {
     return this.messageLog.evaluate((list) => list.scrollWidth > list.clientWidth)
+  }
+
+  /** The strip over the chat that says why something didn't go through. */
+  get errorBanner(): Locator {
+    return this.frame.getByRole('alert')
   }
 
   /** Bot and human-agent replies — the widget renders both the same way. */

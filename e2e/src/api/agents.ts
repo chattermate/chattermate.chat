@@ -73,6 +73,13 @@ export async function listAgents(api: ApiClient): Promise<Array<Agent & { displa
   return api.get('/agent/list')
 }
 
+/** The agent's rate limiting, as its settings save it: chat messages allowed per visitor address. */
+export async function limitMessages(api: ApiClient, agentId: string, limits: { perDay: number; perSecond: number }): Promise<void> {
+  await api.put(`/agent/${agentId}`, {
+    data: { enable_rate_limiting: true, overall_limit_per_ip: limits.perDay, requests_per_sec: limits.perSecond },
+  })
+}
+
 /** The agent's Online/Offline switch, as the dashboard sets it. Offline stops the AI. */
 export async function setAgentOnline(api: ApiClient, agentId: string, online: boolean): Promise<void> {
   await api.put(`/agent/${agentId}`, { data: { is_active: online } })

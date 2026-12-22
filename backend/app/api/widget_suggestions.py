@@ -28,7 +28,7 @@ from app.database import SessionLocal
 from app.repositories.agent import AgentRepository
 from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
 from app.services.page_suggestions import suggestions_for
-from app.services.public_rate_limit import allow_request
+from app.services.widget_event_limit import SUGGESTION_EVENTS, allow_widget_event
 from app.services.widget_plan import PAGE_SUGGESTIONS_FEATURE, QUICK_ACTIONS_FEATURE, features
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -60,7 +60,7 @@ ASKS_PER_MINUTE = 30
 @sio.on('page_suggestions', namespace=WIDGET_NAMESPACE)
 async def handle_page_suggestions(sid, data):
     session = await authenticated_session(sid)
-    if session is None or not allow_request(f"suggestions:{session.get('session_id')}", ASKS_PER_MINUTE, 60):
+    if session is None or not allow_widget_event(session, SUGGESTION_EVENTS, ASKS_PER_MINUTE):
         return
     url = data.get('url') if isinstance(data, dict) else None
     title = data.get('title') if isinstance(data, dict) else None
