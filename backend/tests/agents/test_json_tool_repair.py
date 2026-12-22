@@ -288,9 +288,19 @@ class TestHandoverSurvivesAPlainTextReply:
         from app.agents.chat_agent import _EMPTY_TURN_FALLBACK
         agent = json_tool_agent()
         agent._handle_transfer = AsyncMock()
-        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=None)):
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=None)), \
+             patch("app.agents.chat_agent.ask_for_reply", AsyncMock(return_value=None)) as ask_again:
             reply = finish(agent, plain_text_run(draft="transfer_to_human:"))
+        ask_again.assert_awaited_once()
         assert reply.message == _EMPTY_TURN_FALLBACK
+
+    def test_a_field_name_reply_is_written_again_by_the_model(self):
+        agent = json_tool_agent()
+        agent._handle_transfer = AsyncMock()
+        with patch("app.agents.chat_agent.ask_for_json_tool", AsyncMock(return_value=None)), \
+             patch("app.agents.chat_agent.ask_for_reply", AsyncMock(return_value="Gern, wie kann ich helfen?")):
+            reply = finish(agent, plain_text_run(draft="transfer_to_human:"))
+        assert reply.message == "Gern, wie kann ich helfen?"
 
     def test_the_reask_gets_only_what_is_left_of_the_turn(self):
         agent = json_tool_agent()

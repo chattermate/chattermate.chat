@@ -441,6 +441,17 @@ chattermate-deploy reset                  # Reset and remove all data
 ```
 </details>
 
+> **Running a local model (Ollama, llama.cpp, LM Studio)?** Add this line to the backend `.env`
+> and restart, then pick **OpenAI-compatible** in AI setup with your server's `/v1` URL (from
+> inside Docker that's `http://host.docker.internal:11434/v1` for Ollama, not `localhost`):
+>
+> ```bash
+> JSON_TOOL_OUTPUT_PROVIDERS=OPENAI_COMPATIBLE
+> ```
+>
+> Without it, local models never search your knowledge base and answer from what they already
+> know. See [self-hosted models](https://docs.chattermate.chat/deployment/self-hosted-models).
+
 Prefer a control panel? ChatterMate is a one-click install in [Panelica](https://panelica.com)'s Docker Manager catalogue. See [one-click install on hosting panels](https://docs.chattermate.chat/deployment/docker#one-click-install-on-hosting-panels).
 
 Running [Coolify](https://coolify.io)? Paste [`deploy/coolify/docker-compose.yml`](deploy/coolify/docker-compose.yml) into a Docker Compose Empty resource; the steps are in [`deploy/coolify/README.md`](deploy/coolify/README.md).
