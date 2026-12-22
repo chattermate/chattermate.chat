@@ -1086,6 +1086,20 @@ def test_a_connection_removed_mid_sign_in_lands_on_the_login_page(client: TestCl
     assert _error_of(_callback(client, query, provider="microsoft")) == "provider_error"
 
 
+@pytest.mark.parametrize("lost", ["expired", "cookie_gone"])
+def test_a_connection_sign_in_that_took_too_long_says_so(client: TestClient, test_user: User, connection, monkeypatch, lost):
+    """Not "the provider refused it": the operator's own Microsoft sign-in
+    being off must not change what an expired company sign-in is told."""
+    query = _begin_connection(client)
+    if lost == "expired":
+        _age_state(client, query["state"])
+    else:
+        client.cookies.clear()
+    _provider_says(monkeypatch, _tenant_claims(test_user.email))
+    assert _error_of(_callback(client, query, provider="microsoft")) == "invalid_state"
+    assert connection["admitted"] == []
+
+
 def test_a_plain_microsoft_sign_in_cannot_borrow_a_connection(client: TestClient, connection):
     """Without ?connection the operator's provider is used, and it is off here."""
     assert client.get("/api/v1/sso/microsoft/start", follow_redirects=False).status_code == 404

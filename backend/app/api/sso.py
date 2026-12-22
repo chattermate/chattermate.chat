@@ -206,14 +206,16 @@ async def callback(
     session cookies a password login would set. Problems land on the login
     page as `sso_error`; the detail stays in the log."""
     started = sso_state.recall(request, state)
-    provider = _started_provider(db, provider_key, started)
-    if provider is None:
-        # Switched off while the person was at the provider.
-        response = _back_with_error("provider_error", sso_state.carried_after_expiry(request, state))
-    elif not started or started.get("provider") != provider.key:
+    # Which provider finishes it depends on how it started, so an expired
+    # sign-in is told so before anything is looked up.
+    provider = _started_provider(db, provider_key, started) if started else None
+    if not started or (provider is not None and started.get("provider") != provider.key):
         # Took too long, or not this browser's sign-in: keep the flow it came
         # from (a Shopify install) so trying again lands in the same place.
         response = _back_with_error("invalid_state", sso_state.carried_after_expiry(request, state))
+    elif provider is None:
+        # Switched off while the person was at the provider.
+        response = _back_with_error("provider_error", sso_state.carried_after_expiry(request, state))
     else:
         carried = started.get("carry") or {}
         try:
