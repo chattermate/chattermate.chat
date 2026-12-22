@@ -20,9 +20,11 @@ import type { HumanAgent, WidgetMessage } from '../types/widget'
 import type { WidgetController } from '../webclient/panel/controller'
 import type { PreviewConversation } from '../webclient/panel/preview-sample'
 import { NO_HOST_CAPABILITIES } from './useHostMessages'
+import { PANEL_COPY } from '../webclient/copy'
 import { followUpsOn } from '../webclient/widget-answers'
 import { emptyHistory } from './useConversationHistory'
 import { useCurrency } from './useCurrency'
+import { usePreviewLanguage } from './usePreviewLanguage'
 import { useWidgetPresentation } from './useWidgetPresentation'
 import { useWidgetStyles } from './useWidgetStyles'
 
@@ -88,13 +90,16 @@ const startStateFields = (c: Partial<AgentCustomization>) => JSON.stringify([
  */
 export function usePreviewController(
     customization: Readonly<Ref<Partial<AgentCustomization>>>,
-    sampleConversation: PreviewConversation,
+    sampleConversation: PreviewConversation | (() => PreviewConversation),
     context: PreviewContext,
     live?: LiveConversation,
 ): WidgetController {
     const isAuroraStyle = computed(() => customization.value.chat_style === 'AURORA')
     const isAskAnythingStyle = computed(() => customization.value.chat_style === 'ASK_ANYTHING' || isAuroraStyle.value)
 
+    usePreviewLanguage(customization)
+    // A factory is read again when the language changes: the sample is in its words
+    const sample = typeof sampleConversation === 'function' ? sampleConversation : () => sampleConversation
     const showingStart = ref(false)
     watch(() => startStateFields(customization.value), () => { showingStart.value = true })
     // The Ask AI designs open on their palette with nothing asked yet, as in the classic preview.
@@ -103,9 +108,9 @@ export function usePreviewController(
         if (live) return live.messages.value
         return showingStart.value || isAskAnythingStyle.value
             ? []
-            : withFollowUps(sampleConversation.messages, followUpsOn(customization.value))
+            : withFollowUps(sample().messages, followUpsOn(customization.value))
     })
-    const receipts = computed(() => (!live && messages.value.length ? sampleConversation.receipts : []))
+    const receipts = computed(() => (!live && messages.value.length ? sample().receipts : []))
 
     const humanAgent = ref<HumanAgent>({})
     const presentation = useWidgetPresentation({
@@ -240,7 +245,7 @@ export function usePreviewController(
         secretInMessage: ref(false),
         isMessageInputEnabled: ref(true),
         canTypeMessage: ref(true),
-        placeholderText: computed(() => (isAskAnythingStyle.value ? 'Ask me anything...' : 'Type a message...')),
+        placeholderText: computed(() => (isAskAnythingStyle.value ? PANEL_COPY.placeholderAsk : PANEL_COPY.placeholderType)),
         sendMessage,
         sendQuickAction,
         handleKeyPress,

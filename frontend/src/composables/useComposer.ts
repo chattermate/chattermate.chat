@@ -18,6 +18,7 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { isValidEmail } from '../types/widget'
 import { looksSecret } from '../utils/secretGuard'
 import { revokeBlobUrls } from './useWidgetFiles'
+import { PANEL_COPY } from '../webclient/copy'
 
 /** A file staged in the composer (see useWidgetFiles). */
 export interface StagedAttachment {
@@ -135,8 +136,8 @@ export function useComposer({
     ))
 
     const placeholderText = computed(() => {
-        if (connectionStatus.value !== 'connected') return 'Connecting...'
-        return isAskAnythingStyle.value ? 'Ask me anything...' : 'Type a message...'
+        if (connectionStatus.value !== 'connected') return PANEL_COPY.placeholderConnecting
+        return isAskAnythingStyle.value ? PANEL_COPY.placeholderAsk : PANEL_COPY.placeholderType
     })
 
     const sendMessage = async () => {

@@ -59,7 +59,7 @@ const submit = () => {
             </span>
             <p class="cm-rating__title">{{ PANEL_COPY.ratingTitle }}</p>
         </div>
-        <p class="cm-rating__prompt">{{ PANEL_COPY.ratingPrompt(name) }}</p>
+        <p class="cm-rating__prompt">{{ PANEL_COPY.ratingPrompt(name || PANEL_COPY.ourAgent) }}</p>
         <div class="cm-rating__scale" role="group" :aria-label="PANEL_COPY.ratingTitle">
             <button
                 v-for="n in SCALE"

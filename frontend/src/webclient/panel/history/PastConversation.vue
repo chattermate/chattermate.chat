@@ -23,14 +23,15 @@ import { computed, inject } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import MessageItem from '../MessageItem.vue'
 import { PANEL_COPY } from '../../copy'
+import { serverText } from '../../widget-language'
 
 const ctrl = inject(WIDGET_CTX)!
 const { history } = ctrl
 
 const viewing = computed(() => history.value.viewing)
 const current = computed(() => history.value.items.some(i => i.id === viewing.value?.id && i.current))
-const title = computed(() => history.value.items.find(i => i.id === viewing.value?.id)?.title
-    || history.value.results?.find(i => i.id === viewing.value?.id)?.title || '')
+const title = computed(() => serverText(history.value.items.find(i => i.id === viewing.value?.id)?.title
+    || history.value.results?.find(i => i.id === viewing.value?.id)?.title || ''))
 const goBackToChat = () => ctrl.closeHistory()
 </script>
 

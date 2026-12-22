@@ -25,7 +25,6 @@ limitations under the License.
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { WIDGET_CTX } from './controller'
 import { PANEL_COPY } from '../copy'
-import { SECRET_WARNING } from '../../utils/secretGuard'
 import { carriesFiles, growToFit, isSendKey, refitOnWidthChange } from './composer-input'
 import StagedFiles from './StagedFiles.vue'
 
@@ -150,7 +149,7 @@ defineExpose({ focus })
             </button>
         </div>
         <p v-if="isUploading" class="cm-composer-note" role="status">{{ PANEL_COPY.uploading }}</p>
-        <p v-if="secretInMessage" class="cm-secret-hint" role="alert">{{ SECRET_WARNING }}</p>
+        <p v-if="secretInMessage" class="cm-secret-hint" role="alert">{{ PANEL_COPY.secretWarning }}</p>
     </div>
 </template>
 

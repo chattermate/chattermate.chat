@@ -30,6 +30,8 @@ export interface Message {
   message_type: string
   created_at: string
   session_id: string
+  /** The widget's takeover note: its teammate, so the note follows the widget's language. */
+  joinedBy?: string
   // Live replies are revealed client-side with a typewriter effect.
   stream?: boolean
   attributes?: Record<string, any>

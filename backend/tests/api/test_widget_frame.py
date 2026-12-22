@@ -441,8 +441,10 @@ class TestBootstrap:
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
             "customer", "workflow", "allowAttachments", "presence",
-            "helpCenterUrl", "planFeatures", "widgetData",
+            "helpCenterUrl", "planFeatures", "language", "widgetData",
         }
+        # English unless an installed language provider has a pack for the agent's choice
+        assert data["language"] is None
         # Community install: every widget feature is on
         assert data["planFeatures"] == {"conversation_history": True, "shop_in_chat": True}
         assert data["widgetId"] == test_widget.id

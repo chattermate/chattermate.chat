@@ -17,10 +17,8 @@ limitations under the License.
 import { computed, ref, type Ref } from 'vue'
 import { isValidEmail } from '../types/widget'
 import type { AgentCustomization } from '../types/agent'
+import { PANEL_COPY } from '../webclient/copy'
 
-export const EMAIL_MISSING_TEXT = 'Please enter your email address.'
-export const EMAIL_INVALID_TEXT = 'Please enter a valid email address.'
-export const EMAIL_GATE_FAILED_TEXT = 'Something went wrong. Please try again.'
 
 export interface EmailGateOptions {
     customization: Ref<Partial<AgentCustomization>>
@@ -40,8 +38,8 @@ export interface EmailGateOptions {
 
 /** The message shown for an email the visitor typed, or '' when it can be sent. */
 export const emailGateProblem = (email: string): string => {
-    if (!email) return EMAIL_MISSING_TEXT
-    if (!isValidEmail(email)) return EMAIL_INVALID_TEXT
+    if (!email) return PANEL_COPY.emailRequired
+    if (!isValidEmail(email)) return PANEL_COPY.emailInvalid
     return ''
 }
 
@@ -77,12 +75,12 @@ export function useEmailGate({
         try {
             const accepted = await authorize()
             if (accepted === false && recoverRefusal?.()) {
-                emailGateError.value = EMAIL_GATE_FAILED_TEXT
+                emailGateError.value = PANEL_COPY.genericError
                 return
             }
             emailCollected.value = true
         } catch {
-            emailGateError.value = EMAIL_GATE_FAILED_TEXT
+            emailGateError.value = PANEL_COPY.genericError
         } finally {
             submittingEmail.value = false
         }

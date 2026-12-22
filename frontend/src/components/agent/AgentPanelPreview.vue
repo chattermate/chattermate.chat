@@ -47,7 +47,7 @@ const helpCenterUrl = computed(() =>
     props.customization.show_help_center_link === false ? null : props.helpCenterUrl ?? null)
 
 provide(WIDGET_PREVIEW, true)
-provide(WIDGET_CTX, usePreviewController(toRef(props, 'customization'), previewSampleConversation(), {
+provide(WIDGET_CTX, usePreviewController(toRef(props, 'customization'), previewSampleConversation, {
     widgetId: computed(() => props.agentId || 'preview'),
     agentName: toRef(props, 'agentName'),
     photoUrl: toRef(props, 'photoUrl'),

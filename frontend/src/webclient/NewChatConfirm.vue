@@ -23,11 +23,7 @@ limitations under the License.
  * accident. This states the consequence inside the widget and waits for an answer.
  * Shared by the chat header and the Ask AI bar so both ask the same question.
  */
-import {
-    NEW_CHAT_CANCEL_ACTION,
-    NEW_CHAT_CONFIRM_ACTION,
-    NEW_CHAT_CONFIRM_QUESTION,
-} from './new-chat'
+import { PANEL_COPY } from './copy'
 
 defineProps<{
     /** Shown instead of the question when the last attempt failed. */
@@ -43,15 +39,15 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <div class="new-chat-confirm" role="alertdialog" aria-live="polite" :aria-label="NEW_CHAT_CONFIRM_QUESTION">
-        <p class="new-chat-confirm__question">{{ error || NEW_CHAT_CONFIRM_QUESTION }}</p>
+    <div class="new-chat-confirm" role="alertdialog" aria-live="polite" :aria-label="PANEL_COPY.newChatQuestion">
+        <p class="new-chat-confirm__question">{{ error || PANEL_COPY.newChatQuestion }}</p>
         <div class="new-chat-confirm__actions">
             <button type="button" class="new-chat-confirm__button" :disabled="busy" @click="emit('cancel')">
-                {{ NEW_CHAT_CANCEL_ACTION }}
+                {{ PANEL_COPY.newChatCancel }}
             </button>
             <button type="button" class="new-chat-confirm__button new-chat-confirm__button--primary" :disabled="busy"
                 @click="emit('confirm')">
-                {{ NEW_CHAT_CONFIRM_ACTION }}
+                {{ PANEL_COPY.newChatConfirm }}
             </button>
         </div>
     </div>

@@ -20,6 +20,8 @@ import { postToHost } from '../webclient/host-bridge'
 import { DEFAULT_LAUNCHER_COLOR } from '../webclient/launcher-style'
 import { chatFontStack, loadWidgetFonts } from '../webclient/widget-fonts'
 import { panelLookFor } from '../webclient/widget-theme'
+import { applyWidgetLanguage, loaderCopy, widgetLanguage } from '../webclient/widget-language'
+import { setFrameLanguage } from './useFrameDocument'
 
 // Load the design fonts plus any custom body font, and apply the custom font to
 // the chat container once available.
@@ -73,7 +75,9 @@ export function useWidgetCustomization() {
                 launcher: newCustomization.customization_metadata?.launcher,
                 launcher_logo_url: newCustomization.launcher_logo_url,
                 // How the loader frames the panel: radius, shadow, glow, frosted backdrop.
-                panel: panelFrameFor(newCustomization)
+                panel: panelFrameFor(newCustomization),
+                // The launcher's labels and error card in the widget's language
+                copy: loaderCopy(),
             }
         })
     }
@@ -82,6 +86,9 @@ export function useWidgetCustomization() {
     const initializeFromData = () => {
         const initialData = window.__INITIAL_DATA__
         if (initialData) {
+            // Before the customization: its update tells the loader the language's words
+            applyWidgetLanguage(initialData.language)
+            setFrameLanguage(widgetLanguage.locale)
             applyCustomization(initialData.customization || {})
             agentName.value = initialData.agentName || ''
         }

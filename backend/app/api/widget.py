@@ -147,7 +147,8 @@ async def get_widget_ui(
     except widget_bootstrap.WidgetAccessDenied as denied:
         raise _identity_expired() if denied.code == conversation_token.IDENTITY_EXPIRED_CODE else _token_required()
 
-    html_page = get_widget_html(await widget_bootstrap.initial_data(db, session), request)
+    html_page = get_widget_html(
+        await widget_bootstrap.initial_data(db, session, request.headers.get("accept-language")), request)
     response = _widget_html_response(html_page)
     if ancestors:
         response.headers["Content-Security-Policy"] = ancestors
@@ -193,7 +194,8 @@ def get_widget_html(data: dict, request: Optional[Request] = None) -> str:
                     allowAttachments: {str(data['allowAttachments']).lower()},
                     presence: {script_json(data['presence'])},
                     helpCenterUrl: {script_json(data.get('helpCenterUrl'))},
-                    planFeatures: {script_json(data.get('planFeatures'))}
+                    planFeatures: {script_json(data.get('planFeatures'))},
+                    language: {script_json(data.get('language'))}
                 }};
             </script>
         </head>

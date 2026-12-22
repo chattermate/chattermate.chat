@@ -24,7 +24,7 @@ import { shouldShowAiDisclaimer } from '../utils/aiDisclaimer'
 import { livePresence, presenceLine } from '../utils/widgetPresence'
 import { resolveWidgetUploadUrl } from '../webclient/widget-env'
 import { themeCssVars } from '../webclient/widget-theme'
-import { PANEL_PRESENCE_TEXT } from '../webclient/copy'
+import { PANEL_COPY, PANEL_PRESENCE_TEXT } from '../webclient/copy'
 
 export interface WidgetPresentationOptions {
     customization: Ref<Partial<AgentCustomization>>
@@ -166,7 +166,7 @@ export function useWidgetPresentation({
     })
 
     const askAiSubtitle = computed(() =>
-        customization.value.welcome_subtitle || `Ask a question — ${agentName.value || 'the assistant'} answers from what it knows.`
+        customization.value.welcome_subtitle || PANEL_COPY.askAiSubtitle(agentName.value || PANEL_COPY.theAssistant)
     )
 
     return {
