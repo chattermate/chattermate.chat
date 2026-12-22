@@ -821,6 +821,11 @@ export class ChatWidget {
     return this.agentMessages.last()
   }
 
+  /** The note a takeover adds: "<name> joined the conversation" */
+  joinedNote(name: string): Locator {
+    return this.messageLog.getByText(`${name} joined the conversation`, { exact: true })
+  }
+
   /** The last person's reply as it reads on screen, one entry per line */
   async lastAgentMessageLines(): Promise<string[]> {
     const text = await this.lastAgentMessage().innerText()
