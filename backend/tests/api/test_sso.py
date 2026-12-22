@@ -257,6 +257,37 @@ def test_start_drops_an_oversized_parameter(client: TestClient, google_only):
     assert _started(client, query["state"])["carry"] == {"shop_id": "7"}
 
 
+def test_a_typed_address_takes_the_provider_straight_to_that_account(client: TestClient, google_only):
+    response = client.post("/api/v1/sso/google/start?redirect=%2Fconversations",
+                           data={"login_hint": "sam@acme.example"}, follow_redirects=False)
+    query = _query_of(response)
+    # The providers ignore a hint while the chooser is forced, so it isn't.
+    assert query["login_hint"] == "sam@acme.example"
+    assert "prompt" not in query
+    started = _started(client, query["state"])
+    # The address goes to the provider only: never into the browser's cookie.
+    assert started["carry"] == {"redirect": "/conversations"}
+    assert "sam@acme.example" not in str(started)
+
+
+@pytest.mark.parametrize("hint", ["", "   ", "not-an-address", "sam@", "@acme.example", "a b@acme.example",
+                                  "x" * 250 + "@acme.example"])
+def test_anything_but_an_address_is_no_hint(client: TestClient, google_only, hint):
+    response = client.post("/api/v1/sso/google/start", data={"login_hint": hint}, follow_redirects=False)
+    if response.status_code == 422:
+        # Longer than any address: refused before it's looked at.
+        assert len(hint) > 254
+        return
+    query = _query_of(response)
+    assert "login_hint" not in query
+    assert query["prompt"] == "select_account"
+
+
+def test_a_posted_start_without_a_hint_offers_the_chooser(client: TestClient, google_only):
+    query = _query_of(client.post("/api/v1/sso/google/start", follow_redirects=False))
+    assert query["prompt"] == "select_account"
+
+
 def test_a_hosted_domain_is_asked_for(client: TestClient, google_only, monkeypatch):
     monkeypatch.setattr(settings, "GOOGLE_SSO_HOSTED_DOMAIN", "acme.test")
     assert _begin(client)["hd"] == "acme.test"
@@ -946,6 +977,31 @@ def connection(monkeypatch):
 
 def _begin_connection(client: TestClient, connection_id: str = CONNECTION_ID) -> dict:
     return _begin(client, f"?connection={connection_id}", provider="microsoft")
+
+
+def test_a_company_sign_in_goes_straight_to_the_typed_account(client: TestClient, connection):
+    response = client.post(f"/api/v1/sso/microsoft/start?connection={CONNECTION_ID}",
+                           data={"login_hint": "sam@acme.example"}, follow_redirects=False)
+    query = _query_of(response)
+    assert query["login_hint"] == "sam@acme.example"
+    assert _started(client, query["state"])["connection"] == CONNECTION_ID
+
+
+@pytest.mark.parametrize("params, outcome", [
+    ("admin_consent=True&tenant=t1", "granted"),
+    ("admin_consent=true", "granted"),
+    ("error=access_denied&error_description=The+admin+declined", "refused"),
+    ("admin_consent=True&error=consent_required", "refused"),
+    ("", "refused"),
+])
+def test_an_admin_consent_link_comes_back_to_a_notice(client: TestClient, connection, params, outcome):
+    # Microsoft returns an admin's approval of our app to the sign-in callback,
+    # with no code and the link's fixed state: nothing to sign in, only to say so.
+    response = client.get(f"/api/v1/sso/microsoft/callback?state={sso_service.ADMIN_CONSENT_STATE}&{params}",
+                          follow_redirects=False)
+    assert response.headers["location"] == f"https://app.example.test/login?sso_consent={outcome}"
+    assert "access_token" not in response.headers.get("set-cookie", "")
+    assert connection["admitted"] == []
 
 
 def test_discover_names_the_sign_in_a_domain_uses(client: TestClient, connection):

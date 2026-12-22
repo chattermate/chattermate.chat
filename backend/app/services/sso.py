@@ -52,6 +52,12 @@ _METADATA_TTL_SECONDS = 60 * 60
 _FAILURE_TTL_SECONDS = 30
 
 
+# The state an admin-consent link carries (Microsoft's way for a directory
+# admin to approve our app for everyone). Its return only shows a notice and
+# redeems nothing, so it needs no secret; see the callback in app.api.sso.
+ADMIN_CONSENT_STATE = "admin_consent"
+
+
 def redirect_uri(provider: Provider) -> str:
     """Derived from BACKEND_URL like every other OAuth callback in the app, so
     the only thing to register at the provider is this exact URL."""
@@ -150,7 +156,11 @@ def clear_caches() -> None:
 # ---------------------------------------------------------------------------
 # The flow
 # ---------------------------------------------------------------------------
-async def authorize_url(provider: Provider, state: str, nonce: str, code_challenge: str) -> str:
+async def authorize_url(
+    provider: Provider, state: str, nonce: str, code_challenge: str, login_hint: Optional[str] = None
+) -> str:
+    """`login_hint`: the address the person typed, so the provider goes
+    straight to that account instead of asking which one."""
     doc = await discovery(provider)
     params = {
         "client_id": provider.client_id,
@@ -161,11 +171,16 @@ async def authorize_url(provider: Provider, state: str, nonce: str, code_challen
         "nonce": nonce,
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
-        # Always offer the account chooser: a shared machine must not silently
-        # sign in whoever Google/Microsoft remembers.
-        "prompt": "select_account",
         **provider.authorize_params(),
     }
+    if login_hint:
+        # The providers ignore the hint while the chooser is forced. Either way
+        # the account is the one named, never whoever happens to be remembered.
+        params["login_hint"] = login_hint
+    else:
+        # Offer the account chooser: a shared machine must not silently sign
+        # in whoever Google/Microsoft remembers.
+        params["prompt"] = "select_account"
     return f"{_endpoint(doc, 'authorization_endpoint')}?{urlencode(params)}"
 
 

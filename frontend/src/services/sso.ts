@@ -59,6 +59,13 @@ export const SSO_ERROR_MESSAGES: Record<string, string> = {
   provider_error: 'The sign-in was cancelled or the provider refused it. Please try again.',
 }
 
+/** Back from a Microsoft directory admin's approval of our app (the link on
+ * the company sign-in card), by the backend's `sso_consent`. */
+export const SSO_CONSENT_MESSAGES: Record<string, string> = {
+  granted: 'Microsoft access is approved. Your team can now sign in with Microsoft.',
+  refused: "Microsoft access wasn't approved. Ask an admin of your Microsoft directory to open the approval link again.",
+}
+
 /** The same, where people can sign up: the login page adds a link to signup. */
 export const SSO_NO_ACCOUNT_SIGNUP_MESSAGE = "There's no account for that email yet."
 

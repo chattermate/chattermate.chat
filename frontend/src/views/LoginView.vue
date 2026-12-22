@@ -45,6 +45,7 @@ const trackLogin = async (method: string) => {
 const email = ref('')
 const password = ref('')
 const error = ref('')
+const notice = ref('')
 const isLoading = ref(false)
 // Signup, for people with no account yet (on an edition that has signup)
 const { noAccount, referred, offerAfterSsoError, dismiss: dismissSignupOffer } = useLoginSignupOffer({
@@ -61,6 +62,7 @@ const {
         continueAfterLogin()
     },
     onError: (message, code) => { error.value = offerAfterSsoError(code) ? '' : message },
+    onNotice: (message) => { notice.value = message },
 })
 // The organization's own sign-in, found from the address's domain
 const {
@@ -71,7 +73,9 @@ const companyProviders = computed(() => (companyOffer.value ? [companyOffer.valu
 const startCompanySignIn = () => {
     if (!companyOffer.value) return
     rememberCompany()
-    startSso(companyOffer.value)
+    // The typed address takes Microsoft straight to that account; a sign-in
+    // offered from memory (nothing typed) lets the person pick one.
+    startSso(companyOffer.value, companyFromMemory.value ? undefined : email.value.trim())
 }
 
 const passwordFormOpened = ref(false)
@@ -234,6 +238,7 @@ const handleLogin = async () => {
     try {
         isLoading.value = true
         error.value = ''
+        notice.value = ''
         dismissSignupOffer()
         await authService.login(email.value, password.value)
         trackLogin('email')
@@ -331,6 +336,10 @@ const handleVerifyAndResetPassword = async () => {
                     <div v-if="error" class="auth-error" role="alert">
                         <font-awesome-icon :icon="['fas', 'circle-exclamation']" class="auth-error-icon" aria-hidden="true" />
                         <span>{{ error }}</span>
+                    </div>
+                    <div v-else-if="notice" class="auth-notice" role="status">
+                        <font-awesome-icon :icon="['fas', 'circle-check']" class="auth-error-icon" aria-hidden="true" />
+                        <span>{{ notice }}</span>
                     </div>
                     <div v-else-if="noAccount" class="auth-error" role="alert">
                         <font-awesome-icon :icon="['fas', 'circle-exclamation']" class="auth-error-icon" aria-hidden="true" />
@@ -661,11 +670,12 @@ const handleVerifyAndResetPassword = async () => {
 
 /* Until /sso/config answers the page can't tell which way it leads: keep the
    controls' space but not their look, so neither layout flashes first. */
-.auth-body.is-pending > :not(.auth-error):not(.sso-status) {
+.auth-body.is-pending > :not(.auth-error):not(.auth-notice):not(.sso-status) {
     visibility: hidden;
 }
 
-.auth-error {
+.auth-error,
+.auth-notice {
     display: flex;
     align-items: flex-start;
     gap: 10px;
@@ -676,6 +686,13 @@ const handleVerifyAndResetPassword = async () => {
     padding: 12px 14px;
     font-size: 13.5px;
     line-height: 1.45;
+}
+
+/* Good news, like a directory admin's approval: the error's shape in teal */
+.auth-notice {
+    color: var(--c-teal);
+    background: var(--teal-bg);
+    border-color: var(--teal-border);
 }
 
 .auth-error-icon {

@@ -50,7 +50,11 @@ vi.mock('@/services/sso', () => ({
     errorMessage: vi.fn((code: string | null) => SSO_MESSAGES[code ?? ''] ?? 'Single sign-on failed.'),
   },
   SSO_NO_ACCOUNT_SIGNUP_MESSAGE: "There's no account for that email yet.",
+  SSO_CONSENT_MESSAGES: { granted: 'Microsoft access is approved.', refused: "Microsoft access wasn't approved." },
 }))
+
+// A sign-in that names the typed address is posted, not linked
+vi.mock('@/utils/postNavigation', () => ({ navigateWithPost: vi.fn() }))
 
 // The landing route is resolved from the real permission checks reading the
 // cached user, so this drives the user rather than mocking the checks away.
@@ -111,6 +115,7 @@ vi.mock('@/composables/useNotifications', () => ({
 // Import the mocked modules
 import { authService } from '@/services/auth'
 import { ssoService } from '@/services/sso'
+import { navigateWithPost } from '@/utils/postNavigation'
 import { useForgotPassword } from '@/composables/useForgotPassword'
 import { userWithPermissions } from '../fixtures/permissions'
 
@@ -340,6 +345,22 @@ describe('LoginView', () => {
     } finally {
       Object.defineProperty(window, 'location', { value: original, writable: true, configurable: true })
     }
+  })
+
+  it("says so when a directory admin approved Microsoft access, and signs no one in", async () => {
+    await remountAt('/?sso_consent=granted')
+    expect(wrapper.find('.auth-notice').text()).toBe('Microsoft access is approved.')
+    expect(wrapper.find('.auth-error').exists()).toBe(false)
+    expect(ssoService.completeSignIn).not.toHaveBeenCalled()
+    // Dropped, so a reload doesn't say it again
+    expect(router.currentRoute.value.query).toEqual({})
+  })
+
+  it('says so when the approval was not given', async () => {
+    await remountAt('/?sso_consent=refused')
+    expect(wrapper.find('.auth-error').text()).toBe("Microsoft access wasn't approved.")
+    expect(wrapper.find('.auth-notice').exists()).toBe(false)
+    expect(router.currentRoute.value.query).toEqual({})
   })
 
   it('completes a sign-in when the backend sends the browser back with sso=ok', async () => {
@@ -870,7 +891,11 @@ describe('LoginView', () => {
         await typeAddress('ana@acme.example')
         await wrapper.find('.sso-btn').trigger('click')
         expect(ssoService.startUrl).toHaveBeenCalledWith('microsoft', { redirect: '/conversations' }, ACME.connection)
-        expect(assign).toHaveBeenCalled()
+        // The typed address takes Microsoft straight to that account, posted
+        // so it stays out of the URL
+        expect(navigateWithPost).toHaveBeenCalledWith(
+          'http://api.test/api/v1/sso/microsoft/start?redirect=%2Fconversations', { login_hint: 'ana@acme.example' })
+        expect(assign).not.toHaveBeenCalled()
         expect(JSON.parse(localStorage.getItem('company_sign_in')!)).toEqual({ domain: 'acme.example' })
       } finally {
         restore()
@@ -907,6 +932,18 @@ describe('LoginView', () => {
       await wrapper.findAll('button').find((b) => b.text() === 'Use another account')!.trigger('click')
       expect(localStorage.getItem('company_sign_in')).toBeNull()
       expect(wrapper.find('#email').exists()).toBe(true)
+    })
+
+    it('lets the person pick the account for a remembered sign-in, with no address typed', async () => {
+      localStorage.setItem('company_sign_in', JSON.stringify({ domain: 'acme.example' }))
+      const { assign, restore } = await remountCapturingNavigation('/')
+      try {
+        await wrapper.find('.sso-btn').trigger('click')
+        expect(navigateWithPost).not.toHaveBeenCalled()
+        expect(assign).toHaveBeenCalledWith('http://api.test/api/v1/sso/microsoft/start?')
+      } finally {
+        restore()
+      }
     })
 
     it('forgets a remembered sign-in that was removed', async () => {

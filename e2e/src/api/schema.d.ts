@@ -2274,7 +2274,13 @@ export interface paths {
          */
         get: operations["start_api_v1_sso__provider_key__start_get"];
         put?: never;
-        post?: never;
+        /**
+         * Start With Hint
+         * @description The same, for the address the person typed (`login_hint`), so the
+         *     provider goes straight to that account. Posted from the login page so the
+         *     address stays out of URLs, and so out of access logs.
+         */
+        post: operations["start_with_hint_api_v1_sso__provider_key__start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7031,6 +7037,11 @@ export interface components {
         Body_start_pdf_import_api_v1_help_center_import_pdf_post: {
             /** File */
             file: string;
+        };
+        /** Body_start_with_hint_api_v1_sso__provider_key__start_post */
+        Body_start_with_hint_api_v1_sso__provider_key__start_post: {
+            /** Login Hint */
+            login_hint?: string | null;
         };
         /** Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put */
         Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put: {
@@ -16057,12 +16068,50 @@ export interface operations {
             };
         };
     };
+    start_with_hint_api_v1_sso__provider_key__start_post: {
+        parameters: {
+            query?: {
+                connection?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_start_with_hint_api_v1_sso__provider_key__start_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     callback_api_v1_sso__provider_key__callback_get: {
         parameters: {
             query?: {
                 code?: string | null;
                 state?: string | null;
                 error?: string | null;
+                admin_consent?: string | null;
             };
             header?: never;
             path: {

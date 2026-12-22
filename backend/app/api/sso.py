@@ -21,9 +21,9 @@ from typing import Dict, Optional
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.auth import revoke_presented_sessions, set_session_cookies
@@ -54,6 +54,9 @@ CARRIED_LOGIN_PARAMS = ("redirect", "shopify_flow", "shop_id", "shop", "host", "
 _DESTINATION_PARAMS = ("redirect", "return_to")
 # Kept small: the parameters ride in the state cookie, which must stay under 4KB.
 _MAX_CARRIED_LENGTH = 256
+# The longest address a provider is handed as a hint (RFC 5321's path limit)
+_MAX_LOGIN_HINT_LENGTH = 254
+_EMAIL = TypeAdapter(EmailStr)
 
 
 def _internal_path(value: str) -> bool:
@@ -80,6 +83,19 @@ def _carried(request: Request) -> Dict[str, str]:
             continue
         carried[name] = value
     return carried
+
+
+def _login_hint(value: Optional[str]) -> Optional[str]:
+    """The typed address, when it is one; anything else is dropped, and the
+    provider asks which account as it would without a hint."""
+    hint = (value or "").strip()
+    if not hint or len(hint) > _MAX_LOGIN_HINT_LENGTH:
+        return None
+    try:
+        _EMAIL.validate_python(hint)
+    except ValidationError:
+        return None
+    return hint
 
 
 def _page_redirect(page: str, **params: str) -> RedirectResponse:
@@ -172,13 +188,33 @@ async def start(
     """Send the browser to the provider, handing it the state cookie the
     callback redeems (see app.services.sso_state). `connection`: an
     organization's own sign-in, as /discover named it."""
+    return await _start(provider_key, request, connection, None, db)
+
+
+@router.post("/{provider_key}/start")
+async def start_with_hint(
+    provider_key: str,
+    request: Request,
+    connection: Optional[str] = Query(None, max_length=64),
+    login_hint: Optional[str] = Form(None, max_length=_MAX_LOGIN_HINT_LENGTH),
+    db: Session = Depends(get_db),
+):
+    """The same, for the address the person typed (`login_hint`), so the
+    provider goes straight to that account. Posted from the login page so the
+    address stays out of URLs, and so out of access logs."""
+    return await _start(provider_key, request, connection, _login_hint(login_hint), db)
+
+
+async def _start(
+    provider_key: str, request: Request, connection: Optional[str], login_hint: Optional[str], db: Session
+) -> RedirectResponse:
     provider = _start_provider(db, provider_key, connection)
     carried = _carried(request)
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(16)
     verifier, challenge = sso.new_pkce_pair()
     try:
-        authorize_url = await sso.authorize_url(provider, state, nonce, challenge)
+        authorize_url = await sso.authorize_url(provider, state, nonce, challenge, login_hint)
     except (SsoError, httpx.HTTPError) as e:
         logger.error(f"SSO {provider.key} sign-in could not start: {e}")
         return _back_with_error("provider_error", carried)
@@ -200,11 +236,14 @@ async def callback(
     code: Optional[str] = Query(None),
     state: Optional[str] = Query(None),
     error: Optional[str] = Query(None),
+    admin_consent: Optional[str] = Query(None, max_length=16),
     db: Session = Depends(get_db),
 ):
     """Finish the sign-in and hand the browser back to the dashboard with the
     session cookies a password login would set. Problems land on the login
     page as `sso_error`; the detail stays in the log."""
+    if state == sso.ADMIN_CONSENT_STATE:
+        return _consent_returned(provider_key, admin_consent, error)
     started = sso_state.recall(request, state)
     # Which provider finishes it depends on how it started, so an expired
     # sign-in is told so before anything is looked up.
@@ -234,6 +273,17 @@ async def callback(
             response = _back_with_error("server_error", carried)
     sso_state.forget(response, state)
     return response
+
+
+def _consent_returned(provider_key: str, admin_consent: Optional[str], error: Optional[str]) -> RedirectResponse:
+    """Back from a directory admin's approval of our app (an admin-consent
+    link, see sso.ADMIN_CONSENT_STATE). Nothing is signed in, so there is
+    nothing to redeem: the login page only says how it went."""
+    granted = (admin_consent or "").lower() == "true" and not error
+    if not granted:
+        # repr: the error is the caller's text, kept to one log line
+        logger.info(f"SSO {provider_key} admin consent not given: {(error or 'no answer')[:200]!r}")
+    return _login_redirect(sso_consent="granted" if granted else "refused")
 
 
 async def _complete_sign_in(
