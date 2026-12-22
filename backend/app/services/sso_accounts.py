@@ -139,6 +139,21 @@ def user_for_identity(db: Session, provider_key: str, identity: SsoIdentity) -> 
     return _link(db, provider_key, identity)
 
 
+def relink(db: Session, provider_key: str, identity: SsoIdentity) -> Tuple[User, UserIdentity]:
+    """Sign in as the user with this address through `identity`, replacing
+    their other account from this provider (and ending the sessions it
+    opened). Only for an organization's own directory, which speaks for its
+    people's addresses: the caller must still admit the sign-in before it
+    commits (app.services.sso_connections.admit)."""
+    if not identity.email_trusted:
+        raise SsoError("email_unverified", f"{provider_key} does not vouch for the address of an unlinked account")
+    user = _user_by_email(db, identity.email)
+    for old in db.query(UserIdentity).filter(UserIdentity.user_id == user.id, UserIdentity.provider == provider_key).all():
+        unlink(db, user.id, old.id)
+    db.flush()
+    return user, link_account(db, user.id, provider_key, identity.issuer, identity.subject, identity.email)
+
+
 def same_address(a: Optional[str], b: Optional[str]) -> bool:
     """Whether two e-mail addresses are the same mailbox as far as linking goes
     (it matches them case-insensitively)."""

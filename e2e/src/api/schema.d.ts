@@ -2236,6 +2236,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sso/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discover
+         * @description Which sign-in an e-mail domain uses, when its organization set one up
+         *     (app.services.sso_connections). Answers for the domain, never for an
+         *     account, so it tells no one who has one here. Rate limited per client, so
+         *     it can't be used to list the domains that have one.
+         */
+        post: operations["discover_api_v1_sso_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sso/{provider_key}/start": {
         parameters: {
             query?: never;
@@ -2246,11 +2269,18 @@ export interface paths {
         /**
          * Start
          * @description Send the browser to the provider, handing it the state cookie the
-         *     callback redeems (see app.services.sso_state).
+         *     callback redeems (see app.services.sso_state). `connection`: an
+         *     organization's own sign-in, as /discover named it.
          */
         get: operations["start_api_v1_sso__provider_key__start_get"];
         put?: never;
-        post?: never;
+        /**
+         * Start With Hint
+         * @description The same, for the address the person typed (`login_hint`), so the
+         *     provider goes straight to that account. Posted from the login page so the
+         *     address stays out of URLs, and so out of access logs.
+         */
+        post: operations["start_with_hint_api_v1_sso__provider_key__start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7008,6 +7038,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_start_with_hint_api_v1_sso__provider_key__start_post */
+        Body_start_with_hint_api_v1_sso__provider_key__start_post: {
+            /** Login Hint */
+            login_hint?: string | null;
+        };
         /** Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put */
         Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put: {
             /** Content */
@@ -7850,6 +7885,11 @@ export interface components {
             ssh_private_key?: string | null;
             /** Ssh Private Key Passphrase */
             ssh_private_key_passphrase?: string | null;
+        };
+        /** DiscoverIn */
+        DiscoverIn: {
+            /** Domain */
+            domain: string;
         };
         /**
          * DnsRecord
@@ -15962,9 +16002,44 @@ export interface operations {
             };
         };
     };
-    start_api_v1_sso__provider_key__start_get: {
+    discover_api_v1_sso_discover_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_api_v1_sso__provider_key__start_get: {
+        parameters: {
+            query?: {
+                connection?: string | null;
+            };
             header?: never;
             path: {
                 provider_key: string;
@@ -15993,12 +16068,50 @@ export interface operations {
             };
         };
     };
+    start_with_hint_api_v1_sso__provider_key__start_post: {
+        parameters: {
+            query?: {
+                connection?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_start_with_hint_api_v1_sso__provider_key__start_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     callback_api_v1_sso__provider_key__callback_get: {
         parameters: {
             query?: {
                 code?: string | null;
                 state?: string | null;
                 error?: string | null;
+                admin_consent?: string | null;
             };
             header?: never;
             path: {

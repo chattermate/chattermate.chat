@@ -76,13 +76,13 @@ def _resolver():
     return resolver
 
 
-def check_txt_record(row: HelpCenterSettings) -> bool:
-    """True when the verification TXT record is present."""
+def has_txt_record(host: str, expected: str) -> bool:
+    """True when `host` publishes a TXT record whose value is `expected`,
+    asked of public DNS. Any proof-of-control record goes through here."""
     import dns.resolver
 
-    expected = expected_txt_value(row)
     try:
-        answers = _resolver().resolve(txt_record_host(row.custom_domain), "TXT")
+        answers = _resolver().resolve(host, "TXT")
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers,
             dns.resolver.LifetimeTimeout):
         return False
@@ -91,6 +91,11 @@ def check_txt_record(row: HelpCenterSettings) -> bool:
         if value.strip() == expected:
             return True
     return False
+
+
+def check_txt_record(row: HelpCenterSettings) -> bool:
+    """True when the help center's verification TXT record is present."""
+    return has_txt_record(txt_record_host(row.custom_domain), expected_txt_value(row))
 
 
 def check_cname_record(domain: str) -> bool:
