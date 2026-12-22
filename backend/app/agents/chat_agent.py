@@ -43,6 +43,7 @@ from app.services.feature_gate import LEAD_CAPTURE_FEATURE, plan_feature_on
 from app.services import widget_plan
 from app.services.widget_plan import MY_ORDERS_FEATURE, SHOP_IN_CHAT_FEATURE
 from app.services.widget_identity import trusts_identity_in_session
+from app.services.reply_model import note_reply_failure
 from app.models.session_to_agent import SessionStatus
 from app.models.schemas.chat import ChannelChatResponse, ChatResponse, LeadExtraField, TransferReasonType, EndChatReasonType
 from app.core.config import settings
@@ -1896,6 +1897,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         """The reply when a turn fails: logged, stored and returned."""
         traceback.print_exc()
         logger.error(f"Chat agent error: {str(e)}")
+        note_reply_failure(org_id or self.org_id, self.model_type, e)
         error_message = GENERIC_ERROR_MESSAGE
         
         # Create error response

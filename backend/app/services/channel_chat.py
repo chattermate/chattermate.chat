@@ -59,6 +59,7 @@ from app.utils.customer_names import is_placeholder_name, placeholder_name
 from app.services.conversation_token import VERIFIED_SCOPE
 from app.services.agent_rooms import USER_MESSAGE, relay_stored_message
 from app.services.ai_access import plan_allows_ai, tell_customer_ai_is_off
+from app.services.reply_model import reply_ai_config
 from app.services.business_message import business_message_context
 from app.services.thread_context import thread_context
 from app.services.channel_replies import inbound_attributes, reply_text
@@ -130,7 +131,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         agent_uses_ai = agent is not None and agent.answers_with_ai
         # The plan can switch the AI off too, for this message only: the
         # conversation stays as it is, so the AI is back as soon as it's allowed
-        ai_config = AIConfigRepository(db).get_active_config(account.organization_id)
+        ai_config = reply_ai_config(db, org_id, AIConfigRepository(db).get_active_config(account.organization_id))
         plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True,
                                                             channel=account.channel_type)
         ai_replies_enabled = agent_uses_ai and plan_allows

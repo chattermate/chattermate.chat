@@ -73,6 +73,7 @@ from app.services.host_action_runtime import (
     finish_expired_turn, offered_actions, replay_open_call, start_paused_turn, waiting_on_page,
 )
 from app.services.ai_access import acknowledge_form, plan_allows_ai, tell_customer_ai_is_off, workflow_may_run
+from app.services.reply_model import session_for_reply
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 from app.services import customer_memory, email_proof
 from app.services.visitor_language import preferred_languages
@@ -698,6 +699,8 @@ async def handle_widget_chat(sid, data):
         # message, not at connect: a socket can stay open past the limit.
         # Asked for human-only agents as well: a queued chat's availability
         # reply below is written by the model.
+        # This reply's model: the org's, or its own key once included replies run out
+        session = session_for_reply(db, org_id, session)
         plan_allows = (active_session.user_id is not None
                        or plan_allows_ai(db, org_id, session['ai_config'].model_type))
         ai_replies_enabled = agent_uses_ai and plan_allows
@@ -1551,6 +1554,7 @@ async def handle_get_workflow_state(sid):
         chat_history = await chat_repo.get_session_history(session_id)
         has_history = len(chat_history) > 0
 
+        session = session_for_reply(db, org_id, session)
         # If agent uses workflow, handle workflow state, while the plan allows it
         if active_session.workflow_id and workflow_may_run(db, org_id, session['ai_config'].model_type):
             current_node_id = active_session.current_node_id
@@ -1828,6 +1832,7 @@ async def handle_proceed_workflow(sid, data):
         if not active_session or not active_session.workflow_id:
             raise ValueError("No active workflow session found")
 
+        session = session_for_reply(db, org_id, session)
         # The visitor's next message goes to the normal agent, or the team
         if not workflow_may_run(db, org_id, session['ai_config'].model_type):
             return
@@ -2131,6 +2136,7 @@ async def handle_form_submission(sid, data):
                 }, to=sid, namespace='/widget')
                 return
 
+        session = session_for_reply(db, org_id, session)
         # The workflow can't carry on. What the visitor filled in still reaches
         # the team.
         if not workflow_may_run(db, org_id, session['ai_config'].model_type):
