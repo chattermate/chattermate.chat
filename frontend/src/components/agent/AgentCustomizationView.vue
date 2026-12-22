@@ -69,7 +69,7 @@ const DEFAULT_QUICK_ACTIONS = [
 
 // Subscription and feature checking
 const subscriptionStorage = useSubscriptionStorage()
-const { hasEnterpriseModule } = useEnterpriseFeatures()
+const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const currentSubscription = computed(() => subscriptionStorage.getCurrentSubscription())
 const isSubscriptionActive = computed(() => subscriptionStorage.isSubscriptionActive())
 
@@ -296,7 +296,7 @@ const launcherPreviewProps = computed<LauncherPreview>(() => launcherPreview(
 watch(launcherPreviewProps, (preview) => emit('launcher-preview', preview), { immediate: true })
 
 // ---- Sections: one open at a time, each closed one summed up in a line ----
-type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'behaviour'
+type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'behaviour' | 'language'
 // Only the launcher shows on the launcher preview; everything else, window size
 // included, shows on the chat.
 const LAUNCHER_PREVIEW_SECTIONS: SectionId[] = ['launcher']
@@ -318,7 +318,22 @@ const BEHAVIOUR_SWITCHES: { key: keyof AgentCustomization; label: string }[] = [
 
 const countOf = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
-const sectionSummaries = computed<Record<SectionId, string>>(() => {
+// The widget's language (customization_metadata.language); nothing in open source
+const WidgetLanguageSection = enterpriseComponent(moduleImports.widgetLanguageSection)
+const widgetLanguage = computed<string | null>({
+    get: () => {
+        const code = (customization.value.customization_metadata as Record<string, any> | undefined)?.language
+        return typeof code === 'string' && code ? code : null
+    },
+    set: (code) => {
+        const meta = { ...((customization.value.customization_metadata as Record<string, any>) ?? {}) }
+        if (code) meta.language = code
+        else delete meta.language
+        customization.value.customization_metadata = meta
+    },
+})
+
+const sectionSummaries = computed<Record<Exclude<SectionId, 'language'>, string>>(() => {
     const c = customization.value
     const style = chatStyleOptions.find((option) => option.value === c.chat_style)?.label ?? c.chat_style ?? ''
     const font = (c.font_family ?? '').split(',')[0]
@@ -1164,6 +1179,9 @@ const loadDefaultQuickActions = () => {
                     </label>
                 </div>
             </CustomizationSection>
+
+            <WidgetLanguageSection v-model="widgetLanguage" :open="openSection === 'language'"
+                @toggle="toggleSection('language')" @upgrade="handleUpgrade" />
 
         </div>
 

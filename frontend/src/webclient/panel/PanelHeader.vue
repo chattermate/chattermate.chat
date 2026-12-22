@@ -28,7 +28,6 @@ import AgentMark from './AgentMark.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import { agentFace } from './agent-face'
 import { PANEL_COPY } from '../copy'
-import { NEW_CHAT_LABEL } from '../new-chat'
 import { useSwipeToClose } from '../../composables/useSwipeToClose'
 
 defineProps<{
@@ -108,8 +107,8 @@ const { onPointerDown } = useSwipeToClose(swipe)
                 class="cm-icon-button cm-press"
                 :class="{ 'is-armed': newChatArmed }"
                 :disabled="startingNewChat"
-                :title="NEW_CHAT_LABEL"
-                :aria-label="NEW_CHAT_LABEL"
+                :title="PANEL_COPY.newChat"
+                :aria-label="PANEL_COPY.newChat"
                 :aria-expanded="newChatArmed"
                 @click="ctrl.requestNewChat"
             >

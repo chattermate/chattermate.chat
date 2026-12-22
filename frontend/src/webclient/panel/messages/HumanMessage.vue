@@ -24,6 +24,7 @@ import PersonAvatar from '../PersonAvatar.vue'
 import AttachmentList from './AttachmentList.vue'
 import { renderMarkdown } from '../../markdown'
 import type { WidgetMessage } from '../../../types/widget'
+import { PANEL_COPY } from '../../copy'
 
 const props = defineProps<{ message: WidgetMessage; index: number }>()
 
@@ -47,7 +48,7 @@ const edited = computed(() => !!props.message.attributes?.edited_at)
         <div class="cm-human__col">
             <span class="cm-human__name">{{ name }}</span>
             <div class="message-bubble" :aria-busy="streaming" v-html="html"></div>
-            <span v-if="edited" class="cm-human__edited">Edited</span>
+            <span v-if="edited" class="cm-human__edited">{{ PANEL_COPY.edited }}</span>
             <AttachmentList v-if="files.length" :attachments="files" />
         </div>
     </div>

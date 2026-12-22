@@ -17,6 +17,7 @@ limitations under the License.
 import { ref, type Ref } from 'vue'
 import { widgetEnv, resolveWidgetUploadUrl } from '../webclient/widget-env'
 import { isAbsoluteUrl } from '../utils/avatars'
+import { PANEL_COPY } from '../webclient/copy'
 
 // Allowed file types configuration (matching backend)
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'])
@@ -185,9 +186,9 @@ export function useWidgetFiles(token: Ref<string | null>) {
 
   // Format file size for display
   const formatFileSize = (bytes: number): string => {
-    if (bytes === 0) return '0 Bytes'
+    const sizes = PANEL_COPY.fileUnits
+    if (bytes === 0) return `0 ${sizes[0]}`
     const k = 1024
-    const sizes = ['Bytes', 'KB', 'MB', 'GB']
     const i = Math.floor(Math.log(bytes) / Math.log(k))
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
   }
@@ -341,7 +342,7 @@ export function useWidgetFiles(token: Ref<string | null>) {
     
     // Check if adding these files would exceed the limit
     if (uploadedAttachments.value.length >= MAX_FILES) {
-      alert(`Maximum ${MAX_FILES} files allowed per message`)
+      alert(PANEL_COPY.filesMax(MAX_FILES))
       return
     }
     
@@ -349,7 +350,7 @@ export function useWidgetFiles(token: Ref<string | null>) {
     const filesToUpload = files.slice(0, remainingSlots)
     
     if (files.length > remainingSlots) {
-      alert(`Only ${remainingSlots} more file(s) can be uploaded. Maximum ${MAX_FILES} files per message.`)
+      alert(PANEL_COPY.filesLeft(remainingSlots, MAX_FILES))
     }
     
     for (const file of filesToUpload) {
@@ -358,7 +359,7 @@ export function useWidgetFiles(token: Ref<string | null>) {
         const isDuplicate = uploadedAttachments.value.some(att => att.filename === file.name)
         if (isDuplicate) {
           console.warn(`File ${file.name} is already selected`)
-          alert(`File "${file.name}" is already selected`)
+          alert(PANEL_COPY.fileChosen(file.name))
           continue
         }
         
@@ -369,7 +370,7 @@ export function useWidgetFiles(token: Ref<string | null>) {
         if (file.size > maxSize) {
           const maxSizeMB = maxSize / (1024 * 1024)
           console.error(`File ${file.name} is too large. Maximum size is ${maxSizeMB}MB`)
-          alert(`File "${file.name}" is too large. Maximum size for ${isImage ? 'images' : 'documents'} is ${maxSizeMB}MB`)
+          alert((isImage ? PANEL_COPY.imageTooLarge : PANEL_COPY.documentTooLarge)(file.name, maxSizeMB))
           continue
         }
         

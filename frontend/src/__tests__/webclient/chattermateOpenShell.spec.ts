@@ -16,7 +16,11 @@ limitations under the License.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, bringUp, cleanupPage, flush, frame, fromFrame, handshake, loadLoader, resetPage } from './loaderHarness'
-import { CLOSE_LABEL, SHELL_CLASS, SHELL_LABEL, createOpenShell, shellCss } from '@/webclient/loader/openShell.js'
+import { SHELL_CLASS, createOpenShell, shellCss } from '@/webclient/loader/openShell.js'
+import { ENGLISH_LOADER_COPY } from '@/webclient/loader/loaderCopy.js'
+
+const SHELL_LABEL = ENGLISH_LOADER_COPY.loadingChat
+const CLOSE_LABEL = ENGLISH_LOADER_COPY.closeChat
 
 // A visitor who opens the chat before the widget inside the frame has started sees
 // the chat window's outline at once, instead of an empty window.

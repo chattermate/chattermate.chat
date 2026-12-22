@@ -71,6 +71,8 @@ export type EnterpriseModule = {
   forgetSessionToken?: () => void
   useShopifyIntegration?: (agentId: string) => any
   setupService?: { getProgress: () => Promise<{ step: string; agent_id: string | null; widget_id: string | null }> }
+  /** A widget language's words for the customization preview (unknown: the widget checks them). */
+  previewPack?: (code: string) => Promise<unknown>
   wordpressSites?: { connectToken: (widgetId: string, siteUrl: string, returnUrl: string) => Promise<string> }
   captureSignupAttribution?: (query: LocationQuery) => void
 }
@@ -151,6 +153,10 @@ const moduleImports = {
   wordpressSites: '/src/modules/enterprise/utils/wordpressSites.ts',
   // The WordPress site connected to an agent's widget, with Disconnect (agent Integrations tab)
   agentWordPressSite: '/src/modules/enterprise/components/wordpress/AgentWordPressSite.vue',
+  // The widget's language: its section on the customization screen, and the
+  // words the preview shows in it (nothing in open source: the widget is English)
+  widgetLanguageSection: '/src/modules/enterprise/components/agent/WidgetLanguageSection.vue',
+  widgetLanguagePacks: '/src/modules/enterprise/utils/widgetLanguagePacks.ts',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)

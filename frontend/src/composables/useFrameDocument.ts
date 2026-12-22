@@ -35,3 +35,9 @@ export function fitFrameDocument(doc: Document = document, win: Window = window)
     if (!isWidgetFrame(win) || !doc.body) return
     doc.body.style.margin = '0'
 }
+
+/** The frame page's language for screen readers (the panel carries it too). Only
+ * inside the frame, for the same reason as fitFrameDocument. */
+export function setFrameLanguage(locale: string, doc: Document = document, win: Window = window): void {
+    if (isWidgetFrame(win)) doc.documentElement.lang = locale
+}

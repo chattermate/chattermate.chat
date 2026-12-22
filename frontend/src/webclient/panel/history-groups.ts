@@ -20,6 +20,7 @@ limitations under the License.
  */
 
 import { PANEL_COPY } from '../copy'
+import { formatLocale } from '../widget-language'
 import type { ConversationItem } from '../../composables/useConversationHistory'
 
 export interface ConversationGroup {
@@ -37,7 +38,7 @@ function groupLabel(item: ConversationItem, now: Date): string {
     if (at.getTime() >= startOfToday) return PANEL_COPY.groupToday
     if (at.getTime() >= startOfToday - 6 * DAY) return PANEL_COPY.groupWeek
     if (at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth()) return PANEL_COPY.groupMonth
-    return at.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    return at.toLocaleDateString(formatLocale(), { month: 'long', year: 'numeric' })
 }
 
 export function groupConversations(items: ConversationItem[], now = new Date()): ConversationGroup[] {
@@ -59,9 +60,9 @@ export function relativeTime(iso: string | null, now = new Date()): string {
     const at = new Date(iso)
     if (Number.isNaN(at.getTime())) return ''
     const minutes = Math.floor((now.getTime() - at.getTime()) / 60000)
-    if (minutes < 1) return 'now'
-    if (minutes < 60) return `${minutes}m`
-    if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`
-    if (minutes < 48 * 60) return 'Yesterday'
-    return at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+    if (minutes < 1) return PANEL_COPY.agoNow
+    if (minutes < 60) return PANEL_COPY.agoMinutes(minutes)
+    if (minutes < 24 * 60) return PANEL_COPY.agoHours(Math.floor(minutes / 60))
+    if (minutes < 48 * 60) return PANEL_COPY.yesterday
+    return at.toLocaleDateString(formatLocale(), { day: 'numeric', month: 'short' })
 }

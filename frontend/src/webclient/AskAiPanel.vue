@@ -34,7 +34,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { renderMarkdown } from './markdown'
 import { postToHost } from './host-bridge'
 import NewChatConfirm from './NewChatConfirm.vue'
-import { NEW_CHAT_LABEL } from './new-chat'
+import { BRAND_NAME, PANEL_COPY } from './copy'
+import { serverText } from './widget-language'
 import { citationLabel, citationTooltip, uniqueCitations } from './citations'
 import { followUpsOf } from './panel/answer-extras'
 import AskAiChoices from './AskAiChoices.vue'
@@ -288,8 +289,8 @@ onBeforeUnmount(() => {
                 class="askai__new"
                 :class="{ 'askai__new--armed': newChatArmed }"
                 :disabled="startingNewChat"
-                :title="NEW_CHAT_LABEL"
-                :aria-label="NEW_CHAT_LABEL"
+                :title="PANEL_COPY.newChat"
+                :aria-label="PANEL_COPY.newChat"
                 :aria-expanded="newChatArmed"
                 @click="emit('newChat')"
             >
@@ -299,8 +300,8 @@ onBeforeUnmount(() => {
                     <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
                 </svg>
             </button>
-            <button type="button" class="askai__close" aria-label="Close" title="Close (Esc)" @click="emit('close')">
-                <span class="askai__kbd">Esc</span>
+            <button type="button" class="askai__close" :aria-label="PANEL_COPY.close" :title="PANEL_COPY.closeEsc" @click="emit('close')">
+                <span class="askai__kbd">{{ PANEL_COPY.escKey }}</span>
             </button>
         </div>
 
@@ -323,14 +324,14 @@ onBeforeUnmount(() => {
                  never show: give people something to click. -->
             <template v-if="!hasConversation">
                 <div class="askai__intro">
-                    <h2 class="askai__title">{{ welcomeTitle || `Ask ${agentName}` }}</h2>
+                    <h2 class="askai__title">{{ welcomeTitle || PANEL_COPY.askAgent(agentName) }}</h2>
                     <p v-if="welcomeSubtitle" class="askai__subtitle">{{ welcomeSubtitle }}</p>
                 </div>
                 <!-- Hidden once the visitor starts typing: picking a suggestion
                      replaces the draft, so offering both would discard their text. -->
                 <AskAiChoices
                     v-if="suggestions.length && !draft.trim()"
-                    label="Suggested"
+                    :label="PANEL_COPY.suggested"
                     :choices="suggestions"
                     :disabled="!inputEnabled"
                     @pick="askSuggestion"
@@ -354,20 +355,20 @@ onBeforeUnmount(() => {
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M4 5v7a4 4 0 0 0 4 4h12M15 11l5 5-5 5" />
                         </svg>
-                        <span><span class="cm-visually-hidden">You chose: </span>{{ message.message }}</span>
+                        <span><span class="cm-visually-hidden">{{ PANEL_COPY.youChose }}</span>{{ message.message }}</span>
                     </p>
                     <p v-else-if="message.message_type === 'user'" class="askai__question">{{ message.message }}</p>
-                    <p v-else-if="message.message_type === 'system'" class="askai__system">{{ message.message }}</p>
+                    <p v-else-if="message.message_type === 'system'" class="askai__system">{{ serverText(message.message) }}</p>
                     <template v-else>
                         <!-- Revealed progressively while streaming, so an answer types
                              itself out here exactly as it does in the chat panel. -->
                         <div
                             class="askai__answer"
                             :class="{ 'askai__answer--streaming': isStreaming(index) }"
-                            v-html="renderMarkdown(isStreaming(index) ? displayText(index, message.message || '') : (message.message || ''))"
+                            v-html="renderMarkdown(isStreaming(index) ? displayText(index, serverText(message.message || '')) : serverText(message.message || ''))"
                         ></div>
                         <div v-if="showCitations && !isStreaming(index) && message.sources && message.sources.length" class="askai__sources">
-                            <span class="askai__label">Sources</span>
+                            <span class="askai__label">{{ PANEL_COPY.sources }}</span>
                             <span
                                 v-for="(source, sourceIndex) in uniqueCitations(message.sources)"
                                 :key="sourceIndex"
@@ -383,7 +384,7 @@ onBeforeUnmount(() => {
                 <AskAiChoices
                     v-if="followUps.length"
                     class="askai__follow-ups"
-                    aria-label="Follow-up questions"
+                    :aria-label="PANEL_COPY.followUpQuestions"
                     :choices="followUps"
                     :disabled="!inputEnabled"
                     @pick="askSuggestion"
@@ -391,7 +392,7 @@ onBeforeUnmount(() => {
                 <AskAiChoices
                     v-if="pageReplies?.length"
                     class="askai__follow-ups"
-                    aria-label="Suggested replies"
+                    :aria-label="PANEL_COPY.suggestedReplies"
                     :choices="pageReplies"
                     :disabled="pageRepliesDisabled"
                     @pick="(_choice, index) => emit('pageReply', index)"
@@ -399,7 +400,7 @@ onBeforeUnmount(() => {
                 <slot name="tail" />
                 <div v-if="loading" class="askai__thinking" role="status" aria-live="polite">
                     <span class="askai__dot"></span><span class="askai__dot"></span><span class="askai__dot"></span>
-                    <span class="askai__thinking-text">{{ showCitations ? 'Searching the knowledge base' : 'Thinking' }}</span>
+                    <span class="askai__thinking-text">{{ showCitations ? PANEL_COPY.searchingKnowledge : PANEL_COPY.thinking }}</span>
                 </div>
             </template>
           </div>
@@ -407,7 +408,7 @@ onBeforeUnmount(() => {
 
         <div class="askai__foot">
             <span v-if="disclaimer">{{ disclaimer }}</span>
-            <a class="askai__brand" href="https://chattermate.chat" target="_blank" rel="noopener noreferrer">Powered by ChatterMate</a>
+            <a class="askai__brand" href="https://chattermate.chat" target="_blank" rel="noopener noreferrer">{{ PANEL_COPY.poweredBy }} {{ BRAND_NAME }}</a>
         </div>
     </div>
 </template>

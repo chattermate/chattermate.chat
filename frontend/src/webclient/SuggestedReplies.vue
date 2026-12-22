@@ -19,13 +19,14 @@ limitations under the License.
  * chat: tapping one answers in their words (and may run an in-app action).
  */
 import type { PageChip } from './actions/hostActionsClient'
+import { PANEL_COPY } from './copy'
 
 defineProps<{ chips: PageChip[]; disabled?: boolean }>()
 const emit = defineEmits<{ (e: 'pick', chip: PageChip): void }>()
 </script>
 
 <template>
-  <div class="cm-replies" role="group" aria-label="Suggested replies">
+  <div class="cm-replies" role="group" :aria-label="PANEL_COPY.suggestedReplies">
     <button
       v-for="chip in chips"
       :key="chip.label"

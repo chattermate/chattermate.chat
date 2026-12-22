@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import { createPeek } from './peekNudge.js'
+import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
 
 // What the loader does for the panel besides its stylesheet (panelMotion.js): the
 // classes its rules are scoped to, what it tells the frame it can do, the panel's
@@ -32,7 +33,7 @@ export function createPanelHost(host) {
   let gone = false
   // The last capabilities the frame was told, so a resize only re-announces a change.
   let announced = null
-  const peek = createPeek(doc, { id: config.peekId, onOpen: function () { if (!host.isOpen()) host.open() } })
+  const peek = createPeek(doc, { id: config.peekId, copy: function () { return config.copy || ENGLISH_LOADER_COPY }, onOpen: function () { if (!host.isOpen()) host.open() } })
 
   /** The classes the panel's rules are scoped to. */
   function sync() {

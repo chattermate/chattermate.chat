@@ -19,6 +19,8 @@ limitations under the License.
  * Ask AI palette.
  */
 
+import { PANEL_COPY } from './copy'
+
 export interface CitationSource {
     name?: string
     type?: string
@@ -32,8 +34,8 @@ export const looksLikeOpaqueId = (name: string): boolean =>
 
 export const prettyType = (type?: string): string => {
     const t = (type || '').trim().toLowerCase()
-    if (!t || t === 'unknown') return 'Knowledge base'
-    return t.charAt(0).toUpperCase() + t.slice(1)
+    if (!t || t === 'unknown') return PANEL_COPY.knowledgeBase
+    return PANEL_COPY.sourceTypes[t] ?? t.charAt(0).toUpperCase() + t.slice(1)
 }
 
 export const citationLabel = (src: CitationSource): string => {

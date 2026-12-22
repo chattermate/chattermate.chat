@@ -857,6 +857,45 @@ export class ChatWidget {
     return this.frame.getByRole('link', { name: 'Powered by ChatterMate' })
   }
 
+  // -- in another language: the helpers above find things by their English words --
+
+  /** The chat inside the frame, carrying the widget's lang= and dir=. CSS: the panel's root has no role of its own. */
+  get chatPanel(): Locator {
+    return this.frame.locator('.chat-container')
+  }
+
+  /** The message box, by the placeholder it shows in the widget's language. */
+  messageBoxIn(placeholder: string): Locator {
+    return this.frame.getByPlaceholder(placeholder, { exact: true })
+  }
+
+  /** The footer credit in the widget's language ("Propulsé par ChatterMate"). */
+  poweredByIn(name: string): Locator {
+    return this.frame.getByRole('link', { name })
+  }
+
+  /** The customer's bubbles, whatever the message log is called in the widget's language. */
+  get customerMessagesIn(): Locator {
+    return this.frame.getByRole('log').first().locator('.message.user-message .message-bubble')
+  }
+
+  /** Opens a widget shown in another language: ready once its message box takes text. */
+  async openIn(placeholder: string): Promise<void> {
+    await step('Customer opens the chat', async () => {
+      await this.launcher.click()
+      await expect(this.messageBoxIn(placeholder)).toBeEditable()
+    })
+  }
+
+  /** Sends `text` through a widget shown in another language. */
+  async sendIn(placeholder: string, text: string): Promise<void> {
+    await step(`Customer sends "${text}"`, async () => {
+      await this.messageBoxIn(placeholder).fill(text)
+      await this.messageBoxIn(placeholder).press('Enter')
+      await expect(this.customerMessagesIn.last()).toHaveText(text)
+    })
+  }
+
   /** The AI handing the chat to the team: "Connecting you to the team", or "Our team will get back to you" when nobody is online. */
   get handoverCard(): Locator {
     return this.messageLog.getByRole('status').filter({ hasText: /Connecting you to the team|Our team will get back to you/ })
