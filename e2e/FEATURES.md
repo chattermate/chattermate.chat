@@ -162,6 +162,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Security basics | HttpOnly/Secure sign-in cookies; no CORS for other origins | `specs/security` | P2 | ✅ |
 | Org website and API access | Changing the org's website allows the new site and revokes the old one; it never gets the sign-in cookies | `specs/security/org-domain-cors.org.spec.ts` | P2 | ✅ |
 | Live-chat socket origin | The dashboard's socket signs in with its cookies; an org's website, or a `<script>`-tag (JSONP) handshake, never does (JSONP case `@one-worker`) | `specs/security/agent-socket-origin.spec.ts` | P2 | ✅ |
+| Takeover note | The widget names the teammate a chat is assigned to, from their own account; a teammate it isn't assigned to, or a made-up name or picture sent over the socket, never shows | `specs/security/takeover-notice.spec.ts` | P1 | ✅ |
 | Widget frame host | A signed-in dashboard user chats on a customer site with the widget framed on the cookieless frame host: its start and socket requests carry no Cookie; a frame request hopped back to a cookie host gets 421 and no widget (skipped when `E2E_WIDGET_FRAME_URL` is empty) | `specs/security/widget-frame-host.spec.ts` | P2 | ✅ |
 
 Enterprise journeys are tracked privately in `enterprise_frontend/e2e/FEATURES.md`.
