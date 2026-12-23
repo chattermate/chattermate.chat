@@ -94,6 +94,8 @@ from app.services.host_events import event_replies, events_with_message_context
 from app.services.reply_turns import wait_for_reply, writing_reply
 from app.services.message_about import about_attributes, named_about, set_about
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
+from app.services.turn_context import TurnInput, with_turn_context
+from app.services.turn_context import collect as collect_turn_context
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
@@ -769,6 +771,10 @@ async def handle_widget_chat(sid, data):
             # rather than hold it through the call
             release_connection(db)
             with writing_reply(session_id):
+                # What an extension knows about this moment (the visitor's shared screen)
+                agent_kwargs = with_turn_context(agent_kwargs, await collect_turn_context(TurnInput(
+                    session_id=session_id, org_id=str(org_id), agent_id=str(session['agent_id']),
+                    customer_id=str(customer_id), message=message)))
                 chat_agent = await create_widget_agent(agent_kwargs)
                 try:
                     # Get response from ai agent (this already handles end chat internally)

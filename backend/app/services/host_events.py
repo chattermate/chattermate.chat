@@ -56,6 +56,7 @@ from app.services.host_action_runtime import (
 from app.services.journey_runtime import step_actions_hint
 from app.services.message_about import ABOUT_SESSION_KEY
 from app.services.reply_turns import reply_under_way, writing_reply
+from app.services.turn_context import TurnInput, collect as collect_turn_context, with_turn_context
 from app.services.widget_reply import (
     WIDGET_NAMESPACE, create_widget_agent, deliver_ai_reply, emit_bot_typing, widget_agent_kwargs,
 )
@@ -318,13 +319,18 @@ async def answer_app_events(sid: str, events: Dict[str, Optional[dict]]) -> None
             host_actions = offered_actions(db, session)
             agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions))
             release_connection(db)
+            message = event_turn_message(events)
+            # What an extension knows about this moment, as for a visitor's message
+            agent_kwargs = with_turn_context(agent_kwargs, await collect_turn_context(TurnInput(
+                session_id=session_id, org_id=str(session['org_id']), agent_id=str(session['agent_id']),
+                customer_id=str(session['customer_id']), message=message, app_events=tuple(events))))
             chat_agent = await create_widget_agent(agent_kwargs)
             # Only now: a turn that fails to start must not leave the dots spinning.
             # Past here, a failure is answered like any turn's (ChatAgent._error_turn).
             await emit_bot_typing(session_id)
             try:
                 response = await chat_agent.answer_app_event(
-                    event_turn_message(events),
+                    message,
                     session_id=session_id, org_id=session['org_id'], agent_id=session['agent_id'],
                     customer_id=session['customer_id'], reply_attributes={REPLY_ATTRIBUTE: list(events)},
                 )

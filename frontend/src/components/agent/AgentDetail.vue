@@ -60,6 +60,9 @@ const props = defineProps<{
 
 const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const PromoGateNotice = enterpriseComponent(moduleImports.promoGateNotice)
+// The Live sessions tab (enterprise; nothing in open source)
+const AgentLiveSessionsTab = enterpriseComponent(moduleImports.agentLiveSessionsTab)
+const AgentLiveSessionsPanel = enterpriseComponent(moduleImports.agentLiveSessionsPanel)
 const agentData = ref({ ...props.agent })
 
 // Avatar picker (preset avatars + upload)
@@ -724,7 +727,8 @@ onMounted(async () => {
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && ['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)) {
+    } else if (tab && (['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
+        || (tab === 'live-sessions' && hasEnterpriseModule))) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
         // Show workflow builder tab by default when using workflow
@@ -987,6 +991,12 @@ onMounted(async () => {
                             Journeys
                             <font-awesome-icon v-if="hasEnterpriseModule && isJourneysLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
                         </button>
+                        <AgentLiveSessionsTab
+                            v-if="hasEnterpriseModule"
+                            :agent-id="agentData.id"
+                            :active="activeTab === 'live-sessions'"
+                            @select="switchTab('live-sessions')"
+                        />
                         <button 
                             class="tab-button" 
                             :class="{ 'active': activeTab === 'advanced', 'locked': isAdvancedLocked }"
@@ -1148,6 +1158,11 @@ onMounted(async () => {
                         <!-- Journeys Tab -->
                         <div v-if="activeTab === 'journeys' && !isJourneysLocked" class="tab-content">
                             <AgentJourneysTab :agent-id="agentData.id" />
+                        </div>
+
+                        <!-- Live sessions Tab -->
+                        <div v-if="activeTab === 'live-sessions' && hasEnterpriseModule" class="tab-content">
+                            <AgentLiveSessionsPanel :agent-id="agentData.id" />
                         </div>
 
                         <!-- Go live (install code) Tab -->
