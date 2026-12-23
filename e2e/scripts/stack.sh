@@ -62,6 +62,9 @@ MAIL_SMTP_PORT=11025
 FAKE_SMTP_RELAY_PORT=14050
 FAKE_SMTP_RELAY_SMTP_PORT=11026
 MAIL_WEB_PORT=18025
+# In start order; `down` stops them in reverse
+SERVICES=(fake-llm fake-externals fake-mcp fake-smtp-relay fake-sso customer-site mail backend frontend)
+STOP_TIMEOUT=30  # seconds
 
 if [[ -z "${E2E_PYTHON:-}" ]]; then
   if [[ -x "$REPO_DIR/backend/venv/bin/python" ]]; then E2E_PYTHON="$REPO_DIR/backend/venv/bin/python"; else E2E_PYTHON="python3"; fi
@@ -78,6 +81,96 @@ fi
 # The suite drops and recreates this database on every run. Refuse anything that
 # is not obviously a throwaway, so a typo can never point it at a dev DB.
 [[ "$DB_NAME" == *_e2e ]] || die "refusing to manage database '$DB_NAME': name must end in _e2e"
+
+service_ports() {
+  case "$1" in
+    fake-llm) echo "$FAKE_LLM_PORT" ;;
+    fake-externals) echo "$FAKE_EXTERNALS_PORT" ;;
+    fake-mcp) echo "$FAKE_MCP_PORT" ;;
+    fake-smtp-relay) echo "$FAKE_SMTP_RELAY_PORT $FAKE_SMTP_RELAY_SMTP_PORT" ;;
+    fake-sso) echo "$FAKE_SSO_PORT" ;;
+    customer-site) echo "$CUSTOMER_SITE_PORT $CUSTOMER_SITE_LEGACY_PORT" ;;
+    mail) echo "$MAIL_SMTP_PORT $MAIL_WEB_PORT" ;;
+    backend) echo "$BACKEND_PORT" ;;
+    frontend) echo "$FRONTEND_PORT" ;;
+    *) die "no ports listed for service '$1'" ;;
+  esac
+}
+
+service_pid() { cat "$STATE_DIR/$1.pid" 2>/dev/null || true; }
+service_alive() { local pid; pid="$(service_pid "$1")"; [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; }
+
+# Playwright runs services without start_bg, so each one also records itself (it is exec'd:
+# this shell's pid becomes the server's). Kept apart from the .pid files `down` kills from,
+# because Playwright leaves it behind; it only answers "is this port's holder ours?".
+record_self() {
+  # Already served by this checkout: this copy is about to fail to bind
+  if service_holds_its_ports "$1"; then return; fi
+  mkdir -p "$STATE_DIR"
+  echo $$ >"$STATE_DIR/$1.self"
+}
+
+# Pids listening on a port. Can be empty for a port in use: no lsof or ss here, or
+# another user's process.
+port_pids() {
+  if command -v lsof >/dev/null; then
+    lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null || true
+  elif command -v ss >/dev/null; then
+    ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true
+  fi
+}
+port_answers() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+port_in_use() { [[ -n "$(port_pids "$1")" ]] || port_answers "$1"; }
+
+# holds_port <port> <pid>...: every listener on the port is one of these pids, or a direct
+# child of one (gunicorn's workers).
+holds_port() {
+  local port="$1" pids pid parent
+  shift
+  [[ $# -gt 0 ]] || return 1
+  pids="$(port_pids "$port")"
+  # Nothing here can name the listener: a live pid of ours is the best evidence there is
+  if [[ -z "$pids" ]]; then kill -0 "$@" 2>/dev/null && port_answers "$port"; return; fi
+  for pid in $pids; do
+    parent="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+    case " $* " in *" $pid "*|*" ${parent:-none} "*) ;; *) return 1 ;; esac
+  done
+}
+
+service_holds_port() {
+  # shellcheck disable=SC2046  # one argument per recorded pid
+  holds_port "$2" $(cat "$STATE_DIR/$1.pid" "$STATE_DIR/$1.self" 2>/dev/null | sort -u)
+}
+
+service_holds_its_ports() {
+  local port
+  for port in $(service_ports "$1"); do service_holds_port "$1" "$port" || return 1; done
+}
+
+# "pid 123 (node) in /path/to/checkout", as much of it as this machine can tell
+describe_port_holder() {
+  local pid dir
+  pid="$(port_pids "$1" | head -n 1)"
+  if [[ -z "$pid" ]]; then echo "a process this user cannot identify"; return; fi
+  dir="$(readlink "/proc/$pid/cwd" 2>/dev/null || lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')" || true
+  # The service may run in a subfolder; name the checkout it belongs to
+  if [[ -n "$dir" ]]; then dir="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo "$dir")"; fi
+  echo "pid $pid ($(basename "$(ps -o comm= -p "$pid" 2>/dev/null || echo unknown)")) in ${dir:-an unknown folder}"
+}
+
+# Every checkout shares these ports and the one test database, and starting the backend
+# recreates that database. So before anything starts, each port must be free or ours.
+require_own_ports() { # <service>...
+  local name port
+  for name in "$@"; do
+    for port in $(service_ports "$name"); do
+      if port_in_use "$port" && ! service_holds_port "$name" "$port"; then
+        die "not starting: port $port ($name) is held by $(describe_port_holder "$port").
+If that is another checkout's stack, someone may be testing on it: wait, or ask before stopping it (e2e/scripts/stack.sh down in that folder)"
+      fi
+    done
+  done
+}
 
 psql_admin() { psql "$PG_URL/postgres" -v ON_ERROR_STOP=1 -qtA "$@"; }
 # SQLAlchemy needs the driver in the scheme; psql accepts both spellings.
@@ -150,6 +243,10 @@ fresh_database() {
 }
 
 run_backend() {
+  require_own_ports "${SERVICES[@]}"
+  # Free, not just ours: the database must not be recreated under our own running backend
+  if port_in_use "$BACKEND_PORT"; then die "the backend is already running from this checkout (stack.sh reset restarts it on a fresh database)"; fi
+  record_self backend
   fresh_database
   backend_env "$DB_NAME"
   # The frontend step builds the widget into this dir; the backend only needs it to exist.
@@ -246,6 +343,7 @@ EOF
 }
 
 run_frontend() {
+  record_self frontend
   build_frontend
   cd "$CACHE_DIR/frontend-$EDITION"
   log "dashboard on http://127.0.0.1:$FRONTEND_PORT"
@@ -253,31 +351,37 @@ run_frontend() {
 }
 
 run_fake_llm() {
+  record_self fake-llm
   cd "$E2E_DIR"
   exec node services/fake-llm/server.ts --port "$FAKE_LLM_PORT"
 }
 
 run_fake_externals() {
+  record_self fake-externals
   cd "$E2E_DIR"
   exec node services/fake-externals/server.ts --port "$FAKE_EXTERNALS_PORT"
 }
 
 run_fake_mcp() {
+  record_self fake-mcp
   cd "$E2E_DIR"
   exec node services/fake-mcp/server.ts --port "$FAKE_MCP_PORT"
 }
 
 run_fake_smtp_relay() {
+  record_self fake-smtp-relay
   cd "$E2E_DIR"
   exec node services/fake-smtp-relay/server.ts --port "$FAKE_SMTP_RELAY_PORT" --smtp-port "$FAKE_SMTP_RELAY_SMTP_PORT"
 }
 
 run_fake_sso() {
+  record_self fake-sso
   cd "$E2E_DIR"
   exec node services/fake-sso/server.ts --port "$FAKE_SSO_PORT"
 }
 
 run_customer_site() {
+  record_self customer-site
   cd "$E2E_DIR"
   exec node services/customer-site/server.ts --port "$CUSTOMER_SITE_PORT" --legacy-port "$CUSTOMER_SITE_LEGACY_PORT" \
     --api "http://127.0.0.1:$BACKEND_PORT/api/v1" \
@@ -289,6 +393,8 @@ run_customer_site() {
 # (src/fakes/mailbox.ts).
 run_mail() {
   command -v mailpit >/dev/null || die "mailpit not found (brew install mailpit, or see https://mailpit.axllent.org)"
+  record_self mail
+  cd "$E2E_DIR"
   exec mailpit --smtp "127.0.0.1:$MAIL_SMTP_PORT" --listen "127.0.0.1:$MAIL_WEB_PORT" --disable-version-check --quiet
 }
 
@@ -328,11 +434,14 @@ $import
 asyncio.run(tick())"
 }
 
+# Healthy means this checkout's own process answers: with its port taken, ours exits
+# while whatever took it passes the health check.
 wait_for() {
   local name="$1" url="$2" timeout="$3" i
   for ((i = 0; i < timeout; i++)); do
-    if curl -fsS -o /dev/null "$url" 2>/dev/null; then log "$name is up"; return; fi
-    if ! kill -0 "$(cat "$STATE_DIR/$name.pid")" 2>/dev/null; then
+    if service_holds_its_ports "$name"; then
+      if curl -fsS -o /dev/null "$url" 2>/dev/null; then log "$name is up"; return; fi
+    elif ! service_alive "$name"; then
       tail -n 40 "$STATE_DIR/$name.log" >&2; die "$name exited during startup (log: $STATE_DIR/$name.log)"
     fi
     sleep 1
@@ -342,24 +451,40 @@ wait_for() {
 
 start_bg() {
   local name="$1"
-  if [[ -f "$STATE_DIR/$name.pid" ]] && kill -0 "$(cat "$STATE_DIR/$name.pid")" 2>/dev/null; then
-    log "$name already running"; return
-  fi
+  if service_alive "$name" || service_holds_its_ports "$name"; then log "$name already running"; return; fi
+  # Again, right before launching: another checkout may have started since the first check
+  require_own_ports "$name"
   "$0" "$name" >"$STATE_DIR/$name.log" 2>&1 &
   echo $! >"$STATE_DIR/$name.pid"
 }
 
-stop_bg() {
-  local name="$1" pid
-  [[ -f "$STATE_DIR/$name.pid" ]] || return 0
-  pid="$(cat "$STATE_DIR/$name.pid")"
+signal_stop() {
+  local pid
+  pid="$(service_pid "$1")"
+  [[ -n "$pid" ]] || return 0
   # The service is exec'd, so this pid is the server itself; its children go with it.
   pkill -TERM -P "$pid" 2>/dev/null || true
   kill -TERM "$pid" 2>/dev/null || true
-  rm -f "$STATE_DIR/$name.pid"
+}
+
+# The pid file goes only once the ports are released, so an `up` straight after a
+# `down` never finds a port held by a process it no longer knows as its own.
+wait_stopped() {
+  local name="$1" pid port i
+  pid="$(service_pid "$name")"
+  [[ -n "$pid" ]] || return 0
+  for port in $(service_ports "$name"); do
+    for ((i = 0; i < STOP_TIMEOUT; i++)); do
+      holds_port "$port" "$pid" || break
+      sleep 1
+    done
+    ((i < STOP_TIMEOUT)) || die "$name (pid $pid) still holds port $port after ${STOP_TIMEOUT}s"
+  done
+  rm -f "$STATE_DIR/$name.pid" "$STATE_DIR/$name.self"
 }
 
 cmd_up() {
+  require_own_ports "${SERVICES[@]}"
   mkdir -p "$STATE_DIR"
   start_bg fake-llm
   wait_for fake-llm "http://127.0.0.1:$FAKE_LLM_PORT/health" 30
@@ -383,21 +508,19 @@ cmd_up() {
   log "stack ready — dashboard http://127.0.0.1:$FRONTEND_PORT"
 }
 
-cmd_down() { for s in frontend backend customer-site fake-sso fake-smtp-relay fake-mcp fake-externals fake-llm mail; do stop_bg "$s"; done; log "stack stopped"; }
-
-wait_port_free() {
-  local port="$1" i
-  for ((i = 0; i < 30; i++)); do
-    lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 || return 0
-    sleep 1
-  done
-  die "port $port still in use after 30s"
+cmd_down() {
+  local i
+  for ((i = ${#SERVICES[@]} - 1; i >= 0; i--)); do signal_stop "${SERVICES[i]}"; done
+  for ((i = ${#SERVICES[@]} - 1; i >= 0; i--)); do wait_stopped "${SERVICES[i]}"; done
+  log "stack stopped"
 }
 
 cmd_reset() {
+  require_own_ports "${SERVICES[@]}"
   mkdir -p "$STATE_DIR"
-  stop_bg backend
-  wait_port_free "$BACKEND_PORT"
+  signal_stop backend
+  wait_stopped backend
+  if port_in_use "$BACKEND_PORT"; then die "cannot reset: this checkout's backend was not started by stack.sh up; stop it where it runs"; fi
   start_bg backend
   wait_for backend "http://127.0.0.1:$BACKEND_PORT/health" 180
 }
