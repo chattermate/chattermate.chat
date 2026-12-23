@@ -188,8 +188,9 @@ async function insertImage(file: File) {
 .md-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--o08);
   background: var(--o03);
