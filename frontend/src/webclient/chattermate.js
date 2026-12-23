@@ -9,6 +9,7 @@ import { frameBase } from './loader/frameAddress.js'
 import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
+import { pickLayerWindow } from './loader/layerWindow.js'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
@@ -117,6 +118,7 @@ import {
     hasOpened: false, // whether the visitor has opened the chat at least once
     panel: { ...DEFAULT_FRAME }, // How the frame asks to be framed (pickPanelLook)
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
+    layerWindow: null, // The size a chat UI layer opens the corner window at (layerWindow.js)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
     // The loader's words in the widget's language (loaderCopy.js), from its look
     copy: { ...ENGLISH_LOADER_COPY },
@@ -264,6 +266,7 @@ import {
   function applyLook(look) {
     if (isValidHexColor(look.chat_bubble_color)) config.chatBubbleColor = look.chat_bubble_color
     config.panel = pickPanelLook(look.panel)
+    config.layerWindow = pickLayerWindow(look.layer_window)
     if (typeof look.chat_style === 'string') config.chatStyle = look.chat_style
     // The frame page's early look has words only for a language other than English;
     // the widget's own update always has them
@@ -1248,6 +1251,7 @@ import {
         side,
         floating: isFloatingWindow(),
         sizeIsExplicit,
+        layerWindow: config.layerWindow,
         dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
         peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
         sideOffset: config.launcherRight || 20,
@@ -1580,6 +1584,7 @@ import {
     function showStartingState() {
       const waiting = widgetStarting && isOpen
       button.classList.toggle('loading', waiting)
+      container.classList.toggle('cm-starting', waiting)
       if (waiting) openShell.show()
       else openShell.hide()
     }

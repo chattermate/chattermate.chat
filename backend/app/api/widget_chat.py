@@ -92,7 +92,7 @@ from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
 from app.services.host_events import event_replies, events_with_message_context
 from app.services.reply_turns import wait_for_reply, writing_reply
-from app.services.message_about import about_attributes, set_about
+from app.services.message_about import about_attributes, named_about, set_about
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
@@ -545,7 +545,10 @@ async def handle_widget_chat(sid, data):
             return
 
         session_id = session['session_id']
-        
+        # What it is about, when the visitor picked something. Read before the database
+        # is, since the store may be asked for the product's title
+        about = await named_about(session, data.get('about'))
+
         # Upload files if provided
         uploaded_files = []
         if files:
@@ -676,8 +679,8 @@ async def handle_widget_chat(sid, data):
             session[PAGE_SESSION_KEY] = page
         else:
             session.pop(PAGE_SESSION_KEY, None)
-        # What it is about, when the visitor picked something: for this reply, and stored with it
-        set_about(session, data.get('about'))
+        # For this reply, and stored with the message
+        set_about(session, about)
         # Read once: the visitor's next message can replace it in the session while this one waits
         message_attributes = about_attributes(session)
 

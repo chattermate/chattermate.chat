@@ -89,8 +89,11 @@ const threadAuthorTag = computed(() => {
   return props.message.attributes?.thread_history
     ? `Earlier in the thread · ${threadAuthor.value}` : `From ${threadAuthor.value}`
 })
-// The product the visitor picked before asking (message_about.py), by its handle
-const productAskedAbout = computed<string | null>(() => props.message.attributes?.about?.handle || null)
+// The product the visitor picked before asking (message_about.py); its handle when the store didn't name it
+const productAskedAbout = computed<string | null>(() => {
+  const about = props.message.attributes?.about
+  return about?.title || about?.handle || null
+})
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])

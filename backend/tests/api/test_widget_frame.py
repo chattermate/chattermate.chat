@@ -429,6 +429,15 @@ class TestBootstrap:
         # Escaped for a script block: a merchant's own words cannot close the tag
         assert "layer: {" in page and '"</script>"' not in page
 
+    def test_the_layers_window_size_reaches_the_frame_and_the_loader(self, client, test_widget, monkeypatch):
+        size = {"width": 420, "height": 470}
+        monkeypatch.setattr(widget_bootstrap.reply_ui, "window_size", lambda db, agent: size)
+        assert bootstrap(client, test_widget).json()["layerWindow"] == size
+        # The loader draws its outline before the frame has started
+        look = re.search(r"window\.parent\.postMessage\((\{.*\}), '\*'\)",
+                         client.get(frame_url(test_widget) + "?host=1").text).group(1)
+        assert json.loads(look)["data"]["layer_window"] == size
+
     def test_no_help_center_by_default(self, client, test_widget):
         assert bootstrap(client, test_widget).json()["helpCenterUrl"] is None
 
@@ -448,10 +457,10 @@ class TestBootstrap:
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
             "customer", "workflow", "allowAttachments", "presence",
-            "helpCenterUrl", "planFeatures", "language", "layer", "widgetData",
+            "helpCenterUrl", "planFeatures", "language", "layer", "layerWindow", "widgetData",
         }
         # No chat UI layer in this build, so nothing to start it with
-        assert data["layer"] is None
+        assert data["layer"] is None and data["layerWindow"] is None
         # English unless an installed language provider has a pack for the agent's choice
         assert data["language"] is None
         # Community install: every widget feature is on

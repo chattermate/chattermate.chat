@@ -47,6 +47,8 @@ export interface EmbedOptions {
   prompt?: { message: string; suggestions?: string[]; open?: boolean }
   /** The page is a Shopify storefront of this shop, with a cart. */
   shopifyStore?: string
+  /** ...and this product's page there, by its handle (services/shopify-catalog.ts). */
+  productPage?: string
   /**
    * A first visit on a slow network: the frame page loads, but the widget's bundle is
    * held back (so the widget inside never starts) until letChatLoad().
@@ -254,6 +256,7 @@ export class ChatWidget {
       }
       const site = options.legacyLoader || inPageFallback ? env.customerSiteLegacyUrl
         : options.onOtherOrigin ? env.customerSiteOtherUrl : env.customerSiteUrl
+      const path = options.productPage ? `/products/${options.productPage}` : '/'
       if (options.chatHeldBack) {
         const held = new Promise<void>((resolve) => { this.releaseHeldChat = resolve })
         await this.page.route('**/assets/widget.js**', async (route) => {
@@ -261,10 +264,10 @@ export class ChatWidget {
           await route.continue()
         })
         // The held bundle keeps the page's load event from firing
-        await this.page.goto(`${site}/?${params}`, { waitUntil: 'domcontentloaded' })
+        await this.page.goto(`${site}${path}?${params}`, { waitUntil: 'domcontentloaded' })
         return
       }
-      await this.page.goto(`${site}/?${params}`)
+      await this.page.goto(`${site}${path}?${params}`)
     })
   }
 
@@ -708,6 +711,42 @@ export class ChatWidget {
 
   // Product cards, the product sheet, the cart bar, status cards and the email check
   // are the chat UI layer's: only a build with it (the enterprise suite) has them.
+
+  /** The products the chat opens with, to pick from. */
+  get openingProducts(): Locator {
+    return this.frame.getByRole('radiogroup').getByRole('radio')
+  }
+
+  openingProduct(title: string): Locator {
+    return this.openingProducts.filter({ hasText: title })
+  }
+
+  /** The questions offered with the picked product, or about the store. */
+  get openingQuestions(): Locator {
+    return this.frame.getByRole('list', { name: 'Questions to ask' }).getByRole('button')
+  }
+
+  async askOpeningQuestion(question: string): Promise<void> {
+    await step(`Customer taps "${question}"`, async () => {
+      await this.openingQuestions.filter({ hasText: question }).click()
+      await expect(this.customerMessages.last()).toContainText(question)
+    })
+  }
+
+  /** The product named above the customer's own message about it. */
+  askedAbout(title: string): Locator {
+    return this.messageLog.locator('.message.user-message').last().getByText(title, { exact: true }).filter({ visible: true })
+  }
+
+  /** In the message box: takes the product the next message is about off. */
+  removeProduct(title: string): Locator {
+    return this.frame.getByRole('button', { name: `Remove ${title}` })
+  }
+
+  /** The product a question was about, under its answer, to buy. */
+  buyCard(title: string): Locator {
+    return this.frame.getByRole('region', { name: title })
+  }
 
   /** One product's card in the chat. */
   productCard(title: string): Locator {

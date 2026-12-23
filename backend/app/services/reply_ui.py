@@ -98,6 +98,17 @@ class UILayer(Protocol):
         connects. JSON values only, and only what any visitor of the site may read."""
         ...
 
+    def window_size(self, db: Session, agent: Agent) -> Optional[Dict[str, int]]:
+        """Optional. The corner window's size while the layer opens the chat:
+        {width, height} in pixels. A size the site or the dashboard set wins."""
+        ...
+
+    def about_product(self, agent_id: str, org_id: str, handle: str) -> Optional[Dict[str, str]]:
+        """Optional. {title, note} of a product of the agent's store, when shoppers
+        can see it; `note` is what the store says of it, if anything. Blocking:
+        called off the event loop."""
+        ...
+
 
 _layer: Optional[UILayer] = None
 
@@ -152,6 +163,32 @@ def page_data(db: Session, agent: Agent) -> Optional[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"Chat UI layer failed to give the widget its data: {e}")
         return None
+
+
+def window_size(db: Session, agent: Agent) -> Optional[Dict[str, int]]:
+    """The size the active layer opens the corner window at; None for the usual one."""
+    read = getattr(_active(), 'window_size', None)
+    if read is None:
+        return None
+    try:
+        with db.begin_nested():
+            size = read(db, agent)
+        return {side: int(size[side]) for side in ('width', 'height')} if size else None
+    except Exception as e:
+        logger.error(f"Chat UI layer failed to give its window size: {e}")
+        return None
+
+
+def about_product(agent_id: str, org_id: str, handle: str) -> Dict[str, str]:
+    """The {title, note} of the store product a message is about; {} when nobody can say."""
+    read = getattr(_active(), 'about_product', None)
+    if read is None:
+        return {}
+    try:
+        return read(agent_id, org_id, handle) or {}
+    except Exception as e:
+        logger.error(f"Chat UI layer failed to name a product: {e}")
+        return {}
 
 
 def add_shopify_tools(toolkit: Any) -> None:

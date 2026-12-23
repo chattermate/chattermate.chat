@@ -167,6 +167,7 @@ def launcher_look(db: Session, widget: Widget, accept_language: Optional[str] = 
         "widget_display": metadata.get('widget_display'),
         "launcher": metadata.get(launcher.LAUNCHER_KEY),
         "launcher_logo_url": logo_url,
+        "layer_window": reply_ui.window_size(db, agent),
         "copy": widget_language.loader_words(widget_language.visitor_pack(db, agent, accept_language)),
     }
 
@@ -233,4 +234,5 @@ async def initial_data(db: Session, session: WidgetSession, accept_language: Opt
         "language": widget_language.visitor_pack(db, agent, accept_language),
         # What the chat UI layer starts with (None: no layer, or nothing to say)
         "layer": reply_ui.page_data(db, agent),
+        "layerWindow": reply_ui.window_size(db, agent),
     }

@@ -17,7 +17,9 @@
 //     &tokenProvider=1 → chattermateConfig.tokenProvider asks the test for a fresh token
 //                        (window.chattermateE2eToken, which ChatWidget exposes)
 //     &shopify=<domain> → a Shopify storefront for that shop: window.Shopify, and a cart at
-//                        /cart/add.js and /cart (kept in a cookie, per browser, as a store's is)
+//                        /cart/add.js and /cart (kept in a cookie, per browser, as a store's is).
+//                        /products/<handle> is a product's page there (services/shopify-catalog.ts);
+//                        /products/<handle>.js and /recommendations/products.json answer its scripts
 //
 //   http://127.0.0.1:13000/cdn-down/<anything>
 //                      → a site whose CDN can't reach its server: HTTP 522 with the CDN's own
@@ -38,6 +40,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { catalog, PRICE_CENTS, type CatalogProduct } from '../shopify-catalog.ts'
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`)
@@ -127,6 +130,29 @@ function addToCart(req: IncomingMessage, res: ServerResponse): void {
   })
 }
 
+const PRODUCT_PAGE = /^\/products\/([^/]+?)(\.js)?$/
+
+/** A product as the storefront's /products/<handle>.js gives it. */
+function productJson({ id, title, handle, variants }: CatalogProduct) {
+  const sizes = variants.flatMap((v) => v.size ?? [])
+  return {
+    id, title, handle, price: PRICE_CENTS, price_varies: false, compare_at_price: null, featured_image: null, images: [],
+    available: variants.some((v) => v.onSale),
+    options: [sizes.length ? { name: 'Size', position: 1, values: sizes } : { name: 'Title', position: 1, values: ['Default Title'] }],
+    variants: variants.map((v) => ({
+      id: v.id, title: v.size ?? 'Default Title', options: [v.size ?? 'Default Title'], available: v.onSale,
+      price: PRICE_CENTS, compare_at_price: null,
+    })),
+  }
+}
+
+/** The storefront's recommendations: no merchant's own pairs, and everything else as similar. */
+function recommendations(params: URLSearchParams): string {
+  const similar = params.get('intent') !== 'related' ? []
+    : catalog.filter((p) => p.onOnlineStore && String(p.id) !== params.get('product_id'))
+  return JSON.stringify({ intent: params.get('intent'), products: similar.slice(0, Number(params.get('limit') ?? 10)).map(productJson) })
+}
+
 // The storefront's cart.js, as the widget's cart bar reads it: every item is $40.00
 function cartJson(req: IncomingMessage): string {
   const ids = cartIn(req)
@@ -134,10 +160,10 @@ function cartJson(req: IncomingMessage): string {
   ids.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1))
   return JSON.stringify({
     item_count: ids.length,
-    total_price: ids.length * 4000,
+    total_price: ids.length * PRICE_CENTS,
     currency: 'USD',
     items: [...counts].map(([id, quantity]) => ({
-      variant_id: Number(id), product_title: `Item ${id}`, quantity, image: null, final_line_price: quantity * 4000,
+      variant_id: Number(id), product_title: `Item ${id}`, quantity, image: null, final_line_price: quantity * PRICE_CENTS,
     })),
   })
 }
@@ -214,7 +240,7 @@ function page(embed: Embed): string {
     // config arrives as JSON text; parse it here so a malformed value fails the request, not the page.
     embed.config ? `window.chattermateConfig = ${JSON.stringify(JSON.parse(embed.config))};` : '',
     embed.token ? `window.chattermateToken = ${JSON.stringify(embed.token)};` : '',
-    embed.shopify ? `window.Shopify = { shop: ${JSON.stringify(embed.shopify)}, routes: { root: '/' } };` : '',
+    embed.shopify ? `window.Shopify = { shop: ${JSON.stringify(embed.shopify)}, routes: { root: '/' }, currency: { active: 'USD', rate: '1.0' } };` : '',
     // What a site's own code does: ask its server for a fresh token when the widget needs one
     embed.tokenProvider
       ? 'window.chattermateConfig = Object.assign({}, window.chattermateConfig, { tokenProvider: function () { return window.chattermateE2eToken() } });'
@@ -273,7 +299,17 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
       res.writeHead(522, { 'content-type': 'text/html; charset=utf-8' }).end(cdnErrorPage(url.host))
       return
     }
-    if (url.pathname !== '/') {
+    if (url.pathname === '/recommendations/products.json') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(recommendations(url.searchParams))
+      return
+    }
+    const [, handle, script] = PRODUCT_PAGE.exec(url.pathname) ?? []
+    const product = catalog.find((p) => p.onOnlineStore && p.handle === handle)
+    if (product && script) {
+      res.writeHead(200, { 'content-type': 'text/javascript' }).end(JSON.stringify(productJson(product)))
+      return
+    }
+    if (url.pathname !== '/' && !product) {
       res.writeHead(404).end()
       return
     }

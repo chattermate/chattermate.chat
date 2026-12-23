@@ -23,7 +23,7 @@ import { useWidgetSocket } from './useWidgetSocket'
 import { useHostPrompt } from './useHostPrompt'
 import { useTypewriter } from './useTypewriter'
 import { useAnswerFeedback } from './useAnswerFeedback'
-import { layerMessageAbout, setupLayer } from '../webclient/ui-layer'
+import { layerMessageAbout, layerOpensChat, setupLayer } from '../webclient/ui-layer'
 import { useConversationHistory } from './useConversationHistory'
 import { usePageSuggestions } from './usePageSuggestions'
 import { useUnreadBadge } from './useUnreadBadge'
@@ -90,10 +90,11 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
             return !newChat.newChatError.value
         },
     })
-    // "Suggested for this page", asked while the start state can show.
+    // "Suggested for this page", asked while the start state can show them (not when
+    // a chat UI layer opens the chat with something of its own).
     const { pageSuggestions } = usePageSuggestions({
         on: socket.on, emit: socket.emit,
-        active: computed(() => connectionStatus.value === 'connected' && messages.value.length === 0),
+        active: computed(() => connectionStatus.value === 'connected' && messages.value.length === 0 && !layerOpensChat()),
     })
 
     // The chat UI layer's own socket traffic (ui-layer/index.ts)
@@ -173,7 +174,11 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         isAskAnythingStyle,
         uploadedAttachments: files.uploadedAttachments,
         authorize: () => auth.checkAuthorization(),
-        beforeSend: () => ({ ...hostPrompt.takeAnsweredPrompt(), ...layerMessageAbout() }),
+        beforeSend: () => ({
+            ...hostPrompt.takeAnsweredPrompt(),
+            // A person who has taken over reads the conversation, not what the layer had picked
+            ...(presentation.isHandedOverToHuman.value ? {} : layerMessageAbout()),
+        }),
         afterSend: () => view.afterSend(),
         isWorkflowAgent,
         holdForEmail: awaitingEmail,

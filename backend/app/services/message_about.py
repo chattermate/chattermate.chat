@@ -19,11 +19,22 @@ they are on (visitor_page.py). It comes from the visitor's browser: only a
 product's handle is taken from it, and the agent reads that as fenced data.
 """
 
+import asyncio
 import re
 from typing import Any, Optional
 
 from app.agents.guardrail_policy import visitor_data_block
+from app.core.logger import get_logger
+from app.services import reply_ui
 from app.services.visitor_page import PRODUCT_HANDLE_PATTERN, PRODUCT_SEARCH_HINT
+
+logger = get_logger(__name__)
+
+# The store is asked for the product's title before the message goes on: a slow
+# one must not hold the message up, and its handle still says which product
+STORE_TIMEOUT_SECONDS = 2.0
+# What the store may say of the product, with the longest text kept of each
+STORE_TEXTS = {'title': 200, 'note': 100}
 
 # The socket session key it is kept under for this turn, and the key it is
 # stored under in the message's attributes
@@ -49,9 +60,27 @@ def clean_about(value: Any) -> Optional[dict]:
     return {'kind': PRODUCT, 'handle': handle.lower()}
 
 
-def set_about(session: dict, value: Any) -> None:
-    """Keep what this message is about for its turn; an earlier message's never lingers."""
+async def named_about(session: dict, value: Any) -> Optional[dict]:
+    """What the message is about, checked, with the product's title and note from the
+    store itself when they can be read in time. Never from the visitor's browser."""
     about = clean_about(value)
+    if not about or about['kind'] != PRODUCT:
+        return about
+    try:
+        product = await asyncio.wait_for(
+            asyncio.to_thread(reply_ui.about_product, str(session.get('agent_id')), str(session.get('org_id')),
+                              about['handle']),
+            STORE_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.warning("The store took too long to name the product a message is about")
+        return about
+    texts = {key: str(product[key])[:longest] for key, longest in STORE_TEXTS.items() if product.get(key)}
+    return {**about, **texts}
+
+
+def set_about(session: dict, about: Optional[dict]) -> None:
+    """Keep what this message is about (named_about) for its turn; an earlier
+    message's never lingers."""
     if about:
         session[ABOUT_SESSION_KEY] = about
     else:
@@ -71,8 +100,10 @@ def about_context(about: Optional[dict]) -> Optional[str]:
     if about['kind'] == STORE:
         return ("The customer's message is about the store in general, not about one product "
                 "or the page they are on.")
+    lines = [f"{key.capitalize()}: {about[key]}" for key in STORE_TEXTS if about.get(key)]
+    lines.append(f"Product handle: {about['handle']}")
     return ("The customer picked one of the store's products in the chat, and their message is about it. "
             "When they ask about \"this\" or \"it\" without naming anything, they mean this product, "
             "not the page they are on.\n"
-            + visitor_data_block(ABOUT_LABEL, f"Product handle: {about['handle']}")
+            + visitor_data_block(ABOUT_LABEL, "\n".join(lines))
             + f"\n{PRODUCT_SEARCH_HINT}")

@@ -123,15 +123,19 @@ const showComposer = computed(() => !shouldShowNewConversationOption.value)
 const composerTop = uiLayer.composerTop ?? []
 const overlays = uiLayer.overlays ?? []
 
+// The chat UI layer opens the chat itself: the email card then waits for the first
+// message, and the window is as tall as what it shows.
+const layerOpens = computed(layerOpensChat)
+
 // The start state stands in for the conversation while there is nothing at all to
-// show in it, for every chat style (the Ask Anything welcome included).
-const nothingInThread = computed(() =>
-    messages.value.length === 0 && !loadingHistory.value && !awaitingHistory.value && !loading.value
+// show in it, for every chat style (the Ask Anything welcome included). It waits for
+// a history on its way. The layer's screen, once shown, stays until the history has
+// something: opening the chat asks for it, and what was picked meanwhile must not be lost.
+const historyDue = computed(() => loadingHistory.value || awaitingHistory.value)
+const nothingInThread = computed<boolean>((shown) =>
+    messages.value.length === 0 && (!historyDue.value || (layerOpens.value && shown === true)) && !loading.value
     && !shownPrompt.value && !journeyProgress.value && !pendingConfirm.value && replyChips.value.length === 0)
 
-// The layer opens the chat itself: the email card then waits for the first message,
-// and the window is as tall as what it shows.
-const layerOpens = computed(layerOpensChat)
 const showEmailCard = computed(() =>
     awaitingEmail.value && (!layerOpens.value || !nothingInThread.value || heldForEmail.value))
 watch(showEmailCard, (shown) => {

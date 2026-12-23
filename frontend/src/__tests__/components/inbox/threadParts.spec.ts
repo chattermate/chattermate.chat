@@ -258,6 +258,7 @@ describe('ThreadMessage', () => {
 
   it('names the product the visitor picked before asking, and nothing for the store in general', () => {
     const tag = (about?: object) => mountMessage({ attributes: about ? { about } : {} }).find('.message-tag')
+    expect(tag({ kind: 'product', handle: 'linen-shirt', title: 'Linen shirt' }).text()).toContain('Linen shirt')
     expect(tag({ kind: 'product', handle: 'linen-shirt' }).text()).toBe('About linen-shirt')
     expect(tag({ kind: 'store' }).exists()).toBe(false)
     expect(tag().exists()).toBe(false)

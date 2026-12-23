@@ -99,6 +99,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { rejection } from './limits.ts'
+import { catalog, type CatalogProduct } from '../shopify-catalog.ts'
 
 export interface RecordedCall {
   at: string
@@ -621,11 +622,8 @@ function shopifyOrderNode(order: ShopifyOrder) {
   }
 }
 
-type FakeVariant = { id: number; onSale: boolean; size?: string }
-
-function shopifyProduct(id: number, title: string, variants: FakeVariant[], onOnlineStore = true) {
+function shopifyProduct({ id, title, handle, variants, onOnlineStore }: CatalogProduct) {
   const sizes = variants.map((v) => v.size).filter((size): size is string => !!size)
-  const handle = title.toLowerCase().replaceAll(' ', '-')
   return {
     id: `gid://shopify/Product/${id}`,
     title,
@@ -648,15 +646,7 @@ function shopifyProduct(id: number, title: string, variants: FakeVariant[], onOn
   }
 }
 
-// One to buy, one that sells out after the search (the site's cart refuses variant 222),
-// one with sizes to choose, one not on sale, and one the Online Store doesn't sell.
-const shopifyProducts = [
-  shopifyProduct(1, 'E2E Mug', [{ id: 111, onSale: true }]),
-  shopifyProduct(2, 'E2E Cap', [{ id: 222, onSale: true }]),
-  shopifyProduct(3, 'E2E Shirt', [{ id: 331, onSale: false, size: 'S' }, { id: 332, onSale: true, size: 'M' }]),
-  shopifyProduct(4, 'E2E Poster', [{ id: 444, onSale: false }]),
-  shopifyProduct(5, 'E2E Draft', [{ id: 555, onSale: true }], false),
-]
+const shopifyProducts = catalog.map(shopifyProduct)
 
 // Shops whose items are all on sale again (PUT /__shopify/back-on-sale/:shop)
 const backOnSale = new Set<string>()
@@ -799,6 +789,21 @@ function shopify({ action, body, url }: Call): Answer {
       shop: { name: 'E2E Store', contactEmail: `owner@${shop}`, primaryDomain: { url: `https://${shop}` } },
       nodes: ids.map((gid) => shopifyVariantNode(gid, shop)),
     } })
+  }
+  if (query.includes('query StoreWindowTitle')) {
+    // The product a shopper's question is about, by the handle their browser named
+    return ok({ data: { productByIdentifier: shopifyProducts.find((p) => p.handle === variables.handle) ?? null } })
+  }
+  if (query.includes('query StoreWindowSearch')) {
+    // `title:word* status:active published_status:published`: a word of the title starting so
+    const starts = [...String(variables.search ?? '').matchAll(/title:([^\s*]+)\*/g)].map((m) => m[1].toLowerCase())
+    const found = shopifyProducts.filter((p) => p.publishedAt
+      && starts.every((start) => p.title.toLowerCase().split(' ').some((word) => word.startsWith(start))))
+    return ok({ data: { products: { edges: found.map((node) => ({ node })) } } })
+  }
+  if (query.includes('query StoreWindowProducts')) {
+    const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
+    return ok({ data: { nodes: ids.map((id) => shopifyProducts.find((p) => p.id === id) ?? null) } })
   }
   if (query.includes('query SearchProducts')) {
     return ok({ data: { products: { edges: shopifyProducts.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } })

@@ -57,7 +57,7 @@ export function panelOrigin(mode, side) {
 /**
  * The v2 stylesheet. `ids` = { button, container, peek }; `layout` = { mode, side,
  * floating (not a drawer, not the Ask AI palette), sizeIsExplicit, dotsScale,
- * peekBottom, sideOffset, zIndex }.
+ * peekBottom, sideOffset, zIndex, layerWindow (layerWindow.js) }.
  */
 export function panelCss(ids, layout, frame) {
   const b = `#${ids.button}.cm-v2`
@@ -98,12 +98,13 @@ ${peekCss(n, layout, frame)}
  * more specific (#id.cm-v2), so the panel fades rather than snaps.
  */
 function floatingCss(c, layout, frame, size) {
+  const opening = layout.layerWindow
   return `
       ${c} {
         border-radius: ${frame.radius}px;
         box-shadow: ${panelShadow(frame)};
         transform-origin: ${panelOrigin(layout.mode, layout.side)};
-        ${size.width ? '' : `width: ${PANEL_DEFAULT_WIDTH}px;`}
+        ${size.width ? '' : `width: ${opening ? opening.width : PANEL_DEFAULT_WIDTH}px;`}
         ${size.height ? '' : `height: clamp(${PANEL_MIN_CONTENT_HEIGHT}px, var(${CONTENT_HEIGHT_VAR}, ${PANEL_DEFAULT_HEIGHT}px), ${PANEL_DEFAULT_HEIGHT}px);`}
         max-height: calc(100vh - 132px);
         transform: translateY(16px) scale(.94);
@@ -113,6 +114,9 @@ function floatingCss(c, layout, frame, size) {
         transform: none;
         transition: opacity ${OPEN_MS}ms ${EASE_OUT}, transform ${OPEN_MS}ms ${EASE_OUT};
       }
+      ${opening && !size.height ? `
+      /* Still starting: as tall as the chat a UI layer is about to show. */
+      ${c}.cm-starting { height: var(${CONTENT_HEIGHT_VAR}, ${opening.height}px); }` : ''}
       /* Expanded from the panel's header: bigger, still inside the window. */
       ${c}.cm-expanded {
         width: min(${PANEL_EXPANDED_WIDTH}px, calc(100vw - 48px));

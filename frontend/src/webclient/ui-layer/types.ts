@@ -46,6 +46,10 @@ export interface WidgetUiLayer {
     showsStartScreen?(): boolean
     /** What the visitor's next message is about (a product they picked), sent and kept with it. */
     messageAbout?(): MessageAbout | null
+    /** Drawn in the visitor's own message that says what it is about. Gets `about`. */
+    aboutTag?: Component
+    /** Drawn inside the message box, before its text (what the next message is about). */
+    composerStart?: Component
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
     /** Drawn over the whole panel (sheets, dialogs). */
@@ -61,7 +65,10 @@ export interface WidgetUiLayer {
 }
 
 /** What a message is about: one product of the store, or the store in general (message_about.py). */
-export type MessageAbout = { kind: 'product'; handle: string } | { kind: 'store' }
+export type MessageAbout =
+    /** The title comes back from the server with a restored message; it never takes the widget's word for it. */
+    | { kind: 'product'; handle: string; title?: string }
+    | { kind: 'store' }
 
 /** What a live widget gives its layer. */
 export interface WidgetUiLayerHost {

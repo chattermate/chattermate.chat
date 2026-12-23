@@ -248,3 +248,44 @@ class TestPageData:
 
         assert self._read(broken, db) is None
         assert db.execute(text("SELECT 1")).scalar() == 1
+
+
+class TestWindowSize:
+    """The size the layer opens the corner window at."""
+
+    @staticmethod
+    def _read(window_size):
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset(), window_size=window_size))
+        return reply_ui.window_size(MagicMock(), SimpleNamespace(id="agent"))
+
+    def test_the_usual_one_without_a_layer_or_from_one_that_has_none(self):
+        assert reply_ui.window_size(MagicMock(), None) is None
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset()))
+        assert reply_ui.window_size(MagicMock(), None) is None
+
+    def test_gives_only_whole_pixels(self):
+        assert self._read(lambda db, agent: {"width": 420.4, "height": "470", "colour": "red"}) == {
+            "width": 420, "height": 470}
+
+    @pytest.mark.parametrize("size", [None, {}, {"width": 420}, {"width": "wide", "height": 1}])
+    def test_nothing_usable_is_the_usual_one(self, size):
+        assert self._read(lambda db, agent: size) is None
+
+
+class TestAboutProduct:
+    """What the layer knows of the product a message is about."""
+
+    def test_nothing_without_a_layer_or_from_one_that_cannot(self):
+        assert reply_ui.about_product("a", "o", "mug") == {}
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset()))
+        assert reply_ui.about_product("a", "o", "mug") == {}
+
+    def test_gives_what_the_layer_says(self):
+        about = {"title": "Mug", "note": "New glaze"}
+        reply_ui.install(SimpleNamespace(about_product=lambda *ids: about if ids == ("a", "o", "mug") else None))
+        assert reply_ui.about_product("a", "o", "mug") == about
+        assert reply_ui.about_product("a", "o", "cap") == {}
+
+    def test_a_failure_is_nothing_known(self):
+        reply_ui.install(SimpleNamespace(about_product=MagicMock(side_effect=RuntimeError("store down"))))
+        assert reply_ui.about_product("a", "o", "mug") == {}

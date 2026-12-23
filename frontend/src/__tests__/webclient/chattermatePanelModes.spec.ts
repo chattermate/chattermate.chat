@@ -97,6 +97,24 @@ describe('the floating window', () => {
         expect(resolvedStyle(container(), 'height', [PHONE])).toBe('100dvh')
     })
 
+    it('opens at the size a chat UI layer gives it, and at its height while it starts', async () => {
+        await upIn({}, { layer_window: { width: 420, height: 470 } })
+        expect(style(container(), 'width')).toBe('420px')
+        expect(container().classList.contains('cm-starting')).toBe(false)
+        container().classList.add('cm-starting')
+        expect(style(container(), 'height')).toBe('var(--cm-content-height, 470px)')
+        // Phones are full screen all the same
+        expect(resolvedStyle(container(), 'height', [PHONE])).toBe('100dvh')
+        expect(resolvedStyle(container(), 'width', [PHONE])).toBe('100vw')
+    })
+
+    it("keeps the site's own size over a layer's", async () => {
+        await upIn({ width: 380, height: 600 }, { layer_window: { width: 420, height: 470 } })
+        container().classList.add('cm-starting')
+        expect(style(container(), 'width')).toBe('380px')
+        expect(style(container(), 'height')).toBe('600px')
+    })
+
     it('says a set height stays as it is, and keeps it', async () => {
         const post = await upIn({ height: 600 })
         expect(capabilities(post).at(-1)).toMatchObject({ contentHeight: false })

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick, ref } from 'vue'
+import { defineComponent, effectScope, h, nextTick, ref } from 'vue'
 import type { VueWrapper } from '@vue/test-utils'
 import type { WidgetUiLayer } from '@/webclient/ui-layer/types'
 
@@ -28,8 +28,10 @@ vi.mock('@/webclient/ui-layer/no-layer', () => ({ default: layer.current }))
 vi.mock('@/composables/useWidgetSocket', async () => (await import('./widgetHarness')).socketModule())
 
 import PanelWidget from '@/webclient/panel/PanelWidget.vue'
+import { usePreviewController } from '@/composables/usePreviewController'
+import { previewSampleConversation } from '@/webclient/panel/preview-sample'
 import { fakeController, mountWithController, type FakeController } from './panelFakeController'
-import { mountWidget, resetSocket, settle, socketCalls } from './widgetHarness'
+import { mountWidget, resetSocket, settle, socket, socketCalls } from './widgetHarness'
 
 const Opening = defineComponent({ render: () => h('div', { class: 'test-opening' }, 'Pick one') })
 const useLayer = (parts: WidgetUiLayer) => {
@@ -78,6 +80,30 @@ describe('the start screen', () => {
         expect(wrapper!.find('.test-opening').exists()).toBe(true)
     })
 
+    it('keeps what was picked on it while the history is asked for, until there are messages', async () => {
+        useLayer({ startScreen: Opening, showsStartScreen: () => true })
+        mountPanel()
+        const shown = wrapper!.get('.test-opening').element
+        ctrl.awaitingHistory.value = true
+        await nextTick()
+        ctrl.awaitingHistory.value = false
+        await nextTick()
+        expect(wrapper!.get('.test-opening').element).toBe(shown)
+        ctrl.awaitingHistory.value = true
+        ctrl.messages.value = [{ message: 'Is it soft?', message_type: 'user', created_at: '', session_id: '' }]
+        await nextTick()
+        expect(wrapper!.find('.test-opening').exists()).toBe(false)
+    })
+
+    it('waits for a history already on its way', async () => {
+        useLayer({ startScreen: Opening, showsStartScreen: () => true })
+        mountPanel({ awaitingHistory: ref(true) })
+        expect(wrapper!.find('.test-opening').exists()).toBe(false)
+        ctrl.awaitingHistory.value = false
+        await nextTick()
+        expect(wrapper!.find('.test-opening').exists()).toBe(true)
+    })
+
     it('leaves the panel its own start state when the layer fails', () => {
         const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
         useLayer({ startScreen: Opening, showsStartScreen: () => { throw new Error('no products') } })
@@ -103,6 +129,43 @@ describe('the start screen', () => {
     })
 })
 
+describe('in the dashboard preview', () => {
+    it('shows the start state while the layer opens the chat, else the sample', async () => {
+        const shows = ref(false)
+        useLayer({ startScreen: Opening, showsStartScreen: () => shows.value })
+        const scope = effectScope()
+        const preview = scope.run(() => usePreviewController(ref({}), previewSampleConversation(), {
+            widgetId: ref('a-1'), agentName: ref('Ada'), photoUrl: ref(''), width: ref(400), height: ref(600),
+        }))!
+        expect(preview.messages.value.length).toBeGreaterThan(0)
+        shows.value = true
+        await nextTick()
+        expect(preview.messages.value).toEqual([])
+        shows.value = false
+        await nextTick()
+        expect(preview.messages.value.length).toBeGreaterThan(0)
+        scope.stop()
+    })
+})
+
+describe('the layer\'s tags', () => {
+    const AboutTag = defineComponent({ props: ['about'], render() { return h('i', { class: 'test-about' }, this.about.handle) } })
+
+    it("says in the visitor's own message what it is about", () => {
+        useLayer({ aboutTag: AboutTag })
+        const said = (attributes?: Record<string, any>) => ({ message: 'Is it soft?', message_type: 'user', created_at: '', session_id: '', attributes })
+        mountPanel({ messages: ref([said({ about: { kind: 'product', handle: 'linen-shirt' } }), said()]) })
+        expect(wrapper!.findAll('.cm-user').map(bubble => bubble.find('.test-about').exists())).toEqual([true, false])
+        expect(wrapper!.get('.test-about').text()).toBe('linen-shirt')
+    })
+
+    it('goes in the message box before its text', () => {
+        useLayer({ composerStart: Opening })
+        mountPanel()
+        expect(wrapper!.get('.cm-composer .test-opening').element.nextElementSibling?.tagName).toBe('TEXTAREA')
+    })
+})
+
 describe('what a message is about', () => {
     const mountLive = async (parts: WidgetUiLayer, initialData = {}) => {
         useLayer(parts)
@@ -118,6 +181,11 @@ describe('what a message is about', () => {
         const about = vi.fn(() => ({ kind: 'product', handle: 'linen-shirt' }) as const)
         expect(await mountLive({ messageAbout: about })).toEqual({ about: { kind: 'product', handle: 'linen-shirt' } })
         expect(about).toHaveBeenCalledTimes(1)
+    })
+
+    it('is left out once a person has the chat, who reads the conversation', async () => {
+        socket.humanAgent.value = { human_agent_name: 'Sam' }
+        expect(await mountLive({ messageAbout: () => ({ kind: 'product', handle: 'linen-shirt' }) })).toEqual({})
     })
 
     it('is left out when the layer has nothing to say, or fails', async () => {

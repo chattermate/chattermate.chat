@@ -24,6 +24,7 @@ from typing import Any, Optional
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from app.agents.guardrail_policy import visitor_data_block
+from app.utils.letters import COMBINING_MARKS
 from app.utils.sanitize import sanitize_message
 from app.utils.secret_redaction import redact_secrets
 
@@ -34,7 +35,7 @@ PAGE_SESSION_KEY = 'page'
 PAGE_LABEL = "CURRENT PAGE"
 
 # A store product's handle, as its page's address spells it
-PRODUCT_HANDLE_PATTERN = r'[\w-]{1,255}'
+PRODUCT_HANDLE_PATTERN = rf'[\w{COMBINING_MARKS}-]{{1,255}}'
 # Follows the fenced handle: how to find that product
 PRODUCT_SEARCH_HINT = ("With a product search tool, search for handle: followed by the product handle above "
                        "to find this product.")
