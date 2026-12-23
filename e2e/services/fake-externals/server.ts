@@ -227,6 +227,10 @@ function telegram(action: string, token: string, body: Record<string, unknown> |
       return ok({ ok: true, result: { id, is_bot: true, first_name: 'E2E Bot', username: `e2e_bot_${id}` } })
     }
     case 'sendMessage':
+    case 'sendPhoto':
+    case 'sendVideo':
+    case 'sendAnimation':
+    case 'sendDocument':
       return ok({ ok: true, result: { message_id: counter, date: Math.floor(Date.now() / 1000), chat: { id: body?.chat_id }, text: body?.text } })
     default:
       // setWebhook, deleteWebhook, sendChatAction, answerCallbackQuery, editMessageReplyMarkup, …

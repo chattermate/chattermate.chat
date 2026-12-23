@@ -61,4 +61,27 @@ export class FaqPage {
   get answer(): Locator {
     return this.page.locator('.edit-answer textarea')
   }
+
+  async startArticle(question: string): Promise<void> {
+    await step(`Admin starts the article "${question}"`, async () => {
+      await this.page.getByRole('button', { name: 'Add FAQ' }).click()
+      await this.question.fill(question)
+    })
+  }
+
+  /** The answer as the published page will show it. */
+  get preview(): Locator {
+    return this.page.getByRole('region', { name: 'Answer preview' })
+  }
+
+  async openPreview(): Promise<void> {
+    await this.page.getByRole('button', { name: 'Preview', exact: true }).click()
+  }
+
+  async save(): Promise<void> {
+    await step('Admin saves the article', async () => {
+      await this.page.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(this.question).toHaveCount(0)
+    })
+  }
 }

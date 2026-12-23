@@ -23,6 +23,10 @@
 //                      → a site whose CDN can't reach its server: HTTP 522 with the CDN's own
 //                        error page, which reads like content but must never be learned
 //
+//   http://127.0.0.1:13000/guide/<anything>
+//                      → a help page with a picture, a YouTube video and a video file, next to
+//                        what must not be learned: the menu's logo, a tracker, an advert's frame
+//
 // The same site also listens on --legacy-port (127.0.0.1:13001), where it embeds the
 // last release's loader (frontend/public/webclient/chattermate-legacy.min.js, as a browser's cache still serves it)
 // instead of the current one. That loader fetches the widget cross-origin, so only
@@ -102,6 +106,30 @@ function cdnErrorPage(host: string): string {
     your web server is not completing requests. An Error 522 means that the request was able
     to connect to your web server, but that the request didn't finish. The most likely cause
     is that something on your server is hogging resources.</p>
+  </body>
+</html>`
+}
+
+const GUIDE_PATH = '/guide/'
+
+function guidePage(): string {
+  return `<!doctype html>
+<html lang="en">
+  <head><title>Pairing the hub</title></head>
+  <body>
+    <nav><a href="/"><img src="https://media.example.com/logo.png" alt="Acme home"></a></nav>
+    <main>
+      <h1>Pairing the hub</h1>
+      <p>To pair the hub, hold its round button for three seconds until the ring turns blue.
+      Keep the hub within two metres of your phone while it pairs. It takes about a minute.</p>
+      <img src="https://media.example.com/button.png" alt="The round button on the hub">
+      <p>If the ring turns red, unplug the hub, wait ten seconds, and start again. The video shows
+      every step, from taking the hub out of its box to the first message on your phone.</p>
+      <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Pairing in one minute"></iframe>
+      <video src="https://media.example.com/reset.webm" aria-label="Resetting the hub" controls></video>
+      <img src="https://media.example.com/pixel.png" width="1" height="1" alt="Tracking pixel">
+      <iframe src="https://ads.example.com/offer" title="An offer"></iframe>
+    </main>
   </body>
 </html>`
 }
@@ -271,6 +299,10 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
     }
     if (url.pathname.startsWith(CDN_DOWN_PATH)) {
       res.writeHead(522, { 'content-type': 'text/html; charset=utf-8' }).end(cdnErrorPage(url.host))
+      return
+    }
+    if (url.pathname.startsWith(GUIDE_PATH)) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(guidePage())
       return
     }
     if (url.pathname !== '/') {
