@@ -25,6 +25,7 @@ this is the ONLY place org content is ever trusted as HTML.
 """
 
 import re
+from html import escape
 from typing import Mapping, Optional
 
 import markdown as _markdown
@@ -54,11 +55,52 @@ _URL_SCHEMES = {"http", "https", "mailto"}
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
+# The Markdown parser looks for the end of each open bracket and backtick run
+# through the rest of its paragraph. Past these, in one paragraph, that takes it
+# seconds to minutes, and no real text comes close.
+_MAX_OPEN_BRACKETS = 50
+_MAX_BACKTICK_RUN = 20
+_BACKTICK_RUN_RE = re.compile("`{%d}" % (_MAX_BACKTICK_RUN + 1))
+_PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\r?\n")
+_BRACKET_PAIRS = ("[]", "()")
+
 # Intra-help-center links are stored ROOT-RELATIVE (/a/{slug}, or / for the home)
 # so they survive a move between path mode and a subdomain/custom domain. The
 # serving prefix is added here at render time. `/a/` (with the trailing slash)
 # never matches an image path like /api/v1/uploads/...
 _INTERNAL_HREF_RE = re.compile(r'(href=")(/a/[^"]*|/)(")')
+
+
+def _to_html(text: str) -> str:
+    """Markdown -> HTML, not yet sanitized. Text the parser can't handle in
+    reasonable time or depth comes out as it was typed."""
+    if not _is_tangled(text):
+        try:
+            return _markdown.markdown(text, extensions=_MD_EXTENSIONS, output_format="html")
+        except RecursionError:  # thousands of nested quotes or lists
+            pass
+    typed = escape(text, quote=False).replace("\n", "<br>\n")
+    return f"<p>{typed}</p>"
+
+
+def _is_tangled(text: str) -> bool:
+    return bool(_BACKTICK_RUN_RE.search(text)) or any(
+        paragraph.count(opening) > _MAX_OPEN_BRACKETS
+        and _most_open(paragraph, opening, closing) > _MAX_OPEN_BRACKETS
+        for paragraph in _PARAGRAPH_END_RE.split(text) for opening, closing in _BRACKET_PAIRS
+    )
+
+
+def _most_open(text: str, opening: str, closing: str) -> int:
+    """The most brackets of this kind that are open at once."""
+    depth = most = 0
+    for char in text:
+        if char == opening:
+            depth += 1
+            most = max(most, depth)
+        elif char == closing and depth:
+            depth -= 1
+    return most
 
 
 def render_article_html(
@@ -79,9 +121,8 @@ def render_article_html(
     so a link lands directly on the preserved URL instead of via its 301."""
     if not text or not text.strip():
         return ""
-    raw = _markdown.markdown(text, extensions=_MD_EXTENSIONS, output_format="html")
     html = nh3.clean(
-        raw,
+        _to_html(text),
         tags=_ALLOWED_TAGS,
         attributes=_ALLOWED_ATTRS,
         url_schemes=_URL_SCHEMES,
@@ -108,8 +149,7 @@ def to_plain_text(text: str) -> str:
     descriptions, JSON-LD answer text)."""
     if not text or not text.strip():
         return ""
-    html = _markdown.markdown(text, extensions=_MD_EXTENSIONS, output_format="html")
-    plain = BeautifulSoup(html, "html.parser").get_text(" ")
+    plain = BeautifulSoup(_to_html(text), "html.parser").get_text(" ")
     return _WHITESPACE_RE.sub(" ", plain).strip()
 
 

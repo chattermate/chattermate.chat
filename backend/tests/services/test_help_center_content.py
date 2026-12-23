@@ -14,6 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import time
+
+import pytest
+
 from app.services.help_center_content import (
     excerpt,
     read_time_label,
@@ -109,3 +113,20 @@ def test_read_time_is_at_least_one_minute():
     assert read_time_minutes("short") == 1
     assert read_time_label("short") == "1 min read"
     assert read_time_minutes("word " * 800) >= 3
+
+
+@pytest.mark.parametrize("tangle", [
+    "[" * 20_000, "![" * 10_000, "[a](" * 5_000, "`" * 20_000,
+    "".join("`" * n + "a" for n in range(1, 200)), "- " * 10_000 + "x",
+])
+def test_text_the_parser_would_choke_on_is_shown_as_typed(tangle):
+    started = time.monotonic()
+    assert render_article_html(tangle + "\n<script>") == f"<p>{tangle}<br>\n&lt;script&gt;</p>"
+    assert to_plain_text(tangle) == tangle.strip()
+    assert time.monotonic() - started < 5
+
+
+def test_many_brackets_and_code_that_close_are_still_markdown():
+    text = "[a](https://example.com) `b` " * 200 + "\n\n[ ] one [ \n\n" * 100
+    html = render_article_html(text)
+    assert html.count("<a ") == html.count("<code>") == 200
