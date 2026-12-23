@@ -115,6 +115,18 @@ def test_a_web_page_named_as_a_document_is_refused(client, db, test_widget, sess
     assert db.query(FileAttachment).count() == 0
 
 
+def test_a_script_can_not_keep_uploading(client, db, test_widget, session, person_replied, auth, monkeypatch):
+    monkeypatch.setattr(widget_files, "UPLOADS_PER_WINDOW", 2)
+    # A refused file counts too: it was read to be checked
+    assert _upload(client, test_widget, session, auth, content=b"not a pdf").status_code == 422
+    assert _upload(client, test_widget, session, auth).status_code == 201
+
+    refused = _upload(client, test_widget, session, auth)
+    assert refused.status_code == 429
+    assert refused.json()["detail"] == widget_files.TOO_MANY_UPLOADS
+    assert db.query(FileAttachment).count() == 1
+
+
 def test_only_the_visitor_of_the_conversation_uploads_to_it(client, test_widget, test_customer, session,
                                                            person_replied):
     assert _upload(client, test_widget, session, {}).status_code == 401

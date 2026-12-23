@@ -29,12 +29,19 @@ from app.models.schemas.held_upload import HeldUpload
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.repositories.agent import AgentRepository
 from app.services.held_uploads import Uploader, UploadRefused, drop_held_upload, hold_upload
+from app.services.public_rate_limit import allow_request
 from app.services.visitor_attachments import attachment_refusal, attachment_types
 from app.services.visitor_conversation import visitor_conversation
 
 router = APIRouter()
 
 CHAT_CLOSED = "This chat has ended"
+
+# Per conversation: far more than anybody sends by hand, but a script can't
+# keep pushing large files through storage
+UPLOADS_PER_WINDOW = 20
+UPLOAD_WINDOW_SECONDS = 600
+TOO_MANY_UPLOADS = "Too many files at once. Try again in a few minutes."
 
 
 def _uploader(session: SessionToAgent) -> Uploader:
@@ -57,6 +64,8 @@ async def upload_visitor_file(
     refusal = attachment_refusal(db, agent, session.session_id)
     if refusal:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal)
+    if not allow_request(f"visitor_upload:{session.session_id}", UPLOADS_PER_WINDOW, UPLOAD_WINDOW_SECONDS):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY_UPLOADS)
     try:
         return await hold_upload(db, _uploader(session), file, attachment_types(db, session.organization_id, agent))
     except UploadRefused as refused:
