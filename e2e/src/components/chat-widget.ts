@@ -613,6 +613,11 @@ export class ChatWidget {
     })
   }
 
+  /** Inside the widget frame, for page objects of parts this class doesn't know. */
+  get content(): FrameLocator {
+    return this.frame
+  }
+
   /** The chat panel; it carries `.active` while open. */
   get panel(): Locator {
     return this.page.locator('#chattermate-container')

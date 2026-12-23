@@ -99,7 +99,8 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
     // The chat UI layer's own socket traffic (ui-layer/index.ts)
     setupLayer({
         on: socket.on, emit: socket.emit,
-        sendAsVisitor: (text) => composer.sendQuickAction(text),
+        sendAsVisitor: (text) => { void composer.sendAside(text) },
+        requestNewChat: () => { if (!newChat.newChatArmed.value) newChat.requestNewChat() },
         refreshHistory: () => conversationHistory.refreshConversations(),
     })
 

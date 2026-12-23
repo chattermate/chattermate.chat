@@ -157,6 +157,8 @@ const moduleImports = {
   // words the preview shows in it (nothing in open source: the widget is English)
   widgetLanguageSection: '/src/modules/enterprise/components/agent/WidgetLanguageSection.vue',
   widgetLanguagePacks: '/src/modules/enterprise/utils/widgetLanguagePacks.ts',
+  // The widget header's menu: its section on the customization screen (nothing in open source)
+  headerMenuSection: '/src/modules/enterprise/components/agent/HeaderMenuSection.vue',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
