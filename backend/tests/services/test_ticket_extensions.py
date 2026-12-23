@@ -148,6 +148,7 @@ class TestChanges:
         ticket = make_ticket(service, test_organization)
         run = service.run_repo.get_active_for_ticket(ticket.id)
         service.write_status(ticket, TicketStatus.INVESTIGATING)
+        db.commit()
         _fail_run(db, run, service, ticket, "in_progress", "boom")
         assert ticket.status == "in_progress"
         assert [c[0] for c in extension.changes] == ["investigating", "in_progress"]

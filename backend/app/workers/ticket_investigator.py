@@ -153,6 +153,20 @@ def _customer_identity_section(ticket: Ticket) -> Optional[str]:
     )
 
 
+class RunCancelled(Exception):
+    """The run was called off while the AI worked on it."""
+
+
+def _stop_if_cancelled(db, run: InvestigationRun, ticket: Ticket) -> None:
+    """Call after waiting for the AI and before changing the ticket: both are
+    read again, as they were loaded before the wait. The ticket stays locked
+    until the next commit, so nobody can call the run off in between."""
+    db.refresh(ticket, with_for_update=True)
+    db.refresh(run, ["status"])  # only this: the run has counts not saved yet
+    if str(run.status) == InvestigationRunStatus.CANCELLED.value:
+        raise RunCancelled()
+
+
 async def process_run(run_id: UUID) -> None:
     """Run one pending investigation run to a terminal state."""
     with SessionLocal() as db:
@@ -215,6 +229,9 @@ async def process_run(run_id: UUID) -> None:
                 await _process_investigation(db, run, service, ticket, agent, previous_status)
             else:
                 await _process_triage(db, run, service, ticket, agent, previous_status)
+        except RunCancelled:
+            db.commit()
+            logger.info(f"Investigation run {run_id} was cancelled while it worked")
         except asyncio.TimeoutError:
             _fail_run(db, run, service, ticket, previous_status, "AI run timed out")
         except Exception as e:
@@ -243,6 +260,7 @@ async def _process_triage(db, run, service: TicketService, ticket: Ticket, agent
         agent.triage(ticket.title, ticket.description, transcript, similar),
         timeout=TRIAGE_WALL_SECONDS,
     )
+    _stop_if_cancelled(db, run, ticket)
 
     if result is not None:
         _apply_triage(service, ticket, result)
@@ -254,6 +272,7 @@ async def _process_triage(db, run, service: TicketService, ticket: Ticket, agent
     service.release_from_run(ticket, previous_status)
     run.status = InvestigationRunStatus.COMPLETED
     run.finished_at = datetime.now(timezone.utc)
+    db.commit()  # frees the ticket before Jira is called
 
     # Auto-chain: tickets created with auto-investigate on flow straight into
     # a full investigation when the org has connectors configured.
@@ -487,6 +506,8 @@ async def _process_investigation(db, run, service: TicketService, ticket: Ticket
                 hypothesis.conclusion = "Not completed — the run's wall-clock budget was reached."
         db.commit()
 
+    _stop_if_cancelled(db, run, ticket)
+    db.commit()  # frees the ticket while the analysis is written
     run.tool_calls_used = recorder.tool_calls
     # Surface the connector outcome on the run — a run that "completed" with 0
     # of its configured MCP tools (missing npx, bad key, unreachable server)
@@ -513,6 +534,7 @@ async def _process_investigation(db, run, service: TicketService, ticket: Ticket
     rca = await synthesize_and_store_rca(
         db, run, ticket, agent, context_message, hypotheses, recorder, partial
     )
+    _stop_if_cancelled(db, run, ticket)
 
     autonomy_action = await _apply_autonomy(
         service, ticket, run, rca, hypotheses, settings_row, partial
@@ -593,6 +615,11 @@ def _apply_triage(service: TicketService, ticket: Ticket, result) -> None:
 def _fail_run(
     db, run: InvestigationRun, service: TicketService, ticket: Ticket, previous_status: str, error: str
 ) -> None:
+    try:
+        _stop_if_cancelled(db, run, ticket)
+    except RunCancelled:
+        db.commit()
+        return
     run.status = InvestigationRunStatus.FAILED
     run.error = error[:2000]
     run.finished_at = datetime.now(timezone.utc)
