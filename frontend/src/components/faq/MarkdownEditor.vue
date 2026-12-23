@@ -21,8 +21,24 @@ import { toast } from 'vue-sonner'
 import { faqService } from '@/services/faq'
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; placeholder?: string }>(),
-  { placeholder: 'Answer — Markdown supported (headings, **bold**, lists, links, images)' },
+  defineProps<{
+    modelValue: string
+    placeholder?: string
+    /** Names the text box for screen readers */
+    label?: string
+    maxlength?: number
+    /** Stores a chosen image and returns the address to write in the text. */
+    upload?: (file: File) => Promise<string>
+    /** The text with addresses a browser can show, for the preview. */
+    toPreview?: (markdown: string) => string
+  }>(),
+  {
+    placeholder: 'Answer — Markdown supported (headings, **bold**, lists, links, images)',
+    label: undefined,
+    maxlength: undefined,
+    upload: (file: File) => faqService.uploadImage(file),
+    toPreview: (markdown: string) => markdown,
+  },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -36,7 +52,7 @@ const uploading = ref(false)
 // sidesteps the app-wide DOMPurify hook that strips <img> elsewhere.
 const previewDoc = computed(() => {
   const body = props.modelValue.trim()
-    ? (marked.parse(props.modelValue, { breaks: true, async: false }) as string)
+    ? (marked.parse(props.toPreview(props.modelValue), { breaks: true, async: false }) as string)
     : '<p style="color:#9aa0ad">Nothing to preview yet.</p>'
   return `<!doctype html><html><head><meta charset="utf-8"><style>
     body{font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.7;color:#2a303e;margin:14px;}
@@ -92,14 +108,24 @@ function insertLink() {
   })
 }
 
-async function onFile(event: Event) {
+function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) void insertImage(file)
+}
+
+function onPaste(event: ClipboardEvent) {
+  const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
+  if (!file || uploading.value) return
+  event.preventDefault()
+  void insertImage(file)
+}
+
+async function insertImage(file: File) {
   uploading.value = true
   try {
-    const url = await faqService.uploadImage(file)
+    const url = await props.upload(file)
     const alt = file.name.replace(/\.[^.]+$/, '')
     replaceSelection(() => ({ text: `\n![${alt}](${url})\n` }))
   } catch (error: any) {
@@ -140,7 +166,10 @@ async function onFile(event: Event) {
       class="md-textarea"
       rows="8"
       :placeholder="placeholder"
+      :aria-label="label"
+      :maxlength="maxlength"
       :value="modelValue"
+      @paste="onPaste"
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     ></textarea>
 

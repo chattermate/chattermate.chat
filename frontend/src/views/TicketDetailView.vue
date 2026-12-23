@@ -19,6 +19,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useTicketDetail } from '@/composables/useTicketDetail'
 import { SELECTABLE_STATUSES, statusMeta, PRIORITIES, priorityMeta } from '@/components/tickets/ticketMeta'
 import TicketStatusBadge from '@/components/tickets/TicketStatusBadge.vue'
@@ -30,6 +31,7 @@ import TicketRcaDoc from '@/components/tickets/TicketRcaDoc.vue'
 import TicketApprovalBanner from '@/components/tickets/TicketApprovalBanner.vue'
 import { permissionChecks } from '@/utils/permissions'
 import type { TicketPriority, TicketStatus } from '@/types/ticket'
+import { DEFAULT_TICKET_PAGE, type TicketPageState } from '@/types/ticketPage'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,15 +39,31 @@ const ticketId = computed(() => String(route.params.id))
 
 const {
   detail, investigation, ticket, activities, hasActiveRun, isLoading, isSavingComment,
-  error, setStatus, setPriority, setSeverity, setTitle, setDescription,
+  error, revision, refresh, setStatus, setPriority, setSeverity, setTitle, setDescription,
   setAssignee, setCustomer, addComment, resolve, reopen, investigate,
   saveRcaDraft, sendRcaToCustomer, isRcaBusy, approveProposal, rejectProposal,
 } = useTicketDetail(ticketId)
 
-const canManage = permissionChecks.canManageTickets()
+const mayManage = permissionChecks.canManageTickets()
 const canApprove = permissionChecks.canApproveTicketActions()
 // Only gates the deep link to Ticketing settings, which that role owns.
 const canEditSettings = permissionChecks.canManageOrganization()
+
+// The page's extension (nothing in open source): its parts by where they go,
+// and what it says about the ticket on screen
+const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+const extras = {
+  loader: enterpriseComponent(moduleImports.ticketExtras),
+  numbers: enterpriseComponent(moduleImports.ticketNumbers),
+  notice: enterpriseComponent(moduleImports.ticketNotice),
+  merge: enterpriseComponent(moduleImports.ticketMerge),
+  description: enterpriseComponent(moduleImports.ticketDescription),
+  solution: enterpriseComponent(moduleImports.ticketSolution),
+  answer: enterpriseComponent(moduleImports.ticketAnswer),
+  sideCards: enterpriseComponent(moduleImports.ticketSideCards),
+}
+const page = ref<TicketPageState>(DEFAULT_TICKET_PAGE)
+const canManage = computed(() => mayManage && !page.value.readOnly)
 
 // Shared by the header's Investigate button and the panel's guided re-run, so
 // the two can't drift into disagreeing about why a run is unavailable.
@@ -112,6 +130,11 @@ function copyLink() {
     .catch(() => {})
 }
 
+const resolveLabel = computed(() => {
+  if (page.value.recipient) return 'Resolve and send'
+  return canNotifyCustomer.value ? 'Resolve & notify customer' : 'Resolve'
+})
+
 const isResolving = ref(false)
 async function submitResolve() {
   // Guard against a double-clicked resolve firing multiple /resolve calls,
@@ -119,10 +142,9 @@ async function submitResolve() {
   if (isResolving.value) return
   isResolving.value = true
   try {
-    await resolve({
-      outcome: resolveOutcome.value,
-      customer_message: resolveCustomerMessage.value.trim() || undefined,
-    })
+    if (page.value.beforeResolve && !(await page.value.beforeResolve())) return
+    const typed = page.value.hasAnswer ? '' : resolveCustomerMessage.value.trim()
+    if (!(await resolve({ outcome: resolveOutcome.value, customer_message: typed || undefined }))) return
     showResolvePanel.value = false
     resolveCustomerMessage.value = ''
   } finally {
@@ -143,9 +165,11 @@ async function submitResolve() {
     <div v-else-if="ticket" class="detail-grid">
       <!-- MAIN COLUMN -->
       <div class="main-col">
+        <component :is="extras.loader" :ticket="ticket" :revision="revision" @state="page = $event" />
         <div class="detail-header">
           <div class="header-chips">
             <button class="back-chip" @click="router.push('/tickets')">← Tickets</button>
+            <component :is="extras.numbers" />
             <span class="ticket-number">{{ ticket.display_number }}</span>
             <TicketStatusBadge :status="ticket.status" />
             <TicketAiStateChip :state="ticket.ai_state" />
@@ -234,6 +258,12 @@ async function submitResolve() {
               >
                 Reopen
               </button>
+              <component
+                :is="extras.merge"
+                v-if="canManage && !isReopenable"
+                :ticket="ticket"
+                @changed="refresh(true)"
+              />
               <button
                 v-if="canManage && !isReopenable"
                 class="action-btn resolve"
@@ -244,6 +274,8 @@ async function submitResolve() {
             </div>
           </div>
         </div>
+
+        <component :is="extras.notice" :ticket="ticket" :can-manage="mayManage" @changed="refresh(true)" />
 
         <!-- L2 APPROVAL BANNER — pinned above everything else -->
         <TicketApprovalBanner
@@ -268,7 +300,8 @@ async function submitResolve() {
               {{ label }}
             </option>
           </select>
-          <template v-if="canNotifyCustomer">
+          <component :is="extras.answer" v-if="page.hasAnswer" />
+          <template v-else-if="canNotifyCustomer || page.recipient">
             <label class="field-label">Message to the customer (plain language)</label>
             <textarea
               v-model="resolveCustomerMessage"
@@ -279,7 +312,7 @@ async function submitResolve() {
           <div class="resolve-actions">
             <button class="action-btn" @click="showResolvePanel = false">Cancel</button>
             <button class="resolve-submit" :disabled="isResolving" @click="submitResolve">
-              {{ isResolving ? 'Resolving…' : (canNotifyCustomer ? 'Resolve & notify customer' : 'Resolve') }}
+              {{ isResolving ? 'Resolving…' : resolveLabel }}
             </button>
           </div>
           <div class="resolve-hint">
@@ -287,6 +320,7 @@ async function submitResolve() {
               The ticket waits for customer confirmation and closes automatically after the
               configured timeout.
             </template>
+            <template v-else-if="page.recipient">{{ page.recipient }} gets the new status and the answer.</template>
             <template v-else>
               No customer is linked to this ticket, so no notification will be sent.
             </template>
@@ -315,9 +349,23 @@ async function submitResolve() {
               <button class="edit-save" @click="saveDescription">Save</button>
             </div>
           </template>
-          <p v-else-if="ticket.description" class="description-text">{{ ticket.description }}</p>
-          <p v-else class="description-empty">No description yet.</p>
+          <template v-else>
+            <template v-if="!page.formatsDescription">
+              <p v-if="ticket.description" class="description-text">{{ ticket.description }}</p>
+              <p v-else class="description-empty">No description yet.</p>
+            </template>
+            <component :is="extras.description" />
+          </template>
         </div>
+
+        <component
+          :is="extras.solution"
+          :ticket="ticket"
+          :can-manage="canManage"
+          :can-notify="canNotifyCustomer"
+          :resolving="showResolvePanel"
+          @changed="refresh(true)"
+        />
 
         <div v-if="ticket.ai_summary" class="summary-card">
           <div class="card-label">AI summary</div>
@@ -360,7 +408,9 @@ async function submitResolve() {
         :can-manage="canManage"
         @assign="setAssignee"
         @set-customer="setCustomer"
-      />
+      >
+        <component :is="extras.sideCards" :can-manage="canManage" @changed="refresh(true)" />
+      </TicketSidePanel>
     </div>
   </div>
   </DashboardLayout>
@@ -580,7 +630,7 @@ async function submitResolve() {
 .resolve-submit {
   padding: 9px 16px;
   background: var(--c-positive);
-  color: var(--on-light, #04140d);
+  color: var(--on-accent);
   border: none;
   border-radius: 9px;
   font-size: 13px;

@@ -176,6 +176,22 @@ export const FEATURE_GATES = {
     description: 'AI help articles from conversations are on the Growth plan and up, with the help center.',
     bullets: ['Turns a team answer into a general FAQ', 'Leaves out the customer\'s details'],
   },
+  'ticket-sync': {
+    feature: 'ticket_sync',
+    newFlag: true,
+    name: 'Ticket solutions',
+    title: 'Unlock Ticket Solutions',
+    description: 'Answer a ticket with images and send it to the customer’s own system. On the Pro plan and up.',
+    bullets: ['Solutions with screenshots', 'Merge duplicates', 'Turn a solution into a help article'],
+  },
+  'ticket-form': {
+    feature: 'ticket_sync',
+    newFlag: true,
+    name: 'Ticket form',
+    title: 'Unlock the Ticket Form',
+    description: 'Add a form to the chat that turns a visitor’s report into a ticket, with screenshots. On the Pro plan and up.',
+    bullets: ['Your own fields', 'Up to three screenshots', 'Opens from the chat or your own button'],
+  },
   'widget-language': {
     feature: 'widget_language',
     newFlag: true,

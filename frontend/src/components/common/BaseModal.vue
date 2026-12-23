@@ -156,7 +156,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   padding: 24px;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .bm-header {
@@ -164,6 +164,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+  flex-shrink: 0;
 }
 
 .bm-title {
@@ -184,6 +185,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* A long body scrolls between the title and the buttons; the padding keeps
+     its fields' focus rings from being cut off */
+  overflow-y: auto;
+  margin: 0 -24px;
+  padding: 4px 24px;
 }
 
 .bm-actions {
@@ -191,5 +197,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 20px;
+  flex-shrink: 0;
 }
 </style>

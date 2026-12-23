@@ -169,6 +169,16 @@ const moduleImports = {
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // The ticket page's additions (nothing in open source; see types/ticketPage.ts):
+  // the loader that hands the page its state, and one part per place on the page
+  ticketExtras: '/src/modules/enterprise/components/tickets/TicketExtras.ts',
+  ticketNumbers: '/src/modules/enterprise/components/tickets/TicketNumbers.vue',
+  ticketNotice: '/src/modules/enterprise/components/tickets/TicketMergedNotice.vue',
+  ticketMerge: '/src/modules/enterprise/components/tickets/TicketMerge.vue',
+  ticketDescription: '/src/modules/enterprise/components/tickets/TicketFormattedText.vue',
+  ticketSolution: '/src/modules/enterprise/components/tickets/TicketSolution.vue',
+  ticketAnswer: '/src/modules/enterprise/components/tickets/TicketAnswer.vue',
+  ticketSideCards: '/src/modules/enterprise/components/tickets/TicketSideCards.vue',
   // Signing the team in with the organization's own directory, on the
   // organization settings page (nothing in open source)
   companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',
