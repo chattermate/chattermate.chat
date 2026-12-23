@@ -17,13 +17,16 @@
 //     &tokenProvider=1 → chattermateConfig.tokenProvider asks the test for a fresh token
 //                        (window.chattermateE2eToken, which ChatWidget exposes)
 //     &shopify=<domain> → a Shopify storefront for that shop: window.Shopify, and a cart at
-//                        /cart/add.js and /cart (kept in a cookie, per browser, as a store's is).
+//                        /cart/add.js, /cart/update.js (its discount codes) and /cart (kept in
+//                        cookies, per browser, as a store's is).
 //                        /products/<handle> is a product's page there (services/shopify-catalog.ts);
 //                        /products/<handle>.js and /recommendations/products.json answer its scripts;
 //                        /cart?widget=<id>&… is the cart page with the widget on it
 //     &consent=given|refused → what the shopper told the store's cookie banner (the
 //                        Customer Privacy API, loaded on request as Shopify does); without it the
 //                        store has no such API
+//
+//     &banner=1        → Shopify's cookie banner over the page, with a button that closes it
 //
 //   http://127.0.0.1:13000/cdn-down/<anything>
 //                      → a site whose CDN can't reach its server: HTTP 522 with the CDN's own
@@ -44,7 +47,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { catalog, PRICE_CENTS, type CatalogProduct } from '../shopify-catalog.ts'
+import { catalog, CURRENCY, discounts, PRICE_CENTS, type CatalogProduct } from '../shopify-catalog.ts'
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(`--${name}`)
@@ -83,12 +86,15 @@ interface Embed {
   prompt: string | null
   /** The shop this page is a storefront of. */
   shopify: string | null
+  /** The store's cookie banner is up. */
+  banner: boolean
 }
 
 // What the real Ajax Cart API answers for a variant that sold out after the search
 const SOLD_OUT_VARIANT = 222
 const SOLD_OUT_REASON = 'The product \'E2E Cap\' is already sold out.'
 const CART_COOKIE = 'e2e_cart'
+const DISCOUNT_COOKIE = 'e2e_discount'
 
 const CDN_DOWN_PATH = '/cdn-down/'
 
@@ -114,9 +120,20 @@ function cdnErrorPage(host: string): string {
 </html>`
 }
 
-function cartIn(req: IncomingMessage): string[] {
-  const cookie = (req.headers.cookie ?? '').split('; ').find((c) => c.startsWith(`${CART_COOKIE}=`))
-  return cookie?.split('=')[1].split('.').filter(Boolean) ?? []
+const cookieIn = (req: IncomingMessage, name: string): string =>
+  (req.headers.cookie ?? '').split('; ').find((c) => c.startsWith(`${name}=`))?.split('=')[1] ?? ''
+
+const cartIn = (req: IncomingMessage): string[] => cookieIn(req, CART_COOKIE).split('.').filter(Boolean)
+
+/** /cart/update.js with a discount: the cart keeps the code, and says whether it applies. */
+function updateCart(req: IncomingMessage, res: ServerResponse): void {
+  let body = ''
+  req.on('data', (chunk) => { body += chunk })
+  req.on('end', () => {
+    const code = String(JSON.parse(body).discount ?? '')
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': `${DISCOUNT_COOKIE}=${encodeURIComponent(code)}; Path=/` })
+      .end(cartJson(req, code))
+  })
 }
 
 function addToCart(req: IncomingMessage, res: ServerResponse): void {
@@ -159,14 +176,19 @@ function recommendations(params: URLSearchParams): string {
 }
 
 // The storefront's cart.js, as the widget's cart bar reads it: every item is $40.00
-function cartJson(req: IncomingMessage): string {
+function cartJson(req: IncomingMessage, code = decodeURIComponent(cookieIn(req, DISCOUNT_COOKIE))): string {
   const ids = cartIn(req)
+  const full = ids.length * PRICE_CENTS
+  const discount = discounts.find((d) => d.code === code.toUpperCase() && !d.ended && full >= d.minimumCents)
+  const off = discount ? Math.round(full * discount.percent / 100) : 0
   const counts = new Map<string, number>()
   ids.forEach((id) => counts.set(id, (counts.get(id) ?? 0) + 1))
   return JSON.stringify({
     item_count: ids.length,
-    total_price: ids.length * PRICE_CENTS,
-    currency: 'USD',
+    total_price: full - off,
+    total_discount: off,
+    discount_codes: code ? [{ code, applicable: off > 0 }] : [],
+    currency: CURRENCY,
     // The last one added first, as Shopify lists them
     items: [...counts].reverse().map(([id, quantity]) => ({
       variant_id: Number(id), handle: catalog.find((p) => p.variants.some((v) => String(v.id) === id))?.handle ?? null, product_title: `Item ${id}`, quantity, image: null, final_line_price: quantity * PRICE_CENTS,
@@ -237,6 +259,11 @@ function consentApi(given: boolean): string {
       };`
 }
 
+// Shopify's own cookie banner, as its id has it, over the bottom of the page
+const COOKIE_BANNER = `<div id="shopify-pc__banner" style="position:fixed;inset:auto 0 0 0;height:120px;background:#eee">
+      <p>We use cookies.</p><button type="button" onclick="this.parentNode.remove()">Accept cookies</button>
+    </div>`
+
 function page(embed: Embed): string {
   if (embed.iframe) {
     return `<!doctype html>
@@ -277,6 +304,7 @@ function page(embed: Embed): string {
     <h1>Acme Store</h1>
     ${embed.trigger ? '<button type="button" data-chattermate-open>Chat with us</button>' : ''}
     ${embed.search ? '<input type="search" aria-label="Search the store">' : ''}
+    ${embed.banner ? COOKIE_BANNER : ''}
     <script${nonce}>
       ${globals}
     </script>
@@ -300,6 +328,10 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
     }
     if (url.pathname === '/cart/add.js' && req.method === 'POST') {
       addToCart(req, res)
+      return
+    }
+    if (url.pathname === '/cart/update.js' && req.method === 'POST') {
+      updateCart(req, res)
       return
     }
     if (url.pathname === '/cart.js') {
@@ -347,6 +379,7 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
         context: params.get('context'),
         prompt: params.get('prompt'),
         shopify: params.get('shopify'),
+        banner: params.get('banner') === '1',
       })
     } catch {
       res.writeHead(400, { 'content-type': 'text/plain' }).end('config is not valid JSON')

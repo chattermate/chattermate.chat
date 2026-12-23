@@ -53,6 +53,8 @@ export interface EmbedOptions {
   cartPage?: boolean
   /** What the shopper told that store's cookie banner; unset: the store has none. */
   consent?: 'given' | 'refused'
+  /** The store's cookie banner is up. */
+  cookieBanner?: boolean
   /**
    * A first visit on a slow network: the frame page loads, but the widget's bundle is
    * held back (so the widget inside never starts) until letChatLoad().
@@ -246,6 +248,7 @@ export class ChatWidget {
       if (options.prompt) params.set('prompt', JSON.stringify(options.prompt))
       if (options.shopifyStore) params.set('shopify', options.shopifyStore)
       if (options.consent) params.set('consent', options.consent)
+      if (options.cookieBanner) params.set('banner', '1')
       if (options.tokenProvider) {
         params.set('tokenProvider', '1')
         await this.answerTokenRequests(options.tokenProvider)
@@ -627,6 +630,11 @@ export class ChatWidget {
       await this.page.keyboard.press('Enter')
       await expect(this.panel).toHaveClass(/active/)
     })
+  }
+
+  /** The card a store's chat puts by the launcher, on the site's page. */
+  get launcherCard(): Locator {
+    return this.page.locator('#chattermate-card')
   }
 
   /** The chat panel; it carries `.active` while open. */

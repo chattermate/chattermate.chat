@@ -26,3 +26,14 @@ export const catalog: CatalogProduct[] = [
 
 /** Every product's price, in cents. */
 export const PRICE_CENTS = 4000
+
+/** The store's currency. */
+export const CURRENCY = 'USD'
+
+export interface Discount { code: string; percent: number; minimumCents: number; ended: boolean }
+
+// The store's discount codes: 10% off a cart of $40 or more, and one that is over
+export const discounts: Discount[] = [
+  { code: 'E2E-TEN', percent: 10, minimumCents: PRICE_CENTS, ended: false },
+  { code: 'E2E-OVER', percent: 20, minimumCents: 0, ended: true },
+]

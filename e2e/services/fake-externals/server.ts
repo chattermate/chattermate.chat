@@ -99,7 +99,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { rejection } from './limits.ts'
-import { catalog, type CatalogProduct } from '../shopify-catalog.ts'
+import { catalog, CURRENCY, discounts, type CatalogProduct } from '../shopify-catalog.ts'
 
 export interface RecordedCall {
   at: string
@@ -668,6 +668,17 @@ function shopifyMembers(search: unknown) {
   return { nodes: inside.filter((id) => !ids.length || ids.includes(id)).map((id) => ({ id: `gid://shopify/Product/${id}` })) }
 }
 
+/** A code as the Admin API gives it: off the whole order, for everyone, once each. */
+function shopifyDiscountNode(code: unknown) {
+  const discount = discounts.find((d) => d.code === String(code).toUpperCase())
+  return discount ? { codeDiscount: {
+    __typename: 'DiscountCodeBasic', status: discount.ended ? 'EXPIRED' : 'ACTIVE', endsAt: null, usageLimit: null, asyncUsageCount: 0,
+    appliesOncePerCustomer: true, customerSelection: { __typename: 'DiscountCustomerAll' },
+    customerGets: { items: { __typename: 'AllDiscountItems' }, value: { __typename: 'DiscountPercentage', percentage: discount.percent / 100 } },
+    minimumRequirement: { greaterThanOrEqualToSubtotal: { amount: String(discount.minimumCents / 100) } },
+  } } : null
+}
+
 // Shops whose items are all on sale again (PUT /__shopify/back-on-sale/:shop)
 const backOnSale = new Set<string>()
 
@@ -832,6 +843,8 @@ function shopify({ action, body, url }: Call): Answer {
     const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
     return ok({ data: { nodes: ids.map((id) => shopifyCollections.find((c) => c.id === id) ?? null) } })
   }
+  if (query.includes('query StoreWindowCurrency')) return ok({ data: { shop: { currencyCode: CURRENCY } } })
+  if (query.includes('query StoreWindowCoupon')) return ok({ data: { codeDiscountNodeByCode: shopifyDiscountNode(variables.code) } })
   if (query.includes('query StoreWindowInCollections')) return ok({ data: { products: shopifyMembers(variables.search) } })
   if (query.includes('query StoreWindowMembers')) {
     return ok({ data: {
