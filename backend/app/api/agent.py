@@ -502,12 +502,15 @@ async def get_organization_agents(
         
         agent_repo = AgentRepository(db)
         knowledge_repo = KnowledgeRepository(db)
-        agents = agent_repo.get_all_agents(auth_info["organization_id"])
+        agents = agent_repo.get_all_agents(
+            auth_info["organization_id"], with_customization=True)
+        # One query for all agents: one per agent slowed the list as agents grew
+        knowledge_by_agent = knowledge_repo.get_by_agents(agent.id for agent in agents)
 
         response = []
         for agent in agents:
-            knowledge_items = knowledge_repo.get_by_agent(agent.id)
-            
+            knowledge_items = knowledge_by_agent.get(agent.id, [])
+
             # photo_url is signed by CustomizationResponse on serialization.
             customization = agent.customization
 
