@@ -56,3 +56,25 @@ export async function agentSocketOverPolling(
   const answer = await (await request.get(session, { headers: { Origin: pageOrigin } })).text()
   return answer.includes('40/agent,{"sid"') ? 'signed in' : 'refused'
 }
+
+/**
+ * Send one event on /agent over a WebSocket, as any signed-in dashboard could,
+ * and resolve once the server has handled it (socket.io's ack comes back when
+ * the handler returns, whatever it decided).
+ */
+export function sendOnAgentSocket(origin: string, cookie: string, event: string, payload: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${SOCKET.replace(/^http/, 'ws')}&transport=websocket`, { headers: { Origin: origin, Cookie: cookie } } as never)
+    const fail = (why: string) => { clearTimeout(timer); ws.close(); reject(new Error(`${event}: ${why}`)) }
+    const timer = setTimeout(() => fail('no ack from the server'), 10_000)
+    ws.onmessage = ({ data }) => {
+      const packet = String(data)
+      if (packet === '2') ws.send('3')
+      else if (packet.startsWith('0')) ws.send('40/agent,')
+      else if (packet.startsWith('40/agent')) ws.send(`42/agent,1${JSON.stringify([event, payload])}`)
+      else if (packet.startsWith('44/agent')) fail('the socket was refused')
+      else if (packet.startsWith('43/agent,1')) { clearTimeout(timer); ws.onerror = null; ws.close(); resolve() }
+    }
+    ws.onerror = () => fail('the socket handshake was refused')
+  })
+}

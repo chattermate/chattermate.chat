@@ -35,8 +35,10 @@ export const SIGNUP_RESULT_KEY = 'cm.metaSignup.result'
 /** The callback page reads this one too (for its way back); keep the two in step. */
 const PENDING_KEY = 'cm.metaSignup.pending'
 
-/** Meta's login codes last about ten minutes; after that there is nothing to finish. */
-export const SIGNUP_HANDOFF_TTL_MS = 10 * 60 * 1000
+/** How long a login is waited for. Meta's window can take a while (the number is
+ *  verified by SMS or call), and its code lasts about ten minutes once issued.
+ *  The server keeps a login as long (RELAY_TTL_SECONDS in services/meta_signup_relay). */
+export const SIGNUP_HANDOFF_TTL_MS = 30 * 60 * 1000
 
 /** A login the dashboard started and has not finished. */
 export interface PendingSignup {
@@ -53,6 +55,8 @@ export interface PendingSignup {
   variant: Record<string, unknown> | null
   /** Messenger: through the business portfolio */
   viaBusiness?: boolean
+  /** The server finishes it (see composables/useSignupHandoff): the page only asks how it went */
+  onServer?: boolean
   startedAt: number
 }
 
@@ -87,6 +91,24 @@ const fresh = (startedAt: unknown, now = Date.now()) =>
 /** A same-origin path to come back to, never another site ('//x' and '/\\x' are other sites). */
 const safePath = (path: string) => (path.startsWith('/') && !['/', '\\'].includes(path.charAt(1)) ? path : '/')
 
+// This page's own copy, for a browser that won't let it write things down
+// (which keeps nothing past a reload: the server's `latest` covers that)
+let kept: PendingSignup | null = null
+// This page's last write of a login failed: storage is blocked here
+let writeBlocked = false
+
+/** Keep the login, in storage where the browser allows it. */
+function keep(pending: PendingSignup) {
+  kept = pending
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
+    writeBlocked = false
+  } catch {
+    // Storage blocked: the popup's message, or the server, is the way back
+    writeBlocked = true
+  }
+}
+
 /** Write down a login about to start, replacing any earlier one. */
 export function startPendingSignup(details: Omit<PendingSignup, 'state' | 'startedAt' | 'returnTo'>): PendingSignup {
   const pending: PendingSignup = {
@@ -96,17 +118,26 @@ export function startPendingSignup(details: Omit<PendingSignup, 'state' | 'start
     startedAt: Date.now(),
   }
   remove(SIGNUP_RESULT_KEY)
-  try {
-    localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-  } catch {
-    // Storage blocked: the popup's message is still the ordinary way back
-  }
+  keep(pending)
   return pending
+}
+
+/** A login the server found for a page that kept nothing (a phone reloaded it). */
+export function adoptPendingSignup(pending: PendingSignup) {
+  keep(pending)
+}
+
+/** The server took the login on, to finish it whatever happens to this page. */
+export function markPendingOnServer(state: string) {
+  const pending = pendingSignup()
+  if (pending?.state === state) keep({ ...pending, onServer: true })
 }
 
 /** The login still waiting to be finished, if one is and its code can still be used. */
 export function pendingSignup(): PendingSignup | null {
-  const pending = read<PendingSignup>(PENDING_KEY)
+  // Storage where it works: another tab may have finished it and cleared it
+  // there. Known from the last write, so a read writes nothing (pages poll this)
+  const pending = writeBlocked ? kept : read<PendingSignup>(PENDING_KEY)
   if (!pending || typeof pending.state !== 'string' || !fresh(pending.startedAt)) return null
   return pending
 }
@@ -119,11 +150,27 @@ export function pendingSignup(): PendingSignup | null {
 const isFor = (pending: PendingSignup, channel?: SignupChannel, accountId?: string | null) =>
   (!channel || pending.channel === channel) && (!accountId || pending.accountId === accountId)
 
+/** The pending login, when it is for this dialog (`channel` and `accountId` as for hasSignupResult). */
+export function pendingSignupFor(channel?: SignupChannel, accountId?: string | null): PendingSignup | null {
+  const pending = pendingSignup()
+  return pending && isFor(pending, channel, accountId) ? pending : null
+}
+
 /** Whether the pending login's result has come back and waits to be finished. */
 export function hasSignupResult(channel?: SignupChannel, accountId?: string | null): boolean {
-  const pending = pendingSignup()
-  if (!pending || !isFor(pending, channel, accountId)) return false
-  return read<SignupResult>(SIGNUP_RESULT_KEY)?.state === pending.state
+  const pending = pendingSignupFor(channel, accountId)
+  return pending !== null && read<SignupResult>(SIGNUP_RESULT_KEY)?.state === pending.state
+}
+
+/** What came back for the login with this state, left where it is; null until it has. */
+export function signupResultFor(state: string): SignupResult | null {
+  const result = read<SignupResult>(SIGNUP_RESULT_KEY)
+  return result?.state === state ? result : null
+}
+
+/** Forget what came back, keeping the login (the server finishes it). */
+export function dropSignupResult() {
+  remove(SIGNUP_RESULT_KEY)
 }
 
 /**
@@ -134,9 +181,9 @@ export function takeSignupResult(
   channel: SignupChannel,
   accountId?: string | null,
 ): { pending: PendingSignup; result: SignupResult } | null {
-  const pending = pendingSignup()
+  const pending = pendingSignupFor(channel, accountId)
   const result = read<SignupResult>(SIGNUP_RESULT_KEY)
-  if (!pending || !isFor(pending, channel, accountId) || !result || result.state !== pending.state) return null
+  if (!pending || !result || result.state !== pending.state) return null
   clearPendingSignup()
   return { pending, result }
 }
@@ -165,6 +212,8 @@ export function signupStorageWorks(): boolean {
 
 /** Forget the login, finished or given up. */
 export function clearPendingSignup() {
+  kept = null
+  writeBlocked = false
   remove(PENDING_KEY)
   remove(SIGNUP_RESULT_KEY)
 }

@@ -4,7 +4,7 @@ import { step } from '../support/step'
 export type LauncherGroup = 'Size' | 'Shape' | 'Icon' | 'Background' | 'Animation'
 export type LogoFile = { name: string; mimeType: string; buffer: Buffer }
 
-export type CustomizationSection = 'Design' | 'Launcher' | 'Placement' | 'Messages' | 'Behaviour'
+export type CustomizationSection = 'Design' | 'Launcher' | 'Placement' | 'Messages' | 'Behaviour' | 'Language'
 
 /** Agent → Chat Customization: collapsible sections (one open at a time) and the preview beside them. */
 export class AgentCustomizationPage {
@@ -112,6 +112,39 @@ export class AgentCustomizationPage {
   /** The widget as the chat preview draws it. */
   get panelPreview(): Locator {
     return this.page.getByRole('region', { name: 'Widget preview' })
+  }
+
+  /** A Behaviour switch, named by its title ("Show help center link"). */
+  behaviourSwitch(title: string): Locator {
+    return this.section('Behaviour').getByRole('checkbox', { name: new RegExp(`^${title}`) })
+  }
+
+  async setBehaviourSwitch(title: string, on: boolean): Promise<void> {
+    await step(`Turn ${on ? 'on' : 'off'} "${title}"`, async () => {
+      await this.openSection('Behaviour')
+      const box = this.behaviourSwitch(title)
+      // The checkbox is visually hidden behind its track: click the label
+      if ((await box.isChecked()) !== on) await this.section('Behaviour').getByText(title, { exact: true }).click()
+      await expect(box).toBeChecked({ checked: on })
+    })
+  }
+
+  /** Language → the widget's language picker (a hosted plan feature; absent on a community install). */
+  get languagePicker(): Locator {
+    return this.section('Language').getByLabel('Widget language', { exact: true })
+  }
+
+  /** Language → the upgrade card shown in place of the picker on a plan without it. */
+  get languageUpgrade(): Locator {
+    return this.section('Language').getByRole('button', { name: 'Upgrade for Widget language' })
+  }
+
+  /** Picks the widget's language by its label ("French · Français", "Visitor's browser language"). */
+  async chooseLanguage(label: string): Promise<void> {
+    await step(`Show the widget in ${label}`, async () => {
+      await this.openSection('Language')
+      await this.languagePicker.selectOption({ label })
+    })
   }
 
   async save(): Promise<void> {

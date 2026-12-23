@@ -19,6 +19,8 @@ limitations under the License.
  */
 
 import { isValidEmail } from '../../types/widget'
+import { PANEL_COPY } from '../copy'
+import { serverText } from '../widget-language'
 
 export interface FormFieldRule {
     label?: string
@@ -38,28 +40,30 @@ const isBlank = (value: unknown): boolean => !value || value.toString().trim() =
 
 /** The error to show for a field's value, or null when it is valid. */
 export const validateFormField = (field: FormFieldRule, value: any): string | null => {
-    if (field.required && isBlank(value)) return `${field.label} is required`
+    // The merchant's label as written; the contact form's default one in the widget's language
+    const label = serverText(field.label ?? '')
+    if (field.required && isBlank(value)) return PANEL_COPY.fieldRequired(label)
     if (isBlank(value)) return null
 
-    if (field.type === 'email' && !isValidEmail(value)) return 'Please enter a valid email address'
-    if (field.type === 'tel' && !isValidPhoneNumber(value)) return 'Please enter a valid phone number'
+    if (field.type === 'email' && !isValidEmail(value)) return PANEL_COPY.fieldEmail
+    if (field.type === 'tel' && !isValidPhoneNumber(value)) return PANEL_COPY.fieldPhone
 
     if (field.type === 'text' || field.type === 'textarea') {
         if (field.minLength && value.length < field.minLength) {
-            return `${field.label} must be at least ${field.minLength} characters`
+            return PANEL_COPY.fieldMinLength(label, field.minLength)
         }
         if (field.maxLength && value.length > field.maxLength) {
-            return `${field.label} must not exceed ${field.maxLength} characters`
+            return PANEL_COPY.fieldMaxLength(label, field.maxLength)
         }
     }
 
     if (field.type === 'number') {
         const number = parseFloat(value)
-        if (isNaN(number)) return `${field.label} must be a valid number`
+        if (isNaN(number)) return PANEL_COPY.fieldNumber(label)
         // Pinned current behaviour (odd): number bounds come from minLength/maxLength,
         // while the number input itself is given min/max.
-        if (field.minLength && number < field.minLength) return `${field.label} must be at least ${field.minLength}`
-        if (field.maxLength && number > field.maxLength) return `${field.label} must not exceed ${field.maxLength}`
+        if (field.minLength && number < field.minLength) return PANEL_COPY.fieldMin(label, field.minLength)
+        if (field.maxLength && number > field.maxLength) return PANEL_COPY.fieldMax(label, field.maxLength)
     }
 
     return null

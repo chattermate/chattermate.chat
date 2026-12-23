@@ -26,6 +26,7 @@ import { inject, nextTick, ref } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import { fieldOptions } from '../../forms/options'
 import { PANEL_COPY } from '../../copy'
+import { serverText } from '../../widget-language'
 import type { WorkflowField } from '../../../composables/useWorkflowScreens'
 
 const props = defineProps<{
@@ -53,7 +54,8 @@ const reportInvalid = async () => {
     // Emptied first, so the same errors twice are announced twice.
     summary.value = ''
     await nextTick()
-    summary.value = PANEL_COPY.formErrors(Object.values(formErrors.value))
+    const errors = Object.values(formErrors.value)
+    summary.value = PANEL_COPY.formErrors(errors.length, errors.join('. '))
     root.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
 }
 defineExpose({ reportInvalid })
@@ -67,7 +69,7 @@ defineExpose({ reportInvalid })
                  the name its errors use ("Terms is required"). -->
             <fieldset v-if="field.type === 'checkbox' && field.placeholder" class="cm-form__group">
                 <legend class="cm-form__label">
-                    {{ field.label }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
+                    {{ serverText(field.label) }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
                 </legend>
                 <label class="cm-form__check">
                     <input
@@ -80,7 +82,7 @@ defineExpose({ reportInvalid })
                         :aria-describedby="describedBy(field)"
                         @change="change(field, ($event.target as HTMLInputElement).checked)"
                     >
-                    <span>{{ field.placeholder }}</span>
+                    <span>{{ serverText(field.placeholder) }}</span>
                 </label>
             </fieldset>
             <label v-else-if="field.type === 'checkbox'" class="cm-form__check">
@@ -94,11 +96,11 @@ defineExpose({ reportInvalid })
                     :aria-describedby="describedBy(field)"
                     @change="change(field, ($event.target as HTMLInputElement).checked)"
                 >
-                <span>{{ field.label }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span></span>
+                <span>{{ serverText(field.label) }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span></span>
             </label>
             <fieldset v-else-if="field.type === 'radio'" class="cm-form__group" :aria-describedby="describedBy(field)">
                 <legend class="cm-form__label">
-                    {{ field.label }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
+                    {{ serverText(field.label) }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
                 </legend>
                 <label v-for="option in fieldOptions(field.options)" :key="option" class="cm-form__check">
                     <input
@@ -116,14 +118,14 @@ defineExpose({ reportInvalid })
             </fieldset>
             <template v-else>
                 <label :for="idOf(field)" class="cm-form__label">
-                    {{ field.label }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
+                    {{ serverText(field.label) }}<span v-if="field.required" class="cm-form__required" aria-hidden="true"> *</span>
                 </label>
                 <textarea
                     v-if="field.type === 'textarea'"
                     :id="idOf(field)"
                     class="cm-field cm-form__textarea"
                     rows="3"
-                    :placeholder="field.placeholder || ''"
+                    :placeholder="serverText(field.placeholder) || ''"
                     :required="field.required"
                     :minlength="field.minLength"
                     :maxlength="field.maxLength"
@@ -144,7 +146,7 @@ defineExpose({ reportInvalid })
                     :aria-describedby="describedBy(field)"
                     @change="change(field, valueOf($event))"
                 >
-                    <option value="">{{ field.placeholder || PANEL_COPY.selectPlaceholder }}</option>
+                    <option value="">{{ serverText(field.placeholder) || PANEL_COPY.selectPlaceholder }}</option>
                     <option v-for="option in fieldOptions(field.options)" :key="option" :value="option">{{ option }}</option>
                 </select>
                 <input
@@ -152,7 +154,7 @@ defineExpose({ reportInvalid })
                     :id="idOf(field)"
                     class="cm-field"
                     :type="field.type === 'email' || field.type === 'tel' || field.type === 'number' ? field.type : 'text'"
-                    :placeholder="field.placeholder || ''"
+                    :placeholder="serverText(field.placeholder) || ''"
                     :required="field.required"
                     :minlength="field.type === 'number' ? undefined : field.minLength"
                     :maxlength="field.type === 'number' ? undefined : field.maxLength"

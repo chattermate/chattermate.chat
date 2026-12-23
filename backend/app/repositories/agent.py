@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.models.agent import Agent, AgentType
@@ -185,9 +186,17 @@ class AgentRepository:
             .filter(Agent.organization_id == org_id)\
             .all()
 
+    def get_default_or_first_agent(self, org_id: UUID) -> Optional[Agent]:
+        """The organization's default agent (its signup's), else its oldest one.
+        Every agent counts: an Offline one is still routed to, its chats just
+        wait for the team."""
+        return self.db.query(Agent)\
+            .filter(Agent.organization_id == org_id)\
+            .order_by(func.coalesce(Agent.is_default, False).desc(), Agent.created_at, Agent.id)\
+            .first()
+
     def count_by_organization(self, org_id: UUID) -> int:
         """Count agents for an organization"""
-        from sqlalchemy import func
         return self.db.query(func.count(Agent.id))\
             .filter(Agent.organization_id == org_id)\
             .scalar() or 0

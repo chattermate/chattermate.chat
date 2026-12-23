@@ -31,6 +31,7 @@ import { ref } from 'vue'
 import { sanitizeToken, localTokenStore, memoryTokenStore, TOKEN_STORAGE_KEY, type TokenStore } from '../composables/useConversationToken'
 import { postToHost, setHostOrigin } from './host-bridge'
 import { widgetEnv } from './widget-env'
+import { PANEL_COPY } from './copy'
 
 interface FrameBoot {
   widgetId: string
@@ -141,7 +142,7 @@ const refusalCode = async (response: Response): Promise<string> => {
 
 const showUnavailable = () => {
   const app = document.getElementById('app')
-  if (app) app.textContent = 'Chat is unavailable right now.'
+  if (app) app.textContent = PANEL_COPY.chatUnavailableNow
 }
 
 /**

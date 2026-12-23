@@ -20,11 +20,12 @@ limitations under the License.
  * The agent page's widget preview: the widget's own panel (AgentPanelPreview) with
  * the agent's photo, or its orb, as visitors get them.
  */
-import { computed } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import type { AgentCustomization } from '@/types/agent'
 import { resolveUploadUrl } from '@/config/api'
 import { orbSvgDataUri } from '@/utils/orb'
 import { useFeatureLock } from '@/composables/useFeatureLock'
+import { helpCenterReaderService } from '@/services/helpCenterReader'
 import AgentPanelPreview from './AgentPanelPreview.vue'
 
 const props = defineProps<{
@@ -52,6 +53,17 @@ const photoUrl = computed(() =>
     !props.customization.photo_url
         ? orbSvgDataUri(props.orbSeed || props.agentName, props.customization.customization_metadata?.orb_variant)
         : resolveUploadUrl(props.customization.photo_url))
+
+// The help center row shows as visitors get it: only while the site is public
+const helpCenterUrl = ref<string | null>(null)
+onMounted(async () => {
+    try {
+        helpCenterUrl.value = await helpCenterReaderService.getSiteUrl()
+    } catch {
+        // The preview just leaves the row out
+        helpCenterUrl.value = null
+    }
+})
 </script>
 
 <template>
@@ -62,5 +74,6 @@ const photoUrl = computed(() =>
         :photo-url="photoUrl"
         :window-width="windowWidth"
         :window-height="windowHeight"
+        :help-center-url="helpCenterUrl"
     />
 </template>

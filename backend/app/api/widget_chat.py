@@ -46,6 +46,7 @@ from app.repositories.chat import ChatRepository
 from app.repositories.customer import CustomerRepository
 import uuid
 from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import CHAT_LOAD_EVENTS, WORKFLOW_LOAD_EVENTS, allow_widget_event
 from app.utils.keyed_lock import KeyedLock
 from app.services import conversation_token as conversation_token_service
 from app.services.workflow_chat import WorkflowChatService
@@ -95,6 +96,7 @@ from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
+from app.services.takeover_notice import takeover_notice
 from app.repositories.rating import RatingRepository
 from app.services.ticket_csat import record_conversation_rating
 from app.repositories.jira import JiraRepository
@@ -1026,7 +1028,6 @@ async def handle_widget_chat(sid, data):
 
 
 @sio.on('get_chat_history', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def get_widget_chat_history(sid):
     db = None
     try:
@@ -1038,6 +1039,8 @@ async def get_widget_chat_history(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, CHAT_LOAD_EVENTS):
             return
 
         db = await session_off_loop()
@@ -1416,8 +1419,22 @@ async def handle_leave_room(sid, data):
 
 @sio.on('taken_over', namespace='/agent')
 async def handle_taken_over(sid, data):
-    logger.info(f"Agent {data['user_name']} has taken over chat {data['session_id']}")
-    await sio.emit('handle_taken_over', data, room=data['session_id'] , namespace='/widget')
+    db = None
+    try:
+        session = await sio.get_session(sid, namespace='/agent')
+        session_id = data.get('session_id') if isinstance(data, dict) else None
+        db = await session_off_loop()
+        notice = takeover_notice(db, session, session_id)
+        if notice is None:
+            logger.warning(f"Refused taken_over from sid {sid} for chat {str(session_id)[:64]!r}")
+            return
+        logger.info(f"Agent {session.get('user_id')} has taken over chat {notice['session_id']}")
+        await sio.emit('handle_taken_over', notice, room=notice['session_id'], namespace='/widget')
+    except Exception as e:
+        logger.error(f"Error announcing takeover for sid {sid}: {str(e)}")
+    finally:
+        if db:
+            close_session(db)
 
 @sio.on('submit_rating', namespace='/widget')
 @socket_rate_limit(namespace='/widget')
@@ -1512,7 +1529,6 @@ _workflow_starts = KeyedLock()
 
 
 @sio.on('get_workflow_state', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def handle_get_workflow_state(sid):
     """Get current workflow state and execute next node if no chat history"""
     db = None
@@ -1526,6 +1542,8 @@ async def handle_get_workflow_state(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, WORKFLOW_LOAD_EVENTS):
             return
 
         session_id = session['session_id']

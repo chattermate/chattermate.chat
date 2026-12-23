@@ -18,6 +18,8 @@ APPENDS the real client IP to any X-Forwarded-For the client sent, so only
 the RIGHTMOST entry is trustworthy - the first one can be anything.
 """
 
+from ipaddress import ip_address
+
 from fastapi import Request
 
 
@@ -26,3 +28,13 @@ def forwarded_client_ip(request: Request) -> str:
     if forwarded:
         return forwarded.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
+
+
+def is_loopback(address: str) -> bool:
+    """Whether the address is this machine's own."""
+    if address == "localhost":
+        return True
+    try:
+        return ip_address(address).is_loopback
+    except ValueError:
+        return False

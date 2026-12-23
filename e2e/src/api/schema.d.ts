@@ -319,6 +319,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/channels/meta/whatsapp/signup/number": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect Picked Whatsapp Number
+         * @description Connect the number the person chose from their signup's numbers (see
+         *     services/whatsapp_number_pick). The id is a selector into the list the
+         *     server read itself, so no number outside the signup can be connected.
+         */
+        post: operations["connect_picked_whatsapp_number_api_v1_channels_meta_whatsapp_signup_number_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/channels/meta/messenger": {
         parameters: {
             query?: never;
@@ -455,6 +477,104 @@ export interface paths {
          * @description Disconnect a WhatsApp/Messenger/Instagram account.
          */
         delete: operations["disconnect_meta_account_api_v1_channels_meta__account_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signup-results/{state}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signup Progress
+         * @description How far the login got, for the callback page left open on a phone: it
+         *     shows the connection finishing, then how it ended. 404 when no page
+         *     registered it (the page that started it finishes it then).
+         */
+        get: operations["signup_progress_api_v1_channels_meta_signup_results__state__get"];
+        put?: never;
+        /**
+         * Deliver Signup Result
+         * @description Keep a login's result and redeem its code for the page that started it.
+         *
+         *     A POST with JSON sent as text/plain needs no CORS preflight, so the
+         *     callback page can send it with keepalive and close at once.
+         */
+        post: operations["deliver_signup_result_api_v1_channels_meta_signup_results__state__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/{state}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Signup Status
+         * @description How this workspace's login is going.
+         */
+        get: operations["signup_status_api_v1_channels_meta_signups__state__get"];
+        put?: never;
+        /**
+         * Start Signup
+         * @description Meta's window is opening for this workspace: redeem its code here as
+         *     soon as it comes back, whatever happens to the page meanwhile.
+         */
+        post: operations["start_signup_api_v1_channels_meta_signups__state__post"];
+        /**
+         * Forget Signup
+         * @description The page has shown how the login went.
+         */
+        delete: operations["forget_signup_api_v1_channels_meta_signups__state__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/{state}/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remember Signup Session
+         * @description Meta's window named the WhatsApp account and number it set up: finish with those.
+         */
+        post: operations["remember_signup_session_api_v1_channels_meta_signups__state__session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/channels/meta/signups/latest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Latest Signup
+         * @description This person's last one-click login, while it is kept and its end unseen.
+         */
+        get: operations["latest_signup_api_v1_channels_meta_signups_latest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2116,6 +2236,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sso/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discover
+         * @description Which sign-in an e-mail domain uses, when its organization set one up
+         *     (app.services.sso_connections). Answers for the domain, never for an
+         *     account, so it tells no one who has one here. Rate limited per client, so
+         *     it can't be used to list the domains that have one.
+         */
+        post: operations["discover_api_v1_sso_discover_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sso/{provider_key}/start": {
         parameters: {
             query?: never;
@@ -2126,11 +2269,18 @@ export interface paths {
         /**
          * Start
          * @description Send the browser to the provider, handing it the state cookie the
-         *     callback redeems (see app.services.sso_state).
+         *     callback redeems (see app.services.sso_state). `connection`: an
+         *     organization's own sign-in, as /discover named it.
          */
         get: operations["start_api_v1_sso__provider_key__start_get"];
         put?: never;
-        post?: never;
+        /**
+         * Start With Hint
+         * @description The same, for the address the person typed (`login_hint`), so the
+         *     provider goes straight to that account. Posted from the login page so the
+         *     address stays out of URLs, and so out of access logs.
+         */
+        post: operations["start_with_hint_api_v1_sso__provider_key__start_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2523,6 +2673,78 @@ export interface paths {
         put?: never;
         /** Open Link */
         post: operations["open_link_api_v1_help_center_open_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reader Home */
+        get: operations["reader_home_api_v1_help_center_reader_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/site": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reader Site
+         * @description The public site's address when it is live for visitors, else null (the
+         *     widget preview shows its help center row from this).
+         */
+        get: operations["reader_site_api_v1_help_center_reader_site_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/articles/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reader Article Page */
+        get: operations["reader_article_page_api_v1_help_center_reader_articles__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/help-center/reader/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reader Ask */
+        post: operations["reader_ask_api_v1_help_center_reader_ask_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6816,6 +7038,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_start_with_hint_api_v1_sso__provider_key__start_post */
+        Body_start_with_hint_api_v1_sso__provider_key__start_post: {
+            /** Login Hint */
+            login_hint?: string | null;
+        };
         /** Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put */
         Body_update_chunk_by_query_api_v1_knowledge__knowledge_id__chunk_put: {
             /** Content */
@@ -7316,6 +7543,11 @@ export interface components {
              * @default false
              */
             allow_new_chat: boolean | null;
+            /**
+             * Show Help Center Link
+             * @default true
+             */
+            show_help_center_link: boolean | null;
         };
         /** CustomizationResponse */
         CustomizationResponse: {
@@ -7394,6 +7626,11 @@ export interface components {
              * @default false
              */
             allow_new_chat: boolean | null;
+            /**
+             * Show Help Center Link
+             * @default true
+             */
+            show_help_center_link: boolean | null;
             /** Id */
             id: number;
             /**
@@ -7648,6 +7885,11 @@ export interface components {
             ssh_private_key?: string | null;
             /** Ssh Private Key Passphrase */
             ssh_private_key_passphrase?: string | null;
+        };
+        /** DiscoverIn */
+        DiscoverIn: {
+            /** Domain */
+            domain: string;
         };
         /**
          * DnsRecord
@@ -8630,6 +8872,35 @@ export interface components {
             /** Template Key */
             template_key?: string | null;
             definition: components["schemas"]["JourneyDefinition"];
+        };
+        /**
+         * LatestSignupOut
+         * @description The person's last login and how it is going, for a page that kept nothing.
+         */
+        LatestSignupOut: {
+            /** Status */
+            status: string;
+            account?: components["schemas"]["ChannelAccountOut"] | null;
+            /** Error */
+            error?: string | null;
+            /** Pages */
+            pages?: components["schemas"]["MessengerPageOut"][] | null;
+            /** Signup Token */
+            signup_token?: string | null;
+            /** Unavailable Notice */
+            unavailable_notice?: string | null;
+            /** Pick Id */
+            pick_id?: string | null;
+            /** Numbers */
+            numbers?: components["schemas"]["WhatsAppNumberOption"][] | null;
+            /** State */
+            state: string;
+            /** Channel */
+            channel: string;
+            /** Account Id */
+            account_id?: string | null;
+            /** Redirect Uri */
+            redirect_uri: string;
         };
         /**
          * LeadAssignmentMode
@@ -9768,6 +10039,70 @@ export interface components {
              */
             mark_reviewed: boolean;
         };
+        /** ReaderAnswer */
+        ReaderAnswer: {
+            /** Answer */
+            answer: string;
+        };
+        /** ReaderArticle */
+        ReaderArticle: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+            /** Category */
+            category?: string | null;
+            /** Answer Html */
+            answer_html: string;
+            /** Read Time */
+            read_time: string;
+            /** Related */
+            related: components["schemas"]["ReaderArticleLink"][];
+            /** Public Url */
+            public_url?: string | null;
+        };
+        /** ReaderArticleLink */
+        ReaderArticleLink: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+        };
+        /** ReaderArticleSummary */
+        ReaderArticleSummary: {
+            /** Slug */
+            slug: string;
+            /** Question */
+            question: string;
+            /** Excerpt */
+            excerpt: string;
+        };
+        /** ReaderAskRequest */
+        ReaderAskRequest: {
+            /** Question */
+            question: string;
+        };
+        /** ReaderHome */
+        ReaderHome: {
+            /** Topics */
+            topics: components["schemas"]["ReaderTopic"][];
+            /** Can Ask */
+            can_ask: boolean;
+        };
+        /** ReaderSite */
+        ReaderSite: {
+            /** Url */
+            url?: string | null;
+        };
+        /** ReaderTopic */
+        ReaderTopic: {
+            /** Name */
+            name: string;
+            /** Color */
+            color: string;
+            /** Articles */
+            articles: components["schemas"]["ReaderArticleSummary"][];
+        };
         /**
          * RefreshTokenRequest
          * @description Request to rotate a still-valid conversation token
@@ -10028,6 +10363,83 @@ export interface components {
             id: string;
             /** Shop Domain */
             shop_domain: string;
+        };
+        /**
+         * SignupProgressOut
+         * @description How far a login got, for the callback page: no account, only the channel,
+         *     its status (as SignupStatusOut's) and why it failed.
+         */
+        SignupProgressOut: {
+            /** Status */
+            status: string;
+            /** Channel */
+            channel?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** SignupResultOut */
+        SignupResultOut: {
+            /** Back */
+            back?: string | null;
+        };
+        /**
+         * SignupSessionIn
+         * @description What Meta's window told the page about a WhatsApp signup it set up
+         *     (the server reads them from the signup when it never heard).
+         */
+        SignupSessionIn: {
+            /** Waba Id */
+            waba_id?: string | null;
+            /** Phone Number Id */
+            phone_number_id?: string | null;
+            /**
+             * Ordinary
+             * @default false
+             */
+            ordinary: boolean;
+        };
+        /** SignupStartIn */
+        SignupStartIn: {
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "whatsapp" | "messenger" | "instagram";
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Account Id */
+            account_id?: string | null;
+            /** Variant */
+            variant?: string | null;
+            /** Params */
+            params?: {
+                [key: string]: unknown;
+            };
+            /** Path */
+            path?: string | null;
+        };
+        /**
+         * SignupStatusOut
+         * @description waiting (Meta's window is open), finishing, connected (with the account),
+         *     failed (with why), pick_page (Messenger: the Pages to choose from) or
+         *     pick_number (WhatsApp: the numbers to choose from, by pick_id).
+         */
+        SignupStatusOut: {
+            /** Status */
+            status: string;
+            account?: components["schemas"]["ChannelAccountOut"] | null;
+            /** Error */
+            error?: string | null;
+            /** Pages */
+            pages?: components["schemas"]["MessengerPageOut"][] | null;
+            /** Signup Token */
+            signup_token?: string | null;
+            /** Unavailable Notice */
+            unavailable_notice?: string | null;
+            /** Pick Id */
+            pick_id?: string | null;
+            /** Numbers */
+            numbers?: components["schemas"]["WhatsAppNumberOption"][] | null;
         };
         /**
          * SlackSettingsRequest
@@ -10948,6 +11360,37 @@ export interface components {
             waba_id?: string | null;
             /** Display Name */
             display_name?: string | null;
+        };
+        /**
+         * WhatsAppNumberOption
+         * @description A number a signup can be for, as the picker shows it (services/whatsapp_number_pick).
+         */
+        WhatsAppNumberOption: {
+            /** Id */
+            id: string;
+            /** Number */
+            number: string;
+            /** Name */
+            name: string;
+            /** Account */
+            account: string;
+            /** Status */
+            status: string;
+            /**
+             * Name In Review
+             * @default false
+             */
+            name_in_review: boolean;
+        };
+        /**
+         * WhatsAppNumberPickRequest
+         * @description The number the person chose from a signup's (services/whatsapp_number_pick).
+         */
+        WhatsAppNumberPickRequest: {
+            /** Pick Id */
+            pick_id: string;
+            /** Phone Number Id */
+            phone_number_id: string;
         };
         /**
          * WidgetAppCreate
@@ -12029,6 +12472,41 @@ export interface operations {
             };
         };
     };
+    connect_picked_whatsapp_number_api_v1_channels_meta_whatsapp_signup_number_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WhatsAppNumberPickRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelAccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     connect_messenger_api_v1_channels_meta_messenger_post: {
         parameters: {
             query?: never;
@@ -12224,6 +12702,233 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    signup_progress_api_v1_channels_meta_signup_results__state__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupProgressOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deliver_signup_result_api_v1_channels_meta_signup_results__state__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    signup_status_api_v1_channels_meta_signups__state__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignupStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_signup_api_v1_channels_meta_signups__state__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupStartIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_signup_api_v1_channels_meta_signups__state__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remember_signup_session_api_v1_channels_meta_signups__state__session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                state: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignupSessionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    latest_signup_api_v1_channels_meta_signups_latest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LatestSignupOut"];
                 };
             };
             /** @description Validation Error */
@@ -15297,9 +16002,44 @@ export interface operations {
             };
         };
     };
-    start_api_v1_sso__provider_key__start_get: {
+    discover_api_v1_sso_discover_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_api_v1_sso__provider_key__start_get: {
+        parameters: {
+            query?: {
+                connection?: string | null;
+            };
             header?: never;
             path: {
                 provider_key: string;
@@ -15328,12 +16068,50 @@ export interface operations {
             };
         };
     };
+    start_with_hint_api_v1_sso__provider_key__start_post: {
+        parameters: {
+            query?: {
+                connection?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["Body_start_with_hint_api_v1_sso__provider_key__start_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     callback_api_v1_sso__provider_key__callback_get: {
         parameters: {
             query?: {
                 code?: string | null;
                 state?: string | null;
                 error?: string | null;
+                admin_consent?: string | null;
             };
             header?: never;
             path: {
@@ -16189,6 +16967,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HelpCenterOpenLink"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_home_api_v1_help_center_reader_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHome"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_site_api_v1_help_center_reader_site_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderSite"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_article_page_api_v1_help_center_reader_articles__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderArticle"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reader_ask_api_v1_help_center_reader_ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderAskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderAnswer"];
                 };
             };
             /** @description Validation Error */

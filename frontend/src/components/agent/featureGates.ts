@@ -168,6 +168,14 @@ export const FEATURE_GATES = {
     description: 'AI help articles from conversations are on the Growth plan and up, with the help center.',
     bullets: ['Turns a team answer into a general FAQ', 'Leaves out the customer\'s details'],
   },
+  'widget-language': {
+    feature: 'widget_language',
+    newFlag: true,
+    name: 'Widget language',
+    title: 'Unlock Widget Language',
+    description: 'Show the chat widget in your customers\' language. On the Growth plan and up.',
+    bullets: ['13 languages, or each visitor\'s own', 'Right-to-left for Arabic', 'Every label, notice and button'],
+  },
 } as const
 
 export type GateKey = keyof typeof FEATURE_GATES

@@ -25,6 +25,7 @@ from app.api.help_center.domain import router as domain_router
 from app.api.help_center.faqs import router as faqs_router
 from app.api.help_center.generation import router as generation_router
 from app.api.help_center.open_link import router as open_link_router
+from app.api.help_center.reader import router as reader_router
 
 router = APIRouter()
 router.include_router(branding_router)
@@ -32,3 +33,4 @@ router.include_router(faqs_router)
 router.include_router(generation_router)
 router.include_router(domain_router)
 router.include_router(open_link_router)
+router.include_router(reader_router)

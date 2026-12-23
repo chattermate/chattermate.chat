@@ -26,24 +26,22 @@ from app.repositories.channels import AgentChannelConfigRepository
 logger = get_logger(__name__)
 
 
-def assign_sole_agent(db: Session, account: ChannelAccount) -> Optional[AgentChannelConfig]:
-    """Route a just-connected account to the organization's agent when it has
-    exactly one, so skipping the connect dialog's agent step doesn't leave the
-    channel silently unanswered. Existing routing, even a paused one, is left
-    alone, and with several agents the choice stays the customer's."""
+def assign_default_agent(db: Session, account: ChannelAccount) -> Optional[AgentChannelConfig]:
+    """Route a just-connected account to the organization's default agent (else
+    its oldest), so a new channel is answered straight away and skipping the
+    connect dialog's agent step doesn't leave it silent. Existing routing, even
+    a paused one, is left alone; the dialog can still change the agent."""
     configs = AgentChannelConfigRepository(db)
     if configs.get_by_account(account.id) is not None:
         return None
-    # Every agent counts, as in the dialog's picker: an Offline agent is still
-    # routed to, its chats just wait for the team
-    agents = AgentRepository(db).get_all_agents(account.organization_id)
-    if len(agents) != 1:
+    agent = AgentRepository(db).get_default_or_first_agent(account.organization_id)
+    if agent is None:
         return None
     try:
-        config = configs.set_agent(account.id, agents[0].id)
+        config = configs.set_agent(account.id, agent.id)
     except Exception:
         # The account is connected either way; the card asks for an agent
         logger.exception(f"Could not auto-assign an agent to channel account {account.id}")
         return None
-    logger.info(f"Routed channel account {account.id} to the org's only agent {agents[0].id}")
+    logger.info(f"Routed channel account {account.id} to agent {agent.id}")
     return config

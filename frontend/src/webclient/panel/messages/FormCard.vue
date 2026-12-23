@@ -23,6 +23,7 @@ import { computed, inject, nextTick, ref, useId } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import FormFields from '../screens/FormFields.vue'
 import { PANEL_COPY } from '../../copy'
+import { serverText } from '../../widget-language'
 import type { WidgetMessage } from '../../../types/widget'
 import type { WorkflowForm } from '../../../composables/useWorkflowScreens'
 
@@ -47,8 +48,8 @@ const submit = async () => {
 
 <template>
     <form class="message form-message cm-form-card" novalidate @submit.prevent="submit">
-        <p v-if="form.title" class="cm-form-card__title">{{ form.title }}</p>
-        <p v-if="form.description" class="cm-form-card__text">{{ form.description }}</p>
+        <p v-if="form.title" class="cm-form-card__title">{{ serverText(form.title) }}</p>
+        <p v-if="form.description" class="cm-form-card__text">{{ serverText(form.description) }}</p>
         <FormFields ref="fields" :fields="form.fields ?? []" :id-prefix="idPrefix" :disabled="isSubmittingForm || readOnly" />
         <button v-if="!readOnly" type="submit" class="cm-primary cm-press" :disabled="isSubmittingForm">
             {{ isSubmittingForm ? PANEL_COPY.submitting : (form.submit_button_text || PANEL_COPY.submit) }}

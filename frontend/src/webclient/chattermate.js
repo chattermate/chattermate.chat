@@ -9,6 +9,7 @@ import { frameBase } from './loader/frameAddress.js'
 import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
+import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
 /** @type {string} */
@@ -117,6 +118,8 @@ import {
     panel: { ...DEFAULT_FRAME }, // How the frame asks to be framed (pickPanelLook)
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
+    // The loader's words in the widget's language (loaderCopy.js), from its look
+    copy: { ...ENGLISH_LOADER_COPY },
   }
 
   // How long the page has to be in view before the panel's peek shows.
@@ -247,6 +250,14 @@ import {
     }
   }
 
+  // The launcher and the mobile top bar in the language the widget just sent.
+  function relabel() {
+    const launcher = document.getElementById(config.buttonId)
+    if (launcher) launcher.setAttribute('aria-label', controller && controller.isOpen() ? config.copy.closeChat : config.copy.openChat)
+    const title = document.querySelector('#chattermate-mobile-topbar .topbar-title')
+    if (title) title.textContent = config.copy.chat
+  }
+
   // The dashboard's look for the launcher: colour, chat style, placement and launcher
   // settings. From the frame's CUSTOMIZATION_UPDATE, or from the copy the last one
   // left in the site's storage (lookCache). Every field is checked here either way.
@@ -254,6 +265,9 @@ import {
     if (isValidHexColor(look.chat_bubble_color)) config.chatBubbleColor = look.chat_bubble_color
     config.panel = pickPanelLook(look.panel)
     if (typeof look.chat_style === 'string') config.chatStyle = look.chat_style
+    // The frame page's early look has words only for a language other than English;
+    // the widget's own update always has them
+    if (look.copy) config.copy = pickLoaderCopy(look.copy)
     applyDashboardDisplay(look.widget_display)
     applyDashboardLauncher(look.launcher, look.launcher_logo_url)
     // ASK_ANYTHING sits a little lower than the other styles (desktop only).
@@ -286,6 +300,8 @@ import {
     }
     applyLook(applied)
     earlyLook = { origin: event.origin, look: applied }
+    // The early look carries the launcher's words for a language other than English
+    relabel()
     updateStyles()
     revealWhenLogoReady()
   }
@@ -417,7 +433,6 @@ import {
   // The last load failed in a way that may have passed (a server error, a frame
   // that never answered): the next time the visitor opens the chat, try again.
   let retryOnOpen = false
-  const NOT_CONFIGURED = 'This chat widget is not currently configured. Please contact the website administrator to enable chat support.'
   // A frame of ours that this page's Content-Security-Policy refused (no frame-src
   // for us): the widget is then built inside the page instead (fallBackInPage).
   let frameRefusedByPolicy = false
@@ -1449,7 +1464,7 @@ import {
     button.classList.add('chattermate-pending')
     button.setAttribute('role', 'button')
     button.setAttribute('tabindex', '0')
-    button.setAttribute('aria-label', 'Open chat')
+    button.setAttribute('aria-label', config.copy.openChat)
     button.setAttribute('aria-expanded', 'false')
     button.innerHTML = `
       <span class="cm-ring"></span>
@@ -1489,6 +1504,7 @@ import {
       <h3 class="topbar-title">Chat</h3>
       <div style="width: 44px;"></div>
     `
+    mobileTopbar.querySelector('.topbar-title').textContent = config.copy.chat
 
     // Dimmed backdrop behind the centered Ask AI palette. Always in the DOM but only
     // visible in that mode (see updateStyles); clicking it closes, as users expect.
@@ -1554,6 +1570,7 @@ import {
       onClose: function () { if (isOpen) toggleChat({ returnFocus: true }) },
       // The chat when it has just become ready, otherwise the launcher
       refocus: function () { (iframe && widgetMounted ? iframe : button).focus() },
+      copy: function () { return config.copy },
     })
     function setWidgetStarting(starting) {
       widgetStarting = starting
@@ -1575,7 +1592,7 @@ import {
       backdrop.classList.toggle('active', isOpen)
       button.classList.toggle('active')
       showStartingState()
-      button.setAttribute('aria-label', isOpen ? 'Close chat' : 'Open chat')
+      button.setAttribute('aria-label', isOpen ? config.copy.closeChat : config.copy.openChat)
       button.setAttribute('aria-expanded', String(isOpen))
       mobileCloseButton.classList.toggle('active')
       applyPush()
@@ -1742,7 +1759,7 @@ import {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'chattermate-error-close';
-      closeBtn.setAttribute('aria-label', 'Close chat');
+      closeBtn.setAttribute('aria-label', config.copy.closeChat);
       closeBtn.textContent = '×';
       closeBtn.addEventListener('click', function () {
         if (isOpen) toggleChat();
@@ -1771,7 +1788,7 @@ import {
       // Title
       const title = document.createElement('h2');
       title.className = 'chattermate-error-title';
-      title.textContent = 'Chat Unavailable';
+      title.textContent = config.copy.chatUnavailable;
 
       // Message
       const messageEl = document.createElement('p');
@@ -1797,7 +1814,7 @@ import {
       footerText.target = '_blank';
       footerText.rel = 'noopener noreferrer';
       footerText.className = 'chattermate-error-footer-link';
-      footerText.textContent = 'Powered by ChatterMate';
+      footerText.textContent = config.copy.poweredBy;
       footer.appendChild(logoSvg);
       footer.appendChild(footerText);
 
@@ -1889,7 +1906,7 @@ import {
     }
 
     function showUnavailable() {
-      showLoadError('Chat is unavailable right now. Please try again later.')
+      showLoadError(config.copy.unavailableRetry)
       retryOnOpen = true
     }
 
@@ -1909,10 +1926,10 @@ import {
       if (frameRefusedByPolicy && fallBackInPage(frameSources())) return
       const host = window.location.hostname || 'this site'
       if (frameRefusedByPolicy) {
-        showLoadError('Chat couldn’t load on “' + host + '”: this page’s Content-Security-Policy blocks it. The site owner can allow it in the policy’s frame-src.')
+        showLoadError(withHost(config.copy.blockedByPolicy, host))
         return
       }
-      showLoadError('Chat couldn’t load on “' + host + '”. If the widget is limited to certain domains, add this one in its settings; otherwise check the widget ID.')
+      showLoadError(withHost(config.copy.couldNotLoad, host))
     }
 
     // The widget runs on our own origin, in a frame that asks for the visitor's token
@@ -1922,7 +1939,7 @@ import {
       if (iframe) return
       const src = frameUrl()
       if (!src) {
-        showLoadError(NOT_CONFIGURED)
+        showLoadError(config.copy.notConfigured)
         return
       }
       setWidgetStarting(true)
@@ -1931,7 +1948,7 @@ import {
       iframe = document.createElement('iframe')
       iframe.className = 'chattermate-iframe'
       // Screen readers announce a frame by its title.
-      iframe.title = 'Chat'
+      iframe.title = config.copy.chat
       // A srcdoc frame inherited this from the page; a real frame must be granted it.
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
@@ -2013,7 +2030,7 @@ import {
       }
       if (code === 'token_required') {
         removeToken()
-        showLoadError(NOT_CONFIGURED)
+        showLoadError(config.copy.notConfigured)
         return
       }
       showUnavailable()
@@ -2451,6 +2468,7 @@ import {
       // in its final colour, mode and position — no jump.
       applyLook(customData)
       lookCache().save(customData)
+      relabel()
 
       // Store chat initiation messages
       if (customData.chat_initiation_messages && Array.isArray(customData.chat_initiation_messages)) {

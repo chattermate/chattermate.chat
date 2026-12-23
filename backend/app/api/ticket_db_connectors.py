@@ -19,7 +19,7 @@ are encrypted at rest and never returned by any endpoint.
 
 import asyncio
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -39,7 +39,9 @@ from app.models.schemas.ticket_db_connector import (
 from app.models.ticket_db_connector import TicketDBConnector
 from app.models.user import User
 from app.api.tickets import require_any_permission
-from app.services.db_connector_service import DBConnectorConfig, first_hop, test_connection
+from app.services.db_connector_service import (
+    DBConnectorConfig, first_hop, is_exempt_first_hop, test_connection,
+)
 from app.services.ticket_access import check_ticketing_access
 
 logger = get_logger(__name__)
@@ -76,6 +78,14 @@ def _config_from_discover(payload, organization_id) -> DBConnectorConfig:
         ssh_private_key=payload.ssh_private_key,
         ssh_private_key_passphrase=payload.ssh_private_key_passphrase,
     )
+
+
+def _require_allowed_first_hop(
+    organization_id: UUID, ssh_enabled: bool, ssh_host: Optional[str], host: str, port: int,
+) -> None:
+    """400 when the outbound policy forbids the host this server would dial."""
+    if not is_exempt_first_hop(organization_id, ssh_enabled, host, port):
+        require_public_target(*first_hop(ssh_enabled, ssh_host, host))
 
 
 def _get_connector_or_404(db: Session, connector_id: UUID, user: User) -> TicketDBConnector:
@@ -123,7 +133,9 @@ async def discover_tables(
     """Pre-save connection test: connect with the given credentials and
     return the discoverable tables/columns for the allowlist picker."""
     check_ticketing_access(db, current_user.organization_id)
-    require_public_target(*first_hop(payload.ssh_enabled, payload.ssh_host, payload.host))
+    _require_allowed_first_hop(
+        current_user.organization_id, payload.ssh_enabled, payload.ssh_host, payload.host, payload.port
+    )
     return await _discover(_config_from_discover(payload, current_user.organization_id))
 
 
@@ -134,7 +146,9 @@ async def create_connector(
     db: Session = Depends(get_db),
 ):
     check_ticketing_access(db, current_user.organization_id)
-    require_public_target(*first_hop(payload.ssh_enabled, payload.ssh_host, payload.host))
+    _require_allowed_first_hop(
+        current_user.organization_id, payload.ssh_enabled, payload.ssh_host, payload.host, payload.port
+    )
     connector = TicketDBConnector(
         organization_id=current_user.organization_id,
         name=payload.name,
@@ -176,11 +190,13 @@ async def update_connector(
     check_ticketing_access(db, current_user.organization_id)
     connector = _get_connector_or_404(db, connector_id, current_user)
     data = payload.model_dump(exclude_unset=True)
-    require_public_target(*first_hop(
+    _require_allowed_first_hop(
+        current_user.organization_id,
         data.get("ssh_enabled", connector.ssh_enabled),
         data.get("ssh_host", connector.ssh_host),
         data.get("host", connector.host),
-    ))
+        data.get("port", connector.port),
+    )
     password = data.pop("password", None)
     if password:
         connector.encrypted_password = encrypt_api_key(password)

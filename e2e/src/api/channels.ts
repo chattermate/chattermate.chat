@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { env } from '../env'
 import type { ApiClient } from './client'
 import type { Schemas } from './types'
 
@@ -23,6 +25,16 @@ export function connectWhatsApp(api: ApiClient, phoneNumberId: string, accessTok
 /** Finishes WhatsApp Embedded Signup: the backend trades the code for a token and registers the number. */
 export function connectWhatsAppSignup(api: ApiClient, code: string, wabaId: string, phoneNumberId: string): Promise<ChannelAccount> {
   return connect(api, '/channels/meta/whatsapp/embedded-signup', { code, waba_id: wabaId, phone_number_id: phoneNumberId })
+}
+
+/** Opens Meta's WhatsApp signup window for the workspace, as its dashboard does (the
+ *  server keeps the login until it is finished); returns the login's state. */
+export async function openWhatsAppSignup(api: ApiClient): Promise<string> {
+  const state = randomUUID()
+  await api.post(`/channels/meta/signups/${state}`, {
+    data: { channel: 'whatsapp', redirect_uri: `${env.frontendUrl}/meta-oauth-callback.html` },
+  })
+  return state
 }
 
 export function connectMessenger(api: ApiClient, pageId: string, pageAccessToken: string, appSecret?: string): Promise<ChannelAccount> {
@@ -91,4 +103,9 @@ export async function listChannelAccounts(api: ApiClient): Promise<ChannelAccoun
 /** Routes a connected channel account's conversations to an AI agent. */
 export async function routeToAgent(api: ApiClient, accountId: string, agentId: string): Promise<void> {
   await api.post(`/channels/agent-config/${accountId}`, { data: { agent_id: agentId, is_active: true } })
+}
+
+/** Takes the agent off a channel account (a new one gets the default agent), so no agent answers it. */
+export async function clearAgent(api: ApiClient, accountId: string): Promise<void> {
+  await api.delete(`/channels/agent-config/${accountId}`)
 }

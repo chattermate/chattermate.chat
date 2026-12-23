@@ -35,6 +35,8 @@ export interface NavItem {
   show?: boolean
   /** 'account': a personal page, listed in the account menu, not the sidebar. */
   placement?: 'nav' | 'account'
+  /** Other pages the link stands for, reached from its own page (the editor behind Help center). */
+  alsoCovers?: string[]
 }
 
 export interface NavGroup {
@@ -53,17 +55,26 @@ export const NAV_SECTIONS = {
 export const PRIMARY_NAV_PATHS = ['/conversations', '/people', '/ai-agents', '/analytics']
 
 /** A nav link whose label is the page's own title, so the two never drift. */
-const link = (to: PagePath, icon: string, show: boolean, placement: NavItem['placement'] = 'nav'): NavItem => ({
+const link = (
+  to: PagePath,
+  icon: string,
+  show: boolean,
+  placement: NavItem['placement'] = 'nav',
+  alsoCovers?: string[],
+): NavItem => ({
   to,
   icon,
   label: pageTitle(to),
   show,
   placement,
+  ...(alsoCovers ? { alsoCovers } : {}),
 })
 
-/** Does a nav link cover this path? Its own page, or a page beneath it (/tickets/:id). */
+const coversPath = (to: string, path: string): boolean => path === to || path.startsWith(`${to}/`)
+
+/** Does a nav link cover this path? Its own page, a page beneath it (/tickets/:id), or one it stands for. */
 export const navItemCovers = (item: NavItem, path: string): boolean =>
-  !!item.to && (path === item.to || path.startsWith(`${item.to}/`))
+  !!item.to && [item.to, ...(item.alsoCovers ?? [])].some((to) => coversPath(to, path))
 
 export function useNavItems() {
   const { hasEnterpriseModule } = useEnterpriseFeatures()
@@ -83,7 +94,8 @@ export function useNavItems() {
           link('/tickets', 'tickets', canAccessPath('/tickets')),
           link('/people', 'people', canAccessPath('/people')),
           link('/knowledge', 'knowledge', canAccessPath('/knowledge')),
-          link('/faq', 'helpcenter', canAccessPath('/faq')),
+          // Every member reads it; editors reach the editor (/faq) from there
+          link('/help-center', 'helpcenter', canAccessPath('/help-center'), 'nav', ['/faq']),
           link('/analytics', 'analytics', canAccessPath('/analytics')),
         ],
       },

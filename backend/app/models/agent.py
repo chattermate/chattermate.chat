@@ -87,6 +87,9 @@ class AgentCustomization(Base):
     # default: it closes the session, so a human agent mid-handover would lose the
     # thread — operators opt in when that trade is right for them.
     allow_new_chat = Column(Boolean, default=False, nullable=False, server_default="false")
+    # The widget's "Browse the help center" row and its article questions. On by
+    # default; off keeps the help center for the team (they read it in the dashboard).
+    show_help_center_link = Column(Boolean, default=True, nullable=False, server_default="true")
 
     # Relationship
     agent = relationship("Agent", back_populates="customization")

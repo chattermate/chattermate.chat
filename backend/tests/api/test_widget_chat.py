@@ -1396,27 +1396,116 @@ class TestAgentHandlers:
         # Check for room event emission
         room_event_calls = [call for call in mock_sio.emit.call_args_list if call[0][0] == 'room_event']
         assert len(room_event_calls) > 0
-    
-    @pytest.mark.asyncio
-    async def test_handle_taken_over(self, mock_sio, monkeypatch):
-        """Test taken over handler"""
-        from app.api import widget_chat
-        
+
+
+class TestTakenOver:
+    """Only the person a conversation is assigned to may announce a takeover,
+    and the widget hears their own name and picture."""
+
+    @pytest.fixture
+    def takeover(self, db, mock_sio, monkeypatch, test_user, test_agent, test_customer, test_organization):
         monkeypatch.setattr(widget_chat, "sio", mock_sio)
-        
-        monkeypatch.setattr(widget_reply, "sio", mock_sio)
-        
-        monkeypatch.setattr(host_action_runtime, "sio", mock_sio)
-        
-        data = {"user_name": "Agent Smith", "session_id": "test_session"}
-        await widget_chat.handle_taken_over("test_sid", data)
-        
-        mock_sio.emit.assert_called_with(
+        serve_socket_db(monkeypatch, db)
+        conversation = SessionToAgent(
+            session_id=uuid4(), agent_id=test_agent.id, customer_id=test_customer.id,
+            organization_id=test_organization.id, user_id=test_user.id, status=SessionStatus.OPEN)
+        db.add(conversation)
+        db.commit()
+        mock_sio.get_session.return_value = {
+            "user_id": str(test_user.id), "organization_id": str(test_organization.id)}
+        return conversation
+
+    @staticmethod
+    def _widget_emits(mock_sio):
+        return [c for c in mock_sio.emit.call_args_list if c.args[0] == 'handle_taken_over']
+
+    @pytest.mark.asyncio
+    async def test_the_assigned_agent_announces_with_their_own_record(self, takeover, mock_sio, test_user):
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        mock_sio.emit.assert_called_once_with(
             'handle_taken_over',
-            data,
-            room="test_session",
-            namespace='/widget'
-        )
+            {'session_id': str(takeover.session_id), 'user_name': test_user.full_name, 'profile_picture': ''},
+            room=str(takeover.session_id), namespace='/widget')
+
+    @pytest.mark.asyncio
+    async def test_a_spoofed_name_or_picture_is_ignored(self, takeover, mock_sio, test_user, db):
+        test_user.profile_pic = "https://cdn.example.com/real.png"
+        db.commit()
+
+        await widget_chat.handle_taken_over("sid", {
+            "session_id": str(takeover.session_id),
+            "user_name": "Bank Security Team",
+            "profile_picture": "https://attacker.example/x.png",
+        })
+
+        payload = self._widget_emits(mock_sio)[0].args[1]
+        assert payload['user_name'] == test_user.full_name
+        assert payload['profile_picture'] == "https://cdn.example.com/real.png"
+
+    @pytest.mark.asyncio
+    async def test_an_agent_of_another_org_is_refused(self, takeover, mock_sio, db, test_user):
+        other_org = Organization(name="Other Org", domain="other.com", timezone="UTC")
+        db.add(other_org)
+        db.commit()
+        outsider = User(id=uuid4(), organization_id=other_org.id, email="out@other.com",
+                        full_name="Outsider", hashed_password="x", is_active=True)
+        db.add(outsider)
+        db.commit()
+        mock_sio.get_session.return_value = {
+            "user_id": str(outsider.id), "organization_id": str(other_org.id)}
+
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        assert self._widget_emits(mock_sio) == []
+
+    @pytest.mark.asyncio
+    async def test_a_session_of_another_org_is_refused(self, takeover, mock_sio, db):
+        """The assignee's socket says another org than the conversation's."""
+        mock_sio.get_session.return_value = {
+            **mock_sio.get_session.return_value, "organization_id": str(uuid4())}
+
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        assert self._widget_emits(mock_sio) == []
+
+    @pytest.mark.asyncio
+    async def test_a_teammate_it_is_not_assigned_to_is_refused(self, takeover, mock_sio, db, test_organization):
+        teammate = User(id=uuid4(), organization_id=test_organization.id, email="mate@test.com",
+                        full_name="Teammate", hashed_password="x", is_active=True)
+        db.add(teammate)
+        db.commit()
+        mock_sio.get_session.return_value = {
+            "user_id": str(teammate.id), "organization_id": str(test_organization.id)}
+
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        assert self._widget_emits(mock_sio) == []
+
+    @pytest.mark.asyncio
+    async def test_a_deactivated_assignee_is_refused(self, takeover, mock_sio, db, test_user):
+        test_user.is_active = False
+        db.commit()
+
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        assert self._widget_emits(mock_sio) == []
+
+    @pytest.mark.asyncio
+    async def test_a_socket_without_a_session_is_refused(self, takeover, mock_sio):
+        mock_sio.get_session.return_value = None
+
+        await widget_chat.handle_taken_over("sid", {"session_id": str(takeover.session_id)})
+
+        assert self._widget_emits(mock_sio) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("data", [{}, {"session_id": ""}, {"session_id": "not-a-uuid"},
+                                      {"session_id": 42}, {"session_id": str(uuid4())}, None])
+    async def test_a_missing_or_invalid_session_id_is_refused(self, takeover, mock_sio, data):
+        await widget_chat.handle_taken_over("sid", data)
+
+        assert self._widget_emits(mock_sio) == []
 
 
 class TestRatingSubmission:

@@ -16,6 +16,8 @@ limitations under the License.
 
 import type { ChatStyle, WidgetPosition } from './agent'
 import type { Message, ShopifyProductImage } from './chat'
+import { PANEL_COPY } from '../webclient/copy'
+import { serverError } from '../webclient/widget-language'
 
 /** A product card in a widget message, as the shop tools send it. */
 import type { QuickAction } from '../webclient/quick-actions'
@@ -168,14 +170,14 @@ export const isValidEmail = (email: string): boolean => {
 export const getErrorMessage = (error: SocketError): string => {
     switch(error.type) {
         case 'connection_error':
-            return 'Unable to connect. Please try again later.'
+            return PANEL_COPY.connectFailed
         case 'auth_error':
-            return 'Authentication failed. Please refresh the page.'
+            return PANEL_COPY.authFailed
         case 'chat_error':
-            return 'Unable to send message. Please try again.'
+            return PANEL_COPY.sendFailed
         case 'ai_config_missing':
-            return 'Chat service is currently unavailable.'
+            return PANEL_COPY.serviceUnavailable
         default:
-            return error.error || 'Something went wrong. Please try again.'
+            return error.error ? serverError(error.error) : PANEL_COPY.genericError
     }
 }

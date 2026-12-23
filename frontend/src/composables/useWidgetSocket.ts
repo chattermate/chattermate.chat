@@ -23,6 +23,8 @@ import { widgetEnv } from '../webclient/widget-env'
 import { livePresence, type WidgetPresence } from '../utils/widgetPresence'
 import { localTokenStore, readTokenClaims } from './useConversationToken'
 import { currentHostPage, isFramed } from '../webclient/frame-session'
+import { PANEL_COPY } from '../webclient/copy'
+import { formatLocale } from '../webclient/widget-language'
 import type { Message } from '@/types/chat'
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'failed'
@@ -57,6 +59,12 @@ export const alreadyShown = (shown: Message[], fromHistory: Message): boolean =>
 /** The browser's preferred languages, at most five, most preferred first. */
 export const browserLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] =>
     (nav.languages?.length ? [...nav.languages] : [nav.language]).filter(Boolean).slice(0, 5)
+
+/** The languages status cards are written in: the widget's own first, when it has one. */
+export const cardLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] => {
+    const own = formatLocale()
+    return (own ? [own, ...browserLanguages(nav)] : browserLanguages(nav)).slice(0, 5)
+}
 
 /**
  * `panel`: this socket is the widget panel's, which draws live steps, status cards
@@ -196,8 +204,8 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             auth.widget_id = widgetIdAuth
         }
         if (panel) auth.panel = true
-        // The visitor's languages, most preferred first: status cards are written in the first the server has
-        auth.languages = browserLanguages()
+        // The widget's language, then the visitor's: status cards are written in the first the server has
+        auth.languages = cardLanguages()
         // Host page embedding the widget, recorded server-side on lead capture
         // (lead_source.page_url). A framed widget is told it by the loader; a srcdoc
         // one (older loaders) can read its same-origin parent; else the referrer.
@@ -386,7 +394,8 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
         socket.on('handle_taken_over', (data: { session_id: string, user_name: string, profile_picture?: string }) => {
             // Add system message for takeover
             messages.value.push({
-                message: `${data.user_name} joined the conversation`,
+                message: PANEL_COPY.joined(data.user_name),
+                joinedBy: data.user_name,
                 message_type: 'system',
                 created_at: new Date().toISOString(),
                 session_id: data.session_id
@@ -610,7 +619,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
     const handleRatingSubmitted = (data: { success: boolean, message: string }) => {
         if (data.success) {
             messages.value.push({
-                message: 'Thank you for your feedback!',
+                message: PANEL_COPY.feedbackThanks,
                 message_type: 'system',
                 created_at: new Date().toISOString(),
                 session_id: ''

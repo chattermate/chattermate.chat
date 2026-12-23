@@ -472,6 +472,21 @@ def test_allow_new_chat_round_trips(client, db, test_agent):
     ).first()
     assert stored.allow_new_chat is True
 
+
+def test_show_help_center_link_round_trips(client, db, test_agent):
+    """On unless switched off; off keeps the help center out of the widget."""
+    default = CustomizationCreate().model_dump()
+    assert client.post(f"/api/agents/{test_agent.id}/customization", json=default).json()["show_help_center_link"] is True
+
+    payload = CustomizationCreate(show_help_center_link=False).model_dump()
+    response = client.post(f"/api/agents/{test_agent.id}/customization", json=payload)
+    assert response.status_code == 200
+    assert response.json()["show_help_center_link"] is False
+
+    db.expire_all()
+    stored = db.query(AgentCustomization).filter(AgentCustomization.agent_id == test_agent.id).first()
+    assert stored.show_help_center_link is False
+
 # Tests for create_agent endpoint
 def test_create_agent_success(
     client,

@@ -26,6 +26,21 @@ export class MetaLoginWindow {
     })
   }
 
+  /**
+   * Back on Meta's last page instead of its "Continue to feature setup": a
+   * phone's tab with nothing to go back to closes, sending nothing back.
+   */
+  async closeWithoutContinuing(): Promise<void> {
+    await step("Back out of Meta's window without continuing", async () => {
+      await this.page.close()
+    })
+  }
+
+  /** What the callback page says when it couldn't close itself: how the server's finish went. */
+  callbackSays(): Locator {
+    return this.page.getByRole('status')
+  }
+
   /** The callback page's way back, shown when it couldn't close itself. */
   backToChatterMate(): Locator {
     return this.page.getByRole('link', { name: 'Back to ChatterMate' })
@@ -74,4 +89,13 @@ export async function cutOffMetaLogin(context: BrowserContext): Promise<void> {
  */
 export async function pickInMeta(context: BrowserContext, nodes: string[]): Promise<void> {
   await context.addCookies([{ name: 'e2e_meta_owns', value: encodeURIComponent(nodes.join(',')), url: env.fakeExternalsUrl }])
+}
+
+/**
+ * From now on the number set up in Meta's window is one linked from the
+ * WhatsApp Business app on the owner's phone, as Meta's coexistence flow
+ * does, rather than a new number. Only this test's browser is affected.
+ */
+export async function linkFromBusinessAppInMeta(context: BrowserContext): Promise<void> {
+  await context.addCookies([{ name: 'e2e_meta_on_business_app', value: '1', url: env.fakeExternalsUrl }])
 }

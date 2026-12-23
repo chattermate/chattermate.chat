@@ -31,6 +31,12 @@ class RateLimitConfig:
     INSTRUCTION_GEN_WINDOW = 86400  # 24 hours in seconds
     INSTRUCTION_GEN_PREFIX = "gen_instruct"
     
+    # The login page's company sign-in lookup (POST /sso/discover), per client IP:
+    # a person types a few addresses; a script listing domains is stopped
+    SSO_DISCOVER_LIMIT = 30  # requests
+    SSO_DISCOVER_WINDOW = 60  # seconds
+    SSO_DISCOVER_PREFIX = "sso_discover"
+
     # Add more rate limit configurations here as needed
     # Example:
     # CHAT_MESSAGE_LIMIT = 100

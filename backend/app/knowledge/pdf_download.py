@@ -16,9 +16,8 @@ limitations under the License.
 
 """SSRF-guarded download of a knowledge PDF from a user-supplied URL."""
 
-import httpx
-
 from app.core.config import settings
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.pdf_limits import PdfRefused
 from app.knowledge.url_safety import safe_stream
 
@@ -46,7 +45,7 @@ def download_pdf(url: str, dest_path: str, max_bytes: int = MAX_PDF_SIZE) -> str
     ``max_bytes`` and httpx.HTTPStatusError for a non-2xx answer; the caller
     owns cleaning up a partially written ``dest_path``.
     """
-    with httpx.Client(
+    with crawler_http_client(
         timeout=settings.KB_TIMEOUT, verify=settings.VERIFY_SSL_CERTIFICATES
     ) as client, safe_stream(client, url) as response:
         response.raise_for_status()

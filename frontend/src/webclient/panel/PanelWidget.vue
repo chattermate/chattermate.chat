@@ -42,6 +42,7 @@ import { uiLayer } from '../ui-layer'
 import { usePanelVisibility } from '../../composables/usePanelVisibility'
 import { usePanelActivity, usePanelCascade, usePanelExpand } from '../../composables/usePanelHostMotion'
 import { postToHost } from '../host-bridge'
+import { widgetLanguage } from '../widget-language'
 // The shared widget surface first (markdown, message rows, header name); the panel's own rules build on it
 import '../widget-surface.css'
 import '../widget-panel.css'
@@ -144,6 +145,8 @@ const rootStyle = computed(() => ({
         v-if="widgetId || showBlocked"
         class="chat-container cm-surface cm-ui-2"
         :style="rootStyle"
+        :lang="widgetLanguage.locale"
+        :dir="widgetLanguage.dir"
     >
         <template v-if="useAskAiPanel && !showBlocked">
             <StatusBanner />

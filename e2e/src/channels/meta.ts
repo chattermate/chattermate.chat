@@ -123,6 +123,53 @@ export async function signUpWhatsAppNumber(api: ApiClient, phoneNumberId = digit
   })
 }
 
+/** A business on Meta with a new WhatsApp number and its WhatsApp Business Account (see fake-externals). */
+export interface MetaBusiness {
+  id: string
+  phoneNumberId: string
+  wabaId: string
+}
+
+/** A business whose number and account are set up in Meta's window (pickInMeta them). */
+export function metaBusiness(): MetaBusiness {
+  const phoneNumberId = digits(15)
+  const wabaId = digits(15)
+  return { id: `biz.${phoneNumberId}.${wabaId}`, phoneNumberId, wabaId }
+}
+
+/** Meta's word that the business just shared its WhatsApp account with ChatterMate
+ *  (account_update PARTNER_ADDED), as of `at`: it names no login of ours. */
+export async function metaSaysAccountShared(request: APIRequestContext, business: MetaBusiness, at: Date): Promise<void> {
+  await step(`Meta says business ${business.id} shared its WhatsApp account`, async () => {
+    await metaSaysOfAccount(request, business, at, 'PARTNER_ADDED')
+  })
+}
+
+/**
+ * Meta's word that a business granted our app its permissions: every signup,
+ * also one sharing an account that was shared with us before (Meta then
+ * doesn't say it was shared).
+ */
+export async function metaSaysAppInstalled(request: APIRequestContext, business: MetaBusiness, at: Date): Promise<void> {
+  await step(`Meta says business ${business.id} installed our app`, async () => {
+    await metaSaysOfAccount(request, business, at, 'PARTNER_APP_INSTALLED', { partner_app_id: env.metaAppId })
+  })
+}
+
+async function metaSaysOfAccount(
+  request: APIRequestContext, business: MetaBusiness, at: Date, event: string, info: Record<string, string> = {},
+): Promise<void> {
+  await deliverMeta(request, {
+    object: 'whatsapp_business_account',
+    entry: [{
+      id: business.id,
+      time: Math.floor(at.getTime() / 1000),
+      changes: [{ field: 'account_update', value: {
+        event, waba_info: { waba_id: business.wabaId, owner_business_id: business.id, ...info } } }],
+    }],
+  })
+}
+
 /**
  * Meta stopped accepting the account's access, as after a reply Meta refused
  * (see needs-reconnect.spec.ts for that journey): its dialog offers Reconnect.

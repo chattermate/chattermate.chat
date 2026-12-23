@@ -16,7 +16,7 @@ limitations under the License.
 
 import api from './api'
 import { apiPath } from '@/config/api'
-import type { SignupChannel } from '@/utils/metaSdk'
+import type { ServerSignupSession, SignupChannel } from '@/utils/metaSdk'
 
 // Types
 export type ChannelType =
@@ -106,6 +106,54 @@ export interface MessengerSignupPages {
   signup_token: string
   /** Why a Page ticked in Meta's popup isn't in the list, and the fix */
   unavailable_notice?: string | null
+}
+
+/** ready; connected (here: choosing it reconnects it); elsewhere (another workspace's); not_verified */
+export type WhatsAppNumberState = 'ready' | 'connected' | 'elsewhere' | 'not_verified'
+
+/** A number a WhatsApp signup can be for (backend services/whatsapp_number_pick). */
+export interface WhatsAppNumberOption {
+  id: string
+  number: string
+  name: string
+  /** Its WhatsApp Business Account's name, to tell numbers on several apart */
+  account: string
+  status: WhatsAppNumberState
+  name_in_review: boolean
+}
+
+/** A signup that can be for several numbers: the customer chooses one, by pick_id. */
+export interface WhatsAppNumberChoice {
+  pick_id: string
+  numbers: WhatsAppNumberOption[]
+}
+
+/** How a one-click login the server finishes is going (backend api/channels/meta_signups). */
+export type MetaSignupStatus =
+  | { status: 'waiting' | 'finishing' }
+  | { status: 'connected'; account: ChannelAccount }
+  | { status: 'failed'; error: string }
+  | ({ status: 'pick_page' } & MessengerSignupPages)
+  | ({ status: 'pick_number' } & WhatsAppNumberChoice)
+
+/** The person's last login, for a page that kept nothing (a phone reloaded it). */
+export type LatestMetaSignup = MetaSignupStatus & {
+  state: string
+  channel: SignupChannel
+  account_id: string | null
+  redirect_uri: string
+}
+
+/** Starting a login the server is to finish. */
+export interface MetaSignupStart {
+  channel: SignupChannel
+  redirect_uri: string
+  account_id?: string | null
+  /** An extension's other way through it, with what was chosen for it */
+  variant?: string | null
+  params?: Record<string, unknown>
+  /** This page, for Meta's window's way back */
+  path?: string
 }
 
 /** How to fix what stops a number sending (backend whatsapp_send_problems) */
@@ -322,6 +370,12 @@ const channelsService = {
   },
 
   /** Step 2: connect the picked Page; the backend uses the token it sealed, not ours */
+  /** Connect the number chosen from a WhatsApp signup's (only one it offered). */
+  async connectPickedWhatsAppNumber(payload: { pick_id: string; phone_number_id: string }): Promise<ChannelAccount> {
+    const response = await api.post('/channels/meta/whatsapp/signup/number', payload)
+    return response.data
+  },
+
   async connectMessengerSignup(payload: { signup_token: string; page_id: string }): Promise<ChannelAccount> {
     const response = await api.post('/channels/meta/messenger/signup/connect', payload)
     return response.data
@@ -329,6 +383,46 @@ const channelsService = {
 
   /** Connect an Instagram account via Instagram Login. One account per login,
    * so unlike Messenger this is a single step with nothing to pick. */
+  /** Note a one-click login opening, for the server to finish whatever happens to this page. */
+  async startMetaSignup(state: string, body: MetaSignupStart): Promise<void> {
+    await api.post(`/channels/meta/signups/${state}`, body)
+  },
+
+  /** How a login the server finishes is going; null once it isn't kept. */
+  async metaSignupStatus(state: string): Promise<MetaSignupStatus | null> {
+    try {
+      return (await api.get<MetaSignupStatus>(`/channels/meta/signups/${state}`)).data
+    } catch (error: any) {
+      if (error?.response?.status === 404) return null
+      throw error
+    }
+  },
+
+  /** What Meta's window said about the WhatsApp number it set up. */
+  async tellMetaSignup(state: string, session: ServerSignupSession): Promise<void> {
+    await api.post(`/channels/meta/signups/${state}/session`, session)
+  },
+
+  /** What Meta's window brought back, heard here: the server keeps the first one it gets. */
+  async deliverMetaSignup(state: string, result: { code: string | null; error: string | null }): Promise<void> {
+    await api.post(`/channels/meta/signup-results/${state}`, result)
+  },
+
+  /** The person's last login, while it is kept and its end unseen; null when there is none. */
+  async latestMetaSignup(): Promise<LatestMetaSignup | null> {
+    try {
+      return (await api.get<LatestMetaSignup>('/channels/meta/signups/latest')).data
+    } catch (error: any) {
+      if (error?.response?.status === 404) return null
+      throw error
+    }
+  },
+
+  /** How the login went has been shown. */
+  async forgetMetaSignup(state: string): Promise<void> {
+    await api.delete(`/channels/meta/signups/${state}`)
+  },
+
   async connectInstagramLogin(code: string, redirectUri: string): Promise<ChannelAccount> {
     const response = await api.post('/channels/meta/instagram/login/connect', {
       code,

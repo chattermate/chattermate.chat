@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
 from app.core.logger import get_logger
-from app.core.outbound_policy import pin_outbound_target
+from app.core.outbound_policy import is_allowed_database, pin_outbound_target
 from app.core.security import decrypt_api_key
 
 logger = get_logger(__name__)
@@ -212,6 +212,12 @@ def first_hop(ssh_enabled: bool, ssh_host: Optional[str], host: Optional[str]) -
     return host, "Database host"
 
 
+def is_exempt_first_hop(organization_id: Optional[UUID], ssh_enabled: bool, host: str, port: int) -> bool:
+    """A direct connection to an internal database the operator allowed this
+    organization. An SSH host is never exempt."""
+    return not ssh_enabled and is_allowed_database(organization_id, host, port)
+
+
 @contextmanager
 def _connection(config: DBConnectorConfig):
     """Yield a read-only DB connection, opening an SSH tunnel first when the
@@ -220,7 +226,9 @@ def _connection(config: DBConnectorConfig):
     isolated."""
     # Vetted on every connect, not only on save, and the vetted address is
     # the one dialled: DNS can change, even between two lookups.
-    pinned = pin_outbound_target(*first_hop(config.ssh_enabled, config.ssh_host, config.host))
+    pinned = None
+    if not is_exempt_first_hop(config.organization_id, config.ssh_enabled, config.host, config.port):
+        pinned = pin_outbound_target(*first_hop(config.ssh_enabled, config.ssh_host, config.host))
     if config.ssh_enabled:
         if not config.ssh_host or not config.ssh_username:
             raise ValueError("SSH tunnel is enabled but host/username are missing")
