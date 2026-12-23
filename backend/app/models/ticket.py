@@ -80,6 +80,7 @@ class TicketSource(_ValueStrEnum):
     HUMAN_AGENT = "human_agent"
     MANUAL = "manual"
     API = "api"
+    FORM = "form"
 
 
 class ResolutionOutcome(_ValueStrEnum):
@@ -140,7 +141,7 @@ TICKET_STATUS_TRANSITIONS = {
 class Ticket(Base):
     """A native support ticket — the aggregate root of the AI-first ticketing
     feature. Decoupled from chat sessions: a ticket may aggregate 0..n linked
-    sessions via TicketSession; a session spawns at most one native ticket.
+    sessions via TicketSession, and a session may have raised several tickets.
 
     Status/priority/source/outcome columns are plain strings (values from the
     str enums above, mirroring faq_generation_jobs) so new values never need an

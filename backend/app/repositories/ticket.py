@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.logger import get_logger
@@ -116,14 +117,20 @@ class TicketRepository:
             .first()
         )
 
+    def in_session(self, session_id: UUID) -> List[Ticket]:
+        """The tickets linked to a chat session, newest first."""
+        return self._in_session(session_id).all()
+
     def get_by_session(self, session_id: UUID) -> Optional[Ticket]:
-        """The native ticket linked to a chat session (at most one)."""
+        """The newest ticket linked to a chat session."""
+        return self._in_session(session_id).first()
+
+    def _in_session(self, session_id: UUID):
         return (
             self.db.query(Ticket)
             .join(TicketSession, TicketSession.ticket_id == Ticket.id)
             .filter(TicketSession.session_id == session_id)
-            .order_by(Ticket.created_at.desc())
-            .first()
+            .order_by(Ticket.created_at.desc(), Ticket.ticket_number.desc())
         )
 
     def numbered_in_session(self, session_id: UUID, ticket_number: int) -> Optional[Ticket]:
@@ -446,11 +453,17 @@ class TicketSettingsRepository:
 
     def get_or_create(self, organization_id: UUID) -> OrganizationTicketSettings:
         settings = self.get(organization_id)
-        if settings is None:
-            settings = OrganizationTicketSettings(organization_id=organization_id)
-            self.db.add(settings)
-            self.db.commit()
-            self.db.refresh(settings)
+        if settings is not None:
+            return settings
+        settings = OrganizationTicketSettings(organization_id=organization_id)
+        try:
+            with self.db.begin_nested():
+                self.db.add(settings)
+        except IntegrityError:
+            # Another request made them at the same moment
+            return self.get(organization_id)
+        self.db.commit()
+        self.db.refresh(settings)
         return settings
 
 

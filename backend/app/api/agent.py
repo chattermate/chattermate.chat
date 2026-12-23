@@ -40,7 +40,7 @@ from app.agents.guardrail_policy import DEFAULT_GUARDRAIL_PROMPT
 from app.models.schemas.agent_customization import CustomizationCreate, CustomizationResponse, customization_schema
 from uuid import UUID
 from app.core.config import settings
-from app.services import launcher, telegram_webhooks
+from app.services import customization_keys, launcher, telegram_webhooks
 from app.services.agent_copy import duplicate_agent, other_agent_uses_photo
 from app.services.agent_quota import check_agent_quota
 from app.services.agent_removal import LastAgentError, delete_agent, removal_impact
@@ -582,10 +582,11 @@ async def create_agent_customization(
         # Verify organization access
         verify_agent_access(agent, auth_info)
 
-        # Get existing customization or create new one
+        # Get existing customization or create new one. Locked: the metadata is
+        # read, changed and written back, and keys saved apart change it too.
         db_customization = db.query(AgentCustomization).filter(
             AgentCustomization.agent_id == agent_id
-        ).first()
+        ).with_for_update().first()
 
         if 'customization_metadata' in customization_data.model_fields_set:
             stored_metadata = db_customization.customization_metadata if db_customization else None
@@ -593,7 +594,7 @@ async def create_agent_customization(
                 db,
                 auth_info["organization_id"],
                 stored_metadata,
-                customization_data.customization_metadata,
+                customization_keys.keep_saved_apart(stored_metadata, customization_data.customization_metadata),
             )
 
         if db_customization:

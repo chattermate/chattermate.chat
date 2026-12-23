@@ -271,6 +271,19 @@ async def get_ticket_by_session(
     return _ticket_out(service, ticket)
 
 
+@router.get("/in-session/{session_id}", response_model=List[TicketOut])
+async def list_tickets_in_session(
+    session_id: UUID,
+    current_user: User = Depends(view_tickets),
+    db: Session = Depends(get_db),
+):
+    """Every ticket raised in a conversation, newest first."""
+    check_ticketing_access(db, current_user.organization_id)
+    service = _service(db)
+    return [_ticket_out(service, ticket) for ticket in service.repo.in_session(session_id)
+            if ticket.organization_id == current_user.organization_id]
+
+
 @router.get("/draft-from-session/{session_id}")
 async def draft_from_session(
     session_id: UUID,

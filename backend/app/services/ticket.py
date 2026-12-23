@@ -110,6 +110,12 @@ def render_customer_template(template: str, customer_name: Optional[str], displa
     )
 
 
+def foremost_ticket(tickets: List[Ticket]) -> Optional[Ticket]:
+    """Of a chat's tickets (newest first), the one to show where only one fits:
+    the newest that is still open, else the newest."""
+    return next((t for t in tickets if str(t.status) in OPEN_TICKET_STATUSES), tickets[0] if tickets else None)
+
+
 class TicketService:
     """Ticket lifecycle. Every mutation writes a TicketActivity row — the
     activity table is the audit trail, never bypass it."""
@@ -144,6 +150,7 @@ class TicketService:
         group_id: Optional[UUID] = None,
         created_by_user_id: Optional[UUID] = None,
         link_session_customer: bool = True,
+        auto_triage: bool = True,
     ) -> Tuple[Ticket, List[Tuple[Ticket, float]]]:
         """Create a ticket, link its session, mirror the legacy session
         columns, and enqueue triage. Returns (ticket, possible_duplicates).
@@ -154,7 +161,9 @@ class TicketService:
 
         link_session_customer=False keeps the session's customer off the
         ticket: a widget visitor bound to a customer by an email they only
-        typed must not hand the investigator that customer's identity."""
+        typed must not hand the investigator that customer's identity.
+
+        auto_triage=False starts no AI run by itself, whatever the settings say."""
         settings = self.settings_repo.get_or_create(organization_id)
 
         if customer_id is None and customer_email:
@@ -223,7 +232,7 @@ class TicketService:
             self.repo.link_session(ticket.id, session_record.session_id)
             self._mirror_session_columns(session_record, ticket)
 
-        if settings.auto_investigate_on_create:
+        if auto_triage and settings.auto_investigate_on_create:
             self.enqueue_run(
                 ticket,
                 run_type=InvestigationRunType.TRIAGE,
@@ -272,12 +281,19 @@ class TicketService:
             logger.error(f"Failed to mirror ticket columns onto session: {e}")
 
     def _sync_linked_sessions(self, ticket: Ticket) -> None:
+        """Bring the mirror of each chat this ticket is linked to up to date. In
+        a chat with several tickets it shows the newest open one."""
         session_repo = SessionToAgentRepository(self.db)
         for sid in self.repo.get_session_ids(ticket.id):
             record = session_repo.get_session(sid)
-            if record is not None and record.integration_type == NATIVE_INTEGRATION_TYPE:
-                record.ticket_status = str(ticket.status)
-                record.ticket_priority = str(ticket.priority)
+            if record is None or record.integration_type != NATIVE_INTEGRATION_TYPE:
+                continue
+            shown = foremost_ticket(self.repo.in_session(sid)) or ticket
+            if record.ticket_id != shown.display_number:
+                self._mirror_session_columns(record, shown)
+            else:
+                record.ticket_status = str(shown.status)
+                record.ticket_priority = str(shown.priority)
         self.db.flush()
 
     async def build_session_transcript(
