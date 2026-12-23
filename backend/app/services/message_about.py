@@ -21,12 +21,12 @@ product's handle is taken from it, and the agent reads that as fenced data.
 
 import asyncio
 import re
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 from app.agents.guardrail_policy import visitor_data_block
 from app.core.logger import get_logger
 from app.services import reply_ui
-from app.services.visitor_page import PRODUCT_HANDLE_PATTERN, PRODUCT_SEARCH_HINT
+from app.services.visitor_page import PAGE_SESSION_KEY, PRODUCT_HANDLE_PATTERN, PRODUCT_SEARCH_HINT, product_handle
 
 logger = get_logger(__name__)
 
@@ -73,7 +73,7 @@ async def named_about(session: dict, value: Any) -> Optional[dict]:
     try:
         product = await asyncio.wait_for(
             asyncio.to_thread(reply_ui.about_product, str(session.get('agent_id')), str(session.get('org_id')),
-                              about['handle']),
+                              about['handle'], str(session.get('session_id'))),
             STORE_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         logger.warning("The store took too long to name the product a message is about")
@@ -89,6 +89,13 @@ def set_about(session: dict, about: Optional[dict]) -> None:
         session[ABOUT_SESSION_KEY] = about
     else:
         session.pop(ABOUT_SESSION_KEY, None)
+
+
+def products_in_view(session: dict) -> List[str]:
+    """The handles of the products the visitor's page and message are about."""
+    page = session.get(PAGE_SESSION_KEY) or {}
+    about = session.get(ABOUT_SESSION_KEY) or {}
+    return [handle for handle in (product_handle(page.get('url')), about.get('handle')) if handle]
 
 
 def about_attributes(session: dict) -> dict:

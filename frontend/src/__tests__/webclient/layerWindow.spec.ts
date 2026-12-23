@@ -32,6 +32,13 @@ describe('the window size a chat UI layer asks for', () => {
         else expect(size.height).toBeGreaterThan(100)
     })
 
+    it('says a phone gets a sheet only when told exactly that', () => {
+        const size = { width: 420, height: 470 }
+        expect(pickLayerWindow({ ...size, phone: 'sheet' })).toEqual({ ...size, phone: 'sheet' })
+        expect(pickLayerWindow({ ...size, phone: 'sheet;}' })).toEqual(size)
+        expect(pickLayerWindow({ phone: 'sheet' })).toBeNull()
+    })
+
     it.each([null, undefined, 'wide', {}, { width: 420 }, { width: '420', height: '470' }, { width: NaN, height: 470 },
         { width: 420, height: '1px;}body{display:none' }])('%o is the usual window', (input) => {
         expect(pickLayerWindow(input)).toBeNull()

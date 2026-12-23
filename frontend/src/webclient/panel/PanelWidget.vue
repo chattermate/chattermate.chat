@@ -42,6 +42,7 @@ import { layerOpensChat, uiLayer } from '../ui-layer'
 import { usePanelVisibility } from '../../composables/usePanelVisibility'
 import { usePanelActivity, usePanelCascade, usePanelExpand } from '../../composables/usePanelHostMotion'
 import { useContentHeight } from '../../composables/useContentHeight'
+import { usePhoneSheet } from '../../composables/usePhoneSheet'
 import { postToHost } from '../host-bridge'
 import { widgetLanguage } from '../widget-language'
 // The shared widget surface first (markdown, message rows, header name); the panel's own rules build on it
@@ -93,7 +94,8 @@ watch(awaitingEmail, (awaiting, wasAwaiting) => {
 })
 
 const { report, focusIfShown } = usePanelVisibility(ctrl.hostVisible, {
-    focus: focusField,
+    // A sheet shows what can be tapped first: a keyboard would cover it
+    focus: () => { if (!isSheet.value) focusField() },
     onHide: () => list.value?.remember(),
     onShow: () => list.value?.restore(),
 })
@@ -147,8 +149,13 @@ watch(showEmailCard, (shown) => {
 
 const panelEl = ref<HTMLElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
+const { isSheet, noteFocus } = usePhoneSheet({
+    offered: computed(() => layerOpens.value && hostCapabilities.value.sheet),
+    opening: nothingInThread,
+    visible: ctrl.hostVisible,
+})
 useContentHeight({
-    active: computed(() => layerOpens.value && hostCapabilities.value.contentHeight),
+    active: computed(() => layerOpens.value && hostCapabilities.value.contentHeight && (isSheet.value || !hostCapabilities.value.sheet)),
     paused: expanded,
     opening: nothingInThread,
     panel: panelEl,
@@ -180,7 +187,7 @@ const rootStyle = computed(() => ({
             <StatusBanner />
             <AskAiSurface />
         </template>
-        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }">
+        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }" @focusin="noteFocus">
             <FrontScreen v-if="showBlocked || showWorkflowScreen" :blocked="showBlocked" />
             <template v-else>
                 <PanelHeader :can-expand="hostCapabilities.expand" :expanded="expanded" @expand="toggleExpand" />

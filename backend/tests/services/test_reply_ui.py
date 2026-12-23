@@ -267,6 +267,11 @@ class TestWindowSize:
         assert self._read(lambda db, agent: {"width": 420.4, "height": "470", "colour": "red"}) == {
             "width": 420, "height": 470}
 
+    @pytest.mark.parametrize("phone, given", [("sheet", {"phone": "sheet"}), ("drawer", {}), (None, {})])
+    def test_a_phones_sheet_is_the_one_other_thing_it_says(self, phone, given):
+        size = {"width": 420, "height": 470}
+        assert self._read(lambda db, agent: {**size, "phone": phone}) == {**size, **given}
+
     @pytest.mark.parametrize("size", [None, {}, {"width": 420}, {"width": "wide", "height": 1}])
     def test_nothing_usable_is_the_usual_one(self, size):
         assert self._read(lambda db, agent: size) is None
@@ -276,16 +281,34 @@ class TestAboutProduct:
     """What the layer knows of the product a message is about."""
 
     def test_nothing_without_a_layer_or_from_one_that_cannot(self):
-        assert reply_ui.about_product("a", "o", "mug") == {}
+        assert reply_ui.about_product("a", "o", "mug", "s") == {}
         reply_ui.install(SimpleNamespace(payload_keys=frozenset()))
-        assert reply_ui.about_product("a", "o", "mug") == {}
+        assert reply_ui.about_product("a", "o", "mug", "s") == {}
 
     def test_gives_what_the_layer_says(self):
         about = {"title": "Mug", "note": "New glaze"}
-        reply_ui.install(SimpleNamespace(about_product=lambda *ids: about if ids == ("a", "o", "mug") else None))
-        assert reply_ui.about_product("a", "o", "mug") == about
-        assert reply_ui.about_product("a", "o", "cap") == {}
+        reply_ui.install(SimpleNamespace(about_product=lambda *ids: about if ids == ("a", "o", "mug", "s") else None))
+        assert reply_ui.about_product("a", "o", "mug", "s") == about
+        assert reply_ui.about_product("a", "o", "cap", "s") == {}
 
     def test_a_failure_is_nothing_known(self):
         reply_ui.install(SimpleNamespace(about_product=MagicMock(side_effect=RuntimeError("store down"))))
-        assert reply_ui.about_product("a", "o", "mug") == {}
+        assert reply_ui.about_product("a", "o", "mug", "s") == {}
+
+
+class TestSuggestionRules:
+    """The store's own say in what the assistant suggests."""
+
+    def test_none_without_a_layer_or_from_one_that_cannot(self):
+        assert reply_ui.suggestion_rules("a", "o") is None
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset()))
+        assert reply_ui.suggestion_rules("a", "o") is None
+
+    def test_gives_the_layers(self):
+        rules = object()
+        reply_ui.install(SimpleNamespace(suggestion_rules=lambda *ids: rules if ids == ("a", "o") else None))
+        assert reply_ui.suggestion_rules("a", "o") is rules
+
+    def test_a_failure_leaves_the_search_as_it_is(self):
+        reply_ui.install(SimpleNamespace(suggestion_rules=MagicMock(side_effect=RuntimeError("down"))))
+        assert reply_ui.suggestion_rules("a", "o") is None

@@ -28,7 +28,7 @@ out as text.
 
 import importlib
 import json
-from typing import Any, Dict, List, Optional, Protocol, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -46,6 +46,9 @@ EMAIL_CHECK_EVENT = 'email_check'        # {}: the visitor is asked to prove the
 # The module that installs a chat UI layer, when the build has one
 LAYER_MODULE = 'app.enterprise.chat_ui'
 
+# A layer's window on a phone: from the bottom of the screen, not all of it
+PHONE_SHEET = 'sheet'
+
 # The reply's own keys, live and stored: a layer never writes these
 CORE_KEYS = frozenset({
     'message', 'type', 'session_id', 'message_id', 'quick_replies', 'handover', 'sources',
@@ -60,9 +63,11 @@ class TurnEvents:
     that can show more than text (the widget panel), read once the reply is
     ready."""
 
-    def __init__(self, languages: Optional[List[str]] = None) -> None:
+    def __init__(self, languages: Optional[List[str]] = None, products_in_view: Optional[List[str]] = None) -> None:
         # The visitor's preferred languages, most preferred first (visitor_language.py)
         self.languages: List[str] = list(languages or [])
+        # The handles of the store products they are looking at or asking about
+        self.products_in_view: List[str] = list(products_in_view or [])
         self._events: List[Tuple[str, Dict[str, Any]]] = []
 
     def add(self, kind: str, data: Optional[Dict[str, Any]] = None) -> None:
@@ -77,6 +82,17 @@ class TurnEvents:
     def reset(self) -> None:
         """Before a retry: the failed attempt's events are not this turn's."""
         self._events = []
+
+
+class SuggestionRules(Protocol):
+    """The store's own say in which of its products the assistant suggests."""
+
+    def choose(self, found: List[Dict[str, Any]], limit: int, query: str,
+               in_view: Iterable[str]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """(up to `limit` to suggest, the ones never to), of the products a tool found for
+        `query`, in the order found. The first one found that may be suggested always is.
+        `in_view` are the handles of those the visitor has in front of them."""
+        ...
 
 
 class UILayer(Protocol):
@@ -98,15 +114,21 @@ class UILayer(Protocol):
         connects. JSON values only, and only what any visitor of the site may read."""
         ...
 
-    def window_size(self, db: Session, agent: Agent) -> Optional[Dict[str, int]]:
+    def window_size(self, db: Session, agent: Agent) -> Optional[Dict[str, Any]]:
         """Optional. The corner window's size while the layer opens the chat:
-        {width, height} in pixels. A size the site or the dashboard set wins."""
+        {width, height} in pixels. A size the site or the dashboard set wins. With
+        `phone: 'sheet'` a phone shows it from the bottom of the screen, as tall as it is."""
         ...
 
-    def about_product(self, agent_id: str, org_id: str, handle: str) -> Optional[Dict[str, str]]:
+    def about_product(self, agent_id: str, org_id: str, handle: str, session_id: str) -> Optional[Dict[str, str]]:
         """Optional. {title, note} of a product of the agent's store, when shoppers
-        can see it; `note` is what the store says of it, if anything. Blocking:
-        called off the event loop."""
+        can see it; `note` is what the store says of it, if anything. Asked once for
+        each message about a product, in this conversation. Blocking: called off the
+        event loop."""
+        ...
+
+    def suggestion_rules(self, agent_id: str, org_id: str) -> Optional[SuggestionRules]:
+        """Optional. The store's rules for what the assistant suggests, or None."""
         ...
 
 
@@ -165,7 +187,7 @@ def page_data(db: Session, agent: Agent) -> Optional[Dict[str, Any]]:
         return None
 
 
-def window_size(db: Session, agent: Agent) -> Optional[Dict[str, int]]:
+def window_size(db: Session, agent: Agent) -> Optional[Dict[str, Any]]:
     """The size the active layer opens the corner window at; None for the usual one."""
     read = getattr(_active(), 'window_size', None)
     if read is None:
@@ -173,22 +195,37 @@ def window_size(db: Session, agent: Agent) -> Optional[Dict[str, int]]:
     try:
         with db.begin_nested():
             size = read(db, agent)
-        return {side: int(size[side]) for side in ('width', 'height')} if size else None
+        if not size:
+            return None
+        phone = {'phone': PHONE_SHEET} if size.get('phone') == PHONE_SHEET else {}
+        return {**{side: int(size[side]) for side in ('width', 'height')}, **phone}
     except Exception as e:
         logger.error(f"Chat UI layer failed to give its window size: {e}")
         return None
 
 
-def about_product(agent_id: str, org_id: str, handle: str) -> Dict[str, str]:
+def about_product(agent_id: str, org_id: str, handle: str, session_id: str) -> Dict[str, str]:
     """The {title, note} of the store product a message is about; {} when nobody can say."""
     read = getattr(_active(), 'about_product', None)
     if read is None:
         return {}
     try:
-        return read(agent_id, org_id, handle) or {}
+        return read(agent_id, org_id, handle, session_id) or {}
     except Exception as e:
         logger.error(f"Chat UI layer failed to name a product: {e}")
         return {}
+
+
+def suggestion_rules(agent_id: str, org_id: str) -> Optional[SuggestionRules]:
+    """The store's rules for what the assistant suggests; None for what a search finds."""
+    read = getattr(_active(), 'suggestion_rules', None)
+    if read is None:
+        return None
+    try:
+        return read(agent_id, org_id)
+    except Exception as e:
+        logger.error(f"Chat UI layer failed to give the store's suggestion rules: {e}")
+        return None
 
 
 def add_shopify_tools(toolkit: Any) -> None:

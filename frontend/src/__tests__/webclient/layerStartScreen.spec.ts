@@ -206,3 +206,34 @@ describe('what a message is about', () => {
         expect(setup.mock.calls[1][0].pageData).toEqual({})
     })
 })
+
+describe('on a phone that shows the opening as a sheet', () => {
+    const PHONE = { expand: false, backdrop: false, navigate: true, swipe: true, contentHeight: true, sheet: true }
+    const field = () => wrapper!.get('textarea')
+
+    beforeEach(() => {
+        vi.useFakeTimers()
+        useLayer({ startScreen: Opening, showsStartScreen: () => true })
+    })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('leaves the keyboard down until the visitor taps the message box, then takes the screen', async () => {
+        const post = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+        vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+        vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100)
+        vi.stubGlobal('ResizeObserver', class {
+            constructor(private report: () => void) {}
+            observe() { this.report() }
+            disconnect() {}
+        })
+        mountPanel({ hostCapabilities: ref(PHONE) as any })
+        await nextTick()
+        const heights = () => post.mock.calls.map(([message]) => message as any).filter(one => one.type === 'WIDGET_CONTENT_HEIGHT').map(one => one.height)
+        expect(heights()).toEqual([expect.any(Number)])
+        ctrl.registerView.mock.calls[0][0].hostVisibilityReported(true)
+        vi.advanceTimersByTime(1000)
+        expect(document.activeElement).not.toBe(field().element)
+        await field().trigger('focusin')
+        expect(heights().at(-1)).toBeNull()
+    })
+})

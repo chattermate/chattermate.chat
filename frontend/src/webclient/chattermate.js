@@ -10,6 +10,7 @@ import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
 import { pickLayerWindow } from './loader/layerWindow.js'
+import { layerSheetCss } from './loader/layerSheet.js'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
@@ -1259,6 +1260,9 @@ import {
       },
       config.panel,
     )
+    if (opensAsSheet()) {
+      style.textContent += layerSheetCss({ container: config.containerId, backdrop: config.backdropId }, config.layerWindow.height, config.zIndex)
+    }
     style.textContent += shellCss(config.containerId, { accent: config.chatBubbleColor, elevation: config.panel.elevation, palette: isAskAiModal() })
     syncPanelClasses()
     // Remove existing style if it exists
@@ -1289,6 +1293,12 @@ import {
   function isFloatingWindow() {
     const mode = config.displayMode
     return mode !== 'sidebar-left' && mode !== 'sidebar-right' && !isAskAiModal()
+  }
+
+  // On a phone a chat UI layer's opening comes from the bottom, unless the site has
+  // said itself how the chat opens there (mobileMode).
+  function opensAsSheet() {
+    return isFloatingWindow() && !!config.layerWindow && !!config.layerWindow.phone && !devOverrides.mobileMode
   }
 
   // Run `cb` once the launcher is visible: now, if it already is.
@@ -1549,8 +1559,9 @@ import {
       post: postToFrame,
       canAnnounce: function () { return widgetMounted },
       canExpand: function () { return isFloatingWindow() && !isMobileDevice() },
-      canFitContent: function () { return isFloatingWindow() && !isMobileDevice() && !sizeIsExplicit.height },
+      canFitContent: function () { return isMobileDevice() ? opensAsSheet() : isFloatingWindow() && !sizeIsExplicit.height },
       isPhone: isMobileDevice,
+      opensAsSheet: opensAsSheet,
     })
     panelHost = panel
     panel.sync()
@@ -1995,6 +2006,7 @@ import {
       }
       widgetMounted = true
       setWidgetStarting(false)
+      if (config.layerWindow) panel.settle()
       focusChatOpenedEarly()
       // Developer display overrides, known now. Dashboard defaults merge later; the
       // CUSTOMIZATION_UPDATE reply re-sends the final values.

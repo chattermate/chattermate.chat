@@ -108,6 +108,40 @@ describe('the floating window', () => {
         expect(resolvedStyle(container(), 'width', [PHONE])).toBe('100vw')
     })
 
+    it('is a sheet from the bottom of a phone while the layer opens it, and full screen after', async () => {
+        vi.stubGlobal('innerWidth', 390)
+        const look = { chat_bubble_color: '#2F5BEA', panel: V2, layer_window: { width: 420, height: 470, phone: 'sheet' } }
+        await loadLoader()
+        fromFrame({ type: 'FRAME_LOOK', data: look })
+        bringUp()
+        const post = spyOnFrame()
+        fromFrame({ type: 'CUSTOMIZATION_UPDATE', data: look })
+        expect(capabilities(post).at(-1)).toMatchObject({ contentHeight: true, sheet: true })
+        const onPhone = (property: string) => resolvedStyle(container(), property, [PHONE])
+        // Ready, and about to say how tall it is
+        expect(onPhone('height')).toBe('min(var(--cm-content-height, 470px), 85dvh)')
+        fromFrame({ type: 'WIDGET_CONTENT_HEIGHT', height: 520 })
+        expect(container().className).toContain('cm-fitted')
+        expect(container().className).not.toContain('cm-settling')
+        expect([onPhone('height'), onPhone('top'), onPhone('border-radius')]).toEqual(['min(var(--cm-content-height, 470px), 85dvh)', 'auto', '20px 20px 0 0'])
+        fromFrame({ type: 'WIDGET_CONTENT_HEIGHT', height: null })
+        expect([onPhone('height'), onPhone('top'), onPhone('border-radius')]).toEqual(['100dvh', 'auto', '0'])
+
+        api().open()
+        const backdrop = document.getElementById('chattermate-backdrop')!
+        expect(resolvedStyle(backdrop, 'opacity', [PHONE])).toBe('1')
+        expect(resolvedStyle(backdrop, 'display')).toBe('none')
+        backdrop.click()
+        expect(container().classList.contains('active')).toBe(false)
+    })
+
+    it("opens on a phone the way the site says, over the layer's", async () => {
+        vi.stubGlobal('innerWidth', 390)
+        const post = await upIn({ mobileMode: 'fullscreen' }, { layer_window: { width: 420, height: 470, phone: 'sheet' } })
+        expect(capabilities(post).at(-1)).toMatchObject({ contentHeight: false, sheet: false })
+        expect(resolvedStyle(container(), 'height', [PHONE])).toBe('100dvh')
+    })
+
     it("keeps the site's own size over a layer's", async () => {
         await upIn({ width: 380, height: 600 }, { layer_window: { width: 420, height: 470 } })
         container().classList.add('cm-starting')

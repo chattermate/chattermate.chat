@@ -72,6 +72,24 @@ describe('createPanelHost', () => {
         expect(container.className).toBe('cm-v2')
     })
 
+    it('keeps the starting size until the frame says how tall it is, or for a moment', () => {
+        vi.useFakeTimers()
+        const { host, container } = setUp()
+        const settling = () => container.classList.contains('cm-settling')
+        host.settle()
+        expect(settling()).toBe(true)
+        host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 500 })
+        expect(settling()).toBe(false)
+        // Known already
+        host.settle()
+        expect(settling()).toBe(false)
+        host.reset()
+        host.settle()
+        vi.advanceTimersByTime(1000)
+        expect(settling()).toBe(false)
+        vi.useRealTimers()
+    })
+
     it('tells the frame its capabilities once mounted, and again on a resize only when they change', () => {
         const { host, state, post } = setUp()
         state.mounted = false
@@ -80,7 +98,7 @@ describe('createPanelHost', () => {
 
         state.mounted = true
         host.announce()
-        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false, contentHeight: false })
+        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false, contentHeight: false, sheet: false })
         host.announce(true)
         expect(post).toHaveBeenCalledTimes(1)
         state.expand = false

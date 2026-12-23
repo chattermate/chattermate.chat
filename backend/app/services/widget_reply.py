@@ -35,7 +35,7 @@ from app.services.contact_capture import HANDOFF_FORM_TEXT, OFFLINE_FORM_TEXT, b
 from app.services.reply_ui import TurnEvents
 from app.services.widget_answers import follow_up_limits, widget_choices
 from app.services.host_prompt import host_prompt_context
-from app.services.message_about import ABOUT_SESSION_KEY, about_context
+from app.services.message_about import ABOUT_SESSION_KEY, about_context, products_in_view
 from app.services.visitor_page import PAGE_SESSION_KEY, page_context
 from app.services.lead_capture import record_lead_from_response
 
@@ -103,7 +103,7 @@ def widget_agent_kwargs(session: dict, host_actions: Iterable[AgentAction] = (),
         ),
         host_action_functions=build_action_functions(actions) or None,
         choice_limits=choice_limits_for(session),
-        turn_events=TurnEvents(session.get(LANGUAGES_SESSION_KEY)) if session.get(PANEL_SESSION_KEY) else None,
+        turn_events=TurnEvents(session.get(LANGUAGES_SESSION_KEY), products_in_view(session)) if session.get(PANEL_SESSION_KEY) else None,
     )
 
 

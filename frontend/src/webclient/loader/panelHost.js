@@ -23,11 +23,15 @@ import { CONTENT_HEIGHT_VAR } from './panelMotion.js'
 // own messages, and the peek nudge.
 //
 // `host` = { doc, config, button, container, isOpen, open, close, post, canAnnounce,
-// canExpand, canFitContent?, isPhone? }: the loader's own elements and state, read at call time.
+// canExpand, canFitContent?, isPhone?, opensAsSheet? }: the loader's own elements and state, read at call time.
+
 // A swipe down past this closes the panel (as does a flick); less springs it back.
 export const DRAG_CLOSE_PX = 120
 const DRAG_CLOSE_MS = 240
 const DRAG_SPRING_MS = 280
+
+// How long a frame that is ready has to say how tall its opening is (settle).
+const SETTLE_MS = 800
 
 export function createPanelHost(host) {
   const { doc, config, button, container } = host
@@ -52,7 +56,8 @@ export function createPanelHost(host) {
     const backdrop = supports && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
     const swipe = !!(host.isPhone && host.isPhone())
     const contentHeight = !!(host.canFitContent && host.canFitContent())
-    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe, contentHeight: contentHeight }
+    const sheet = swipe && !!(host.opensAsSheet && host.opensAsSheet())
+    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe, contentHeight: contentHeight, sheet: sheet }
   }
 
   /**
@@ -78,13 +83,13 @@ export function createPanelHost(host) {
    * Tell the frame what this loader can do for it: the expand size (a floating
    * window off phones only), a window as tall as the panel's content (the
    * same, unless its height is set), a frosted backdrop behind Glass, and on a phone a
-   * swipe down to close. `onlyIfChanged` for a resize or surface switch; a mounting
+   * swipe down to close, and an opening that is a sheet (layerSheet.js). `onlyIfChanged` for a resize or surface switch; a mounting
    * frame is always told.
    */
   function announce(onlyIfChanged) {
     if (gone || !host.canAnnounce()) return
     const next = capabilities()
-    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe + ':' + next.contentHeight
+    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe + ':' + next.contentHeight + ':' + next.sheet
     if (onlyIfChanged && key === announced) return
     announced = key
     host.post(next)
@@ -134,13 +139,30 @@ export function createPanelHost(host) {
   }
 
   /** Size the window to the panel's content; anything but a height is the usual size again.
-   * The stylesheet clamps it, and a set height, the bigger size and phones outrank it. */
+   * The stylesheet clamps it, and a set height, the bigger size and phones (unless the
+   * chat opens as a sheet there) outrank it. */
   function fitContent(height) {
-    if (typeof height === 'number' && isFinite(height) && height > 0) {
-      container.style.setProperty(CONTENT_HEIGHT_VAR, Math.round(height) + 'px')
-    } else {
-      container.style.removeProperty(CONTENT_HEIGHT_VAR)
-    }
+    const fitted = typeof height === 'number' && isFinite(height) && height > 0
+    if (fitted) container.style.setProperty(CONTENT_HEIGHT_VAR, Math.round(height) + 'px')
+    else container.style.removeProperty(CONTENT_HEIGHT_VAR)
+    container.classList.toggle('cm-fitted', fitted)
+    settled()
+  }
+
+  let settlingTimer = null
+
+  function settled() {
+    clearTimeout(settlingTimer)
+    container.classList.remove('cm-settling')
+  }
+
+  /** The frame is ready: keep the size it was starting at until it says how tall it is,
+   * so the window doesn't jump to its usual size and back. */
+  function settle() {
+    settled()
+    if (container.classList.contains('cm-fitted')) return
+    container.classList.add('cm-settling')
+    settlingTimer = setTimeout(settled, SETTLE_MS)
   }
 
   /**
@@ -229,10 +251,11 @@ export function createPanelHost(host) {
 
   function destroy() {
     clearDrag()
+    settled()
     unlockPage()
     gone = true
     peek.destroy()
   }
 
-  return { sync, announce, show, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
+  return { sync, settle, announce, show, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
 }

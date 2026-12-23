@@ -115,8 +115,8 @@ function floatingCss(c, layout, frame, size) {
         transition: opacity ${OPEN_MS}ms ${EASE_OUT}, transform ${OPEN_MS}ms ${EASE_OUT};
       }
       ${opening && !size.height ? `
-      /* Still starting: as tall as the chat a UI layer is about to show. */
-      ${c}.cm-starting { height: var(${CONTENT_HEIGHT_VAR}, ${opening.height}px); }` : ''}
+      /* Starting, or not yet told how tall it is: as tall as the chat a UI layer is about to show. */
+      ${c}.cm-starting, ${c}.cm-settling { height: var(${CONTENT_HEIGHT_VAR}, ${opening.height}px); }` : ''}
       /* Expanded from the panel's header: bigger, still inside the window. */
       ${c}.cm-expanded {
         width: min(${PANEL_EXPANDED_WIDTH}px, calc(100vw - 48px));
