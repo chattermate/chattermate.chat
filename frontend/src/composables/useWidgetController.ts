@@ -102,6 +102,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         pageData: window.__INITIAL_DATA__?.layer ?? {},
         on: socket.on, emit: socket.emit,
         sendAsVisitor: (text) => composer.sendQuickAction(text),
+        showPageMessage: (message) => hostPrompt.showHostPrompt({ message, chips: [], open: false, source: 'host' }),
         refreshHistory: () => conversationHistory.refreshConversations(),
     })
 

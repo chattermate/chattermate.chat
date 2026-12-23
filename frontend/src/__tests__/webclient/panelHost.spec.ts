@@ -30,7 +30,7 @@ function setUp(overrides: Record<string, unknown> = {}) {
     container.appendChild(document.createElement('iframe'))
     document.body.append(button, container)
     const state = { open: false, mounted: true, expand: true }
-    const config = { peekId: 'chattermate-peek', launcher: true, panelExpanded: false }
+    const config = { peekId: 'chattermate-peek', cardId: 'chattermate-card', launcher: true, panelExpanded: false }
     const post = vi.fn()
     const open = vi.fn(() => { state.open = true })
     const host = createPanelHost({
@@ -57,6 +57,49 @@ beforeEach(() => {
 })
 afterEach(() => {
     vi.unstubAllGlobals()
+})
+
+describe('a UI layer\'s card', () => {
+    const CARD = { text: 'Not sure about size?', buttons: [], onButton: vi.fn(), onClose: vi.fn() }
+    const card = () => document.getElementById('chattermate-card')
+    const up = () => !!card()?.classList.contains('show')
+
+    it('takes the place of the greeting, which doesn\'t take its', () => {
+        const { host } = setUp()
+        expect(host.greet('Hi there')).toBe(true)
+        expect(host.showCard(CARD)).toBe(true)
+        expect([shown(), up()]).toEqual([false, true])
+        expect(host.greet('Hi there')).toBe(false)
+        expect([shown(), up()]).toEqual([false, true])
+    })
+
+    it('makes way for a reply, and waits until that is read', () => {
+        const { host } = setUp()
+        host.showCard(CARD)
+        host.handleMessage({ type: 'UNREAD_PREVIEW', agentName: 'Maya', text: 'Your order shipped' })
+        expect([shown(), up()]).toEqual([true, false])
+        expect(host.showCard(CARD)).toBe(false)
+        host.toggled(true)
+        expect(host.showCard(CARD)).toBe(true)
+    })
+
+    it('has no place over an open chat, without a launcher, or once the widget is gone', () => {
+        const { host, state, config } = setUp()
+        state.open = true
+        expect(host.showCard(CARD)).toBe(false)
+        state.open = false
+        host.showCard(CARD)
+        host.toggled(true)
+        expect(up()).toBe(false)
+        host.showCard(CARD)
+        config.launcher = false
+        host.sync()
+        expect(up()).toBe(false)
+        expect(host.showCard(CARD)).toBe(false)
+        config.launcher = true
+        host.destroy()
+        expect(host.showCard(CARD)).toBe(false)
+    })
 })
 
 describe('createPanelHost', () => {

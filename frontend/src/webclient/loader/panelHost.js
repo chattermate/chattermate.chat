@@ -14,13 +14,14 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { createActionCard } from './actionCard.js'
 import { createPeek } from './peekNudge.js'
 import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
 import { CONTENT_HEIGHT_VAR } from './panelMotion.js'
 
 // What the loader does for the panel besides its stylesheet (panelMotion.js): the
 // classes its rules are scoped to, what it tells the frame it can do, the panel's
-// own messages, and the peek nudge.
+// own messages, the peek nudge and a UI layer's card.
 //
 // `host` = { doc, config, button, container, isOpen, open, close, post, canAnnounce,
 // canExpand, canFitContent?, isPhone?, opensAsSheet? }: the loader's own elements and state, read at call time.
@@ -38,7 +39,14 @@ export function createPanelHost(host) {
   let gone = false
   // The last capabilities the frame was told, so a resize only re-announces a change.
   let announced = null
-  const peek = createPeek(doc, { id: config.peekId, copy: function () { return config.copy || ENGLISH_LOADER_COPY }, onOpen: function () { if (!host.isOpen()) host.open() } })
+  const copy = function () { return config.copy || ENGLISH_LOADER_COPY }
+  const peek = createPeek(doc, { id: config.peekId, copy: copy, onOpen: function () { if (!host.isOpen()) host.open() } })
+  const card = createActionCard(doc, {
+    id: config.cardId, launcher: button, copy: copy,
+    ours: function (node) { return container.contains(node) || node.id === config.peekId || node.id === config.backdropId },
+  })
+  // An unread reply is waiting in the peek: a card doesn't take its place
+  let peekIsReply = false
 
   /** The classes the panel's rules are scoped to. */
   function sync() {
@@ -47,7 +55,9 @@ export function createPanelHost(host) {
     container.classList.add('cm-v2')
     container.classList.toggle('cm-expanded', config.panelExpanded)
     // No peek over a hidden launcher.
-    if (!config.launcher) peek.hide()
+    if (config.launcher) return
+    peek.hide()
+    card.hide()
   }
 
   function capabilities() {
@@ -95,10 +105,27 @@ export function createPanelHost(host) {
     host.post(next)
   }
 
+  const hasPlace = function () { return !gone && !host.isOpen() && !!config.launcher }
+
   /** Show `text` in the peek, if there is somewhere for it to point. True if shown. */
   function show(from, text) {
-    if (gone || host.isOpen() || !config.launcher || typeof text !== 'string' || !text) return false
+    if (!hasPlace() || typeof text !== 'string' || !text) return false
+    card.hide()
+    peekIsReply = false
     peek.show({ from: typeof from === 'string' ? from : '', text: text })
+    return true
+  }
+
+  /** The agent's own opening line, which waits for nothing better to say. True if shown. */
+  function greet(text) {
+    return !card.isShown() && show('', text)
+  }
+
+  /** Show a UI layer's card (actionCard.js) by the launcher. False while the chat is open,
+   * a reply waits to be read, or there is no launcher to put it by. */
+  function showCard(asked) {
+    if (!hasPlace() || (peekIsReply && peek.isShown()) || !card.show(asked)) return false
+    peek.hide()
     return true
   }
 
@@ -181,7 +208,7 @@ export function createPanelHost(host) {
       return true
     }
     if (data.type === 'UNREAD_PREVIEW') {
-      if (!closingUp) show(data.agentName, data.text)
+      if (!closingUp && show(data.agentName, data.text)) peekIsReply = true
       return true
     }
     if (data.type === 'NAVIGATE') {
@@ -222,10 +249,11 @@ export function createPanelHost(host) {
 
   /** The panel opened or closed. */
   function toggled(open) {
-    if (open) clearDrag()
-    if (open) peek.hide()
-    if (open) lockPage()
-    else unlockPage()
+    if (!open) return unlockPage()
+    clearDrag()
+    peek.hide()
+    card.hide()
+    lockPage()
   }
 
   /** Esc on the page closes the panel only while focus is the widget's, or nobody's. */
@@ -241,6 +269,7 @@ export function createPanelHost(host) {
     // A frame swapped under an open panel keeps the page held still
     if (!host.isOpen()) unlockPage()
     peek.hide()
+    card.hide()
     button.classList.remove('cm-busy')
     config.panelExpanded = false
     announced = null
@@ -255,7 +284,8 @@ export function createPanelHost(host) {
     unlockPage()
     gone = true
     peek.destroy()
+    card.destroy()
   }
 
-  return { sync, settle, announce, show, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
+  return { sync, settle, announce, show, greet, showCard, hideCard: card.hide, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
 }

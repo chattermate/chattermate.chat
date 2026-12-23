@@ -11,6 +11,7 @@ import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
 import { pickLayerWindow } from './loader/layerWindow.js'
 import { layerSheetCss } from './loader/layerSheet.js'
+import { actionCardCss } from './loader/actionCardCss.js'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
@@ -121,6 +122,7 @@ import {
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
     layerWindow: null, // The size a chat UI layer opens the corner window at (layerWindow.js)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
+    cardId: 'chattermate-card', // A chat UI layer's card by the launcher (actionCard.js)
     // The loader's words in the widget's language (loaderCopy.js), from its look
     copy: { ...ENGLISH_LOADER_COPY },
   }
@@ -416,7 +418,12 @@ import {
   }, (function () { try { return window.sessionStorage } catch (e) { return null } })())
   // The chat UI layer's side on the page ("Add to cart" on a Shopify storefront),
   // when the build has one (scripts/widget-ext.ts). Sent only once the widget is listening.
-  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame) : null
+  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame, {
+    isOpen: function () { return !!controller && controller.isOpen() },
+    open: function () { if (controller) controller.open() },
+    showCard: function (card) { return !!panelHost && panelHost.showCard(card) },
+    hideCard: function () { if (panelHost) panelHost.hideCard() },
+  }) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
   // origin - which is only known once it says hello, so until then hello is all it
@@ -1245,21 +1252,19 @@ import {
       #${config.buttonId}, #${config.buttonId}.mobile-closed { display: none !important; }
       `}
     `
-    style.textContent += panelCss(
-      { button: config.buttonId, container: config.containerId, peek: config.peekId },
-      {
-        mode,
-        side,
-        floating: isFloatingWindow(),
-        sizeIsExplicit,
-        layerWindow: config.layerWindow,
-        dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
-        peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
-        sideOffset: config.launcherRight || 20,
-        zIndex: config.zIndex,
-      },
-      config.panel,
-    )
+    const layout = {
+      mode,
+      side,
+      floating: isFloatingWindow(),
+      sizeIsExplicit,
+      layerWindow: config.layerWindow,
+      dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
+      peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
+      sideOffset: config.launcherRight || 20,
+      zIndex: config.zIndex,
+    }
+    style.textContent += panelCss({ button: config.buttonId, container: config.containerId, peek: config.peekId }, layout, config.panel)
+    if (pageExtension) style.textContent += actionCardCss({ button: config.buttonId, card: config.cardId }, layout, config.panel)
     if (opensAsSheet()) {
       style.textContent += layerSheetCss({ container: config.containerId, backdrop: config.backdropId }, config.layerWindow.height, config.zIndex)
     }
@@ -1634,7 +1639,7 @@ import {
 
       // The peek fades as the panel grows, so it seems to turn into it.
       panel.toggled(isOpen)
-
+      if (pageExtension && pageExtension.toggled) pageExtension.toggled(isOpen)
 
       // Handle mobile button visibility
       if (isMobileDevice()) {
@@ -2290,7 +2295,7 @@ import {
       peekTimeoutId = setTimeout(() => {
         peekTimeoutId = null
         if (isDestroyed || isOpen || !shouldShowInitiation()) return
-        if (panel.show('', getRandomInitiationMessage())) markInitiationShown()
+        if (panel.greet(getRandomInitiationMessage())) markInitiationShown()
       }, PEEK_DWELL_MS)
     })
 

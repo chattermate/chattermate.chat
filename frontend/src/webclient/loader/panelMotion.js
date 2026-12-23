@@ -32,7 +32,7 @@ export const CONTENT_HEIGHT_VAR = '--cm-content-height'
 export const PANEL_EXPANDED_WIDTH = 600
 export const PANEL_EXPANDED_HEIGHT = 700
 
-const EASE_OUT = 'cubic-bezier(.16,1,.3,1)'
+export const EASE_OUT = 'cubic-bezier(.16,1,.3,1)'
 const EASE_IN = 'cubic-bezier(.4,0,1,1)'
 const SPRING = 'cubic-bezier(.34,1.56,.64,1)'
 const OPEN_MS = 460
