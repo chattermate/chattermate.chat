@@ -218,6 +218,14 @@ export class ChatWidget {
     }
   }
 
+  /**
+   * The visitor's address, as a proxy reports it. The backend never rate limits its
+   * own machine, which is where every test browser is. Call before embed().
+   */
+  async visitFrom(ip: string): Promise<void> {
+    await this.page.setExtraHTTPHeaders({ 'X-Forwarded-For': ip })
+  }
+
   /** Opens the pretend customer site (services/customer-site) with this widget embedded. */
   async embed(options: EmbedOptions = {}): Promise<void> {
     await step('Customer opens a site with the widget', async () => {
@@ -683,9 +691,19 @@ export class ChatWidget {
     return this.messageLog.evaluate((list) => list.scrollWidth > list.clientWidth)
   }
 
+  /** The strip over the chat that says why something didn't go through. */
+  get errorBanner(): Locator {
+    return this.frame.getByRole('alert')
+  }
+
   /** Bot and human-agent replies — the widget renders both the same way. */
   get agentMessages(): Locator {
     return this.messageLog.locator('.message.agent-message .message-bubble')
+  }
+
+  /** A file a reply carried, as its download link in the chat */
+  attachment(filename: string): Locator {
+    return this.messageLog.getByRole('link', { name: filename })
   }
 
   // Product cards, the product sheet, the cart bar, status cards and the email check
@@ -743,6 +761,11 @@ export class ChatWidget {
     })
   }
 
+  /** The start state's "Browse the help center" row. */
+  get helpCenterLink(): Locator {
+    return this.frame.getByRole('link', { name: 'Browse the help center' })
+  }
+
   /** The redesign's start state suggestions: their heading and rows. */
   get suggestions(): { heading: Locator; rows: Locator } {
     // The heading has no role of its own; it names the list (aria-labelledby)
@@ -798,6 +821,11 @@ export class ChatWidget {
     return this.agentMessages.last()
   }
 
+  /** The note a takeover adds: "<name> joined the conversation" */
+  joinedNote(name: string): Locator {
+    return this.messageLog.getByText(`${name} joined the conversation`, { exact: true })
+  }
+
   /** The last person's reply as it reads on screen, one entry per line */
   async lastAgentMessageLines(): Promise<string[]> {
     const text = await this.lastAgentMessage().innerText()
@@ -832,6 +860,45 @@ export class ChatWidget {
   /** The "Powered by ChatterMate" link, shown on every plan. */
   get poweredBy(): Locator {
     return this.frame.getByRole('link', { name: 'Powered by ChatterMate' })
+  }
+
+  // -- in another language: the helpers above find things by their English words --
+
+  /** The chat inside the frame, carrying the widget's lang= and dir=. CSS: the panel's root has no role of its own. */
+  get chatPanel(): Locator {
+    return this.frame.locator('.chat-container')
+  }
+
+  /** The message box, by the placeholder it shows in the widget's language. */
+  messageBoxIn(placeholder: string): Locator {
+    return this.frame.getByPlaceholder(placeholder, { exact: true })
+  }
+
+  /** The footer credit in the widget's language ("Propulsé par ChatterMate"). */
+  poweredByIn(name: string): Locator {
+    return this.frame.getByRole('link', { name })
+  }
+
+  /** The customer's bubbles, whatever the message log is called in the widget's language. */
+  get customerMessagesIn(): Locator {
+    return this.frame.getByRole('log').first().locator('.message.user-message .message-bubble')
+  }
+
+  /** Opens a widget shown in another language: ready once its message box takes text. */
+  async openIn(placeholder: string): Promise<void> {
+    await step('Customer opens the chat', async () => {
+      await this.launcher.click()
+      await expect(this.messageBoxIn(placeholder)).toBeEditable()
+    })
+  }
+
+  /** Sends `text` through a widget shown in another language. */
+  async sendIn(placeholder: string, text: string): Promise<void> {
+    await step(`Customer sends "${text}"`, async () => {
+      await this.messageBoxIn(placeholder).fill(text)
+      await this.messageBoxIn(placeholder).press('Enter')
+      await expect(this.customerMessagesIn.last()).toHaveText(text)
+    })
   }
 
   /** The AI handing the chat to the team: "Connecting you to the team", or "Our team will get back to you" when nobody is online. */

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
+import { MetaLoginWindow } from './meta-login.page'
 
 /** Said with every fix for a number Meta blocks: the fix is the business's, in Meta */
 export const META_SIDE = 'This is a setting in your Meta account, not a ChatterMate issue.'
@@ -147,6 +148,78 @@ export class IntegrationsPage {
   /** The connect form a WhatsApp number opens: blank for a new number. */
   whatsAppConnectForm(): Locator {
     return this.page.getByRole('dialog', { name: 'Connect WhatsApp' })
+  }
+
+  /** The Messenger card's connect/manage dialog. */
+  messengerConnectForm(): Locator {
+    return this.page.getByRole('dialog', { name: 'Connect Messenger' })
+  }
+
+  /** In a connect form (WhatsApp's unless named): one-click signup, in Meta's window. */
+  /** The steps a one-click connect shows: what to tap in Meta's window, and the one it's on. */
+  signupSteps(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('list', { name: "What to do in Meta's window" })
+  }
+
+  /** The connecting screen's line on what is happening, while Meta's window is open or it finishes. */
+  signupProgress(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('status')
+  }
+
+  /** The connecting screen's way back to the form, while Meta's window is open. */
+  async backFromSignup(form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step('Back from the connecting screen', async () => {
+      await form.getByRole('button', { name: 'Back', exact: true }).click()
+      await expect(form.getByRole('button', { name: 'Continue with Facebook' })).toBeEnabled()
+    })
+  }
+
+  async signUpWithMeta(form: Locator = this.whatsAppConnectForm()): Promise<MetaLoginWindow> {
+    return step('Continue with Facebook', async () => {
+      const opened = this.page.waitForEvent('popup')
+      await form.getByRole('button', { name: 'Continue with Facebook' }).click()
+      const meta = new MetaLoginWindow(await opened)
+      await meta.waitUntilShown()
+      return meta
+    })
+  }
+
+  /** "Which number should ChatterMate answer?": a signup that can be for several numbers. */
+  whatsAppNumberChoice(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByTestId('whatsapp-number-picker')
+  }
+
+  /** One number's row in that choice, by its number as Meta shows it. */
+  whatsAppNumberOption(number: string, form: Locator = this.whatsAppConnectForm()): Locator {
+    return this.whatsAppNumberChoice(form).getByRole('button').filter({ hasText: number })
+  }
+
+  async chooseWhatsAppNumber(number: string, form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step(`Choose ${number}`, async () => {
+      await this.whatsAppNumberOption(number, form).click()
+    })
+  }
+
+  /** Why a one-click connect didn't go through, as the form says it. */
+  signupError(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('alert')
+  }
+
+  /** "Reconnect" in a connect form whose account Meta stopped accepting: back to its signup. */
+  async reconnectInForm(form: Locator = this.whatsAppConnectForm()): Promise<void> {
+    await step('Reconnect', async () => {
+      await form.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    })
+  }
+
+  /** A connect form's line naming its account once it is connected (WhatsApp's unless named). */
+  connectedAccount(form: Locator = this.whatsAppConnectForm()): Locator {
+    return form.getByRole('paragraph').filter({ hasText: /\bis connected\.\s*$/ })
+  }
+
+  /** The connect form's line naming the number once it is connected. */
+  connectedWhatsAppNumber(): Locator {
+    return this.connectedAccount(this.whatsAppConnectForm())
   }
 
   async closeWhatsAppConnectForm(): Promise<void> {

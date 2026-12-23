@@ -27,6 +27,7 @@ const VARIANT: SignupVariant = {
   read: ({ event, data }: SignupMessage) =>
     event === 'DONE' ? { session: data } : event === 'ERROR' ? { error: 'Not this number' } : null,
   connect,
+  saved: () => ({ kept: true }),
 }
 
 vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
@@ -98,7 +99,7 @@ describe('WhatsApp signup done another way', () => {
     await wrapper.find('.choose').trigger('click')
     await signUp(wrapper)
     expect(login.mock.calls[0][1]).toMatchObject({ extras: { setup: {}, featureType: 'special' } })
-    expect(connect).toHaveBeenCalledWith('CODE', { waba_id: 'W' })
+    expect(connect).toHaveBeenCalledWith('CODE', { waba_id: 'W' }, undefined)
     expect(channelsService.connectWhatsAppEmbeddedSignup).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('Shop is connected')
     expect(toast.success).toHaveBeenCalledWith('Connected Shop')
@@ -162,13 +163,12 @@ describe('WhatsApp signup done another way', () => {
     wrapper.unmount()
   })
 
-  it('a code without a number connects nothing', async () => {
+  it("a code without Meta's message leaves the number to the server", async () => {
     popup('CODE', ['SOMETHING_ELSE'])
     const wrapper = await open()
     await wrapper.find('.choose').trigger('click')
     await signUp(wrapper)
-    expect(wrapper.find('.meta-signup-error').text()).toContain('no number was set up')
-    expect(connect).not.toHaveBeenCalled()
+    expect(connect).toHaveBeenCalledWith('CODE', null, undefined)
     wrapper.unmount()
   })
 
@@ -181,7 +181,8 @@ describe('WhatsApp signup done another way', () => {
     const wrapper = await open()
     await wrapper.find('.choose').trigger('click')
     await signUp(wrapper)
-    expect(connect).not.toHaveBeenCalled()
+    // Its number is never taken: the server reads the signup's own
+    expect(connect).toHaveBeenCalledWith('CODE', null, undefined)
     wrapper.unmount()
   })
 

@@ -238,12 +238,45 @@ class OutboundConversationOut(BaseModel):
 
 
 class EmbeddedSignupRequest(BaseModel):
-    """What the Embedded Signup JS SDK hands back: a short-lived code to trade
-    for the customer's business token, plus the assets it created."""
+    """What WhatsApp's Embedded Signup hands back: a short-lived code to trade
+    for the customer's business token, and the assets it created when the
+    browser heard about them. Without them the server reads them from Meta
+    (see whatsapp_signup_assets).
+
+    redirect_uri: the callback a signup run in our own popup used, which the
+    code is bound to; none when it ran through the JS SDK."""
     code: str
-    waba_id: str
-    phone_number_id: str
+    waba_id: Optional[str] = None
+    phone_number_id: Optional[str] = None
     display_name: Optional[str] = None
+    redirect_uri: Optional[str] = None
+
+
+class SignupSessionIn(BaseModel):
+    """What Meta's window told the page about a WhatsApp signup it set up
+    (the server reads them from the signup when it never heard)."""
+    waba_id: Optional[str] = Field(None, pattern=r"^\d{1,32}$")
+    phone_number_id: Optional[str] = Field(None, pattern=r"^\d{1,32}$")
+    # An extension's signup that set up a number the ordinary way, not the one it offers
+    ordinary: bool = False
+
+
+class WhatsAppNumberOption(BaseModel):
+    """A number a signup can be for, as the picker shows it (services/whatsapp_number_pick)."""
+    id: str
+    number: str
+    name: str
+    # Its WhatsApp Business Account's name, to tell numbers on several apart
+    account: str
+    # ready, connected (here: choosing it reconnects it), elsewhere (another workspace's), not_verified
+    status: str
+    name_in_review: bool = False
+
+
+class WhatsAppNumberPickRequest(BaseModel):
+    """The number the person chose from a signup's (services/whatsapp_number_pick)."""
+    pick_id: str = Field(..., pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    phone_number_id: str = Field(..., pattern=r"^\d{1,32}$")
 
 
 class MessengerSignupRequest(BaseModel):
@@ -304,6 +337,8 @@ class EmbeddedSignupConfigOut(BaseModel):
     business_config_id: Optional[str] = None
     app_id: Optional[str] = None
     graph_version: str
+    # Where Facebook's login dialog is opened
+    dialog_base: str
 
 
 class TemplateOut(BaseModel):

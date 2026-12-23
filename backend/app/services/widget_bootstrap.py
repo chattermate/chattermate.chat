@@ -33,8 +33,8 @@ from app.core.security import create_conversation_token
 from app.models.agent import Agent
 from app.models.widget import Widget
 from app.repositories.widget import WidgetRepository
-from app.services import conversation_token, launcher, widget_plan, widget_ui
-from app.services.widget_help_center import help_center_url
+from app.services import conversation_token, launcher, widget_language, widget_plan, widget_ui
+from app.services.widget_help_center import widget_help_center_url
 from app.services.widget_presence import widget_presence
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 
@@ -144,14 +144,14 @@ def open_session(db: Session, widget: Widget, token: Optional[str], source: Opti
                          runs_workflow=agent_runs_workflow(db, agent))
 
 
-def launcher_look(db: Session, widget: Widget) -> Optional[dict]:
+def launcher_look(db: Session, widget: Widget, accept_language: Optional[str] = None) -> Optional[dict]:
     """The launcher fields of the widget's CUSTOMIZATION_UPDATE (useWidgetCustomization.ts),
     as the frame page sends them before the widget has started.
 
     Only what draws the launcher, which every visitor sees on the page anyway, so
     the page may carry it for an agent that only talks to identified visitors too.
-    Gated by the plan exactly as the widget's own copy is. None when the widget
-    serves no agent.
+    Gated by the plan exactly as the widget's own copy is, and in the widget's
+    language (`accept_language` settles "auto"). None when the widget serves no agent.
     """
     agent = WidgetRepository(db).get_widget_agent(widget)
     if not agent:
@@ -167,6 +167,7 @@ def launcher_look(db: Session, widget: Widget) -> Optional[dict]:
         "widget_display": metadata.get('widget_display'),
         "launcher": metadata.get(launcher.LAUNCHER_KEY),
         "launcher_logo_url": logo_url,
+        "copy": widget_language.loader_words(widget_language.visitor_pack(db, agent, accept_language)),
     }
 
 
@@ -210,8 +211,9 @@ async def _customization(db: Session, agent: Agent) -> dict:
     }
 
 
-async def initial_data(db: Session, session: WidgetSession) -> dict:
-    """What the widget boots from (`window.__INITIAL_DATA__` in the HTML route)."""
+async def initial_data(db: Session, session: WidgetSession, accept_language: Optional[str] = None) -> dict:
+    """What the widget boots from (`window.__INITIAL_DATA__` in the HTML route).
+    `accept_language` is the visitor's browser's, for an agent shown in "auto"."""
     agent = session.agent
     customization = await _customization(db, agent)
     return {
@@ -224,7 +226,9 @@ async def initial_data(db: Session, session: WidgetSession) -> dict:
         "workflow": session.runs_workflow,
         "allowAttachments": bool(agent.allow_attachments),
         "presence": session.presence,
-        "helpCenterUrl": help_center_url(db, agent.organization_id),
+        "helpCenterUrl": widget_help_center_url(db, agent),
         # What the page hides on this plan (the server refuses it as well)
         "planFeatures": widget_plan.features(db, agent.organization_id, widget_plan.PAGE_FEATURES),
+        # The words for a language other than English (None: English)
+        "language": widget_language.visitor_pack(db, agent, accept_language),
     }

@@ -419,3 +419,28 @@ async def test_a_bad_token_response_is_a_provider_error(both_providers, monkeypa
         await sso.exchange_code(get_provider("google"), "c", "v")
     assert err.value.code == "provider_error"
     assert detail in err.value.detail
+
+
+@pytest.mark.asyncio
+async def test_metadata_is_cached_per_directory_not_per_provider_key(monkeypatch):
+    """Two organizations' Microsoft directories share the provider key but
+    each has its own issuer: one must never be checked against the other's."""
+    sso.clear_caches()
+    fetched = []
+
+    async def get_json(url):
+        fetched.append(url)
+        tenant = url.split("/")[3]
+        return {"issuer": f"https://login.microsoftonline.com/{tenant}/v2.0", "jwks_uri": f"https://keys.example/{tenant}"}
+
+    monkeypatch.setattr(sso, "_get_json", get_json)
+    a, b = (Provider(key="microsoft", label="M", scopes="openid", client_id="c", client_secret="s",
+                     discovery_url=f"https://login.microsoftonline.com/{t}/v2.0/.well-known/openid-configuration")
+            for t in ("tenant-a", "tenant-b"))
+    assert (await sso.discovery(a))["issuer"].endswith("/tenant-a/v2.0")
+    assert (await sso.discovery(b))["issuer"].endswith("/tenant-b/v2.0")
+    assert (await sso.discovery(a))["issuer"].endswith("/tenant-a/v2.0")
+    await sso.jwks(a)
+    await sso.jwks(b)
+    assert fetched == [a.discovery_url, b.discovery_url, "https://keys.example/tenant-a", "https://keys.example/tenant-b"]
+    sso.clear_caches()

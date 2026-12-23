@@ -24,12 +24,16 @@ limitations under the License.
 import installed from 'virtual:cm-widget-ext'
 import type { WidgetUiLayer, WidgetUiLayerHost } from './types'
 import type { WidgetMessage } from '../../types/widget'
+import { registerLayerLanguage } from '../widget-language'
 
 export type { WidgetUiLayer, WidgetUiLayerHost } from './types'
 
 const NO_LAYER: WidgetUiLayer = {}
 
 export const uiLayer: WidgetUiLayer = installed ?? NO_LAYER
+
+// The layer's words follow the widget's language
+registerLayerLanguage(uiLayer.languages)
 
 /** The layer's component for a message it draws whole, or undefined. */
 export function layerComponentFor(message: WidgetMessage) {

@@ -13,16 +13,16 @@ export { customizeAgent, uploadLauncherLogo } from './api/customization'
 export { connectCrm, disconnectCrm, syncPersonToCrm, type CrmProvider } from './api/crm'
 export {
   connectJira, deliverShopifyWebhook, disconnectJira, fakeJira, installShopify, openShopifyApp, openStorefrontPage, placeShopifyOrder,
-  putBackOnSale, routeTicketsToJira, shopifyOrderNow, storefrontAction, uninstallShopify, useShopForAgent,
+  putBackOnSale, routeTicketsToJira, shopifyOrderNow, shopifySessionToken, storefrontAction, uninstallShopify, useShopForAgent,
 } from './api/integrations'
 export type { FakeShopifyOrder } from './api/integrations'
 export { createWorkflow, publishWorkflow, type WorkflowGraph } from './api/workflows'
 export {
   askHelpCenter, createArticle, enableHelpCenter, helpCenterChat, setArticleStatus, setHelpCenterChat, turnOnAskAi, unpublishHelpCenter, type Article, type HelpCenterChat,
 } from './api/help-center'
-export { connectEmail, emailStatus, listChannelAccounts, sendEmailTest, type EmailStatus } from './api/channels'
+export { connectEmail, emailStatus, listChannelAccounts, openWhatsAppSignup, sendEmailTest, type EmailStatus } from './api/channels'
 export { currentAiConfig, restoreAi, useFakeLlm, type AiConfig } from './api/ai'
-export { createAgent, enableLeadCapture, type LeadField, HANDOVER_NOTICE, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
+export { createAgent, enableLeadCapture, type LeadField, HANDOVER_NOTICE, limitMessages, listAgents, OFFLINE_REPLY, saveOfflineMessage, setAgentOnline, setAiAnswers, storeOriginalDesignChoice, TEAM_WILL_REPLY } from './api/agents'
 export { addKnowledgeText, clearKnowledgeQueue, deleteKnowledge, unfinishedKnowledge, uploadKnowledgePdf } from './api/knowledge'
 export { createWidget, loadWidgetFrom, openFramedWidgetFrom, requestFrameAfterHop, requestFrameFrom, setAllowedDomains } from './api/widgets'
 export { textPdf } from './support/pdf'
@@ -33,6 +33,8 @@ export { conversationTokenExpiry, createWidgetApp, issueConversationToken, revok
 export { ChatWidget, type EmbedOptions, type FrameRequest, type HeldStart } from './components/chat-widget'
 export { Sidebar } from './components/sidebar'
 export { SingleSignOn } from './components/single-sign-on'
+export { MetaLoginWindow, cutOffMetaLogin, linkFromBusinessAppInMeta, pickInMeta } from './pages/meta-login.page'
+export { backFromAnotherApp, isTouchScreen, ON_A_PHONE, swipeAway } from './support/devices'
 export { env, seedOrg, seedUsers } from './env'
 export { FakeLlm, Script, scenarioMarker, type ScriptedAgent } from './fakes/llm'
 export { Mailbox, type Email } from './fakes/mailbox'
@@ -41,21 +43,21 @@ export { FakeMcp } from './fakes/mcp'
 export { attachMcpConnector, createMcpConnector, type McpConnector } from './api/mcp'
 export { declareAction, listActions, type AgentAction, type SiteAction } from './api/actions'
 export { createJourney, listJourneys, type Journey, type JourneyStep } from './api/journeys'
-export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, type ChannelAccount } from './api/channels'
+export { connectLine, connectMessenger, connectSms, connectTelegram, routeToAgent, clearAgent, type ChannelAccount } from './api/channels'
 export { channels, channelsWithButtons, type ButtonChat, type EmailChat, type ChannelChat, type ChannelConnector, type ConnectedChannel } from './channels'
 export { forwardTestEmail } from './channels/email'
 export { TelegramBot, TelegramChat } from './channels/telegram'
 export { hmac, phoneNumber, digits, sendWebhook, type WebhookPayload } from './channels/chat'
 export {
-  connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
-  signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
+  accessExpired, connectWhatsAppNumber, deliverMeta, deliverWhatsAppReceipt, metaBusiness, metaSaysAccountShared, metaSaysAppInstalled, metaSignature, metaToken, metaVerifiesCallback, ownMetaApp, pageChat, pastedCallback,
+  signUpWhatsAppNumber, whatsappPayload, whereMetaSends, WhatsAppChat, type MetaBusiness, type MetaWebhook, type OwnMetaApp, type WhatsAppNumber, type WhatsAppTemplateSend,
 } from './channels/meta'
 export {
   installSlackWorkspace, slackPerson, slackSignature, threadedSlackWorkspace, SlackChannelThread, SlackThreadedDm,
   type SlackPerson, type SlackRequest, type SlackWorkspace,
 } from './channels/slack'
 export { login, signedInClient } from './api/auth'
-export { agentSocketOverPolling, agentSocketOverWebSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
+export { agentSocketOverPolling, agentSocketOverWebSocket, sendOnAgentSocket, signInCookies, type SocketOutcome } from './api/agent-socket'
 export { prepareOrg, type PreparedOrg } from './org-setup'
 export { readOrgState, writeOrgState, storageStatePath, type OrgState } from './org-state'
 export { AgentActionsTab, type ActionForm } from './pages/agent-actions.page'
@@ -69,10 +71,11 @@ export { IntegrationsPage } from './pages/integrations.page'
 export { HumanAgentsPage, type NewTeamMember } from './pages/human-agents.page'
 export { InboxPage } from './pages/inbox.page'
 export { FaqPage } from './pages/faq.page'
+export { HelpCenterReaderPage } from './pages/help-center-reader.page'
 export { KnowledgePage, NO_AGENT } from './pages/knowledge.page'
 export { LoginPage } from './pages/login.page'
 export { PeoplePage } from './pages/people.page'
-export { MICROSOFT_PERSONAL_DIRECTORY, ProviderSignIn, type ProviderAccount, type SsoProvider } from './pages/provider-sign-in.page'
+export { MICROSOFT_PERSONAL_DIRECTORY, MicrosoftAdminConsent, ProviderSignIn, type ProviderAccount, type SsoProvider } from './pages/provider-sign-in.page'
 export { SetupPage } from './pages/setup.page'
 export { SetupWizard } from './pages/setup-wizard.page'
 export { TicketsPage } from './pages/tickets.page'
@@ -90,4 +93,4 @@ export { expectSignedIn } from './support/signed-in'
 export { runWorkerOnce, type Worker } from './support/workers'
 export { sql, uuid } from './support/db'
 export { FakeCrawl, queueCustomerSiteCrawl } from './fakes/crawl'
-export type { Page, Locator, BrowserContext, APIRequestContext, APIResponse } from '@playwright/test'
+export type { Page, Locator, BrowserContext, APIRequestContext, APIResponse, Response } from '@playwright/test'

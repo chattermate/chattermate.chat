@@ -34,6 +34,8 @@ export const PAGE_TITLES = {
   '/tickets/:id': 'Ticket',
   '/people': 'People',
   '/knowledge': 'Knowledge',
+  '/help-center': 'Help center',
+  '/help-center/a/:slug': 'Help center',
   '/faq': 'Help center',
   '/analytics': 'Analytics',
   '/settings/organization': 'Organization',

@@ -32,8 +32,32 @@
 //                                              accepting it
 //   Meta GET /<node>       id = <node>
 //   Meta oauth/access_token  WhatsApp Embedded Signup's code exchange: a code that is
-//                           itself an `owns:` token comes back as the access token
+//                           itself an `owns:` token comes back as the access token. A
+//                           code the dialog below issued works once, and only with the
+//                           redirect_uri it was issued for, as Meta's
+//   Meta debug_token        also grants the token's last owned node as its WhatsApp
+//                           Business Account (granular_scopes), as a signup's token is
+//   Facebook dialog/oauth   (provider `facebook`, the dashboard's popup) a consent page
+//                           whose Continue goes back to redirect_uri with the state and
+//                           a code: for WhatsApp's signup (the URL carries `extras`) one
+//                           owning a new number and its WhatsApp Business Account, else
+//                           (Messenger's login) one owning a new Page. A browser with the
+//                           cookie e2e_meta_owns=<ids> gets a code owning those instead
+//                           (the person picked an existing number: `<number>,<waba>`).
+//                           With the cookie e2e_meta_on_business_app=1 that number is
+//                           one linked from the WhatsApp Business app (see below)
+//                           With the cookie e2e_meta_cut_off=1 the page comes with
+//                           Cross-Origin-Opener-Policy: same-origin, which cuts the
+//                           popup off from the dashboard, as on some phones
+//   Meta POST /<business>/system_user_access_tokens  (fetch_only, signed with
+//                           appsecret_proof of ChatterMate's app) the business's own
+//                           token. A business `biz.<number>.<waba>` (metaBusiness in
+//                           src/channels/meta.ts) owns that number and account
+//   Meta GET me/accounts    the token's owned nodes as Pages, each with a Page token
 //   Meta GET /<waba>/phone_numbers  the token's other owned nodes, as the WABA's numbers
+//   Meta GET /<number>?fields=is_on_biz_app,…  on the WhatsApp Business app only for a
+//                           code the dialog issued as one (cookie above), as Meta's check
+//                           of a number linked from the phone; otherwise a new number
 //   LINE GET /info         userId derived from the channel access token
 //   LINE POST /message/reply  a reply token works once: used again, LINE's 400
 //                          "Invalid reply token"
@@ -111,6 +135,8 @@ const faults = new Map<string, Fault>()
 const claimed = new Set<string>()
 // WABA id -> the message templates created on it
 const messageTemplates = new Map<string, Array<Record<string, unknown>>>()
+// Codes Facebook's dialog issued: the redirect_uri each is bound to, and whether it was exchanged
+const dialogCodes = new Map<string, { redirect: string; spent: boolean }>()
 // LINE reply tokens already answered with — LINE takes each one once
 const usedReplyTokens = new Set<string>()
 let counter = 0
@@ -132,6 +158,12 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   if (status === 204) {
     res.writeHead(status, headers)
     res.end()
+    return
+  }
+  // A page for a browser (Facebook's dialog), not an API answer
+  if (typeof body === 'string' && headers['content-type']?.startsWith('text/html')) {
+    res.writeHead(status, headers)
+    res.end(body)
     return
   }
   res.writeHead(status, { 'content-type': 'application/json', ...headers })
@@ -249,6 +281,14 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
   }
   if (action === 'access_token') {
     const code = url.searchParams.get('code') ?? ''
+    const issued = dialogCodes.get(code)
+    if (issued) {
+      if (issued.spent) return graphError('This authorization code has been used.')
+      if ((url.searchParams.get('redirect_uri') ?? '') !== issued.redirect) {
+        return graphError('Error validating verification code. Please make sure your redirect_uri is identical to the one you used in the OAuth dialog request')
+      }
+      issued.spent = true
+    }
     return ownedNodes(code) ? ok({ access_token: code, token_type: 'bearer' }) : graphError('Invalid verification code format.')
   }
   if (action === 'debug_token') {
@@ -257,7 +297,18 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
       return graphError('(#100) The App_id in the input_token did not match the Viewing App')
     }
     const inspected = ownedNodes(input)
-    return ok({ data: { is_valid: Boolean(inspected), type: 'PAGE', profile_id: inspected?.[0] ?? '' } })
+    const granularScopes = inspected ? [{ scope: 'whatsapp_business_management', target_ids: [inspected.at(-1)] }] : []
+    return ok({ data: { is_valid: Boolean(inspected), type: 'PAGE', profile_id: inspected?.[0] ?? '', granular_scopes: granularScopes } })
+  }
+  if (action === 'system_user_access_tokens' && method === 'POST') {
+    const token = bearer(headers)
+    if (body?.appsecret_proof !== createHmac('sha256', CHATTERMATE_APP.secret).update(token).digest('hex')) {
+      return graphError('Invalid appsecret_proof provided in the API argument')
+    }
+    const business = url.pathname.split('/').filter(Boolean)[2] ?? ''
+    const owns = /^biz\.(\d+)\.(\d+)$/.exec(business)
+    if (!owns || body?.fetch_only !== true) return graphError('(#33) This object does not exist or does not support this action', 33)
+    return ok({ access_token: `owns:${owns[1]},${owns[2]}:business` })
   }
   // `/<provider>/v21.0/<node>[/<edge>]`. A token can't reach a page, number or IG
   // account another token owns; anything unclaimed (a customer's PSID, `me`) is fine.
@@ -265,6 +316,10 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
   const node = url.pathname.split('/').filter(Boolean)[2] ?? ''
   if (owned && claimed.has(node) && !owned.includes(node)) {
     return graphError(`Unsupported request - object with ID '${node}' does not exist, cannot be loaded due to missing permissions, or does not support this operation`)
+  }
+  // The Pages a login granted, as Facebook Login for Business lists them
+  if (method === 'GET' && action === 'accounts' && node === 'me' && owned) {
+    return ok({ data: owned.map((id) => ({ id, name: `E2E Page ${id}`, access_token: `owns:${id}:page` })) })
   }
   if (method === 'GET' && action === 'phone_numbers' && owned) {
     const numbers = owned.filter((id) => id !== node)
@@ -279,8 +334,15 @@ async function graph({ action, method, url, headers, body }: Call): Promise<Answ
     remember(messageTemplates, node, [...templates.filter((t) => t.name !== template.name), template])
     return ok({ id: template.id, status: 'APPROVED', category: body?.category })
   }
-  if (method === 'GET' && (url.searchParams.get('fields') ?? '').includes('messaging_limit_tier')) {
-    return ok({ id: node, messaging_limit_tier: 'TIER_1K' })
+  // A number's status, and Meta's check that it is also on the WhatsApp Business app
+  const fields = (url.searchParams.get('fields') ?? '').split(',')
+  if (method === 'GET' && (fields.includes('messaging_limit_tier') || fields.includes('is_on_biz_app'))) {
+    const onApp = bearer(headers).endsWith(ON_BUSINESS_APP)
+    return ok({
+      id: node,
+      ...(fields.includes('messaging_limit_tier') ? { messaging_limit_tier: 'TIER_1K' } : {}),
+      ...(fields.includes('is_on_biz_app') ? { is_on_biz_app: onApp, platform_type: onApp ? 'CLOUD_API' : 'NOT_APPLICABLE' } : {}),
+    })
   }
   const webhookConfiguration = body?.webhook_configuration
   if (method === 'POST' && webhookConfiguration && typeof webhookConfiguration === 'object') {
@@ -298,6 +360,8 @@ function answer(call: Call): Answer | Promise<Answer> {
     case 'graph':
     case 'graph-instagram':
       return graph(call)
+    case 'facebook':
+      return facebookDialog(call)
     case 'slack':
       if (action === 'oauth.v2.access') {
         const code = String(body?.code ?? '')
@@ -325,6 +389,42 @@ function answer(call: Call): Answer | Promise<Answer> {
       return shopify(call)
     default:
       return ok({})
+  }
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** A browser cookie's value, as the dashboard's test set it. */
+const cookie = (headers: Call['headers'], name: string): string | null =>
+  new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(headers.cookie ?? '')?.[1] ?? null
+
+/** Ends a code the dialog issued for a number linked from the WhatsApp Business app */
+const ON_BUSINESS_APP = '-business-app'
+
+/** Facebook's login dialog: a consent page whose Continue goes back with a code for what was set up. */
+function facebookDialog({ url, headers }: Call): Answer {
+  const redirect = url.searchParams.get('redirect_uri') ?? ''
+  if (!/^https?:\/\//.test(redirect)) return { status: 400, body: { error: { message: 'redirect_uri is required' } } }
+  // Only WhatsApp's Embedded Signup carries `extras`; Messenger's login connects a Page
+  const whatsApp = url.searchParams.has('extras')
+  const id = `${Date.now()}${String(counter).padStart(4, '0')}`
+  // A number, then its WhatsApp Business Account, as metaToken (src/channels/meta.ts) orders them
+  const nodes = decodeURIComponent(cookie(headers, 'e2e_meta_owns') ?? '') || (whatsApp ? `${id}1,${id}2` : `${id}3`)
+  const onApp = whatsApp && cookie(headers, 'e2e_meta_on_business_app') === '1'
+  const code = `owns:${nodes}:signup${onApp ? ON_BUSINESS_APP : ''}`
+  remember(dialogCodes, code, { redirect, spent: false })
+  const back = new URL(redirect)
+  back.searchParams.set('code', code)
+  back.searchParams.set('state', url.searchParams.get('state') ?? '')
+  const cutOff = cookie(headers, 'e2e_meta_cut_off') === '1'
+  const page = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+    + `<title>Facebook</title></head><body><h1>Connect your ${whatsApp ? 'WhatsApp number' : 'Facebook Page'} to ChatterMate</h1>`
+    + `<a href="${escapeHtml(back.toString())}">Continue</a></body></html>`
+  return {
+    status: 200,
+    body: page,
+    headers: { 'content-type': 'text/html; charset=utf-8', ...(cutOff ? { 'cross-origin-opener-policy': 'same-origin' } : {}) },
   }
 }
 

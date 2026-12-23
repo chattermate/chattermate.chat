@@ -3,6 +3,7 @@ import { connectInstagram, connectMessenger, connectWhatsApp, connectWhatsAppSig
 import type { ApiClient } from '../api/client'
 import { env } from '../env'
 import { FakeExternals, type RecordedCall } from '../fakes/externals'
+import { sql, uuid } from '../support/db'
 import { unique } from '../support/ids'
 import { step } from '../support/step'
 import { ChatWithButtons, digits, hmac, once, phoneNumber, postWebhook, samePhone, sentWith, type Button, type ButtonChat, type ChannelConnector, type ChatOptions } from './chat'
@@ -120,6 +121,70 @@ export async function signUpWhatsAppNumber(api: ApiClient, phoneNumberId = digit
     const account = await connectWhatsAppSignup(api, token, wabaId, phoneNumberId)
     return { account, phoneNumberId, token }
   })
+}
+
+/** A business on Meta with a new WhatsApp number and its WhatsApp Business Account (see fake-externals). */
+export interface MetaBusiness {
+  id: string
+  phoneNumberId: string
+  wabaId: string
+}
+
+/** A business whose number and account are set up in Meta's window (pickInMeta them). */
+export function metaBusiness(): MetaBusiness {
+  const phoneNumberId = digits(15)
+  const wabaId = digits(15)
+  return { id: `biz.${phoneNumberId}.${wabaId}`, phoneNumberId, wabaId }
+}
+
+/** Meta's word that the business just shared its WhatsApp account with ChatterMate
+ *  (account_update PARTNER_ADDED), as of `at`: it names no login of ours. */
+export async function metaSaysAccountShared(request: APIRequestContext, business: MetaBusiness, at: Date): Promise<void> {
+  await step(`Meta says business ${business.id} shared its WhatsApp account`, async () => {
+    await metaSaysOfAccount(request, business, at, 'PARTNER_ADDED')
+  })
+}
+
+/**
+ * Meta's word that a business granted our app its permissions: every signup,
+ * also one sharing an account that was shared with us before (Meta then
+ * doesn't say it was shared).
+ */
+export async function metaSaysAppInstalled(request: APIRequestContext, business: MetaBusiness, at: Date): Promise<void> {
+  await step(`Meta says business ${business.id} installed our app`, async () => {
+    await metaSaysOfAccount(request, business, at, 'PARTNER_APP_INSTALLED', { partner_app_id: env.metaAppId })
+  })
+}
+
+async function metaSaysOfAccount(
+  request: APIRequestContext, business: MetaBusiness, at: Date, event: string, info: Record<string, string> = {},
+): Promise<void> {
+  await deliverMeta(request, {
+    object: 'whatsapp_business_account',
+    entry: [{
+      id: business.id,
+      time: Math.floor(at.getTime() / 1000),
+      changes: [{ field: 'account_update', value: {
+        event, waba_info: { waba_id: business.wabaId, owner_business_id: business.id, ...info } } }],
+    }],
+  })
+}
+
+/**
+ * Meta stopped accepting the account's access, as after a reply Meta refused
+ * (see needs-reconnect.spec.ts for that journey): its dialog offers Reconnect.
+ * `first`: also make it the workspace's oldest account of its channel, so a
+ * card that manages one account at a time (Messenger) opens this one, not
+ * another test's that needs reconnecting too. Only for specs that run alone
+ * (`*.org.spec.ts`): two at once would each make theirs the oldest.
+ */
+export function accessExpired(account: ChannelAccount, { first = false } = {}): void {
+  const failure = JSON.stringify({ auth_failure: { error: 'Session has expired', at: new Date().toISOString() } })
+  // Strictly older than any other, so one a failed run left behind can't tie with it
+  if (!/^[a-z_]+$/.test(account.channel_type)) throw new Error(`not a channel type: ${account.channel_type}`)
+  const oldest = `, created_at = (SELECT MIN(created_at) - interval '1 day' FROM channel_accounts WHERE channel_type = '${account.channel_type}')`
+  sql(`UPDATE channel_accounts SET settings = (COALESCE(settings::jsonb, '{}'::jsonb) || '${failure}'::jsonb)::json`
+    + `${first ? oldest : ''} WHERE id = '${uuid(account.id)}'`)
 }
 
 /** A delivery receipt WhatsApp posts for a message the number sent; `errors` as Meta words a failure.

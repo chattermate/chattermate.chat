@@ -25,7 +25,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.help_center_public import ASK_AI_PAUSED, public_app
+from app.api.help_center_public import public_app
+from app.services.help_center_ask import ASK_AI_PAUSED
 from app.core.config import settings
 from app.core.help_center_host import HelpCenterHostMiddleware, is_help_center_host
 from app.database import get_db
@@ -460,11 +461,11 @@ def test_ask_disabled_404(client, db, test_organization, help_center):
 def test_ask_answers_and_rate_limits(client, db, test_organization, help_center, test_agent):
     help_center.agent_id = test_agent.id
     db.commit()
-    with patch("app.api.help_center_public.answer_question", new=AsyncMock(return_value="From your dashboard.")):
+    with patch("app.services.help_center_ask.answer_question", new=AsyncMock(return_value="From your dashboard.")):
         ok = client.post("/ask", json={"question": "Where do I log in?"}, headers={"host": HOST})
         assert ok.status_code == 200
         assert ok.json()["answer"] == "From your dashboard."
-    with patch("app.api.help_center_public.allow_request", return_value=False):
+    with patch("app.services.help_center_ask.allow_request", return_value=False):
         limited = client.post("/ask", json={"question": "again?"}, headers={"host": HOST})
         assert limited.status_code == 429
 
@@ -474,8 +475,8 @@ def test_ask_stops_at_the_plan_limit_without_calling_the_model(
 ):
     help_center.agent_id = test_agent.id
     db.commit()
-    with patch("app.api.help_center_public.plan_allows_ai", return_value=False), \
-         patch("app.api.help_center_public.answer_question", new=AsyncMock()) as answer:
+    with patch("app.services.help_center_ask.plan_allows_ai", return_value=False), \
+         patch("app.services.help_center_ask.answer_question", new=AsyncMock()) as answer:
         response = client.post("/ask", json={"question": "Where do I log in?"}, headers={"host": HOST})
     assert response.status_code == 200
     assert response.json()["answer"] == ASK_AI_PAUSED
@@ -492,7 +493,7 @@ def test_ask_holds_no_connection_while_the_ai_answers(client, db, test_organizat
     async def answer(*args):
         held.append(db.in_transaction())
         return "From your dashboard."
-    with patch("app.api.help_center_public.answer_question", new=answer):
+    with patch("app.services.help_center_ask.answer_question", new=answer):
         assert client.post("/ask", json={"question": "Where do I log in?"}, headers={"host": HOST}).status_code == 200
 
     assert held == [False]
@@ -501,7 +502,7 @@ def test_ask_holds_no_connection_while_the_ai_answers(client, db, test_organizat
 def test_ask_unanswerable_503(client, db, test_organization, help_center, test_agent):
     help_center.agent_id = test_agent.id
     db.commit()
-    with patch("app.api.help_center_public.answer_question", new=AsyncMock(return_value=None)):
+    with patch("app.services.help_center_ask.answer_question", new=AsyncMock(return_value=None)):
         r = client.post("/ask", json={"question": "Where do I log in?"}, headers={"host": HOST})
         assert r.status_code == 503
 

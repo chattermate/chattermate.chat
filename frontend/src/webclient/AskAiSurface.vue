@@ -24,7 +24,7 @@ import JourneyPlan from './JourneyPlan.vue'
 import ActionReceiptLine from './ActionReceiptLine.vue'
 import ActionConfirmCard from './ActionConfirmCard.vue'
 import { WIDGET_CTX, WIDGET_PREVIEW } from './panel/controller'
-import { AI_DISCLAIMER_TEXT } from '../utils/aiDisclaimer'
+import { PANEL_COPY } from './copy'
 
 const ctrl = inject(WIDGET_CTX)!
 const preview = inject(WIDGET_PREVIEW, false)
@@ -56,7 +56,7 @@ const pickReply = (index: number) => {
         :typing-enabled="canTypeMessage"
         :loading="loading && !pendingConfirm"
         :show-citations="showCitations"
-        :disclaimer="showAiDisclaimer ? AI_DISCLAIMER_TEXT : ''"
+        :disclaimer="showAiDisclaimer ? PANEL_COPY.aiDisclaimer : ''"
         :active="hostVisible"
         :hotkey="askAiHotkey"
         :can-start-new-chat="canStartNewChat"

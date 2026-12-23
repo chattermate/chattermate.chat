@@ -16,12 +16,8 @@ limitations under the License.
 
 import { describe, it, expect, vi } from 'vitest'
 import { ref } from 'vue'
-import {
-    useEmailGate,
-    EMAIL_MISSING_TEXT,
-    EMAIL_INVALID_TEXT,
-    EMAIL_GATE_FAILED_TEXT,
-} from '@/composables/useEmailGate'
+import { useEmailGate } from '@/composables/useEmailGate'
+import { PANEL_COPY } from '@/webclient/copy'
 
 const setup = (collect = true, authorize = vi.fn().mockResolvedValue(true), askAnything = false) => {
     const hasStartedChat = ref(false)
@@ -55,10 +51,10 @@ describe('useEmailGate', () => {
     it('rejects a missing or malformed email without authorizing', async () => {
         const gate = setup()
         await gate.submitEmailGate()
-        expect(gate.emailGateError.value).toBe(EMAIL_MISSING_TEXT)
+        expect(gate.emailGateError.value).toBe(PANEL_COPY.emailRequired)
         gate.emailInput.value = 'nope'
         await gate.submitEmailGate()
-        expect(gate.emailGateError.value).toBe(EMAIL_INVALID_TEXT)
+        expect(gate.emailGateError.value).toBe(PANEL_COPY.emailInvalid)
         expect(gate.authorize).not.toHaveBeenCalled()
     })
 
@@ -91,7 +87,7 @@ describe('useEmailGate', () => {
         const gate = setup(true, vi.fn().mockRejectedValue(new Error('down')))
         gate.emailInput.value = 'ada@example.com'
         await gate.submitEmailGate()
-        expect(gate.emailGateError.value).toBe(EMAIL_GATE_FAILED_TEXT)
+        expect(gate.emailGateError.value).toBe(PANEL_COPY.genericError)
         expect(gate.showEmailGate.value).toBe(true)
     })
 
@@ -113,7 +109,7 @@ describe('useEmailGate', () => {
             await gate.submitEmailGate()
             expect(gate.recover).toHaveBeenCalledTimes(1)
             expect(gate.emailCollected.value).toBe(false)
-            expect(gate.emailGateError.value).toBe(EMAIL_GATE_FAILED_TEXT)
+            expect(gate.emailGateError.value).toBe(PANEL_COPY.genericError)
             expect(gate.submittingEmail.value).toBe(false)
         })
 

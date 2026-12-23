@@ -36,19 +36,24 @@ const props = defineProps<{
     windowHeight?: number
     /** A real test conversation to show instead of the sample */
     live?: LiveConversation
+    /** The org's live help center; shown while the agent's switch is on */
+    helpCenterUrl?: string | null
 }>()
 
 // The loader's default window (400 px wide) unless Placement set one.
 const width = computed(() => props.windowWidth ?? 400)
 const height = computed(() => props.windowHeight ?? 600)
+const helpCenterUrl = computed(() =>
+    props.customization.show_help_center_link === false ? null : props.helpCenterUrl ?? null)
 
 provide(WIDGET_PREVIEW, true)
-provide(WIDGET_CTX, usePreviewController(toRef(props, 'customization'), previewSampleConversation(), {
+provide(WIDGET_CTX, usePreviewController(toRef(props, 'customization'), previewSampleConversation, {
     widgetId: computed(() => props.agentId || 'preview'),
     agentName: toRef(props, 'agentName'),
     photoUrl: toRef(props, 'photoUrl'),
     width,
     height,
+    helpCenterUrl,
 }, props.live))
 </script>
 

@@ -42,6 +42,8 @@ import { useDocumentTitle } from '@/composables/useDocumentTitle'
 import { routePageTitle } from '@/router/pageTitles'
 import emitter from '@/utils/emitter'
 import { useBreakpoint } from '@/composables/useBreakpoint'
+import { useSignupWatcher } from '@/composables/useSignupWatcher'
+import { dashboardSignupWatch } from '@/utils/metaSignupServer'
 
 const props = defineProps<{
     hideSidebar?: boolean
@@ -121,6 +123,9 @@ watch(
     }
   }
 )
+
+// A one-click Meta login that ends while the person is on another page, or the app was away
+useSignupWatcher(dashboardSignupWatch)
 
 const fetchUnreadCount = async () => {
     try {

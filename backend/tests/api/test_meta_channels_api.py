@@ -35,7 +35,7 @@ from app.core.application import app
 from app.core.auth import get_current_user, get_current_organization
 from app.core.config import settings
 from app.database import get_db
-from app.api.channels.meta import _seal_signup_pages
+from app.api.channels.meta import CODE_REFUSED, _seal_signup_pages
 from app.channels.base import SendResult
 from app.channels import app_hooks
 from app.repositories.channels import ChannelAccountRepository
@@ -846,7 +846,7 @@ class TestEmbeddedSignupConnect:
         register = AsyncMock()
         with patch("app.api.channels.meta.exchange_signup_code", AsyncMock(return_value=(True, {"access_token": "new"}))), \
              patch("app.api.channels.meta.register_phone_number", register), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             r = client.post(self.ES, json=self.PAYLOAD)
 
@@ -866,7 +866,7 @@ class TestEmbeddedSignupConnect:
         register = AsyncMock(return_value=(registers, {}))
         with patch("app.api.channels.meta.exchange_signup_code", AsyncMock(return_value=(True, {"access_token": "new"}))), \
              patch("app.api.channels.meta.register_phone_number", register), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             r = client.post(self.ES, json=self.PAYLOAD)
 
@@ -882,13 +882,13 @@ class TestEmbeddedSignupConnect:
         subscribe = AsyncMock(return_value=True)
         with patch("app.api.channels.meta.exchange_signup_code", exchange), \
              patch("app.api.channels.meta.register_phone_number", register), \
-             patch("app.api.channels.meta.graph_get", numbers), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", numbers), \
              patch("app.api.channels.meta.subscribe_app", subscribe):
             r = client.post(self.ES, json=self.PAYLOAD)
 
         assert r.status_code == 200
         assert "Acme" in r.json()["display_name"]
-        exchange.assert_awaited_once_with("AQD-code")
+        exchange.assert_awaited_once_with("AQD-code", redirect_uri=None)
         # Same persistence as a manual connect — only the credentials differ
         account = ChannelAccountRepository(db).get_by_external_id("whatsapp", "PN555")
         credentials = ChannelAccountRepository(db).get_credentials(account)
@@ -905,7 +905,7 @@ class TestEmbeddedSignupConnect:
             r = client.post(self.ES, json=self.PAYLOAD)
 
         assert r.status_code == 400
-        assert r.json()["detail"] == "Code expired"
+        assert r.json()["detail"] == CODE_REFUSED
 
     def test_exchange_without_token_is_400(self, client):
         """A 200 that carries no token must not connect a tokenless account."""
@@ -923,7 +923,7 @@ class TestEmbeddedSignupConnect:
                    AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))), \
              patch("app.api.channels.meta.register_phone_number",
                    AsyncMock(return_value=(False, {"error": {"message": "already registered"}}))), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             r = client.post(self.ES, json=self.PAYLOAD)
 
@@ -941,7 +941,7 @@ class TestEmbeddedSignupConnect:
              patch("app.api.channels.meta.register_phone_number", register), \
              patch("app.api.channels.meta.read_number_fields",
                    AsyncMock(return_value={"health_status": health} if health else None)), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             return client.post(self.ES, json=self.PAYLOAD)
 
@@ -1006,7 +1006,7 @@ class TestEmbeddedSignupConnect:
         other_waba = (True, {"data": [{"id": "PN_ATTACKER_OWNS"}]})
         with patch("app.api.channels.meta.exchange_signup_code",
                    AsyncMock(return_value=(True, {"access_token": "EAAG-attacker"}))), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=other_waba)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=other_waba)), \
              patch("app.api.channels.meta.register_phone_number", AsyncMock()) as register, \
              patch("app.api.channels.meta.subscribe_app", AsyncMock()):
             r = client.post(self.ES, json={**self.PAYLOAD, "phone_number_id": "PN_VICTIM"})
@@ -1019,7 +1019,7 @@ class TestEmbeddedSignupConnect:
         unreadable = (False, {"error": {"message": "Unsupported get request"}})
         with patch("app.api.channels.meta.exchange_signup_code",
                    AsyncMock(return_value=(True, {"access_token": "EAAG-attacker"}))), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=unreadable)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=unreadable)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock()):
             r = client.post(self.ES, json=self.PAYLOAD)
 
@@ -1042,7 +1042,7 @@ class TestEmbeddedSignupConnect:
                    AsyncMock(return_value=(True, {"access_token": "EAAG-business"}))), \
              patch("app.api.channels.meta.register_phone_number",
                    AsyncMock(return_value=(True, {"success": True}))), \
-             patch("app.api.channels.meta.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
+             patch("app.api.channels.whatsapp_signup_assets.graph_get", AsyncMock(return_value=self.WABA_NUMBERS)), \
              patch("app.api.channels.meta.subscribe_app", AsyncMock(return_value=True)):
             client.post(self.ES, json=self.PAYLOAD)
 
@@ -1257,7 +1257,7 @@ class TestMessengerSignup:
             r = client.post(self.PAGES, json={
                 "code": "FB-code", "redirect_uri": "https://app.test/meta-oauth-callback.html"})
         assert r.status_code == 400
-        assert r.json()["detail"] == "Code expired"
+        assert r.json()["detail"] == CODE_REFUSED
 
     def test_signup_uses_the_long_lived_token_for_page_lookup(self, client):
         """Page tokens inherit the user token's life, so the lookup must use the

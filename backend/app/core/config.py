@@ -20,6 +20,7 @@ from typing import List, Literal, NamedTuple, Optional
 from dotenv import load_dotenv
 from pathlib import Path
 from pydantic import field_validator
+from app.core.allowed_databases import parse_allowed_databases
 from app.core.logger import get_logger
 
 # Get the absolute path to the backend directory (parent of app directory)
@@ -200,6 +201,9 @@ class Settings(BaseSettings):
     # install reaching its own network; "public_only" refuses private,
     # loopback, link-local and reserved targets on a shared deployment.
     OUTBOUND_URL_POLICY: Literal["any", "public_only"] = os.getenv("OUTBOUND_URL_POLICY", "any")
+    # Internal databases public_only still lets one organization's ticket
+    # connector reach: comma-separated <organization id>@<host>:<port>.
+    OUTBOUND_ALLOWED_DATABASES: str = os.getenv("OUTBOUND_ALLOWED_DATABASES", "")
     # STDIO MCP connectors start a process on this server from a command an org
     # admin types. Fine on your own install; on a shared deployment it hands
     # every customer a shell, so turn it off there.
@@ -458,6 +462,12 @@ class Settings(BaseSettings):
     EXPLORE_AGENT_ID: str = os.getenv("EXPLORE_AGENT_ID", "b20188ee-2800-41d0-8bf1-8fc291ab0076")
     EXPLORE_USER_ID: str = os.getenv("EXPLORE_USER_ID", "154540a3-6177-4b1b-aab2-f23f0ef74ac7")
     EXPLORE_WIDGET_ID: str = os.getenv("EXPLORE_WIDGET_ID", "397046dc-0093-4499-ab45-a0afe3c3ee14")
+
+    @field_validator("OUTBOUND_ALLOWED_DATABASES", mode="after")
+    @classmethod
+    def _check_allowed_databases(cls, value: str) -> str:
+        parse_allowed_databases(value)  # a malformed entry stops startup
+        return value
 
     @field_validator("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", mode="after")
     @classmethod

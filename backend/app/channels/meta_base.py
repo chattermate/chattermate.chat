@@ -35,6 +35,8 @@ from app.core.external_urls import external_base
 logger = get_logger(__name__)
 
 GRAPH_BASE = external_base("META_GRAPH_BASE", "https://graph.facebook.com")
+# Facebook's login dialog, which the dashboard opens in a popup
+DIALOG_BASE = external_base("META_DIALOG_BASE", "https://www.facebook.com")
 # Instagram API with Instagram Login speaks to its own host with an Instagram
 # user token; the Facebook graph rejects those. Page-based channels keep using
 # GRAPH_BASE, so every helper below takes the base rather than assuming one.
@@ -222,6 +224,20 @@ async def graph_post_json(path: str, access_token: str, payload: dict) -> tuple[
     """POST to a Graph node, keeping the response body (e.g. creating a message
     template returns its id, status and category)."""
     return await _graph_request("POST", path, access_token, json_body=payload)
+
+
+def granted_target_ids(info: dict, scope: str) -> list[str]:
+    """The assets a token was granted under `scope` (debug_token's
+    `granular_scopes`), in grant order: the Pages or WhatsApp Business
+    Accounts the person ticked in Meta's login."""
+    ids: list[str] = []
+    for grant in info.get("granular_scopes") or []:
+        if grant.get("scope") != scope:
+            continue
+        for target in grant.get("target_ids") or []:
+            if str(target) not in ids:
+                ids.append(str(target))
+    return ids
 
 
 async def debug_token(input_token: str, app_id: Optional[str] = None,

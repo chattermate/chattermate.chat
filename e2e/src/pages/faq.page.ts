@@ -32,9 +32,14 @@ export class FaqPage {
     })
   }
 
+  /** The site settings tab (branding, publishing, domain). */
+  get customizationTab(): Locator {
+    return this.page.getByRole('tab', { name: 'Customization' })
+  }
+
   /** Opens the site settings tab (branding, publishing, domain). */
   async openCustomization(): Promise<void> {
-    await this.page.getByRole('tab', { name: 'Customization' }).click()
+    await this.customizationTab.click()
     await expect(this.page.getByRole('heading', { name: 'Public help center' })).toBeVisible()
   }
 

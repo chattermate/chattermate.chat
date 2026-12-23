@@ -19,17 +19,22 @@ limitations under the License.
 // Other system notes ("Thank you for your feedback!") use it without the lines.
 import { computed } from 'vue'
 import { isJoinedNote } from '../message-kind'
+import { PANEL_COPY } from '../../copy'
+import { serverText } from '../../widget-language'
 import type { WidgetMessage } from '../../../types/widget'
 
 const props = defineProps<{ message: WidgetMessage; index: number }>()
 
 const joined = computed(() => isJoinedNote(props.message))
+// The takeover note is drawn from the teammate's name, so it follows the language
+const text = computed(() =>
+    (props.message.joinedBy ? PANEL_COPY.joined(props.message.joinedBy) : serverText(props.message.message || '')))
 </script>
 
 <template>
     <div class="message system-message cm-joined" :class="{ 'is-joined': joined }">
         <span v-if="joined" class="cm-joined__line cm-joined__line--start" aria-hidden="true"></span>
-        <span class="cm-joined__text">{{ message.message }}</span>
+        <span class="cm-joined__text">{{ text }}</span>
         <span v-if="joined" class="cm-joined__line cm-joined__line--end" aria-hidden="true"></span>
     </div>
 </template>

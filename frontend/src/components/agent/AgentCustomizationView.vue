@@ -69,7 +69,7 @@ const DEFAULT_QUICK_ACTIONS = [
 
 // Subscription and feature checking
 const subscriptionStorage = useSubscriptionStorage()
-const { hasEnterpriseModule } = useEnterpriseFeatures()
+const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const currentSubscription = computed(() => subscriptionStorage.getCurrentSubscription())
 const isSubscriptionActive = computed(() => subscriptionStorage.isSubscriptionActive())
 
@@ -113,6 +113,7 @@ const customization = ref<AgentCustomization>({
     show_citations: props.agent.customization?.show_citations ?? false,
     collect_email: props.agent.customization?.collect_email ?? false,
     show_ai_disclaimer: props.agent.customization?.show_ai_disclaimer ?? true,
+    show_help_center_link: props.agent.customization?.show_help_center_link ?? true,
 })
 
 // The chat styles, the original looks first (all on every plan)
@@ -295,7 +296,7 @@ const launcherPreviewProps = computed<LauncherPreview>(() => launcherPreview(
 watch(launcherPreviewProps, (preview) => emit('launcher-preview', preview), { immediate: true })
 
 // ---- Sections: one open at a time, each closed one summed up in a line ----
-type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'behaviour'
+type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'behaviour' | 'language'
 // Only the launcher shows on the launcher preview; everything else, window size
 // included, shows on the chat.
 const LAUNCHER_PREVIEW_SECTIONS: SectionId[] = ['launcher']
@@ -312,11 +313,27 @@ const BEHAVIOUR_SWITCHES: { key: keyof AgentCustomization; label: string }[] = [
     { key: 'show_citations', label: 'Citations' },
     { key: 'collect_email', label: 'Email first' },
     { key: 'show_ai_disclaimer', label: 'AI disclaimer' },
+    { key: 'show_help_center_link', label: 'Help center link' },
 ]
 
 const countOf = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
 
-const sectionSummaries = computed<Record<SectionId, string>>(() => {
+// The widget's language (customization_metadata.language); nothing in open source
+const WidgetLanguageSection = enterpriseComponent(moduleImports.widgetLanguageSection)
+const widgetLanguage = computed<string | null>({
+    get: () => {
+        const code = (customization.value.customization_metadata as Record<string, any> | undefined)?.language
+        return typeof code === 'string' && code ? code : null
+    },
+    set: (code) => {
+        const meta = { ...((customization.value.customization_metadata as Record<string, any>) ?? {}) }
+        if (code) meta.language = code
+        else delete meta.language
+        customization.value.customization_metadata = meta
+    },
+})
+
+const sectionSummaries = computed<Record<Exclude<SectionId, 'language'>, string>>(() => {
     const c = customization.value
     const style = chatStyleOptions.find((option) => option.value === c.chat_style)?.label ?? c.chat_style ?? ''
     const font = (c.font_family ?? '').split(',')[0]
@@ -435,6 +452,7 @@ watch(() => props.agent.customization, (newCustomization) => {
             show_citations: newCustomization.show_citations ?? false,
             collect_email: newCustomization.collect_email ?? false,
             show_ai_disclaimer: newCustomization.show_ai_disclaimer ?? true,
+            show_help_center_link: newCustomization.show_help_center_link ?? true,
         }
         nextTick(() => {
             isInternalUpdate.value = false
@@ -1150,8 +1168,20 @@ const loadDefaultQuickActions = () => {
                             <span class="citations-toggle-desc">Shows “{{ AI_DISCLAIMER_TEXT }}” under the chat while the AI answers.</span>
                         </span>
                     </label>
+
+                    <label class="citations-toggle">
+                        <input type="checkbox" v-model="customization.show_help_center_link">
+                        <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
+                        <span class="citations-toggle-text">
+                            <span class="citations-toggle-title">Show help center link</span>
+                            <span class="citations-toggle-desc">Shows “Browse the help center” and its articles in the chat while your help center is public. Turn off to keep it for your team.</span>
+                        </span>
+                    </label>
                 </div>
             </CustomizationSection>
+
+            <WidgetLanguageSection v-model="widgetLanguage" :open="openSection === 'language'"
+                @toggle="toggleSection('language')" @upgrade="handleUpgrade" />
 
         </div>
 
@@ -1430,8 +1460,20 @@ const loadDefaultQuickActions = () => {
     border-radius: 12px;
     background: var(--bg);
     cursor: pointer;
+    position: relative;
 }
-.citations-toggle input { display: none; }
+/* Visually hidden, not display:none: keyboards and screen readers still reach the switch */
+.citations-toggle input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.citations-toggle input:focus-visible + .citations-toggle-track {
+    outline: 2px solid var(--accent-solid);
+    outline-offset: 2px;
+}
 .citations-toggle-track {
     position: relative;
     flex-shrink: 0;

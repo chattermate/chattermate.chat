@@ -21,6 +21,8 @@ from datetime import datetime
 from enum import Enum
 from app.models.session_to_agent import SessionStatus
 from app.channels.constants import MAX_CHOICE_LENGTH, MAX_CHOICE_OPTIONS
+from app.models.chat_history import CLIENT_ID_MAX_LENGTH
+from app.services.file_upload_service import MAX_FILE_SIZE
 
 
 class CustomerNameUpdate(BaseModel):
@@ -169,6 +171,30 @@ class ChatClose(BaseModel):
     request_rating: bool = True
 
 
+# A bound, not a style rule: well past what any channel takes in one message
+AGENT_REPLY_MAX_LENGTH = 20_000
+# The inbox composer attaches up to three
+AGENT_REPLY_MAX_FILES = 3
+# base64 of the largest file FileUploadService takes (4 characters per 3 bytes)
+REPLY_FILE_MAX_CHARS = -(-MAX_FILE_SIZE // 3) * 4
+
+
+class ReplyFile(BaseModel):
+    """A file sent with a reply, base64; FileUploadService checks the rest."""
+    content: str = Field(min_length=1, max_length=REPLY_FILE_MAX_CHARS)
+    filename: str = Field(min_length=1, max_length=255)
+    content_type: str = Field(min_length=1, max_length=255)
+    size: int = Field(ge=0)
+
+
+class AgentReplyCreate(BaseModel):
+    """A reply from the inbox."""
+    message: str = Field(default='', max_length=AGENT_REPLY_MAX_LENGTH)
+    # The inbox's own id for it: sending it again stores nothing twice
+    client_id: Optional[str] = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX_LENGTH)
+    files: List[ReplyFile] = Field(default_factory=list, max_length=AGENT_REPLY_MAX_FILES)
+
+
 class MessageEdit(BaseModel):
     """A sent reply's new text."""
     message: str = Field(min_length=1, max_length=4000)
@@ -200,6 +226,8 @@ class Message(BaseModel):
     user_id: Optional[UUID] = None
     user_name: Optional[str] = None
     attachments: Optional[list] = None  # List of file attachments with signed URLs
+    # A reply the inbox sent: its own id for it (agent_reply.py)
+    client_id: Optional[str] = None
     
     @model_validator(mode='before')
     @classmethod
@@ -218,6 +246,16 @@ class Message(BaseModel):
             UUID: str,
             datetime: lambda v: v.isoformat()
         }
+
+
+class AgentReplyResult(BaseModel):
+    """The reply as stored, and whether it reached the customer."""
+    message: Message
+    # Stored but not delivered: why, and the fix
+    delivery_error: Optional[str] = None
+    # A WhatsApp template would reopen the conversation
+    can_template: bool = False
+
 
 class ChatOverviewResponse(BaseModel):
     customer: CustomerInfo

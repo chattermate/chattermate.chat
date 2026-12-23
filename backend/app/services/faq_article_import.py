@@ -32,6 +32,7 @@ from markdownify import MarkdownConverter
 
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.main_content import select_main_node
 from app.knowledge.sitemap_parser import _registrable_domain
 from app.knowledge.url_safety import safe_get
@@ -497,7 +498,7 @@ async def run_article_import_job(db, job: FAQGenerationJob) -> int:
     job_repo = FAQGenerationJobRepository(db)
     job_repo.update_progress(job.id, stage=FAQJobStage.ANALYZING_SOURCES, progress_percentage=5.0)
 
-    client = httpx.Client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS)
+    client = crawler_http_client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS)
     try:
         links = await asyncio.to_thread(
             discover_article_links, client, job.source_url, settings.FAQ_ARTICLE_IMPORT_MAX_PAGES

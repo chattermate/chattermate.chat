@@ -22,6 +22,7 @@ limitations under the License.
  */
 import { computed, ref, watch } from 'vue'
 import type { JourneyProgress } from './journeys/journeyClient'
+import { PANEL_COPY } from './copy'
 
 const props = defineProps<{ progress: JourneyProgress }>()
 const emit = defineEmits<{ (e: 'skip'): void; (e: 'end'): void }>()
@@ -45,13 +46,13 @@ const steps = computed(() =>
   <!-- The pin spans the chat's full width in its colour, so nothing shows
        around the card's corners as messages scroll under it. -->
   <div class="cm-plan-pin">
-  <section class="cm-plan" :class="{ finished: progress.finished }" :aria-label="`Guide: ${progress.name}`">
+  <section class="cm-plan" :class="{ finished: progress.finished }" :aria-label="PANEL_COPY.guide(progress.name)">
     <button type="button" class="cm-plan-head" :aria-expanded="open" @click="open = !open">
       <span class="cm-plan-label">
         <span class="cm-plan-name">{{ progress.name }}</span>
         <span v-if="!progress.finished && progress.title" class="cm-plan-now">{{ progress.title }}</span>
       </span>
-      <span class="cm-plan-count">{{ progress.finished ? 'Done' : `${done} of ${progress.count}` }}</span>
+      <span class="cm-plan-count">{{ progress.finished ? PANEL_COPY.guideDone : PANEL_COPY.guideProgress(done, progress.count) }}</span>
       <svg class="cm-plan-chevron" :class="{ open }" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6" /></svg>
     </button>
     <div
@@ -60,7 +61,7 @@ const steps = computed(() =>
       :aria-valuenow="done"
       aria-valuemin="0"
       :aria-valuemax="progress.count"
-      :aria-label="`${done} of ${progress.count} done`"
+      :aria-label="PANEL_COPY.guideProgressDone(done, progress.count)"
     ><span :style="{ width: `${percent}%` }"></span></div>
     <template v-if="open">
       <ol v-if="steps.length" class="cm-plan-steps">
@@ -69,12 +70,12 @@ const steps = computed(() =>
           <svg v-else-if="step.state === 'now'" class="cm-plan-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" class="ring" /><circle cx="12" cy="12" r="4" class="fill" /></svg>
           <svg v-else class="cm-plan-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" class="ring todo" /></svg>
           <span class="cm-plan-title">{{ step.title }}</span>
-          <span v-if="step.state === 'done'" class="cm-visually-hidden">(done)</span>
+          <span v-if="step.state === 'done'" class="cm-visually-hidden">{{ PANEL_COPY.stepDone }}</span>
         </li>
       </ol>
       <div class="cm-plan-actions">
-        <button v-if="progress.skippable" type="button" @click="emit('skip')">Skip this step</button>
-        <button type="button" @click="emit('end')">End guide</button>
+        <button v-if="progress.skippable" type="button" @click="emit('skip')">{{ PANEL_COPY.skipStep }}</button>
+        <button type="button" @click="emit('end')">{{ PANEL_COPY.endGuide }}</button>
       </div>
     </template>
   </section>

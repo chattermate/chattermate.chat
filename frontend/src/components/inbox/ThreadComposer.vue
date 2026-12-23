@@ -22,14 +22,17 @@ limitations under the License.
  * teammate to mention. Enter sends, Shift+Enter breaks the line; on a touch
  * keyboard Enter breaks the line and the button sends. The attach
  * control comes from the parent (#attach), which owns the upload state; more
- * reply tools (#tools) reach the draft through COMPOSER_HANDLE. The box grows
- * with its text, and (not on phones) its top edge drags it taller or shorter.
+ * reply tools (#tools) reach the draft through COMPOSER_HANDLE, and the details
+ * panel's help center through useReplyTarget. The box grows with its text, and
+ * (not on phones) its top edge drags it taller or shorter.
  */
 import { computed, nextTick, provide, ref, watch } from 'vue'
 import ActionMenu from '@/components/common/ActionMenu.vue'
 import { navIconSvg } from '@/components/layout/navIcons'
 import { matchMentionables, mentionQuery, mentionedIds, type Mentionable } from './mentions'
-import { COMPOSER_HANDLE } from './composerHandle'
+import { COMPOSER_HANDLE, insertIntoReply, type ComposerHandle } from './composerHandle'
+import HelpCenterButton from './HelpCenterButton.vue'
+import { useReplyTarget } from './inboxHelpCenter'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 import { COMPOSER_KEY_STEP, COMPOSER_MIN_HEIGHT, useComposerSize } from '@/composables/useComposerSize'
 import { userService } from '@/services/user'
@@ -134,12 +137,26 @@ function onHandleKeydown(event: KeyboardEvent) {
 
 // ---- Reply tools (#tools) ----
 const toolKeyHandlers = new Set<(event: KeyboardEvent) => boolean>()
-provide(COMPOSER_HANDLE, {
+const handle: ComposerHandle = {
   text: message,
   input,
   onKeydown(handler) {
     toolKeyHandlers.add(handler)
     return () => toolKeyHandlers.delete(handler)
+  },
+}
+provide(COMPOSER_HANDLE, handle)
+
+// ---- The details panel's help center adds to the reply ----
+useReplyTarget({
+  ready: computed(() => props.canReply && props.canSend),
+  async insert(text) {
+    if (isNote.value) {
+      mode.value = 'reply'
+      // The box shows the reply draft before the caret is read
+      await nextTick()
+    }
+    await insertIntoReply(handle, text)
   },
 })
 
@@ -259,6 +276,7 @@ defineExpose({ focus: () => input.value?.focus() })
         <div class="tools">
           <template v-if="!isNote">
             <slot name="attach" />
+            <HelpCenterButton />
             <slot name="tools" />
           </template>
         </div>

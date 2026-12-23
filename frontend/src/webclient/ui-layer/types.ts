@@ -16,6 +16,7 @@ limitations under the License.
 
 import type { Component } from 'vue'
 import type { WidgetMessage } from '../../types/widget'
+import type { WidgetLanguageHook } from '../widget-language'
 
 /**
  * A chat UI layer: what the panel draws beyond a reply's text (cards, commerce,
@@ -44,6 +45,8 @@ export interface WidgetUiLayer {
     hostMessage?(data: Record<string, unknown>): boolean
     /** Called once by a live widget (never the dashboard preview), for the layer's own socket traffic. */
     setup?(host: WidgetUiLayerHost): void
+    /** The layer's part in the widget's language (widget-language.ts). */
+    languages?: WidgetLanguageHook
 }
 
 /** What a live widget gives its layer. */

@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from app.core.security import verify_token, verify_conversation_token, create_access_token, create_refresh_token, create_conversation_token
 from app.models.auth_session import AuthSession
 from app.services.auth_sessions import issue_tokens, revoke_session
+from app.services.sign_in_policy import SignInRefused
+from app.core import auth_utils
 
 @pytest.fixture
 def mock_db():
@@ -107,6 +109,25 @@ async def test_refresh_access_token_success(db, live_user):
     assert payload["sub"] == str(live_user.id)
     assert payload["sid"] == verify_token(refresh_token)["sid"]
     assert db.query(AuthSession).count() == 1
+
+
+@pytest.mark.asyncio
+async def test_refresh_access_token_follows_the_sign_in_policy(db, live_user, monkeypatch):
+    """A socket's refresh keeps a session alive no longer than the dashboard's
+    own refresh would: a policy that now refuses it ends it."""
+    _, refresh_token = issue_tokens(db, live_user.id, live_user.organization_id, auth_method="sso")
+    db.commit()
+    sid = verify_token(refresh_token)["sid"]
+    asked = []
+
+    def refuse(db_, user, method, identity=None, session_id=None):
+        asked.append((user.id, method, session_id))
+        raise SignInRefused("Your organization requires Microsoft sign-in.")
+
+    monkeypatch.setattr(auth_utils, "check_sign_in", refuse)
+    assert await refresh_access_token(refresh_token, db) is None
+    assert asked == [(live_user.id, "sso", sid)]
+    assert db.query(AuthSession).one().revoked_at is not None
 
 
 @pytest.mark.asyncio

@@ -34,6 +34,9 @@ import { isAccountListChannel, type AccountListChannel } from '@/utils/channelAc
 import crmService, { type CrmConnection, type CrmProvider } from '@/services/crm'
 import TelegramConnectModal from '@/components/integrations/TelegramConnectModal.vue'
 import MetaChannelConnect from '@/components/integrations/MetaChannelConnect.vue'
+import { useResumedSignupDialog } from '@/composables/useResumedSignupDialog'
+import { dashboardSignupsOnServer } from '@/utils/metaSignupServer'
+import { isTouchDevice } from '@/utils/metaSignupHandoff'
 import WhatsAppTemplateManager from '@/components/integrations/WhatsAppTemplateManager.vue'
 import ChannelAccountsModal from '@/components/integrations/ChannelAccountsModal.vue'
 import ChannelConnectModal from '@/components/integrations/ChannelConnectModal.vue'
@@ -211,6 +214,16 @@ const accountsFor = (channelType: string) =>
   channelAccounts.value.filter(a => a.channel_type === channelType)
 
 const telegramAccounts = computed(() => accountsFor('telegram'))
+
+// A Meta login that came back while its dialog was closed (a phone reloaded
+// this page): open the dialog again, on the account it reconnects. On a phone
+// a WhatsApp one still waiting opens too: Back on Meta's last page sends nothing
+const resumedSignup = useResumedSignupDialog(
+  (pending) => openAccountDialog(pending.channel, channelAccounts.value.find(a => a.id === pending.accountId) ?? null),
+  () => metaModalChannel.value !== null,
+  dashboardSignupsOnServer,
+  (pending) => pending.channel === 'whatsapp' && isTouchDevice(),
+)
 
 const fetchChannelAccounts = async () => {
   try {
@@ -681,6 +694,7 @@ onMounted(async () => {
     fetchChannelLimits(),
     fetchCrmConnections()
   ])
+  resumedSignup.accountsLoaded()
   
   // Check if we're returning from an OAuth flow
   if (route.query.status) {

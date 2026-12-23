@@ -14,13 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
+  businessLoginUrl,
+  instagramLoginUrl,
   parseSignupMessage,
   readSignupMessage,
   signupLoginOptions,
-  runInstagramLogin,
-  runBusinessLogin,
+  whatsAppSignupUrl,
+  FACEBOOK_DIALOG_BASE,
 } from '../../utils/metaSdk'
 
 const message = (data: unknown, origin = 'https://www.facebook.com') =>
@@ -114,23 +116,10 @@ describe('signupLoginOptions', () => {
 })
 
 describe('OAuth login popups', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  /** Capture the URL the popup is opened with, without completing the login. */
-  const capturePopupUrl = (run: () => Promise<unknown>) => {
-    let opened = ''
-    vi.stubGlobal('open', (url: string) => {
-      opened = url
-      return { closed: false, close: () => {} }
-    })
-    // The promise stays pending (no callback message); we only want the URL.
-    void run().catch(() => {})
-    return new URL(opened)
-  }
+  const POPUP = { appId: 'FBAPP', graphVersion: 'v21.0', dialogBase: FACEBOOK_DIALOG_BASE, redirectUri: 'https://app.test/cb.html' }
 
   it('sends Instagram to its own authorize endpoint, not a Facebook dialog', () => {
-    const url = capturePopupUrl(() =>
-      runInstagramLogin({ appId: 'IGAPP', redirectUri: 'https://app.test/cb.html' }))
+    const url = new URL(instagramLoginUrl({ appId: 'IGAPP', redirectUri: 'https://app.test/cb.html' }, 'STATE'))
 
     expect(url.origin + url.pathname).toBe('https://www.instagram.com/oauth/authorize')
     expect(url.searchParams.get('client_id')).toBe('IGAPP')
@@ -141,25 +130,32 @@ describe('OAuth login popups', () => {
     // Least privilege: we only read the account and handle DMs, so no
     // comments/publishing/insights scopes to enlarge App Review.
     expect(url.searchParams.get('scope')).not.toContain('content_publish')
-    expect(url.searchParams.get('state')).toBeTruthy()
+    expect(url.searchParams.get('state')).toBe('STATE')
   })
 
   it('sends Messenger to the Facebook dialog with its configuration', () => {
-    const url = capturePopupUrl(() =>
-      runBusinessLogin({
-        appId: 'FBAPP', configId: 'CFG1', graphVersion: 'v21.0',
-        redirectUri: 'https://app.test/cb.html',
-      }))
+    const url = new URL(businessLoginUrl({ ...POPUP, configId: 'CFG1' }, 'STATE'))
 
-    expect(url.hostname).toBe('www.facebook.com')
+    expect(url.origin + url.pathname).toBe('https://www.facebook.com/v21.0/dialog/oauth')
     expect(url.searchParams.get('config_id')).toBe('CFG1')
     expect(url.searchParams.get('client_id')).toBe('FBAPP')
+    expect(url.searchParams.get('redirect_uri')).toBe('https://app.test/cb.html')
+    expect(url.searchParams.get('state')).toBe('STATE')
+    expect(url.searchParams.has('extras')).toBe(false)
   })
 
-  it('rejects when the browser blocks the popup', async () => {
-    vi.stubGlobal('open', () => null)
-    await expect(
-      runInstagramLogin({ appId: 'IGAPP', redirectUri: 'https://app.test/cb.html' }),
-    ).rejects.toThrow(/Popup blocked/)
+  it("sends WhatsApp's signup to the same dialog, with the SDK's extras", () => {
+    const url = new URL(whatsAppSignupUrl({ ...POPUP, configId: 'WACFG', extras: { featureType: 'x' } }, 'STATE'))
+
+    expect(url.origin + url.pathname).toBe('https://www.facebook.com/v21.0/dialog/oauth')
+    expect(url.searchParams.get('config_id')).toBe('WACFG')
+    expect(url.searchParams.get('response_type')).toBe('code')
+    expect(url.searchParams.get('override_default_response_type')).toBe('true')
+    expect(JSON.parse(url.searchParams.get('extras')!)).toEqual({ setup: {}, featureType: 'x' })
+  })
+
+  it('opens the dialog where the server says', () => {
+    const url = new URL(businessLoginUrl({ ...POPUP, dialogBase: 'http://127.0.0.1:14020/facebook', configId: 'C' }, 'S'))
+    expect(url.href.startsWith('http://127.0.0.1:14020/facebook/v21.0/dialog/oauth?')).toBe(true)
   })
 })

@@ -1629,3 +1629,274 @@ def test_a_failure_recording_the_unsent_closing_message_still_reports_it_closed(
 def db_any():
     from unittest.mock import ANY
     return ANY
+
+
+# ---- Replying from the inbox ----
+
+def _reply(client, session, message="On it", client_id="c-1", **body):
+    return client.post(f"/api/v1/session-to-agent/{session.session_id}/messages",
+                       json={"message": message, "client_id": client_id, **body})
+
+
+def _replies(db, session):
+    """Replies sent from the inbox (the fixture's thread has agent messages too)."""
+    db.expire_all()
+    return db.query(ChatHistory).filter(
+        ChatHistory.session_id == session.session_id, ChatHistory.message_type == "agent",
+        ChatHistory.client_id.isnot(None)).all()
+
+
+@pytest.fixture
+def reply_delivery():
+    """The reply's send to the customer."""
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    with patch('app.services.agent_reply.deliver_to_customer',
+               new=AsyncMock(return_value=DeliveryResult(ok=True))) as deliver:
+        yield deliver
+
+
+def test_a_reply_is_stored_then_sent_and_answered_with_its_row(
+    client_with_error_mock, db, held_chat, user_with_manage_chats_permission, reply_delivery
+):
+    response = _reply(client_with_error_mock, held_chat, "On it", "c-1")
+
+    assert response.status_code == status.HTTP_200_OK
+    [stored] = _replies(db, held_chat)
+    assert (stored.message, stored.client_id) == ("On it", "c-1")
+    assert stored.user_id == user_with_manage_chats_permission.id
+    body = response.json()
+    assert body["message"]["id"] == stored.id
+    assert body["message"]["client_id"] == "c-1"
+    assert body["delivery_error"] is None
+    reply_delivery.assert_awaited_once()
+    sent = reply_delivery.await_args.args[2]
+    assert (sent["message"], sent["message_id"], sent["message_type"]) == ("On it", stored.id, "agent")
+
+
+def test_a_reply_sent_again_with_its_client_id_is_stored_and_sent_once(
+    client_with_error_mock, db, held_chat, reply_delivery
+):
+    """Retry after a lost answer: the customer must not get it twice."""
+    first = _reply(client_with_error_mock, held_chat, "On it", "c-1")
+    again = _reply(client_with_error_mock, held_chat, "On it", "c-1")
+
+    assert again.status_code == status.HTTP_200_OK
+    assert again.json()["message"]["id"] == first.json()["message"]["id"]
+    assert len(_replies(db, held_chat)) == 1
+    reply_delivery.assert_awaited_once()
+
+
+def test_two_replies_with_their_own_ids_are_both_sent(client_with_error_mock, db, held_chat, reply_delivery):
+    _reply(client_with_error_mock, held_chat, "Same words", "c-1")
+    _reply(client_with_error_mock, held_chat, "Same words", "c-2")
+
+    assert len(_replies(db, held_chat)) == 2
+    assert reply_delivery.await_count == 2
+
+
+def test_the_same_reply_racing_itself_is_stored_once(client_with_error_mock, db, held_chat, reply_delivery):
+    """Both attempts pass the lookup before either has stored it: the unique
+    index turns the second away, and it answers with the first's row."""
+    from app.services import agent_reply
+    first = _reply(client_with_error_mock, held_chat, "On it", "c-1").json()["message"]
+    real_stored = agent_reply._stored
+    calls = {"n": 0}
+
+    def stored_late(*args):
+        """The racing attempt's lookup finds nothing yet"""
+        calls["n"] += 1
+        return None if calls["n"] == 1 else real_stored(*args)
+
+    with patch.object(agent_reply, "_stored", side_effect=stored_late):
+        again = _reply(client_with_error_mock, held_chat, "On it", "c-1")
+
+    assert again.status_code == status.HTTP_200_OK
+    assert again.json()["message"]["id"] == first["id"]
+    assert len(_replies(db, held_chat)) == 1
+    reply_delivery.assert_awaited_once()
+
+
+@pytest.mark.parametrize("holder", ["nobody", "teammate"])
+def test_only_the_person_handling_a_chat_can_reply(
+    client_with_error_mock, db, create_chat_session, regular_user, reply_delivery, holder
+):
+    session = create_chat_session()
+    session.user_id = regular_user.id if holder == "teammate" else None
+    db.commit()
+
+    response = _reply(client_with_error_mock, session)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.json()["detail"] == "Only the person handling this chat can reply"
+    assert _replies(db, session) == []
+    reply_delivery.assert_not_awaited()
+
+
+def test_a_closed_chat_takes_no_reply(client_with_error_mock, db, held_chat, reply_delivery):
+    held_chat.status = SessionStatus.CLOSED
+    db.commit()
+
+    response = _reply(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert _replies(db, held_chat) == []
+    reply_delivery.assert_not_awaited()
+
+
+def test_a_reply_stored_before_the_chat_closed_still_answers_its_retry(
+    client_with_error_mock, db, held_chat, reply_delivery
+):
+    """It did go: the retry says so rather than calling the chat closed."""
+    first = _reply(client_with_error_mock, held_chat).json()["message"]
+    held_chat.status = SessionStatus.CLOSED
+    db.commit()
+
+    again = _reply(client_with_error_mock, held_chat)
+
+    assert again.status_code == status.HTTP_200_OK
+    assert again.json()["message"]["id"] == first["id"]
+    reply_delivery.assert_awaited_once()
+
+
+@pytest.mark.parametrize("message,detail", [
+    ("   ", "Write a reply or attach a file"),
+    ("<script>alert(1)</script>", "Your message contains unsafe content and cannot be sent."),
+])
+def test_an_empty_or_unsafe_reply_is_refused(
+    client_with_error_mock, db, held_chat, reply_delivery, message, detail
+):
+    response = _reply(client_with_error_mock, held_chat, message)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.json()["detail"] == detail
+    assert _replies(db, held_chat) == []
+    reply_delivery.assert_not_awaited()
+
+
+@pytest.mark.parametrize("body", [
+    {"client_id": "x" * 65},
+    {"message": "x" * 20_001},
+    {"files": [{"content": "aGk=", "filename": "a.txt", "content_type": "text/plain", "size": 2}] * 4},
+    {"files": [{"content": "A" * (14 * 1024 * 1024), "filename": "a.txt", "content_type": "text/plain", "size": 2}]},
+])
+def test_reply_input_is_bounded(client_with_error_mock, db, held_chat, reply_delivery, body):
+    response = client_with_error_mock.post(
+        f"/api/v1/session-to-agent/{held_chat.session_id}/messages",
+        json={"message": "On it", "client_id": "c-1", **body})
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert _replies(db, held_chat) == []
+    reply_delivery.assert_not_awaited()
+
+
+def test_replying_in_another_organizations_chat_is_not_found(
+    client_with_error_mock, db, held_chat, other_org_user, reply_delivery
+):
+    async def override_get_current_user():
+        return other_org_user
+    app.dependency_overrides[get_current_user] = override_get_current_user
+
+    assert _reply(client_with_error_mock, held_chat).status_code == status.HTTP_404_NOT_FOUND
+    assert _replies(db, held_chat) == []
+
+
+def test_a_reply_that_cant_be_stored_is_not_sent(client_with_error_mock, db, held_chat, reply_delivery):
+    with patch('app.services.agent_reply.ChatHistory', side_effect=RuntimeError("db down")):
+        response = _reply(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert response.json()["detail"] == "Failed to send the reply"
+    assert _replies(db, held_chat) == []
+    reply_delivery.assert_not_awaited()
+
+
+def test_a_reply_that_cant_be_delivered_is_stored_and_says_why(client_with_error_mock, db, held_chat):
+    """Saved, so not "unsent": the failure is on the message, and in the answer."""
+    from unittest.mock import AsyncMock
+    from app.services.message_delivery import DeliveryResult
+    held_chat.channel = "whatsapp"
+    db.commit()
+    failed = DeliveryResult(ok=False, reason="Outside the 24-hour window", can_template=True)
+    with patch('app.services.agent_reply.deliver_to_customer', new=AsyncMock(return_value=failed)):
+        response = _reply(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["can_template"] is True
+    assert body["delivery_error"]
+    assert body["message"]["attributes"]["delivery_status"] == "Outside the 24-hour window"
+    [stored] = _replies(db, held_chat)
+    assert stored.attributes["delivery_status"] == "Outside the 24-hour window"
+
+
+def test_a_send_that_throws_is_recorded_as_not_delivered(client_with_error_mock, db, held_chat):
+    from unittest.mock import AsyncMock
+    with patch('app.services.agent_reply.deliver_to_customer', new=AsyncMock(side_effect=RuntimeError("timeout"))):
+        response = _reply(client_with_error_mock, held_chat)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["delivery_error"]
+    [stored] = _replies(db, held_chat)
+    assert stored.attributes["delivery_status"] == "The reply could not be sent."
+
+
+FILE = {"content": "aGk=", "filename": "notes.txt", "content_type": "text/plain", "size": 2}
+
+
+def _uploaded(name):
+    return {"file_url": f"/uploads/{name}", "filename": name, "content_type": "text/plain", "size": 2}
+
+
+def test_a_reply_with_files_stores_them_with_it(client_with_error_mock, db, held_chat, reply_delivery):
+    from unittest.mock import AsyncMock
+    with patch('app.services.agent_reply.FileUploadService.upload_file',
+               new=AsyncMock(return_value=_uploaded("notes.txt"))):
+        response = _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
+
+    assert response.status_code == status.HTTP_200_OK
+    [stored] = _replies(db, held_chat)
+    assert [a.filename for a in stored.attachments] == ["notes.txt"]
+    assert [a["filename"] for a in response.json()["message"]["attachments"]] == ["notes.txt"]
+    assert [a["filename"] for a in reply_delivery.await_args.args[2]["attachments"]] == ["notes.txt"]
+
+
+def test_a_file_that_isnt_allowed_refuses_the_reply_and_drops_what_was_uploaded(
+    client_with_error_mock, db, held_chat, reply_delivery
+):
+    from unittest.mock import AsyncMock
+    upload = AsyncMock(side_effect=[_uploaded("a.txt"), ValueError("File type not allowed")])
+    with patch('app.services.agent_reply.FileUploadService.upload_file', new=upload), \
+         patch('app.services.agent_reply.delete_upload', new=AsyncMock()) as delete:
+        response = _reply(client_with_error_mock, held_chat, "Two files", files=[FILE, FILE])
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.json()["detail"] == "File type not allowed"
+    assert _replies(db, held_chat) == []
+    delete.assert_awaited_once_with("/uploads/a.txt")
+    reply_delivery.assert_not_awaited()
+
+
+def test_a_retry_with_files_uploads_nothing_again(client_with_error_mock, db, held_chat, reply_delivery):
+    from unittest.mock import AsyncMock
+    upload = AsyncMock(return_value=_uploaded("notes.txt"))
+    with patch('app.services.agent_reply.FileUploadService.upload_file', new=upload):
+        _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
+        _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
+
+    assert upload.await_count == 1
+    assert len(_replies(db, held_chat)) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_chat_lists_each_reply_with_its_client_id(
+    client_with_error_mock, db, held_chat, reply_delivery
+):
+    """A thread refetched while a reply is in flight is matched to it by this."""
+    from app.repositories.chat import ChatRepository
+    _reply(client_with_error_mock, held_chat, "On it", "c-1")
+
+    chat = await ChatRepository(db).get_chat_detail(session_id=str(held_chat.session_id),
+                                                    org_id=held_chat.organization_id)
+
+    assert [m["client_id"] for m in chat["messages"] if m["client_id"]] == ["c-1"]

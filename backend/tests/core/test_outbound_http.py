@@ -21,6 +21,7 @@ dialled; policy "any" installs nothing."""
 import dataclasses
 import inspect
 import socket
+import ssl
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -37,11 +38,14 @@ from mcp.client.streamable_http import streamablehttp_client
 from app.core.config import settings
 from app.core.outbound_http import (
     AsyncGuardedBackend,
+    CrawlerBackend,
     GuardedBackend,
+    crawler_http_client,
     guarded_async_http_client,
     guarded_http_client,
 )
 from app.core.outbound_policy import OutboundTargetBlocked, check_outbound_target
+from app.knowledge.url_safety import BlockedHostError, safe_get, safe_stream
 
 
 def refused_by_policy(error: BaseException) -> bool:
@@ -265,6 +269,52 @@ class TestGuard:
         client, _ = _sync_client({})
         with pytest.raises(httpx.ConnectError):
             client.get("https://nowhere.example.com/")
+
+
+class TestCrawlerClient:
+    """The crawler's addresses are pinned under every policy."""
+
+    @pytest.fixture(autouse=True)
+    def no_proxy(self, monkeypatch):
+        monkeypatch.setattr("httpx._utils.getproxies", dict)
+
+    def _client(self, responses):
+        client = crawler_http_client()
+        recorder = RecordingBackend(responses)
+        _guard_of(client)._inner = recorder
+        return client, recorder
+
+    def test_a_public_page_is_fetched_from_the_vetted_ip(self, policy_any, dns):
+        dns["site.example.com"] = [PUBLIC_IP]
+        client, recorder = self._client({PUBLIC_IP: OK})
+        assert safe_get(client, "https://site.example.com/").status_code == 200
+        assert recorder.dialled == [(PUBLIC_IP, 443)]
+        assert recorder.sni == ["site.example.com"]
+
+    @pytest.mark.parametrize("policy", ["any", "public_only"])
+    def test_rebinding_between_check_and_connect_is_refused(self, monkeypatch, dns, policy):
+        monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", policy)
+        for host in ("get.example.com", "stream.example.com"):
+            dns[host] = [PUBLIC_IP, "127.0.0.1"]
+        client, recorder = self._client({})
+        with pytest.raises(BlockedHostError):
+            safe_get(client, "http://get.example.com/")
+        with pytest.raises(BlockedHostError), safe_stream(client, "http://stream.example.com/"):
+            pass
+        assert recorder.dialled == []
+
+    @pytest.mark.parametrize("verify, mode", [(True, ssl.CERT_REQUIRED), (False, ssl.CERT_NONE)])
+    def test_certificate_checks_follow_verify(self, verify, mode):
+        with crawler_http_client(verify=verify) as client:
+            assert client._transport._pool._ssl_context.verify_mode == mode
+
+    def test_a_proxy_is_kept_and_direct_connections_stay_pinned(self, monkeypatch):
+        monkeypatch.setattr("httpx._utils.getproxies", lambda: {"https": "http://proxy.example.com:3128"})
+        with crawler_http_client() as client:
+            proxied = client._transport_for_url(httpx.URL("https://site.example.com/"))
+            direct = client._transport_for_url(httpx.URL("http://site.example.com/"))
+        assert isinstance(proxied._pool, httpcore.HTTPProxy)
+        assert isinstance(direct._pool._network_backend, CrawlerBackend)
 
 
 class TestPolicyAny:

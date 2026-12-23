@@ -51,6 +51,8 @@ const props = defineProps<{
   /** Your reply, still editable: Edit shows, and saves through \`saveEdit\` */
   editable?: boolean
   saveEdit?: (text: string) => Promise<void>
+  /** Sends an unsent reply again */
+  retry?: () => void
 }>()
 
 const editing = ref(false)
@@ -103,7 +105,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
 <template>
   <p v-if="side === 'system'" class="system-line">{{ message.message }}</p>
 
-  <div v-else class="message" :class="[side, legacyClass]">
+  <div v-else class="message" :class="[side, legacyClass, message.send_state]">
     <span v-if="side === 'customer'" class="avatar" aria-hidden="true">{{ getInitials(threadAuthor || customerName) }}</span>
     <div class="stack">
       <span v-if="side === 'ai'" class="who ai-who">
@@ -163,7 +165,12 @@ const showFixLink = computed(() => !!failure.value?.action_url
       </div>
 
       <span class="meta">
-        <span>{{ message.timeAgo }}</span>
+        <span v-if="message.send_state === 'sending'" class="sending">Sending…</span>
+        <template v-else-if="message.send_state === 'unsent'">
+          <span class="not-sent" role="status">Not sent</span>
+          <button v-if="retry" type="button" class="edit-btn" @click="retry">Retry</button>
+        </template>
+        <span v-else>{{ message.timeAgo }}</span>
         <MessageStatusTicks :status="message.channel_status" />
         <VisitorFeedbackMark v-if="feedback" :value="feedback" />
         <span v-if="failure" class="delivery-failed">Not delivered</span>
@@ -313,6 +320,20 @@ const showFixLink = computed(() => !!failure.value?.action_url
 .delivery-failed {
   color: var(--c-warn);
   font-weight: 600;
+}
+
+/* A reply the server hasn't stored: on its way, or waiting for Retry */
+.sending {
+  font-style: italic;
+}
+
+.not-sent {
+  color: var(--c-danger);
+  font-weight: 600;
+}
+
+.message.unsent .message-bubble {
+  border: 1px dashed var(--c-danger);
 }
 
 /* Longer than the other meta bits: may wrap on a phone */

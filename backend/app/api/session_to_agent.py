@@ -31,6 +31,8 @@ from app.database import get_db
 from app.models.chat_history import ChatHistory
 from app.services import ai_pause
 from app.services.agent_close import CloseRefused, close_by_agent
+from app.services.agent_reply import ReplyRefused, send_agent_reply
+from app.services.file_storage import resolve_public_url
 from app.services.agent_rooms import emit_to_org_inbox
 from app.services.message_edits import EditRefused, edit_sent_reply
 from app.services.chat_access import can_see_session, may_change_hands
@@ -38,7 +40,8 @@ from app.services.chat_notifications import notify_chat_assigned
 from app.services.handover_notice import tell_customer_teammate_joined
 from app.services.human_routing import notify_customer, route_session_to_human
 from app.services.widget_reply import ask_queued_visitor_for_contact
-from app.models.schemas.chat import ChatClose, ChatDetailResponse, Message, MessageEdit, TransferReasonType
+from app.models.schemas.chat import (AgentReplyCreate, AgentReplyResult, ChatClose, ChatDetailResponse, Message,
+                                     MessageEdit, TransferReasonType)
 
 
 logger = get_logger(__name__)
@@ -331,6 +334,51 @@ async def close_chat(
     if not chat:
         raise HTTPException(status_code=500, detail="Failed to read the chat back")
     return ChatDetailResponse(**chat)
+
+
+async def _stored_reply(message: ChatHistory) -> Message:
+    """A reply as the inbox shows it, its files with signed links."""
+    attachments = [
+        {
+            'id': attachment.id,
+            'filename': attachment.filename,
+            'file_url': await resolve_public_url(attachment.file_url),
+            'content_type': attachment.content_type,
+            'file_size': attachment.file_size,
+        }
+        for attachment in message.attachments or []
+    ]
+    return Message(id=message.id, message=message.message, message_type=message.message_type,
+                   created_at=message.created_at, attributes=message.attributes, user_id=message.user_id,
+                   external_message_id=message.external_message_id, channel_status=message.channel_status,
+                   client_id=message.client_id, attachments=attachments or None)
+
+
+@router.post("/{session_id}/messages", response_model=AgentReplyResult)
+async def send_reply(
+    session_id: str,
+    payload: AgentReplyCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Reply to the customer in a chat you hold.
+
+    Answers once the reply is stored, so the inbox never shows one sent that
+    wasn't. Sent again with the same client_id it returns the reply already
+    stored and sends nothing: a retry reaches the customer once.
+    """
+    session = await _load_manageable_session(db, session_id, current_user)
+    files = [file.model_dump() for file in payload.files]
+    try:
+        reply = await send_agent_reply(db, session, current_user.id, payload.message,
+                                       client_id=payload.client_id, files=files)
+    except ReplyRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=refused.detail)
+    except Exception as e:
+        logger.error(f"Error sending a reply in {session_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to send the reply")
+    return AgentReplyResult(message=await _stored_reply(reply.message),
+                            delivery_error=reply.delivery_error, can_template=reply.can_template)
 
 
 @router.patch("/{session_id}/messages/{message_id}", response_model=Message)

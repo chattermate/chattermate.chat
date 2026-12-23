@@ -23,6 +23,7 @@ limitations under the License.
 import { computed, inject } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import { renderMarkdown } from '../../markdown'
+import { serverText } from '../../widget-language'
 import { PANEL_COPY } from '../../copy'
 import { handoverOf } from '../answer-extras'
 import type { WidgetMessage } from '../../../types/widget'
@@ -34,7 +35,7 @@ const state = computed(() => handoverOf(props.message) ?? 'connecting')
 // Still connecting only while nothing came after it (a teammate's reply, a join).
 const pulsing = computed(() => state.value === 'connecting' && props.index === ctrl.messages.value.length - 1)
 const title = computed(() => (state.value === 'offline' ? PANEL_COPY.handoverOffline : PANEL_COPY.handoverConnecting))
-const html = computed(() => renderMarkdown(props.message.message || ''))
+const html = computed(() => renderMarkdown(serverText(props.message.message || '')))
 </script>
 
 <template>

@@ -36,7 +36,7 @@ from app.models.agent import Agent, AgentCustomization
 from app.models.customer import Customer
 from app.models.organization import Organization
 from app.models.widget import Widget
-from app.services import conversation_token, widget_bootstrap, widget_plan
+from app.services import conversation_token, widget_bootstrap, widget_help_center, widget_plan
 
 
 @pytest.fixture
@@ -372,8 +372,15 @@ class TestDataPageEmbedding:
 
 class TestBootstrap:
     def test_the_live_help_center_is_offered(self, client, test_widget, monkeypatch):
-        monkeypatch.setattr(widget_bootstrap, "help_center_url", lambda *a: "https://help.acme.example")
+        monkeypatch.setattr(widget_help_center, "help_center_url", lambda *a: "https://help.acme.example")
         assert bootstrap(client, test_widget).json()["helpCenterUrl"] == "https://help.acme.example"
+
+    def test_an_agent_that_hides_the_help_center_offers_none(self, client, db, test_widget, test_agent,
+                                                              monkeypatch):
+        monkeypatch.setattr(widget_help_center, "help_center_url", lambda *a: "https://help.acme.example")
+        db.add(AgentCustomization(agent_id=test_agent.id, show_help_center_link=False))
+        db.commit()
+        assert bootstrap(client, test_widget).json()["helpCenterUrl"] is None
 
     def test_every_agent_is_served_the_redesign(self, client, db, test_widget, test_agent):
         # An agent that once chose the classic widget gets the redesign all the same.
@@ -383,7 +390,7 @@ class TestBootstrap:
         assert metadata["widget_ui"] == {"version": 2}
 
     def test_the_html_page_bakes_in_the_help_center(self, client, test_widget, monkeypatch):
-        monkeypatch.setattr(widget_bootstrap, "help_center_url", lambda *a: "https://help.acme.example/</script>")
+        monkeypatch.setattr(widget_help_center, "help_center_url", lambda *a: "https://help.acme.example/</script>")
         page = client.get(f"/api/v1/widgets/{test_widget.id}/data").text
         assert "helpCenterUrl: " in page
         # Escaped for a script block: the URL cannot close the tag.
@@ -434,8 +441,10 @@ class TestBootstrap:
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
             "customer", "workflow", "allowAttachments", "presence",
-            "helpCenterUrl", "planFeatures", "widgetData",
+            "helpCenterUrl", "planFeatures", "language", "widgetData",
         }
+        # English unless an installed language provider has a pack for the agent's choice
+        assert data["language"] is None
         # Community install: every widget feature is on
         assert data["planFeatures"] == {"conversation_history": True, "shop_in_chat": True}
         assert data["widgetId"] == test_widget.id

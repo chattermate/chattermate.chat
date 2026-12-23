@@ -28,6 +28,8 @@ import AgentCustomizationView from './AgentCustomizationView.vue'
 import type { LauncherBackdrop, LauncherPreview } from '@/composables/useLauncherSettings'
 import AgentChatPreviewPanel from './AgentChatPreviewPanel.vue'
 import LauncherPreviewStage from './LauncherPreviewStage.vue'
+import { useElementWidth } from '@/composables/useElementWidth'
+import { chatPreviewScale } from '@/utils/chatPreviewFit'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
 import AgentIntegrationsTab from './AgentIntegrationsTab.vue'
 import AgentWidgetTab from './AgentWidgetTab.vue'
@@ -58,6 +60,9 @@ const props = defineProps<{
 
 const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const PromoGateNotice = enterpriseComponent(moduleImports.promoGateNotice)
+// The Live sessions tab (enterprise; nothing in open source)
+const AgentLiveSessionsTab = enterpriseComponent(moduleImports.agentLiveSessionsTab)
+const AgentLiveSessionsPanel = enterpriseComponent(moduleImports.agentLiveSessionsPanel)
 const agentData = ref({ ...props.agent })
 
 // Avatar picker (preset avatars + upload)
@@ -171,16 +176,17 @@ const LAUNCHER_BACKDROPS: { value: LauncherBackdrop; label: string }[] = [
 const launcherBackdrop = ref<LauncherBackdrop>('light')
 
 // The chat preview at the window size chosen in Placement, shrunk only when that
-// doesn't fit beside the settings. Ask AI designs keep their own palette size.
-const CHAT_PREVIEW_MAX = { width: 480, height: 600 }
+// doesn't fit the room it has. Ask AI designs keep their own palette size.
 const ASK_AI_PREVIEW_STYLES = ['ASK_ANYTHING', 'AURORA']
+const previewColumn = ref<HTMLElement | null>(null)
+const previewColumnWidth = useElementWidth(previewColumn)
 const chatPreviewFit = computed(() => {
     const preview = launcherPreview.value
     if (!preview || ASK_AI_PREVIEW_STYLES.includes(previewCustomization.value.chat_style as string)) {
         return { width: undefined, height: undefined, box: {}, inner: {} }
     }
     const { windowWidth: width, windowHeight: height } = preview
-    const scale = Math.min(1, CHAT_PREVIEW_MAX.width / width, CHAT_PREVIEW_MAX.height / height)
+    const scale = chatPreviewScale(preview, previewColumnWidth.value)
     return {
         width,
         height,
@@ -721,7 +727,8 @@ onMounted(async () => {
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && ['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)) {
+    } else if (tab && (['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
+        || (tab === 'live-sessions' && hasEnterpriseModule))) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
         // Show workflow builder tab by default when using workflow
@@ -984,6 +991,12 @@ onMounted(async () => {
                             Journeys
                             <font-awesome-icon v-if="hasEnterpriseModule && isJourneysLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
                         </button>
+                        <AgentLiveSessionsTab
+                            v-if="hasEnterpriseModule"
+                            :agent-id="agentData.id"
+                            :active="activeTab === 'live-sessions'"
+                            @select="switchTab('live-sessions')"
+                        />
                         <button 
                             class="tab-button" 
                             :class="{ 'active': activeTab === 'advanced', 'locked': isAdvancedLocked }"
@@ -1147,6 +1160,11 @@ onMounted(async () => {
                             <AgentJourneysTab :agent-id="agentData.id" />
                         </div>
 
+                        <!-- Live sessions Tab -->
+                        <div v-if="activeTab === 'live-sessions' && hasEnterpriseModule" class="tab-content">
+                            <AgentLiveSessionsPanel :agent-id="agentData.id" />
+                        </div>
+
                         <!-- Go live (install code) Tab -->
                         <div v-if="activeTab === 'widget'" class="tab-content">
                             <AgentWidgetTab
@@ -1183,6 +1201,7 @@ onMounted(async () => {
                                 Changes here show on your site once the chat is installed.
                                 <button type="button" class="go-live-hint__link" @click="switchTab('widget')">Get the install code</button>
                             </p>
+                            <div class="customization-tab-frame">
                             <div class="customization-tab-layout">
                                 <div class="customization-panel">
                                     <AgentCustomizationView
@@ -1196,7 +1215,7 @@ onMounted(async () => {
                                         @preview-mode="customizationPreviewMode = $event"
                                     />
                                 </div>
-                                <div class="customization-preview">
+                                <div ref="previewColumn" class="customization-preview">
                                     <div class="preview-toolbar">
                                         <div class="preview-switch" role="radiogroup" aria-label="Preview">
                                             <button type="button" role="radio" class="preview-switch-option"
@@ -1236,6 +1255,7 @@ onMounted(async () => {
                                         </div>
                                     </div>
                                 </div>
+                            </div>
                             </div>
                         </div>
                     </div>
@@ -2834,6 +2854,10 @@ input:checked + .slider:before {
     cursor: pointer;
 }
 
+.customization-tab-frame {
+    container: customization-tab / inline-size;
+}
+
 .customization-tab-layout {
     display: flex;
     align-items: flex-start;
@@ -2916,7 +2940,10 @@ input:checked + .slider:before {
 }
 
 .customization-preview {
-    flex: 0 1 auto;
+    /* The room beside the settings, whatever the preview inside it: the chat
+       preview scales to this column's width (chatPreviewScale) */
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -3011,8 +3038,10 @@ input:checked + .slider:before {
     }
 }
 
-/* Tablets and phones: settings full width, the preview below them. */
-@media (max-width: 768px) {
+/* Stacked once the settings (460px) and a standard chat window can't sit side by
+   side in the space the tab has: by its own width, not the window's, since the
+   sidebar takes a share of a tablet's screen. */
+@container customization-tab (max-width: 1000px) {
     .customization-tab-layout {
         flex-direction: column;
         align-items: stretch;

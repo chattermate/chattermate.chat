@@ -294,8 +294,15 @@ run_mail() {
 
 # Python run before a knowledge tick: the SSRF guard lets through
 # http://127.0.0.1:$CUSTOMER_SITE_PORT/ and judges every other URL as production does.
+# The crawler checks twice, the URL and then the address it dials, so both are told.
 trust_customer_site() {
-  printf '%s' "import app.knowledge.url_safety as u; _guarded = u.resolves_to_blocked_host; u.resolves_to_blocked_host = lambda url: False if url.startswith('http://127.0.0.1:$CUSTOMER_SITE_PORT/') else _guarded(url)"
+  cat <<PY
+import app.core.outbound_http as h
+import app.knowledge.url_safety as u
+_guarded, _vet = u.resolves_to_blocked_host, h._vet
+u.resolves_to_blocked_host = lambda url: False if url.startswith('http://127.0.0.1:$CUSTOMER_SITE_PORT/') else _guarded(url)
+h._vet = lambda host, port: [host] if (host, port) == ('127.0.0.1', $CUSTOMER_SITE_PORT) else _vet(host, port)
+PY
 }
 
 # One pass of a worker production runs on a loop (docker-compose's knowledge_processor,
@@ -307,7 +314,8 @@ run_tick() {
     # The crawler refuses loopback (SSRF guard), and the pretend customer site is
     # on loopback. Trust exactly that one origin, here in the harness only, so a
     # website source runs the real crawler against it.
-    knowledge) import="$(trust_customer_site); from app.workers.knowledge_processor import run_processor as tick" ;;
+    knowledge) import="$(trust_customer_site)
+from app.workers.knowledge_processor import run_processor as tick" ;;
     # Its main() routes socket emits through Redis and loads extensions first; so must a tick.
     ticket-lifecycle) import="from app.core.socketio import configure_socketio; configure_socketio(); from app.channels.app_hooks import load_extensions; load_extensions(); from app.workers.ticket_investigator import run_ticket_lifecycle as tick" ;;
     *) die "unknown worker '${1:-}' (crm-sync | knowledge | ticket-lifecycle)" ;;
@@ -315,7 +323,9 @@ run_tick() {
   backend_env "$DB_NAME"
   export WIDGET_ASSETS_DIR; WIDGET_ASSETS_DIR="$(widget_assets_dir)"
   cd "$REPO_DIR/backend"
-  "$E2E_PYTHON" -c "import asyncio; $import; asyncio.run(tick())"
+  "$E2E_PYTHON" -c "import asyncio
+$import
+asyncio.run(tick())"
 }
 
 wait_for() {

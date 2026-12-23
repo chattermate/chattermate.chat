@@ -20,6 +20,7 @@ limitations under the License.
  */
 
 import type { ActionOutcome } from './hostActionsClient'
+import { PANEL_COPY } from '../copy'
 
 export type ReceiptTone = 'done' | 'failed' | 'skipped'
 
@@ -44,26 +45,26 @@ export function describeOutcome(outcome: ActionOutcome): ActionReceipt {
   switch (outcome.status) {
     case 'ok':
       if (outcome.summary) return { text: outcome.summary, tone: 'done' }
-      if (before && after) return { text: `${outcome.label}: ${before} → ${after}`, tone: 'done' }
-      return { text: `${outcome.label}: done`, tone: 'done' }
+      if (before && after) return { text: PANEL_COPY.receiptChanged(outcome.label, before, after), tone: 'done' }
+      return { text: PANEL_COPY.receiptDone(outcome.label), tone: 'done' }
     case 'declined':
-      return { text: before ? `Kept ${before}` : `${outcome.label}: not done`, tone: 'skipped' }
+      return { text: before ? PANEL_COPY.receiptKept(before) : PANEL_COPY.receiptNotDone(outcome.label), tone: 'skipped' }
     case 'timeout':
-      return { text: `${outcome.label}: the page didn't respond`, tone: 'failed' }
+      return { text: PANEL_COPY.receiptTimeout(outcome.label), tone: 'failed' }
     case 'unanswered':
-      return { text: `${outcome.label}: not done, no answer`, tone: 'skipped' }
+      return { text: PANEL_COPY.receiptUnanswered(outcome.label), tone: 'skipped' }
     default:
-      return { text: `${outcome.label}: ${outcome.error || "it didn't work"}`, tone: 'failed' }
+      return { text: PANEL_COPY.receiptFailed(outcome.label, outcome.error || PANEL_COPY.receiptFailedDefault), tone: 'failed' }
   }
 }
 
 /** Button wording for the confirm card: what the visitor is agreeing to. */
 export function confirmWording(label: string, before: unknown, after: unknown, overwriting: boolean) {
-  if (!overwriting) return { approve: label, decline: 'Not now' }
+  if (!overwriting) return { approve: label, decline: PANEL_COPY.actionDecline }
   const from = quote(before)
   const to = quote(after)
   return {
-    approve: to ? `Change to ${to}` : 'Change it',
-    decline: from ? `Keep ${from}` : 'Keep current',
+    approve: to ? PANEL_COPY.actionChangeTo(to) : PANEL_COPY.actionChangeIt,
+    decline: from ? PANEL_COPY.actionKeep(from) : PANEL_COPY.actionKeepCurrent,
   }
 }

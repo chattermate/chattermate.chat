@@ -42,6 +42,7 @@ import InboxList from './InboxList.vue'
 import ThreadPane from './ThreadPane.vue'
 import DetailsPanel from './DetailsPanel.vue'
 import ShortcutsSheet from './ShortcutsSheet.vue'
+import { provideInboxHelpCenter } from './inboxHelpCenter'
 import { isPreset, type InboxViewItem } from './inboxViews'
 import { OPEN_NAV_KEY } from '@/components/layout/navDrawer'
 import { patchQuery } from '@/utils/patchQuery'
@@ -137,6 +138,9 @@ function toggleDetails() {
     store(DETAILS_HIDDEN_KEY, detailsHiddenWide.value)
   }
 }
+
+// The reply box and the details panel's help center reach each other through this
+provideInboxHelpCenter(() => { if (!detailsOpen.value) toggleDetails() })
 
 function closeDrawer() {
   if (isMobile.value && route.query.info === '1') router.back()

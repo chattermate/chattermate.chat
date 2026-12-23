@@ -77,6 +77,28 @@ const baseRoutes = [
     },
   },
   {
+    // One page for the list and its articles, so going back keeps the search
+    path: '/help-center',
+    component: () => import('@/views/HelpCenterReaderView.vue'),
+    meta: {
+      requiresAuth: true,
+      layout: 'dashboard',
+    },
+    children: [
+      {
+        path: '',
+        name: 'help-center',
+        component: () => import('@/components/helpCenterReader/ReaderHome.vue'),
+      },
+      {
+        path: 'a/:slug',
+        name: 'help-center-article',
+        component: () => import('@/components/helpCenterReader/ReaderArticleView.vue'),
+        props: true,
+      },
+    ],
+  },
+  {
     path: '/faq',
     name: 'faq',
     component: () => import('@/views/FaqView.vue'),

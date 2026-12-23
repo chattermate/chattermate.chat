@@ -33,6 +33,9 @@ import type { User } from '../types/user'
 export interface SsoProvider {
   key: string
   label: string
+  /** An organization's own sign-in (its company directory), found by e-mail
+   * domain: the sign-in starts with it, so it runs against that directory. */
+  connection?: string
 }
 
 export interface SsoConfig {
@@ -56,6 +59,13 @@ export const SSO_ERROR_MESSAGES: Record<string, string> = {
   provider_error: 'The sign-in was cancelled or the provider refused it. Please try again.',
 }
 
+/** Back from a Microsoft directory admin's approval of our app (the link on
+ * the company sign-in card), by the backend's `sso_consent`. */
+export const SSO_CONSENT_MESSAGES: Record<string, string> = {
+  granted: 'Microsoft access is approved. Your team can now sign in with Microsoft.',
+  refused: "Microsoft access wasn't approved. Ask an admin of your Microsoft directory to open the approval link again.",
+}
+
 /** The same, where people can sign up: the login page adds a link to signup. */
 export const SSO_NO_ACCOUNT_SIGNUP_MESSAGE = "There's no account for that email yet."
 
@@ -73,16 +83,31 @@ export const ssoService = {
     }
   },
 
+  /** The company sign-in people with an address on `domain` use, if their
+   * organization set one up. Only the domain is sent, never the address.
+   * Rejects when the lookup fails, so a failure isn't taken for "none". */
+  async discover(domain: string): Promise<SsoProvider | null> {
+    const { data } = await api.post<{ provider?: { key?: string; label?: string; connection?: string } | null }>(
+      '/sso/discover', { domain },
+    )
+    const found = data?.provider
+    if (!found?.key || !found.label || !found.connection) return null
+    return { key: found.key, label: found.label, connection: found.connection }
+  },
+
   /** Where the browser goes to sign in with `provider`. `loginQuery` is the
    * login page's query; the backend keeps the parameters it knows
-   * (?redirect=, the Shopify flows) and returns them with `?sso=ok`. */
-  startUrl(provider: string, loginQuery: LocationQuery = {}): string {
+   * (?redirect=, the Shopify flows) and returns them with `?sso=ok`.
+   * `connection`: a company sign-in's id (see discover). */
+  startUrl(provider: string, loginQuery: LocationQuery = {}, connection?: string): string {
     const params = new URLSearchParams()
     for (const [name, value] of Object.entries(loginQuery)) {
+      if (name === 'connection') continue
       for (const item of Array.isArray(value) ? value : [value]) {
         if (typeof item === 'string') params.append(name, item)
       }
     }
+    if (connection) params.set('connection', connection)
     const query = params.toString()
     return `${getApiUrl().replace(/\/+$/, '')}/sso/${encodeURIComponent(provider)}/start${query ? `?${query}` : ''}`
   },

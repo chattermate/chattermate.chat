@@ -71,6 +71,8 @@ export type EnterpriseModule = {
   forgetSessionToken?: () => void
   useShopifyIntegration?: (agentId: string) => any
   setupService?: { getProgress: () => Promise<{ step: string; agent_id: string | null; widget_id: string | null }> }
+  /** A widget language's words for the customization preview (unknown: the widget checks them). */
+  previewPack?: (code: string) => Promise<unknown>
   wordpressSites?: { connectToken: (widgetId: string, siteUrl: string, returnUrl: string) => Promise<string> }
   captureSignupAttribution?: (query: LocationQuery) => void
 }
@@ -151,16 +153,26 @@ const moduleImports = {
   wordpressSites: '/src/modules/enterprise/utils/wordpressSites.ts',
   // The WordPress site connected to an agent's widget, with Disconnect (agent Integrations tab)
   agentWordPressSite: '/src/modules/enterprise/components/wordpress/AgentWordPressSite.vue',
+  // The widget's language: its section on the customization screen, and the
+  // words the preview shows in it (nothing in open source: the widget is English)
+  widgetLanguageSection: '/src/modules/enterprise/components/agent/WidgetLanguageSection.vue',
+  widgetLanguagePacks: '/src/modules/enterprise/utils/widgetLanguagePacks.ts',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // The agent's Live sessions tab: its button and its panel (nothing in open source)
+  agentLiveSessionsTab: '/src/modules/enterprise/components/agent/AgentLiveSessionsTab.vue',
+  agentLiveSessionsPanel: '/src/modules/enterprise/components/agent/AgentLiveSessionsPanel.vue',
   // A WhatsApp number that stays in the owner's WhatsApp Business app (nothing
   // in open source): choosing it while connecting, and how it works once connected
   whatsappPhoneAppSignup: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSignup.vue',
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // Signing the team in with the organization's own directory, on the
+  // organization settings page (nothing in open source)
+  companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',
   // Which emails the user gets, on their settings page (nothing in open source)
   userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
   // Counts a dashboard visit that came from one of our emails (nothing in open source)

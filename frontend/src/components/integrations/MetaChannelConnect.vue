@@ -18,18 +18,21 @@ limitations under the License.
 import { ref, computed, onMounted } from 'vue'
 import { toast } from 'vue-sonner'
 import channelsService, { type ChannelAccount } from '@/services/channels'
-import { agentService } from '@/services/agent'
 import NoAgentNotice from './NoAgentNotice.vue'
 import AgentKnowledgeNotice from './AgentKnowledgeNotice.vue'
 import SendProblemGuide from './SendProblemGuide.vue'
 import WhatsAppNumberStatus from './WhatsAppNumberStatus.vue'
-import type { Agent } from '@/types/agent'
 import MessengerPagePicker from './MessengerPagePicker.vue'
+import WhatsAppNumberPicker from './WhatsAppNumberPicker.vue'
 import MessengerPageNotice from './MessengerPageNotice.vue'
 import MetaOwnAppWebhook from './MetaOwnAppWebhook.vue'
+import SignupSteps from './SignupSteps.vue'
+import SignupProgress from './SignupProgress.vue'
+import { channelLabel } from '@/utils/channelGlyphs'
 import type { SignupVariant } from '@/utils/metaSdk'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useMetaSignup } from '@/composables/useMetaSignup'
+import { useChannelAgentPicker } from '@/composables/useChannelAgentPicker'
 import { apiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{
@@ -111,8 +114,7 @@ const accessExpired = computed(() => !!account.value?.needs_reconnect)
 const sendAdvice = computed(() =>
   accessExpired.value ? null : account.value?.send_problem_advice ?? null)
 
-const agents = ref<Agent[]>([])
-const selectedAgentId = ref('')
+const { agents, selectedAgentId, leaveLabel } = useChannelAgentPicker(account)
 const savingAgent = ref(false)
 
 // The three one-click logins live in their own composable; this component owns
@@ -122,14 +124,24 @@ const {
   signupChecked,
   signupEnabled,
   signingUp,
+  finishingConnection,
+  steps: signupSteps,
+  currentStep: signupStep,
   showManualForm,
   signupPages,
   signupNotice,
   signupError,
-  signupVariant,
+  resuming,
+  resumingVariant,
+  chooseVariant: chooseSignupVariant,
   connectingPage,
+  numberChoice,
+  connectingNumber,
+  onNumberSelected,
   copy: signupCopy,
   startSignup,
+  canGoBack,
+  goBack,
   startBusinessSignup,
   canUseBusinessLogin,
   onPageSelected,
@@ -138,16 +150,8 @@ const {
   existingAccount: props.existingAccount,
   onConnected: (connected) => { account.value = connected },
 })
-
-onMounted(async () => {
-  try {
-    agents.value = await agentService.getOrganizationAgents()
-    selectedAgentId.value = String(
-      props.existingAccount?.agent_id || agents.value[0]?.id || '')
-  } catch (error) {
-    console.error('Error loading agents:', error)
-  }
-})
+// A login that came back while the page wasn't listening is finished on the signup pane
+if (resuming) account.value = null
 
 // Opening a connected number reads what Meta says about it now (a name
 // approved, a card added since): best effort, the stored status shows meanwhile
@@ -199,9 +203,9 @@ const reconnect = () => {
 
 // A number on the owner's phone is reconnected another way than the ordinary
 // one, so the button waits to hear which
-const variantPending = ref(hasEnterpriseModule && !!props.existingAccount?.phone_app)
+const variantPending = ref(hasEnterpriseModule && (!!props.existingAccount?.phone_app || resumingVariant))
 const chooseVariant = (variant: SignupVariant | null) => {
-  signupVariant.value = variant
+  chooseSignupVariant(variant)
   variantPending.value = false
 }
 
@@ -246,6 +250,12 @@ const saveAgent = async () => {
           :connecting="connectingPage"
           @select="onPageSelected"
         />
+        <WhatsAppNumberPicker
+          v-else-if="numberChoice"
+          :numbers="numberChoice.numbers"
+          :connecting="connectingNumber"
+          @select="onNumberSelected"
+        />
 
         <!-- Until we know whether one-click is offered, neither form: showing
              the manual one first makes it flash before one-click replaces it. -->
@@ -256,28 +266,42 @@ const saveAgent = async () => {
         <!-- One-click signup under ChatterMate's Meta app; the manual form
              stays available for anyone who already has their own credentials. -->
         <div v-else-if="signupEnabled && !showManualForm" class="meta-signup">
-          <p class="meta-intro">{{ signupCopy.intro }}</p>
-          <component
-            :is="WhatsAppPhoneAppSignup"
-            v-if="channel === 'whatsapp'"
-            :account="existingAccount ?? null"
-            :busy="signingUp"
-            @variant="chooseVariant"
-          />
-          <p v-if="signupError" class="meta-signup-error" role="alert">{{ signupError }}</p>
-          <!-- The notice's business login is the way forward, so this steps back -->
-          <button
-            class="meta-btn meta-signup-btn"
-            :class="{ 'meta-btn-primary': !(signupNotice && canUseBusinessLogin) }"
-            :disabled="signingUp || variantPending"
-            @click="startSignup"
+          <!-- While Meta's window is open: what is happening, and the way back -->
+          <SignupProgress
+            v-if="signingUp"
+            :label="channelLabel(channel)"
+            :steps="signupSteps"
+            :current="signupStep"
+            :finishing="finishingConnection"
           >
-            <font-awesome-icon v-if="signingUp" icon="fa-solid fa-spinner" spin />
-            {{ signingUp ? 'Waiting for Meta…' : signupCopy.cta }}
-          </button>
-          <button class="meta-link-btn" @click="showManualForm = true">
-            Enter credentials manually instead
-          </button>
+            <button v-if="canGoBack" class="meta-btn meta-signup-back" @click="goBack">Back</button>
+          </SignupProgress>
+          <!-- Hidden, not removed, while it runs: the number's choice is part of the signup -->
+          <div v-show="!signingUp" class="meta-signup-start">
+            <p class="meta-intro">{{ signupCopy.intro }}</p>
+            <component
+              :is="WhatsAppPhoneAppSignup"
+              v-if="channel === 'whatsapp'"
+              :account="existingAccount ?? null"
+              :busy="signingUp"
+              @variant="chooseVariant"
+            />
+            <!-- Read before Meta's window takes the screen (WhatsApp's last page needs its button) -->
+            <SignupSteps :steps="signupSteps" :current="signupStep" title="How it works" />
+            <p v-if="signupError" class="meta-signup-error" role="alert">{{ signupError }}</p>
+            <!-- The notice's business login is the way forward, so this steps back -->
+            <button
+              class="meta-btn meta-signup-btn"
+              :class="{ 'meta-btn-primary': !(signupNotice && canUseBusinessLogin) }"
+              :disabled="signingUp || variantPending"
+              @click="startSignup"
+            >
+              {{ signupCopy.cta }}
+            </button>
+            <button class="meta-link-btn" @click="showManualForm = true">
+              Enter credentials manually instead
+            </button>
+          </div>
         </div>
 
         <template v-else>
@@ -339,7 +363,9 @@ const saveAgent = async () => {
         </select>
         <AgentKnowledgeNotice v-if="selectedAgentId" :agent-id="selectedAgentId" />
         <div class="meta-actions">
-          <button class="meta-btn meta-btn-secondary" @click="emit('connected', account)">Skip for now</button>
+          <button class="meta-btn meta-btn-secondary" @click="emit('connected', account)">
+            {{ leaveLabel }}
+          </button>
           <button class="meta-btn meta-btn-primary" :disabled="savingAgent || !selectedAgentId" @click="saveAgent">
             {{ savingAgent ? 'Saving…' : 'Assign agent' }}
           </button>
@@ -482,11 +508,16 @@ const saveAgent = async () => {
   cursor: not-allowed;
 }
 
-.meta-signup {
+.meta-signup,
+.meta-signup-start {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 12px;
+}
+
+.meta-signup-start .meta-intro {
+  margin: 0;
 }
 
 .meta-page-notice {
@@ -510,7 +541,8 @@ const saveAgent = async () => {
   line-height: 1.5;
 }
 
-.meta-signup-btn {
+.meta-signup-btn,
+.meta-signup-back {
   width: 100%;
   padding: 12px;
 }
