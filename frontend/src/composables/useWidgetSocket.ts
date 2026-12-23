@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { toOutgoingFile, type StagedFile } from './useStagedFiles'
 import { replyExtras } from '../webclient/panel/answer-extras'
 import { ref } from 'vue'
 import { io, Socket } from 'socket.io-client'
@@ -748,10 +749,10 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
     }
 
     // Send message function
-    const sendMessage = async (newMessage: string, email: string, files: Array<{content: string, filename: string, content_type: string, size: number}> = [], extra: Record<string, unknown> = {}) => {
+    const sendMessage = async (newMessage: string, email: string, files: StagedFile[] = [], extra: Record<string, unknown> = {}) => {
         if (!socket || (!newMessage.trim() && files.length === 0)) return
         
-        // Add user message to display with temporary blob URLs for images
+        // Add user message to display
         const userMessage: any = {
             message: newMessage,
             message_type: 'user',
@@ -759,32 +760,15 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             session_id: ''
         }
         
-        // Add temporary attachments for immediate display (will be replaced with real URLs from backend)
+        // Shown from memory: the previews come with the staged files
         if (files.length > 0) {
-            userMessage.attachments = files.map((file, idx) => {
-                // Create temporary blob URL for images
-                let tempUrl = ''
-                if (file.content_type.startsWith('image/')) {
-                    // Convert base64 to blob URL for immediate display
-                    const byteCharacters = atob(file.content)
-                    const byteNumbers = new Array(byteCharacters.length)
-                    for (let i = 0; i < byteCharacters.length; i++) {
-                        byteNumbers[i] = byteCharacters.charCodeAt(i)
-                    }
-                    const byteArray = new Uint8Array(byteNumbers)
-                    const blob = new Blob([byteArray], { type: file.content_type })
-                    tempUrl = URL.createObjectURL(blob)
-                }
-                
-                return {
-                    id: Date.now() * 1000 + idx, // Temporary ID
-                    filename: file.filename,
-                    file_url: tempUrl, // Temporary blob URL, will be replaced
-                    content_type: file.content_type,
-                    file_size: file.size,
-                    _isTemporary: true // Flag to identify temporary attachments
-                }
-            })
+            userMessage.attachments = files.map((file, idx) => ({
+                id: Date.now() * 1000 + idx, // Temporary ID
+                filename: file.filename,
+                file_url: file.url,
+                content_type: file.type,
+                file_size: file.size,
+            }))
         }
         
         messages.value.push(userMessage)
@@ -796,7 +780,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             ...extra,
             message: newMessage,
             email: email,
-            files: files,  // Send files with base64 content
+            files: files.map(toOutgoingFile),
             ...(page ? { page } : {})
         })
 

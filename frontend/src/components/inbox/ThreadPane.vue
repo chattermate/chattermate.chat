@@ -31,12 +31,14 @@ import { userService } from '@/services/user'
 import { useConversationChat } from '@/composables/useConversationChat'
 import { useConversationFiles } from '@/composables/useConversationFiles'
 import { useJiraTicket } from '@/composables/useJiraTicket'
+import { useStickToBottom } from '@/composables/useStickToBottom'
 import { useVisualViewport } from '@/composables/useVisualViewport'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { chatHandler } from '@/utils/chatState'
 import { permissionChecks } from '@/utils/permissions'
 import { canAccessPath } from '@/router/routePermissions'
-import FileUpload from '@/components/common/FileUpload.vue'
+import AttachButton from './AttachButton.vue'
+import StagedReplyFiles from './StagedReplyFiles.vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import type { ActionMenuItem } from '@/components/common/ActionMenu.vue'
 import JiraTicketModal from '@/components/jira/JiraTicketModal.vue'
@@ -104,22 +106,22 @@ const {
 } = useConversationChat(props.chat, onChatEvent)
 
 const {
-  fileUploadRef,
-  uploadedFiles,
-  handleFilesUploaded,
-  handleFileUploadError,
+  stagedFiles,
+  uploading,
+  addFiles,
+  removeFile,
   handleChatPaste,
   handleSendMessageWithAttachments,
   formatFileSize,
-  isImageAttachment,
   getDownloadUrl,
-  getImageUrl,
-} = useConversationFiles(newMessage, canSendMessage, sendReply)
+} = useConversationFiles(newMessage, canSendMessage, sendReply, () => props.chat.session_id, () => props.chat.file_kinds ?? [])
 
 watch(() => props.chat, (next) => replaceChatFromProps(next), { immediate: true })
 
 // Keep the reply box above the on-screen keyboard on installed iOS PWAs
 useVisualViewport(() => scrollToBottom())
+// ...and the newest message above the box when files are added to it, or pictures load
+useStickToBottom(messagesContainer, scrollToBottom)
 
 const handler = computed(() => chatHandler(props.chat, currentUserId))
 const holdsIt = computed(() => handler.value.kind === 'human' && props.chat.user_id === currentUserId)
@@ -433,8 +435,6 @@ defineExpose({ requestClose })
           :editable="isEditable(formattedMessages[entry.index])"
           :save-edit="(text: string) => saveEdit(formattedMessages[entry.index], text)"
           :retry="() => retryReply(formattedMessages[entry.index])"
-          :is-image="isImageAttachment"
-          :image-url="getImageUrl"
           :download-url="getDownloadUrl"
           :file-size="formatFileSize"
         />
@@ -462,7 +462,8 @@ defineExpose({ requestClose })
       :can-reply="holdsIt"
       :can-take-over="!holdsIt && canManage"
       :can-send="canSendMessage"
-      :has-files="uploadedFiles.length > 0"
+      :has-files="stagedFiles.length > 0"
+      :uploading="uploading"
       :show-template-notice="templateCanReopen && canUseTemplates"
       :teammates="mentionables"
       @send="handleSendMessageWithAttachments"
@@ -473,7 +474,10 @@ defineExpose({ requestClose })
       @send-template="showTemplatePicker = true"
     >
       <template #attach>
-        <FileUpload ref="fileUploadRef" :max-files="3" @files-uploaded="handleFilesUploaded" @error="handleFileUploadError" />
+        <AttachButton :added-kinds="chat.file_kinds" @pick="addFiles" />
+      </template>
+      <template #files>
+        <StagedReplyFiles :files="stagedFiles" :file-size="formatFileSize" @remove="removeFile" />
       </template>
       <template v-if="hasEnterpriseModule" #tools>
         <InboxComposerTools :chat="chat" :can-manage="canManage" />

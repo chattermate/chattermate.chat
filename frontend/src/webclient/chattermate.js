@@ -1952,7 +1952,8 @@ import {
       // A srcdoc frame inherited this from the page; a real frame must be granted it.
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
-      iframe.setAttribute('allow', 'clipboard-write *')
+      // The last two are for videos in the chat: full screen, and one press to play.
+      iframe.setAttribute('allow', 'clipboard-write *; fullscreen *; autoplay *')
       watchForPolicyRefusal(src, generation)
       iframe.src = src
       iframe.addEventListener('load', function () {

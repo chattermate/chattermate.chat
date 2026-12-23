@@ -148,7 +148,11 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
     auth.startTokenLifecycle()
 
     const styles = useWidgetStyles(customization)
-    const files = useWidgetFiles(auth.token)
+    const files = useWidgetFiles({
+        widgetId: () => widgetId.value,
+        sessionId: () => socket.currentSessionId.value,
+        token: () => auth.token.value,
+    })
 
     // The panel asks for the email inline, beside a usable composer: until the
     // server took the email and the conversation started, every send waits. A
@@ -171,6 +175,8 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         hasConversationToken: auth.hasConversationToken,
         isAskAnythingStyle,
         uploadedAttachments: files.uploadedAttachments,
+        isUploading: files.isUploading,
+        clearFiles: files.clearFiles,
         authorize: () => auth.checkAuthorization(),
         beforeSend: hostPrompt.takeAnsweredPrompt,
         afterSend: () => view.afterSend(),

@@ -64,6 +64,20 @@ describe('files on a message', () => {
     })
 })
 
+it('leaves only the link of an image that does not load', async () => {
+    mountPart(AttachmentList, {}, { attachments: ATTACHMENTS })
+    await wrapper!.get('img').trigger('error')
+    expect(wrapper!.find('img').exists()).toBe(false)
+    expect(wrapper!.findAll('a.cm-attachments__link')).toHaveLength(2)
+})
+
+it('a file the chat shows no other way is a link', () => {
+    mountPart(AttachmentList, {}, { attachments: [
+        { id: 3, filename: 'call.rec', file_url: 'f/3', content_type: 'application/x-recording', file_size: 40 }] })
+    expect(wrapper!.get('.cm-attachments__item').element.children).toHaveLength(1)
+    expect(wrapper!.get('a.cm-attachments__link').attributes('href')).toBe('https://files.test/f/3')
+})
+
 describe('files staged in the composer', () => {
     it('shows a thumbnail for an image (opening the preview) and an icon for anything else', async () => {
         const image = { ...stagedFile('shot.png', 'image/png'), url: 'blob:1' }
@@ -75,6 +89,14 @@ describe('files staged in the composer', () => {
         expect(ctrl.openPreview).toHaveBeenCalledWith(image)
         expect(items[1].find('img').exists()).toBe(false)
         expect(items[1].text()).toContain('9 B')
+    })
+
+    it('shows how much of a file is uploaded in place of its size', () => {
+        mountPart(StagedFiles, { uploadedAttachments: ref([{ ...stagedFile('call.rec', 'application/x-recording'), progress: 0.5 }]) })
+        const bar = wrapper!.get('progress')
+        expect(bar.attributes('aria-label')).toBe('Uploading call.rec')
+        expect((bar.element as HTMLProgressElement).value).toBe(0.5)
+        expect(wrapper!.text()).not.toContain('9 B')
     })
 
     it('removes a file with its named button', async () => {

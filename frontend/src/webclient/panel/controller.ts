@@ -23,7 +23,8 @@ import type { ActionReceipt } from '../actions/receipts'
 import type { JourneyProgress } from '../journeys/journeyClient'
 import type { ConnectionStatus } from '../../composables/useWidgetSocket'
 import type { HostCapabilities } from '../../composables/useHostMessages'
-import type { PreviewFile, UploadedFile } from '../../composables/useWidgetFiles'
+import type { StagedFile } from '../../composables/useStagedFiles'
+import type { PreviewFile } from '../../composables/useWidgetFiles'
 import type { WorkflowForm, WorkflowMessage } from '../../composables/useWorkflowScreens'
 import type { HistoryState } from '../../composables/useConversationHistory'
 import type { PageSuggestions } from '../../composables/usePageSuggestions'
@@ -174,7 +175,7 @@ export interface WidgetComposer {
     handleKeyPress: (event: KeyboardEvent) => void
     /** The redesigned panel is holding a send until the visitor's email is in. */
     heldForEmail: Shown<boolean>
-    uploadedAttachments: Shown<UploadedFile[]>
+    uploadedAttachments: Shown<StagedFile[]>
     isUploading: Shown<boolean>
     canUploadMore: Shown<boolean>
     maxFiles: number
@@ -183,7 +184,8 @@ export interface WidgetComposer {
     previewFile: Shown<PreviewFile | null>
     formatFileSize: (bytes: number) => string
     isImage: (type: string) => boolean
-    isImageAttachment: (contentType: string) => boolean
+    /** Why the last picked file isn't staged. */
+    fileProblem: Shown<string>
     getDownloadUrl: (fileUrl: string | null | undefined) => string
     getPreviewUrl: (file: { url: string; file_url?: string }) => string
     handleFileSelect: (event: Event) => Promise<void>
@@ -191,7 +193,7 @@ export interface WidgetComposer {
     handleDragOver: (event: DragEvent) => void
     handleDragLeave: (event: DragEvent) => void
     handlePaste: (event: ClipboardEvent) => Promise<void>
-    removeAttachment: (index: number) => Promise<void>
+    removeAttachment: (index: number) => void
     openPreview: (file: PreviewFile) => void
     closePreview: () => void
 }

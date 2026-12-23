@@ -31,7 +31,7 @@ import StagedFiles from './StagedFiles.vue'
 const ctrl = inject(WIDGET_CTX)!
 const {
     newMessage, placeholderText, canTypeMessage, secretInMessage, isRevealing,
-    canUploadMore, isUploading, uploadedAttachments, acceptTypes,
+    canUploadMore, isUploading, uploadedAttachments, acceptTypes, fileProblem,
 } = ctrl
 
 const field = ref<HTMLTextAreaElement | null>(null)
@@ -40,7 +40,8 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const hasContent = computed(() => !!newMessage.value.trim() || uploadedAttachments.value.length > 0)
 // Sendable whenever the box takes typing: a message sent while a reply is coming is
 // held and sent after it (useComposer), the same for the button as for Enter.
-const canSend = computed(() => hasContent.value && canTypeMessage.value && !secretInMessage.value)
+const canSend = computed(() => hasContent.value && canTypeMessage.value && !secretInMessage.value
+    && !isUploading.value)
 
 const send = () => { void ctrl.sendMessage() }
 
@@ -116,7 +117,6 @@ defineExpose({ focus })
                 class="cm-icon-button cm-press"
                 :aria-label="PANEL_COPY.attach"
                 :title="PANEL_COPY.attach"
-                :disabled="isUploading"
                 @click="openFilePicker"
             >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.5 3.5 0 015 5l-8.6 8.6a2 2 0 01-2.8-2.8L15.4 7.3"></path></svg>
@@ -149,6 +149,7 @@ defineExpose({ focus })
             </button>
         </div>
         <p v-if="isUploading" class="cm-composer-note" role="status">{{ PANEL_COPY.uploading }}</p>
+        <p v-if="fileProblem" class="cm-secret-hint" role="alert">{{ fileProblem }}</p>
         <p v-if="secretInMessage" class="cm-secret-hint" role="alert">{{ PANEL_COPY.secretWarning }}</p>
     </div>
 </template>

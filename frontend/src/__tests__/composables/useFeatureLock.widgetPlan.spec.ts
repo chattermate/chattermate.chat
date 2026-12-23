@@ -41,6 +41,9 @@ const GATES = [
   ['quick-actions', 'quick_actions'],
   ['page-suggestions', 'page_suggestions'],
   ['follow-ups', 'follow_ups'],
+  ['answer-media', 'rich_media'],
+  ['chat-videos', 'rich_media'],
+  ['article-videos', 'rich_media'],
 ] as const
 
 describe.each(GATES)('the %s lock', (gate, flag) => {

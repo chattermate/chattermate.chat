@@ -40,9 +40,17 @@ const {
     replyChips, chipBusy, isMessageInputEnabled, promptPlace,
 } = ctrl
 
+/** The newest message if it has pictures, videos or files. They can be taller than
+ * the panel, and its text comes before them. A confirm card below comes first. */
+function newestWithMedia(): Element | null {
+    if (pendingConfirm.value) return null
+    const newest = [...content.value?.querySelectorAll('.message') ?? []].pop()
+    return newest?.querySelector('[data-media]') ? newest : null
+}
+
 const { scroller, content, unseen, onScroll, follow, scrollToBottom, remember, restore } = useStickyScroll([
     () => messages.value.length, pendingConfirm, shownPrompt, receiptCount, loading,
-])
+], newestWithMedia)
 const { isFresh } = useMessageArrivals(messages)
 
 // The page's own message (ChatterMate.prompt) reads like an answer, never typed out.

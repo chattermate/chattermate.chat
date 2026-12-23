@@ -35,6 +35,9 @@ export interface WidgetUiLayer {
     replyKeys?: string[]
     /** Drawn under an AI answer's text, in order. Each gets `message` and `index`. */
     answerParts?: Component[]
+    /** What shows an attached file of this type in place, above its link; undefined when the
+     * link is enough. Gets `src` and `label` (the file's name). */
+    attachmentPlayer?(contentType: string): Component | undefined
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
     /** Drawn over the whole panel (sheets, dialogs). */

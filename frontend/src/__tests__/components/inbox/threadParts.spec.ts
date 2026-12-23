@@ -247,8 +247,6 @@ describe('ThreadMessage', () => {
         agentName: 'Shop assistant',
         currentUserId: 'me',
         correctionLink: '/faq?question=Hi',
-        isImage: () => false,
-        imageUrl: (u: string) => u,
         downloadUrl: (u: string) => u,
         fileSize: () => '1 KB',
         ...props,
@@ -375,6 +373,7 @@ describe('ThreadMessage', () => {
     expect(note.text()).toContain('More than 24 hours have passed. Send a template.')
     expect(note.findAll('a')).toHaveLength(0)
   })
+
   describe('editing your reply', () => {
     const mine = { message_type: 'agent', user_id: 'me', id: 5, message: 'Your refund is on its way' }
 

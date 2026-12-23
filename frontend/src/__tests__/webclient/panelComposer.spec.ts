@@ -168,9 +168,20 @@ describe('the panel composer', () => {
         await wrapper!.get('button[aria-label="Attach a file"]').trigger('click')
         expect(opened).toBe(1)
 
+        // Another file can be picked while a large one uploads
         ctrl.isUploading.value = true
         await nextTick()
-        expect(wrapper!.get('button[aria-label="Attach a file"]').attributes('disabled')).toBeDefined()
+        expect(wrapper!.get('button[aria-label="Attach a file"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('waits for a file that is still uploading, and says why one is missing', async () => {
+        composer({ uploadedAttachments: ref([stagedFile('call.rec', 'application/x-recording')]), isUploading: ref(true) })
+        expect(sendButton().attributes('disabled')).toBeDefined()
+        ctrl.isUploading.value = false
+        ctrl.fileProblem.value = 'File "big.rec" is too large.'
+        await nextTick()
+        expect(sendButton().attributes('disabled')).toBeUndefined()
+        expect(wrapper!.get('[role="alert"]').text()).toBe('File "big.rec" is too large.')
     })
 
     it('hands picked, pasted and dropped files to the controller while files may be sent', async () => {
