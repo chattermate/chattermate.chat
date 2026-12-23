@@ -16,13 +16,14 @@ limitations under the License.
 
 import { createPeek } from './peekNudge.js'
 import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
+import { CONTENT_HEIGHT_VAR } from './panelMotion.js'
 
 // What the loader does for the panel besides its stylesheet (panelMotion.js): the
 // classes its rules are scoped to, what it tells the frame it can do, the panel's
 // own messages, and the peek nudge.
 //
 // `host` = { doc, config, button, container, isOpen, open, close, post, canAnnounce,
-// canExpand, isPhone? }: the loader's own elements and state, read at call time.
+// canExpand, canFitContent?, isPhone? }: the loader's own elements and state, read at call time.
 // A swipe down past this closes the panel (as does a flick); less springs it back.
 export const DRAG_CLOSE_PX = 120
 const DRAG_CLOSE_MS = 240
@@ -50,7 +51,8 @@ export function createPanelHost(host) {
     const supports = !!css && typeof css.supports === 'function'
     const backdrop = supports && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
     const swipe = !!(host.isPhone && host.isPhone())
-    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe }
+    const contentHeight = !!(host.canFitContent && host.canFitContent())
+    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe, contentHeight: contentHeight }
   }
 
   /**
@@ -74,14 +76,15 @@ export function createPanelHost(host) {
 
   /**
    * Tell the frame what this loader can do for it: the expand size (a floating
-   * window off phones only), a frosted backdrop behind Glass, and on a phone a
-   * swipe down to close. `onlyIfChanged`
-   * for a resize or surface switch; a mounting frame is always told.
+   * window off phones only), a window as tall as the panel's content (the
+   * same, unless its height is set), a frosted backdrop behind Glass, and on a phone a
+   * swipe down to close. `onlyIfChanged` for a resize or surface switch; a mounting
+   * frame is always told.
    */
   function announce(onlyIfChanged) {
     if (gone || !host.canAnnounce()) return
     const next = capabilities()
-    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe
+    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe + ':' + next.contentHeight
     if (onlyIfChanged && key === announced) return
     announced = key
     host.post(next)
@@ -130,15 +133,29 @@ export function createPanelHost(host) {
     settleTimer = setTimeout(clearDrag, DRAG_SPRING_MS + 40)
   }
 
+  /** Size the window to the panel's content; anything but a height is the usual size again.
+   * The stylesheet clamps it, and a set height, the bigger size and phones outrank it. */
+  function fitContent(height) {
+    if (typeof height === 'number' && isFinite(height) && height > 0) {
+      container.style.setProperty(CONTENT_HEIGHT_VAR, Math.round(height) + 'px')
+    } else {
+      container.style.removeProperty(CONTENT_HEIGHT_VAR)
+    }
+  }
+
   /**
-   * What only the panel says: its bigger size, an unread reply for the peek, that
-   * it is working while hidden, and a swipe down to close. True when handled. `closingUp`: the
-   * outgoing visitor's frame, whose replies must not reach the next visitor's peek.
+   * What only the panel says: its bigger size, how tall its content is, an unread reply
+   * for the peek, that it is working while hidden, and a swipe down to close. True when
+   * handled. `closingUp`: the outgoing visitor's frame, whose replies must not reach the next visitor's peek.
    */
   function handleMessage(data, closingUp) {
     if (data.type === 'WIDGET_EXPAND') {
       config.panelExpanded = data.expanded === true
       sync()
+      return true
+    }
+    if (data.type === 'WIDGET_CONTENT_HEIGHT') {
+      fitContent(data.height)
       return true
     }
     if (data.type === 'UNREAD_PREVIEW') {
@@ -205,6 +222,7 @@ export function createPanelHost(host) {
     button.classList.remove('cm-busy')
     config.panelExpanded = false
     announced = null
+    fitContent(null)
     clearDrag()
     sync()
   }

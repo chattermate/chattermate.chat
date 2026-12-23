@@ -80,7 +80,7 @@ describe('createPanelHost', () => {
 
         state.mounted = true
         host.announce()
-        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false })
+        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false, contentHeight: false })
         host.announce(true)
         expect(post).toHaveBeenCalledTimes(1)
         state.expand = false
@@ -89,6 +89,21 @@ describe('createPanelHost', () => {
         // A mounting frame is always told, changed or not.
         host.announce()
         expect(post).toHaveBeenCalledTimes(3)
+    })
+
+    it("sizes the window to the panel's content, until another frame starts", () => {
+        const { host, container } = setUp({ canFitContent: () => true })
+        const height = () => container.style.getPropertyValue('--cm-content-height')
+        expect(host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470.4 })).toBe(true)
+        expect(height()).toBe('470px')
+        for (const odd of ['900px;color:red', Infinity, -5, null]) {
+            host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+            host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: odd })
+            expect(height()).toBe('')
+        }
+        host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+        host.reset()
+        expect(height()).toBe('')
     })
 
     it('opens a same-site link from an answer in the page, and nothing else', () => {

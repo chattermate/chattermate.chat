@@ -30,7 +30,10 @@ import importlib
 import json
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
+from sqlalchemy.orm import Session
+
 from app.core.logger import get_logger
+from app.models.agent import Agent
 
 logger = get_logger(__name__)
 
@@ -47,7 +50,7 @@ LAYER_MODULE = 'app.enterprise.chat_ui'
 CORE_KEYS = frozenset({
     'message', 'type', 'session_id', 'message_id', 'quick_replies', 'handover', 'sources',
     'shopify_output', 'form_data', 'prompt_message', 'confirmation_message', 'request_rating',
-    'visitor_feedback', 'transfer_to_human', 'transfer_reason', 'transfer_description',
+    'visitor_feedback', 'about', 'transfer_to_human', 'transfer_reason', 'transfer_description',
     'end_chat', 'end_chat_reason', 'end_chat_description',
 })
 
@@ -90,6 +93,11 @@ class UILayer(Protocol):
         """Tools the layer adds to the Shopify toolkit for a chat it draws."""
         ...
 
+    def page_data(self, db: Session, agent: Agent) -> Dict[str, Any]:
+        """Optional. What the layer's side of the widget starts with, before anyone
+        connects. JSON values only, and only what any visitor of the site may read."""
+        ...
+
 
 _layer: Optional[UILayer] = None
 
@@ -128,6 +136,22 @@ def reply_extras(events: Optional[TurnEvents]) -> Dict[str, Any]:
     except Exception as e:
         logger.error(f"Chat UI layer failed on a reply; sending it as text: {e}")
         return {}
+
+
+def page_data(db: Session, agent: Agent) -> Optional[Dict[str, Any]]:
+    """What the active layer gives the widget to start with; None without one, or
+    when it fails (the widget then opens as it does without the layer)."""
+    read = getattr(_active(), 'page_data', None)
+    if read is None:
+        return None
+    try:
+        # A savepoint: a failed query must not end the request's own transaction
+        with db.begin_nested():
+            data = read(db, agent)
+        return json.loads(json.dumps(data)) if data else None
+    except Exception as e:
+        logger.error(f"Chat UI layer failed to give the widget its data: {e}")
+        return None
 
 
 def add_shopify_tools(toolkit: Any) -> None:

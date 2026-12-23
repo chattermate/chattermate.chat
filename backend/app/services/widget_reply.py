@@ -35,6 +35,7 @@ from app.services.contact_capture import HANDOFF_FORM_TEXT, OFFLINE_FORM_TEXT, b
 from app.services.reply_ui import TurnEvents
 from app.services.widget_answers import follow_up_limits, widget_choices
 from app.services.host_prompt import host_prompt_context
+from app.services.message_about import ABOUT_SESSION_KEY, about_context
 from app.services.visitor_page import PAGE_SESSION_KEY, page_context
 from app.services.lead_capture import record_lead_from_response
 
@@ -75,6 +76,7 @@ def widget_agent_kwargs(session: dict, host_actions: Iterable[AgentAction] = (),
     `app_events` is what the page reported just before this message (host_events.py)."""
     ai_config = session['ai_config']
     actions = list(host_actions)
+    about = session.get(ABOUT_SESSION_KEY)
     return dict(
         api_key=decrypt_api_key(ai_config.encrypted_api_key),
         model_name=ai_config.model_name,
@@ -95,8 +97,9 @@ def widget_agent_kwargs(session: dict, host_actions: Iterable[AgentAction] = (),
             app_events,
             # An earlier conversation the visitor chose to continue, for this one only
             _continued_context(session),
-            # Last: it can change with every message
-            page_context(session.get(PAGE_SESSION_KEY)),
+            # Last: they can change with every message
+            page_context(session.get(PAGE_SESSION_KEY), this_is_the_page=about is None),
+            about_context(about),
         ),
         host_action_functions=build_action_functions(actions) or None,
         choice_limits=choice_limits_for(session),

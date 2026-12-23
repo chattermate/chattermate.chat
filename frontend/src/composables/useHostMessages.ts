@@ -29,9 +29,11 @@ export interface HostCapabilities {
     navigate: boolean
     /** The panel covers a phone screen and follows a swipe down to close (WIDGET_DRAG). */
     swipe: boolean
+    /** It sizes the window to the panel's content when asked (WIDGET_CONTENT_HEIGHT). */
+    contentHeight: boolean
 }
 
-export const NO_HOST_CAPABILITIES: HostCapabilities = { expand: false, backdrop: false, navigate: false, swipe: false }
+export const NO_HOST_CAPABILITIES: HostCapabilities = { expand: false, backdrop: false, navigate: false, swipe: false, contentHeight: false }
 
 /** Only booleans that are exactly true count. */
 const hostCapabilitiesFrom = (data: Record<string, unknown>): HostCapabilities => ({
@@ -39,6 +41,7 @@ const hostCapabilitiesFrom = (data: Record<string, unknown>): HostCapabilities =
     backdrop: data.backdrop === true,
     navigate: data.navigate === true,
     swipe: data.swipe === true,
+    contentHeight: data.contentHeight === true,
 })
 
 export interface HostMessageHandlers {

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy import text
 
 from app.services import email_proof, reply_ui
 from app.services.reply_ui import (
@@ -218,3 +219,32 @@ class TestVisitorLanguage:
     def test_caps_how_many_and_how_long(self):
         assert len(preferred_languages(["en"] * 20)) == MAX_PREFERENCES
         assert preferred_languages(["x" * 200, "it"]) == ["it"]
+
+
+class TestPageData:
+    """What the layer gives the widget to start with."""
+
+    @staticmethod
+    def _read(page_data, db=None):
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset(), page_data=page_data))
+        return reply_ui.page_data(db or MagicMock(), SimpleNamespace(id="agent"))
+
+    def test_nothing_without_a_layer_or_from_one_that_has_none(self):
+        assert reply_ui.page_data(MagicMock(), None) is None
+        reply_ui.install(SimpleNamespace(payload_keys=frozenset()))
+        assert reply_ui.page_data(MagicMock(), None) is None
+
+    def test_gives_the_layers_data_as_json(self):
+        assert self._read(lambda db, agent: {"window": {"agent": agent.id, "sizes": (1, 2)}}) == {
+            "window": {"agent": "agent", "sizes": [1, 2]}}
+
+    @pytest.mark.parametrize("data", [None, {}, {"when": object()}])
+    def test_nothing_usable_is_none(self, data):
+        assert self._read(lambda db, agent: data) is None
+
+    def test_a_failed_query_leaves_the_requests_transaction_usable(self, db):
+        def broken(session, agent):
+            session.execute(text("SELECT * FROM no_such_table"))
+
+        assert self._read(broken, db) is None
+        assert db.execute(text("SELECT 1")).scalar() == 1

@@ -1545,6 +1545,7 @@ import {
       post: postToFrame,
       canAnnounce: function () { return widgetMounted },
       canExpand: function () { return isFloatingWindow() && !isMobileDevice() },
+      canFitContent: function () { return isFloatingWindow() && !isMobileDevice() && !sizeIsExplicit.height },
       isPhone: isMobileDevice,
     })
     panelHost = panel

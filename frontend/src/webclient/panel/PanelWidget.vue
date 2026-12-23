@@ -38,9 +38,10 @@ import ConversationEnded from './ConversationEnded.vue'
 import PreviewModal from './PreviewModal.vue'
 import HistoryScreen from './history/HistoryScreen.vue'
 import PastConversation from './history/PastConversation.vue'
-import { uiLayer } from '../ui-layer'
+import { layerOpensChat, uiLayer } from '../ui-layer'
 import { usePanelVisibility } from '../../composables/usePanelVisibility'
 import { usePanelActivity, usePanelCascade, usePanelExpand } from '../../composables/usePanelHostMotion'
+import { useContentHeight } from '../../composables/useContentHeight'
 import { postToHost } from '../host-bridge'
 import { widgetLanguage } from '../widget-language'
 // The shared widget surface first (markdown, message rows, header name); the panel's own rules build on it
@@ -62,7 +63,7 @@ const {
     showLandingPage, landingPageData, showFullScreenForm, fullScreenFormData, awaitingEmail,
     shouldShowNewConversationOption, newChatArmed, canStartNewChat, startingNewChat, newChatError,
     messages, loadingHistory, loading, shownPrompt, journeyProgress, pendingConfirm, replyChips,
-    awaitingHistory, hostCapabilities, history,
+    awaitingHistory, hostCapabilities, history, heldForEmail,
 } = ctrl
 
 // The loader's motion: the open cascade, the expand, the working dot while hidden.
@@ -128,6 +129,29 @@ const nothingInThread = computed(() =>
     messages.value.length === 0 && !loadingHistory.value && !awaitingHistory.value && !loading.value
     && !shownPrompt.value && !journeyProgress.value && !pendingConfirm.value && replyChips.value.length === 0)
 
+// The layer opens the chat itself: the email card then waits for the first message,
+// and the window is as tall as what it shows.
+const layerOpens = computed(layerOpensChat)
+const showEmailCard = computed(() =>
+    awaitingEmail.value && (!layerOpens.value || !nothingInThread.value || heldForEmail.value))
+watch(showEmailCard, (shown) => {
+    if (!shown || !layerOpens.value || !heldForEmail.value) return
+    // Asked for only now, so an empty field is no mistake yet
+    if (!ctrl.emailInput.value.trim()) ctrl.emailGateError.value = ''
+    nextTick(() => emailCard.value?.focus())
+})
+
+const panelEl = ref<HTMLElement | null>(null)
+const bodyEl = ref<HTMLElement | null>(null)
+useContentHeight({
+    active: computed(() => layerOpens.value && hostCapabilities.value.contentHeight),
+    paused: expanded,
+    opening: nothingInThread,
+    panel: panelEl,
+    body: bodyEl,
+    post: toHost,
+})
+
 // The panel's corners come from the theme, except where the display squares them (sidebars).
 // The display styles' height: 100% resolves against a frame page with no height;
 // the panel sizes itself to the frame instead (see .chat-container below).
@@ -152,7 +176,7 @@ const rootStyle = computed(() => ({
             <StatusBanner />
             <AskAiSurface />
         </template>
-        <div v-else class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }">
+        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }">
             <FrontScreen v-if="showBlocked || showWorkflowScreen" :blocked="showBlocked" />
             <template v-else>
                 <PanelHeader :can-expand="hostCapabilities.expand" :expanded="expanded" @expand="toggleExpand" />
@@ -166,8 +190,8 @@ const rootStyle = computed(() => ({
                 />
                 <!-- Scrolls as a whole when the card and the start state outgrow a short
                      panel; the conversation scrolls itself (MessageList). -->
-                <div class="cm-panel__body">
-                    <EmailCard v-if="awaitingEmail" ref="emailCard" />
+                <div ref="bodyEl" class="cm-panel__body">
+                    <EmailCard v-if="showEmailCard" ref="emailCard" />
                     <PastConversation v-if="history.showing && history.viewing" />
                     <HistoryScreen v-else-if="history.showing" />
                     <Transition v-else name="cm-start" mode="out-in">

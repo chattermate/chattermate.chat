@@ -33,10 +33,16 @@ PAGE_TITLE_MAX = 200
 PAGE_SESSION_KEY = 'page'
 PAGE_LABEL = "CURRENT PAGE"
 
+# A store product's handle, as its page's address spells it
+PRODUCT_HANDLE_PATTERN = r'[\w-]{1,255}'
+# Follows the fenced handle: how to find that product
+PRODUCT_SEARCH_HINT = ("With a product search tool, search for handle: followed by the product handle above "
+                       "to find this product.")
+
 # A store product page: /products/<handle>, optionally under a locale
 # (/en-gb/...) or a collection (/collections/<c>/products/<handle>)
 _PRODUCT_PATH = re.compile(
-    r'^(?:/[a-z]{2}(?:-[a-z]{2})?)?(?:/collections/[^/]+)?/products/([\w-]{1,255})/?$', re.I)
+    r'^(?:/[a-z]{2}(?:-[a-z]{2})?)?(?:/collections/[^/]+)?/products/(' + PRODUCT_HANDLE_PATTERN + r')/?$', re.I)
 _BAD_URL_CHARS = re.compile(r'[\s<>]')
 # Characters a browser can leave unencoded in a URL (men's-guide): encoded, not refused
 _ENCODE_SAFE = "/?&=%:+,;@!$*()[]~-._"
@@ -97,8 +103,10 @@ def product_handle(url: Optional[str]) -> Optional[str]:
     return match.group(1).lower() if match else None
 
 
-def page_context(page: Optional[dict]) -> Optional[str]:
-    """Prompt text telling the agent which page the visitor is viewing."""
+def page_context(page: Optional[dict], this_is_the_page: bool = True) -> Optional[str]:
+    """Prompt text telling the agent which page the visitor is viewing.
+    `this_is_the_page` is False when the message says what it is about
+    (message_about.py): the page is then only where the visitor is."""
     if not isinstance(page, dict) or not page.get('url'):
         return None
     lines = [f"Title: {page['title']}"] if page.get('title') else []
@@ -108,10 +116,11 @@ def page_context(page: Optional[dict]) -> Optional[str]:
     handle = product_handle(page['url'])
     if handle:
         lines.append(f"Product handle: {handle}")
-    text = ("The customer is viewing this page of the website while they chat. When they ask "
-            "about \"this\" or \"it\" without naming anything, they mean what this page shows.\n"
-            + visitor_data_block(PAGE_LABEL, "\n".join(lines)))
-    if handle:
-        text += ("\nThe page is one of the store's product pages. With a product search tool, search "
-                 "for handle: followed by the product handle above to find this product.")
+    text = "The customer is viewing this page of the website while they chat."
+    if this_is_the_page:
+        text += (" When they ask about \"this\" or \"it\" without naming anything, "
+                 "they mean what this page shows.")
+    text += "\n" + visitor_data_block(PAGE_LABEL, "\n".join(lines))
+    if handle and this_is_the_page:
+        text += f"\nThe page is one of the store's product pages. {PRODUCT_SEARCH_HINT}"
     return text

@@ -25,6 +25,10 @@ limitations under the License.
 
 export const PANEL_DEFAULT_WIDTH = 400
 export const PANEL_DEFAULT_HEIGHT = 672
+// A window sized to the panel's content (panelHost, WIDGET_CONTENT_HEIGHT) stays between
+// this and the default height
+export const PANEL_MIN_CONTENT_HEIGHT = 400
+export const CONTENT_HEIGHT_VAR = '--cm-content-height'
 export const PANEL_EXPANDED_WIDTH = 600
 export const PANEL_EXPANDED_HEIGHT = 700
 
@@ -100,7 +104,7 @@ function floatingCss(c, layout, frame, size) {
         box-shadow: ${panelShadow(frame)};
         transform-origin: ${panelOrigin(layout.mode, layout.side)};
         ${size.width ? '' : `width: ${PANEL_DEFAULT_WIDTH}px;`}
-        ${size.height ? '' : `height: ${PANEL_DEFAULT_HEIGHT}px;`}
+        ${size.height ? '' : `height: clamp(${PANEL_MIN_CONTENT_HEIGHT}px, var(${CONTENT_HEIGHT_VAR}, ${PANEL_DEFAULT_HEIGHT}px), ${PANEL_DEFAULT_HEIGHT}px);`}
         max-height: calc(100vh - 132px);
         transform: translateY(16px) scale(.94);
         transition: opacity ${CLOSE_MS}ms ${EASE_IN}, transform ${CLOSE_MS}ms ${EASE_IN}, visibility 0s linear ${CLOSE_MS}ms;

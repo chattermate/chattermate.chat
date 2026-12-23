@@ -35,6 +35,17 @@ export interface WidgetUiLayer {
     replyKeys?: string[]
     /** Drawn under an AI answer's text, in order. Each gets `message` and `index`. */
     answerParts?: Component[]
+    /**
+     * The empty chat's opening, in place of the greeting and the suggestions (recent
+     * chats and the help center stay below it). Shown while showsStartScreen says so,
+     * in a window as tall as its content (useContentHeight); an email the agent
+     * collects is then asked for with the first message, not before.
+     */
+    startScreen?: Component
+    /** Whether startScreen has something to show now. Reactive: read inside a computed. */
+    showsStartScreen?(): boolean
+    /** What the visitor's next message is about (a product they picked), sent and kept with it. */
+    messageAbout?(): MessageAbout | null
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
     /** Drawn over the whole panel (sheets, dialogs). */
@@ -49,8 +60,13 @@ export interface WidgetUiLayer {
     languages?: WidgetLanguageHook
 }
 
+/** What a message is about: one product of the store, or the store in general (message_about.py). */
+export type MessageAbout = { kind: 'product'; handle: string } | { kind: 'store' }
+
 /** What a live widget gives its layer. */
 export interface WidgetUiLayerHost {
+    /** What the server's side of the layer sent with the page (reply_ui.page_data); empty when nothing. */
+    pageData: Readonly<Record<string, unknown>>
     on: (event: string, listener: (...args: any[]) => void) => void
     emit: (event: string, data?: unknown) => void
     /** Send a message as the visitor (and show it), as a tapped reply does. */

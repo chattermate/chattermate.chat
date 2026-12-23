@@ -24,6 +24,8 @@ limitations under the License.
  * The inline email card sits above it (PanelWidget), and the two scroll together;
  * while the card asks for an email, the greeting steps aside (two asks at once is
  * one too many) and only the rows stay, a tap on one held until the email is in.
+ * A chat UI layer may open the chat instead (ui-layer, startScreen): its screen then
+ * stands in for the greeting and the suggestions.
  */
 import { computed, inject } from 'vue'
 import { WIDGET_CTX } from './controller'
@@ -34,10 +36,12 @@ import RecentRow from './history/RecentRow.vue'
 import { agentFace } from './agent-face'
 import { renderMarkdown } from '../markdown'
 import { PANEL_COPY } from '../copy'
+import { layerOpensChat, uiLayer } from '../ui-layer'
 
 const ctrl = inject(WIDGET_CTX)!
 const { customization, welcomeMessageText, photoUrl, orbStyle, awaitingEmail } = ctrl
 
+const layerScreen = computed(() => (layerOpensChat() ? uiLayer.startScreen : undefined))
 const face = computed(() => agentFace(customization.value, photoUrl.value))
 const greeting = computed(() => customization.value.welcome_title || PANEL_COPY.welcomeTitle)
 const headline = computed(() => customization.value.welcome_subtitle || PANEL_COPY.welcomeSubtitle)
@@ -46,8 +50,9 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
 </script>
 
 <template>
-    <div class="cm-start">
-        <template v-if="!awaitingEmail">
+    <div class="cm-start" :class="{ 'cm-start--layer': layerScreen }">
+        <component :is="layerScreen" v-if="layerScreen" />
+        <template v-else-if="!awaitingEmail">
             <AgentMark class="cm-enter" size="lg" :face="face" :photo-url="photoUrl" :orb-style="orbStyle" />
             <p class="cm-start__greeting cm-enter" style="--cm-i: 1">{{ greeting }}</p>
             <h2 class="cm-start__headline cm-enter" style="--cm-i: 2">{{ headline }}</h2>
@@ -56,9 +61,9 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
                 <div class="message-bubble cm-start__body" v-html="bodyHtml"></div>
             </div>
         </template>
-        <div class="cm-start__spacer"></div>
+        <div v-if="!layerScreen" class="cm-start__spacer"></div>
         <!-- The Recent row (past conversations) joins here with plan 5.x. -->
-        <StartSuggestions class="cm-enter" style="--cm-i: 4" />
+        <StartSuggestions v-if="!layerScreen" class="cm-enter" style="--cm-i: 4" />
         <RecentRow class="cm-enter" style="--cm-i: 5" />
         <HelpCenterRow class="cm-enter" style="--cm-i: 6" />
     </div>
@@ -73,6 +78,8 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
     flex-direction: column;
     padding: 24px 18px 10px;
 }
+/* A layer's screen is only as tall as it is: the window is sized to it (useContentHeight). */
+.cm-start--layer { flex-grow: 0; }
 .cm-start > * { flex-shrink: 0; }
 .cm-start__greeting { margin: 18px 0 0; }
 .cm-start__headline { margin: 4px 0 0; }

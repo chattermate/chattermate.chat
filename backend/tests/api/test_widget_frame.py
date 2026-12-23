@@ -422,6 +422,13 @@ class TestBootstrap:
         assert customization["quick_actions"] == ["Track my order"]
         assert customization["chat_initiation_messages"] == ["Need a hand?"]
 
+    def test_the_chat_ui_layers_data_goes_with_both_pages(self, client, test_widget, monkeypatch):
+        monkeypatch.setattr(widget_bootstrap.reply_ui, "page_data", lambda db, agent: {"note": "</script>"})
+        assert bootstrap(client, test_widget).json()["layer"] == {"note": "</script>"}
+        page = client.get(f"/api/v1/widgets/{test_widget.id}/data").text
+        # Escaped for a script block: a merchant's own words cannot close the tag
+        assert "layer: {" in page and '"</script>"' not in page
+
     def test_no_help_center_by_default(self, client, test_widget):
         assert bootstrap(client, test_widget).json()["helpCenterUrl"] is None
 
@@ -441,8 +448,10 @@ class TestBootstrap:
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
             "customer", "workflow", "allowAttachments", "presence",
-            "helpCenterUrl", "planFeatures", "language", "widgetData",
+            "helpCenterUrl", "planFeatures", "language", "layer", "widgetData",
         }
+        # No chat UI layer in this build, so nothing to start it with
+        assert data["layer"] is None
         # English unless an installed language provider has a pack for the agent's choice
         assert data["language"] is None
         # Community install: every widget feature is on

@@ -23,7 +23,7 @@ import { useWidgetSocket } from './useWidgetSocket'
 import { useHostPrompt } from './useHostPrompt'
 import { useTypewriter } from './useTypewriter'
 import { useAnswerFeedback } from './useAnswerFeedback'
-import { setupLayer } from '../webclient/ui-layer'
+import { layerMessageAbout, setupLayer } from '../webclient/ui-layer'
 import { useConversationHistory } from './useConversationHistory'
 import { usePageSuggestions } from './usePageSuggestions'
 import { useUnreadBadge } from './useUnreadBadge'
@@ -98,6 +98,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
 
     // The chat UI layer's own socket traffic (ui-layer/index.ts)
     setupLayer({
+        pageData: window.__INITIAL_DATA__?.layer ?? {},
         on: socket.on, emit: socket.emit,
         sendAsVisitor: (text) => composer.sendQuickAction(text),
         refreshHistory: () => conversationHistory.refreshConversations(),
@@ -172,7 +173,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         isAskAnythingStyle,
         uploadedAttachments: files.uploadedAttachments,
         authorize: () => auth.checkAuthorization(),
-        beforeSend: hostPrompt.takeAnsweredPrompt,
+        beforeSend: () => ({ ...hostPrompt.takeAnsweredPrompt(), ...layerMessageAbout() }),
         afterSend: () => view.afterSend(),
         isWorkflowAgent,
         holdForEmail: awaitingEmail,

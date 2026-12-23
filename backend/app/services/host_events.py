@@ -54,6 +54,7 @@ from app.services.host_action_runtime import (
     finish_expired_turn, offered_actions, start_paused_turn, waiting_on_page,
 )
 from app.services.journey_runtime import step_actions_hint
+from app.services.message_about import ABOUT_SESSION_KEY
 from app.services.reply_turns import reply_under_way, writing_reply
 from app.services.widget_reply import (
     WIDGET_NAMESPACE, create_widget_agent, deliver_ai_reply, emit_bot_typing, widget_agent_kwargs,
@@ -303,8 +304,9 @@ async def answer_app_events(sid: str, events: Dict[str, Optional[dict]]) -> None
     session = await sio.get_session(sid, namespace=WIDGET_NAMESPACE)
     if not session or not session.get('session_id'):
         return  # the socket went away
-    # A message the page showed earlier was answered with that turn, not this one
-    session = {k: v for k, v in session.items() if k != 'host_prompt'}
+    # A message the page showed earlier, and what the visitor's last message was
+    # about, belong to that message's turn, not this one
+    session = {k: v for k, v in session.items() if k not in ('host_prompt', ABOUT_SESSION_KEY)}
     session_id = session['session_id']
     db = await session_off_loop()
     try:

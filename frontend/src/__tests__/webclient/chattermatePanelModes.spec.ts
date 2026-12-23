@@ -86,6 +86,24 @@ describe('the floating window', () => {
         expect(style(container(), 'width')).toContain('600px')
     })
 
+    it("is as tall as the panel's content asks, except expanded, on phones or with a height of its own", async () => {
+        const post = await upIn({})
+        expect(capabilities(post).at(-1)).toMatchObject({ contentHeight: true })
+        fromFrame({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+        expect(container().style.getPropertyValue('--cm-content-height')).toBe('470px')
+        expect(style(container(), 'height')).toContain('var(--cm-content-height')
+        fromFrame({ type: 'WIDGET_EXPAND', expanded: true })
+        expect(style(container(), 'height')).toContain('700px')
+        expect(resolvedStyle(container(), 'height', [PHONE])).toBe('100dvh')
+    })
+
+    it('says a set height stays as it is, and keeps it', async () => {
+        const post = await upIn({ height: 600 })
+        expect(capabilities(post).at(-1)).toMatchObject({ contentHeight: false })
+        fromFrame({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+        expect(style(container(), 'height')).toBe('600px')
+    })
+
     it('fades in place for reduced motion, the classic sheet\'s transition: none !important notwithstanding', async () => {
         await upIn({})
         api().open()
