@@ -412,7 +412,8 @@ import {
   }, (function () { try { return window.sessionStorage } catch (e) { return null } })())
   // The chat UI layer's side on the page ("Add to cart" on a Shopify storefront),
   // when the build has one (scripts/widget-ext.ts). Sent only once the widget is listening.
-  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame) : null
+  // It may raise the page's events (ChatterMate.on) too.
+  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame, emitEvent) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
   // origin - which is only known once it says hello, so until then hello is all it

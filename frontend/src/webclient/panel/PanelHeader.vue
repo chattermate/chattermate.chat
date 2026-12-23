@@ -17,7 +17,8 @@ limitations under the License.
 <script setup lang="ts">
 /**
  * The panel's header: the agent's mark, its name and an honest status line, then
- * new chat, expand (when the loader can size the panel up) and minimize. After a
+ * new chat, expand (when the loader can size the panel up), the chat UI layer's
+ * header parts (ui-layer/types.ts) and minimize. After a
  * takeover the person's name and avatar lead. No team presence: a person only
  * appears once they joined. On a phone the header (with its grabber) can be
  * swiped down to close the panel.
@@ -28,6 +29,7 @@ import AgentMark from './AgentMark.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import { agentFace } from './agent-face'
 import { PANEL_COPY } from '../copy'
+import { uiLayer } from '../ui-layer'
 import { useSwipeToClose } from '../../composables/useSwipeToClose'
 
 defineProps<{
@@ -46,6 +48,8 @@ const {
 // Past chats need a conversation of the visitor's own (none in the dashboard preview).
 const preview = inject(WIDGET_PREVIEW, false)
 const historyAvailable = computed(() => !preview && ctrl.historyAvailable.value)
+
+const headerParts = uiLayer.headerParts ?? []
 
 const face = computed(() => agentFace(ctrl.customization.value, photoUrl.value))
 const personName = computed(() => humanAgent.value.human_agent_name || '')
@@ -128,6 +132,7 @@ const { onPointerDown } = useSwipeToClose(swipe)
                 <svg v-if="!expanded" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path></svg>
                 <svg v-else width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"></path></svg>
             </button>
+            <component :is="part" v-for="(part, i) in headerParts" :key="i" />
             <button
                 type="button"
                 class="cm-icon-button cm-press"

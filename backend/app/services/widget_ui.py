@@ -25,7 +25,7 @@ from typing import Optional, Tuple
 from sqlalchemy.orm import Session
 
 from app.models.agent import Agent
-from app.services import launcher
+from app.services import customization_keys, launcher
 
 WIDGET_UI_KEY = 'widget_ui'
 REDESIGN = 2
@@ -40,4 +40,4 @@ def served_metadata(metadata: Optional[dict]) -> dict:
 def for_visitors(db: Session, agent: Agent) -> Tuple[dict, Optional[str]]:
     """customization_metadata and launcher logo URL as visitors get them."""
     metadata, logo_url = launcher.for_visitors(db, agent)
-    return served_metadata(metadata), logo_url
+    return served_metadata(customization_keys.for_visitors(db, agent, metadata)), logo_url
