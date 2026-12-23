@@ -34,7 +34,11 @@ logger = get_logger(__name__)
 # one must not hold the message up, and its handle still says which product
 STORE_TIMEOUT_SECONDS = 2.0
 # What the store may say of the product, with the longest text kept of each
-STORE_TEXTS = {'title': 200, 'note': 100}
+STORE_TEXTS = {'title': 200, 'note': 100, 'answers': 1500}
+# What the prompt calls each
+STORE_LABELS = {'title': 'Title', 'note': 'Note', 'answers': "The store's own answers"}
+# For the prompt alone, not kept with the message
+PROMPT_ONLY = frozenset({'answers'})
 
 # The socket session key it is kept under for this turn, and the key it is
 # stored under in the message's attributes
@@ -90,7 +94,9 @@ def set_about(session: dict, about: Optional[dict]) -> None:
 def about_attributes(session: dict) -> dict:
     """The part of the visitor's stored message that says what it is about."""
     about = session.get(ABOUT_SESSION_KEY)
-    return {ABOUT_ATTRIBUTE: about} if about else {}
+    if not about:
+        return {}
+    return {ABOUT_ATTRIBUTE: {key: value for key, value in about.items() if key not in PROMPT_ONLY}}
 
 
 def about_context(about: Optional[dict]) -> Optional[str]:
@@ -100,7 +106,7 @@ def about_context(about: Optional[dict]) -> Optional[str]:
     if about['kind'] == STORE:
         return ("The customer's message is about the store in general, not about one product "
                 "or the page they are on.")
-    lines = [f"{key.capitalize()}: {about[key]}" for key in STORE_TEXTS if about.get(key)]
+    lines = [f"{label}: {about[key]}" for key, label in STORE_LABELS.items() if about.get(key)]
     lines.append(f"Product handle: {about['handle']}")
     return ("The customer picked one of the store's products in the chat, and their message is about it. "
             "When they ask about \"this\" or \"it\" without naming anything, they mean this product, "

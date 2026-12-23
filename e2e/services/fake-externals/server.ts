@@ -794,6 +794,11 @@ function shopify({ action, body, url }: Call): Answer {
     // The product a shopper's question is about, by the handle their browser named
     return ok({ data: { productByIdentifier: shopifyProducts.find((p) => p.handle === variables.handle) ?? null } })
   }
+  if (query.includes('query StoreWindowText')) {
+    // Names the shop, so a test can script the questions written for its own store
+    const product = shopifyProducts.find((p) => p.id === variables.id)
+    return ok({ data: { product: product ? { ...product, description: `${product.title}, sold by ${shopOf(url)}` } : null } })
+  }
   if (query.includes('query StoreWindowSearch')) {
     // `title:word* status:active published_status:published`: a word of the title starting so
     const starts = [...String(variables.search ?? '').matchAll(/title:([^\s*]+)\*/g)].map((m) => m[1].toLowerCase())

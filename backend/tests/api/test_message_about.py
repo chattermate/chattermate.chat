@@ -102,6 +102,15 @@ class TestTheStoreNamesIt:
         assert "Title: Linen shirt\nNote: Runs large\nProduct handle: linen-shirt" in about_context(about)
 
     @pytest.mark.asyncio
+    async def test_the_stores_answers_are_for_the_agent_alone(self, monkeypatch):
+        self._store(monkeypatch, {"title": "Linen shirt", "answers": "Does it shrink? No."})
+        about = await named_about(self.SESSION, SHIRT)
+        assert "The store's own answers: Does it shrink? No." in about_context(about)
+        session = {}
+        set_about(session, about)
+        assert about_attributes(session) == {"about": {**SHIRT, "title": "Linen shirt"}}
+
+    @pytest.mark.asyncio
     async def test_a_very_long_title_is_cut(self, monkeypatch):
         self._store(monkeypatch, {"title": "x" * 5000})
         assert len((await named_about(self.SESSION, SHIRT))["title"]) == message_about.STORE_TEXTS["title"]

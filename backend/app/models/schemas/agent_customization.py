@@ -22,7 +22,7 @@ import enum
 
 from app.core.brand import BRAND_COLORS
 from app.core.s3 import sign_s3_url_stable, strip_s3_signature
-from app.services.widget_language import LANGUAGE_KEY, validate_choice
+from app.services.widget_language_choice import LANGUAGE_KEY, validate_choice
 
 # Cap launcher/welcome copy so it can't balloon the widget (the launcher nudge is
 # also clamped to 4 lines client-side). Limits match the frontend input maxlengths
