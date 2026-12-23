@@ -17,13 +17,14 @@ limitations under the License.
 import hmac
 import json
 from datetime import datetime, timezone
-from typing import ClassVar, List, Optional
+from types import MappingProxyType
+from typing import ClassVar, List, Mapping, Optional
 
 import httpx
 
 from app.channels.base import (
     ChannelAdapter, ChannelInteraction, InboundMessage, InteractiveKind, InteractiveMessage,
-    InteractiveReply, InteractiveReplyType, SendResult,
+    InteractiveReply, InteractiveReplyType, OutboundMedia, SendResult,
 )
 from app.channels.interactive_limits import TELEGRAM_LIMITS, InteractiveLimits
 from app.channels.registry import register_adapter
@@ -40,6 +41,25 @@ MAX_MESSAGE_LENGTH = TELEGRAM_LIMITS.body_max
 # The bot token was revoked, or the bot deleted
 TOKEN_REFUSED = 401
 REQUEST_TIMEOUT_SECONDS = 15.0
+
+# How each file is sent by its address, and the most Telegram fetches that way
+# https://core.telegram.org/bots/api#sending-files
+_PHOTO = ("sendPhoto", "photo")
+MEDIA_METHODS = {
+    "image/jpeg": _PHOTO,
+    "image/jpg": _PHOTO,
+    "image/png": _PHOTO,
+    "image/webp": _PHOTO,
+    "image/gif": ("sendAnimation", "animation"),
+    "video/mp4": ("sendVideo", "video"),
+    "application/pdf": ("sendDocument", "document"),
+}
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024
+MEDIA_LIMITS = MappingProxyType({
+    content_type: MAX_PHOTO_BYTES if method is _PHOTO else MAX_FILE_BYTES
+    for content_type, method in MEDIA_METHODS.items()
+})
 
 # Shared client: keep-alive connection pooling to api.telegram.org instead of
 # a TCP+TLS handshake per call (process-lifetime, like the DB engine).
@@ -135,6 +155,7 @@ class TelegramAdapter(ChannelAdapter):
     interactive_limits: ClassVar[Optional[InteractiveLimits]] = TELEGRAM_LIMITS
     max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
     supports_edit: ClassVar[bool] = True
+    media_limits: ClassVar[Mapping[str, int]] = MEDIA_LIMITS
 
     async def verify_webhook(self, headers: dict, raw_body: bytes, account: Optional[ChannelAccount]) -> bool:
         """Telegram echoes the secret_token given to setWebhook on every request."""
@@ -251,15 +272,24 @@ class TelegramAdapter(ChannelAdapter):
         return await self._send_message(account, conversation.external_conversation_id, text,
                                         reply_markup=keyboard)
 
+    async def send_media(self, account: ChannelAccount, conversation: ChannelConversation,
+                         media: OutboundMedia) -> SendResult:
+        method, field = MEDIA_METHODS[media.content_type]
+        return await self._post_message(account, method, {
+            "chat_id": conversation.external_conversation_id, field: media.url})
+
     async def _send_message(self, account: ChannelAccount, chat_id: str, text: str,
                             reply_markup: dict = None) -> SendResult:
+        payload = {"chat_id": chat_id, "text": text}
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        return await self._post_message(account, "sendMessage", payload)
+
+    async def _post_message(self, account: ChannelAccount, method: str, payload: dict) -> SendResult:
         try:
-            payload = {"chat_id": chat_id, "text": text}
-            if reply_markup is not None:
-                payload["reply_markup"] = reply_markup
-            data = await _call_api(self._bot_token(account), "sendMessage", payload)
+            data = await _call_api(self._bot_token(account), method, payload)
             if not data.get("ok"):
-                return SendResult(ok=False, error=str(data.get("description") or "sendMessage failed"),
+                return SendResult(ok=False, error=str(data.get("description") or f"{method} failed"),
                                   auth_failed=data.get("error_code") == TOKEN_REFUSED)
             return SendResult(ok=True, external_message_id=str(data["result"].get("message_id", "")))
         except Exception as e:

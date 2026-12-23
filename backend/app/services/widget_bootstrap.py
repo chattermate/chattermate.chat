@@ -34,6 +34,7 @@ from app.models.agent import Agent
 from app.models.widget import Widget
 from app.repositories.widget import WidgetRepository
 from app.services import conversation_token, launcher, widget_language, widget_plan, widget_ui
+from app.services.visitor_attachments import added_file_kinds
 from app.services.widget_help_center import widget_help_center_url
 from app.services.widget_presence import widget_presence
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
@@ -225,6 +226,8 @@ async def initial_data(db: Session, session: WidgetSession, accept_language: Opt
         "customer": {},
         "workflow": session.runs_workflow,
         "allowAttachments": bool(agent.allow_attachments),
+        "fileKinds": [kind.for_clients() for kind in
+                      added_file_kinds(db, agent.organization_id, agent.allowed_attachment_types)],
         "presence": session.presence,
         "helpCenterUrl": widget_help_center_url(db, agent),
         # What the page hides on this plan (the server refuses it as well)

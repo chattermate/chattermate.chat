@@ -37,6 +37,7 @@ class SmsAdapter(ChannelAdapter):
     sends to the account's provider."""
 
     channel_type: ClassVar[str] = ChannelType.SMS.value
+    max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
 
     async def verify_webhook(self, headers: dict, raw_body: bytes, account: Optional[ChannelAccount]) -> bool:
         # SMS inbound is verified per-provider inside the webhook route.

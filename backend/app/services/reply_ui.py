@@ -30,6 +30,8 @@ import importlib
 import json
 from typing import Any, Dict, List, Optional, Protocol, Tuple
 
+from sqlalchemy.orm import Session
+
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -39,6 +41,10 @@ ORDER_EVENT = 'order'                    # {'order': <the Shopify order record, 
 RECENT_ORDERS_EVENT = 'recent_orders'    # {'orders': [<order summaries>]}
 TICKET_EVENT = 'ticket'                  # {'number': 'TKT-12', 'status': 'open'}
 EMAIL_CHECK_EVENT = 'email_check'        # {}: the visitor is asked to prove their email
+
+# The payload key of the pictures and videos an answer shows from its pages
+# (stored with the page's knowledge, rich_media.py)
+MEDIA_KEY = 'media'
 
 # The module that installs a chat UI layer, when the build has one
 LAYER_MODULE = 'app.enterprise.chat_ui'
@@ -76,6 +82,28 @@ class TurnEvents:
         self._events = []
 
 
+class PageMediaPicker(Protocol):
+    """Lets one turn's answer show pictures and videos from the pages it was
+    written from. The model only ever picks from what it was offered: an address
+    it writes itself is never shown."""
+
+    # Said once in the agent's instructions
+    instructions: str
+
+    def offer(self, media: List[Dict[str, str]]) -> str:
+        """What the model reads beside a page it found, for that page's media
+        (rich_media.page_media), or ''."""
+        ...
+
+    def take(self, message: str) -> Tuple[str, List[Dict[str, str]]]:
+        """The answer without the model's picks, and what to show under it."""
+        ...
+
+    def reset(self) -> None:
+        """A new attempt: what the last one was offered no longer counts."""
+        ...
+
+
 class UILayer(Protocol):
     # The payload keys the layer writes: the only ones taken from reply_extras,
     # and the ones a restored message gives back to the widget
@@ -88,6 +116,10 @@ class UILayer(Protocol):
 
     def add_shopify_tools(self, toolkit: Any) -> None:
         """Tools the layer adds to the Shopify toolkit for a chat it draws."""
+        ...
+
+    def media_picker(self, db: Session, organization_id: Any, agent_id: Any) -> Optional[PageMediaPicker]:
+        """For an agent whose answers show media from their pages, else None."""
         ...
 
 
@@ -138,6 +170,40 @@ def add_shopify_tools(toolkit: Any) -> None:
         layer.add_shopify_tools(toolkit)
     except Exception as e:
         logger.error(f"Chat UI layer failed to add its Shopify tools: {e}")
+
+
+def media_picker(db: Session, organization_id: Any, agent_id: Any) -> Optional[PageMediaPicker]:
+    layer = _active()
+    if layer is None:
+        return None
+    try:
+        return layer.media_picker(db, organization_id, agent_id)
+    except Exception as e:
+        logger.error(f"Chat UI layer failed to prepare page media: {e}")
+        return None
+
+
+def offer_media(picker: Optional[PageMediaPicker], media: Any) -> str:
+    """The line beside a found page about its pictures and videos, or ''."""
+    if picker is None or not isinstance(media, list) or not media:
+        return ''
+    try:
+        return picker.offer(media)
+    except Exception as e:
+        logger.error(f"Page media not offered: {e}")
+        return ''
+
+
+def take_media(picker: Optional[PageMediaPicker], message: Any) -> Tuple[Any, List[Dict[str, str]]]:
+    """The answer's text and the pictures and videos to show under it."""
+    if picker is None or not isinstance(message, str):
+        return message, []
+    try:
+        text, media = picker.take(message)
+        return text, media
+    except Exception as e:
+        logger.error(f"Page media not taken from a reply: {e}")
+        return message, []
 
 
 def load() -> bool:

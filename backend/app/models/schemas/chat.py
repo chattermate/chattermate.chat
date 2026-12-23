@@ -173,18 +173,26 @@ class ChatClose(BaseModel):
 
 # A bound, not a style rule: well past what any channel takes in one message
 AGENT_REPLY_MAX_LENGTH = 20_000
-# The inbox composer attaches up to three
-AGENT_REPLY_MAX_FILES = 3
+# The widget and the inbox both attach up to three
+MAX_FILES_PER_MESSAGE = 3
 # base64 of the largest file FileUploadService takes (4 characters per 3 bytes)
 REPLY_FILE_MAX_CHARS = -(-MAX_FILE_SIZE // 3) * 4
 
 
 class ReplyFile(BaseModel):
-    """A file sent with a reply, base64; FileUploadService checks the rest."""
-    content: str = Field(min_length=1, max_length=REPLY_FILE_MAX_CHARS)
-    filename: str = Field(min_length=1, max_length=255)
-    content_type: str = Field(min_length=1, max_length=255)
-    size: int = Field(ge=0)
+    """A file sent with a reply: base64 content with its name and type, or the
+    id of one uploaded beforehand. FileUploadService checks the rest."""
+    upload_id: Optional[int] = Field(default=None, ge=1)
+    content: Optional[str] = Field(default=None, min_length=1, max_length=REPLY_FILE_MAX_CHARS)
+    filename: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    content_type: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    size: int = Field(default=0, ge=0)
+
+    @model_validator(mode='after')
+    def _names_a_file(self) -> 'ReplyFile':
+        if self.upload_id is None and not (self.content and self.filename and self.content_type):
+            raise ValueError('A file needs an upload_id, or its content, filename and content_type')
+        return self
 
 
 class AgentReplyCreate(BaseModel):
@@ -192,7 +200,7 @@ class AgentReplyCreate(BaseModel):
     message: str = Field(default='', max_length=AGENT_REPLY_MAX_LENGTH)
     # The inbox's own id for it: sending it again stores nothing twice
     client_id: Optional[str] = Field(default=None, min_length=1, max_length=CLIENT_ID_MAX_LENGTH)
-    files: List[ReplyFile] = Field(default_factory=list, max_length=AGENT_REPLY_MAX_FILES)
+    files: List[ReplyFile] = Field(default_factory=list, max_length=MAX_FILES_PER_MESSAGE)
 
 
 class MessageEdit(BaseModel):
@@ -322,6 +330,14 @@ class NoteCreate(BaseModel):
     mentions: List[UUID] = Field(default_factory=list, max_length=20)
 
 
+class FileKindInfo(BaseModel):
+    """A kind of file a chat takes beyond the usual ones (services/file_kinds.py)."""
+    category: str
+    # Extension, with its dot -> MIME type
+    types: Dict[str, str]
+    max_bytes: int
+
+
 class ChatDetailResponse(BaseModel):
     customer: CustomerInfo
     agent: AgentInfo
@@ -348,6 +364,7 @@ class ChatDetailResponse(BaseModel):
     # Minutes a person's sent reply stays editable on this channel; None: the
     # channel can't change a sent message
     message_edit_minutes: Optional[int] = None
+    file_kinds: List[FileKindInfo] = []
     # The team's notes, kept apart from `messages` (what the customer saw)
     notes: List[ConversationNoteResponse] = []
     created_at: datetime

@@ -22,7 +22,7 @@ os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
 from fastapi.staticfiles import StaticFiles
 from app.core.widget_assets import WidgetAssets
 import socketio
-from app.api import chat, organizations, users, ai_setup, knowledge, agent, notification, widget, widget_frame, widget_apps, user_groups, roles, analytics, jira, shopify, workflow, workflow_node, mcp_tool, file_upload, token, lead_capture, agent_actions, journeys, people, tickets
+from app.api import chat, organizations, users, ai_setup, knowledge, agent, notification, widget, widget_files, widget_frame, widget_apps, user_groups, roles, analytics, jira, shopify, workflow, workflow_node, mcp_tool, file_upload, token, lead_capture, agent_actions, journeys, people, tickets
 from app.api import help_center as help_center_api
 from app.api import help_center_images
 from app.api import channels as channels_api
@@ -307,6 +307,12 @@ app.include_router(
     notification.router,
     prefix=f"{settings.API_V1_STR}/notifications",
     tags=["notification"]
+)
+
+app.include_router(
+    widget_files.router,
+    prefix=f"{settings.API_V1_STR}/widgets",
+    tags=["widgets"]
 )
 
 app.include_router(

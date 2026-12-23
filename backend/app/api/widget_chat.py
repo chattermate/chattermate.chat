@@ -51,7 +51,9 @@ from app.utils.keyed_lock import KeyedLock
 from app.services import conversation_token as conversation_token_service
 from app.services.workflow_chat import WorkflowChatService
 from app.services.file_upload_service import FileUploadService
-from app.services.file_storage import resolve_public_url
+from app.services.held_uploads import Uploader
+from app.services.message_files import attach_files, client_files, collect_files
+from app.services.visitor_attachments import attachment_refusal, attachment_types
 from app.services.visitor_payload import visitor_attributes, visitor_message, visitor_error
 
 from app.models.session_to_agent import ACTIVE_STATUSES, SessionStatus
@@ -105,11 +107,12 @@ from app.services.workflow_execution import WorkflowExecutionService
 
 from app.utils.sanitize import sanitize_message
 from app.models.chat_history import CLIENT_ID_MAX_LENGTH
-from app.services.agent_reply import ReplyRefused, send_agent_reply
+from app.services.agent_reply import FILES_NOT_STORED, ReplyRefused, send_agent_reply
 from app.utils.secret_redaction import redact_secrets
 
 router = APIRouter()
 logger = get_logger(__name__)
+
 
 def _echoable_client_id(client_id) -> Optional[str]:
     """The inbox's own id for a message it sends (a UUID): stored with the
@@ -129,18 +132,6 @@ def format_datetime(dt):
     """Convert datetime to ISO format string"""
     return dt.isoformat() if dt else None
 
-
-async def _client_attachments(uploaded_files: list) -> list:
-    """Socket payload for freshly uploaded files, each with a signed URL."""
-    return [
-        {
-            'filename': file_info['filename'],
-            'file_url': await resolve_public_url(file_info['file_url']),
-            'content_type': file_info['content_type'],
-            'file_size': file_info['size'],
-        }
-        for file_info in uploaded_files or []
-    ]
 
 def validate_email(email: str) -> bool:
     """Validate email format"""
@@ -547,65 +538,35 @@ async def handle_widget_chat(sid, data):
         
         # Upload files if provided
         uploaded_files = []
+        uploader = Uploader(org_id, customer_id=customer_id)
         if files:
             db_temp = await session_off_loop()
             try:
-                agent_repo = AgentRepository(db_temp)
-                agent = agent_repo.get_agent(session['agent_id'])
-                if agent and not agent.allow_attachments:
+                agent = AgentRepository(db_temp).get_agent(session['agent_id'])
+                refusal = attachment_refusal(db_temp, agent, session_id)
+                if refusal:
+                    await sio.emit('error', {'error': refusal, 'type': 'validation_error'},
+                                   room=sid, namespace='/widget')
+                    return
+
+                allowed_types = attachment_types(db_temp, org_id, agent)
+                try:
+                    uploaded_files = await collect_files(db_temp, uploader, files, allowed_types)
+                except ValueError as val_err:
+                    logger.error(f"File validation error: {str(val_err)}")
                     await sio.emit('error', {
-                        'error': 'Attachments are not allowed for this agent',
-                        'type': 'validation_error'
+                        'error': str(val_err),
+                        'type': 'validation_error',
+                        'allowed_types': FileUploadService.get_friendly_allowed_types_message(allowed_types)
                     }, room=sid, namespace='/widget')
                     return
-                
-                # Get allowed attachment types for this agent
-                allowed_types = FileUploadService.get_allowed_types_for_agent(
-                    agent.allowed_attachment_types if agent else None
-                )
-                friendly_types = FileUploadService.get_friendly_allowed_types_message(allowed_types)
-                
-                # Check if chat is handed over to human agent
-                # Check if there's any agent message in the conversation
-                from app.models import ChatHistory
-                agent_message_exists = db_temp.query(ChatHistory).filter(
-                    ChatHistory.session_id == session_id,
-                    ChatHistory.message_type == 'agent'
-                ).first()
-                
-                if not agent_message_exists:
+                except Exception as upload_err:
+                    logger.error(f"Error uploading files: {str(upload_err)}")
                     await sio.emit('error', {
-                        'error': 'Attachments are only available when the chat is handed over to a human agent',
-                        'type': 'validation_error'
+                        'error': FILES_NOT_STORED,
+                        'type': 'upload_error'
                     }, room=sid, namespace='/widget')
                     return
-                
-                # Upload each file with security validation
-                for file_data in files:
-                    try:
-                        uploaded_file = await FileUploadService.upload_file(
-                            file_data=file_data,
-                            org_id=org_id,
-                            customer_id=customer_id,
-                            allowed_types=allowed_types
-                        )
-                        uploaded_files.append(uploaded_file)
-                    except ValueError as val_err:
-                        # Validation error
-                        logger.error(f"File validation error: {str(val_err)}")
-                        await sio.emit('error', {
-                            'error': str(val_err),
-                            'type': 'validation_error',
-                            'allowed_types': friendly_types
-                        }, room=sid, namespace='/widget')
-                        return
-                    except Exception as upload_err:
-                        logger.error(f"Error uploading file: {str(upload_err)}")
-                        await sio.emit('error', {
-                            'error': f"Failed to upload file: {file_data.get('filename', 'unknown')}",
-                            'type': 'upload_error'
-                        }, room=sid, namespace='/widget')
-                        return
             finally:
                 close_session(db_temp)
 
@@ -794,18 +755,7 @@ async def handle_widget_chat(sid, data):
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Told once the visitor has their reply
             waiting_message = user_msg
@@ -883,25 +833,14 @@ async def handle_widget_chat(sid, data):
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Get session data to find assigned user
             session_data = session_repo.get_session(session_id)
             user_id = str(session_data.user_id) if session_data and session_data.user_id else None
             timestamp = format_datetime(datetime.datetime.now(datetime.timezone.utc))
             
-            attachments_data = await _client_attachments(uploaded_files)
+            attachments_data = client_files(uploaded_files)
 
             if user_id:
                 # Also emit to user-specific room
@@ -944,25 +883,14 @@ async def handle_widget_chat(sid, data):
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Get session data to find assigned user
             session_data = session_repo.get_session(session_id)
             user_id = str(session_data.user_id) if session_data and session_data.user_id else None
             timestamp = format_datetime(datetime.datetime.now(datetime.timezone.utc))
             
-            attachments_data = await _client_attachments(uploaded_files)
+            attachments_data = client_files(uploaded_files)
 
             if user_id:
                 # Also emit to user-specific room

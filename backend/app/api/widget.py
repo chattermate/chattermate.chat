@@ -31,13 +31,13 @@ from app.core.auth import get_current_user
 from app.database import get_db
 from app.repositories.widget import WidgetRepository
 from app.repositories.agent import AgentRepository
-from app.core.security import verify_conversation_token
 from app.services import conversation_token, widget_plan, widget_ui
 from app.repositories.customer import CustomerRepository
 from app.models.schemas.widget import AgentCustomizationResponse, WidgetCreate, WidgetResponse, WidgetStatusResponse
 from app.core.logger import get_logger
-from app.repositories.session_to_agent import SessionToAgentRepository, session_in_scope
+from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services.contact_capture import CONTACT_EMAIL_META_KEY
+from app.services.visitor_conversation import visitor_conversation
 from app.services.widget_identity import may_stand_for
 from app.models.session_to_agent import SessionStatus
 from app.core.config import settings
@@ -192,6 +192,7 @@ def get_widget_html(data: dict, request: Optional[Request] = None) -> str:
                     customer: {{}},
                     workflow: {str(data['workflow']).lower()},
                     allowAttachments: {str(data['allowAttachments']).lower()},
+                    fileKinds: {script_json(data.get('fileKinds', []))},
                     presence: {script_json(data['presence'])},
                     helpCenterUrl: {script_json(data.get('helpCenterUrl'))},
                     planFeatures: {script_json(data.get('planFeatures'))},
@@ -458,33 +459,9 @@ async def end_chat_acknowledgment(
         # A conversation token is REQUIRED. This used to validate the token only
         # when one was sent, so a request with no Authorization header fell
         # straight through and closed any session by id, unauthenticated.
-        if not authorization or not authorization.startswith('Bearer '):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        visitor_conversation(db, widget_id, session_id, authorization)
 
-        try:
-            token_data = verify_conversation_token(authorization.split(' ')[1])
-        except Exception:
-            token_data = None
-        if not token_data:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-
-        customer_id = token_data.get("sub")
-        if token_data.get("widget_id") != widget_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Widget mismatch")
-        try:
-            scope = conversation_token.conversation_scope(token_data)
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-
-        # The token proves who the caller is, not that this session is theirs —
-        # without this any visitor could close another customer's conversation,
-        # or another browser's conversation of a customer it only claimed to be.
-        session_repo = SessionToAgentRepository(db)
-        session = session_repo.get_session(session_id)
-        if not session or str(session.customer_id) != str(customer_id) or not session_in_scope(session, scope):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-
-        success = session_repo.close_session(
+        success = SessionToAgentRepository(db).close_session(
             session_id=session_id,
             reason=reason,
             description=description

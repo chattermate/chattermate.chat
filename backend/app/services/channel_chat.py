@@ -64,6 +64,7 @@ from app.services.thread_context import thread_context
 from app.services.channel_replies import inbound_attributes, reply_text
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
 from app.services.missed_messages import UNSEEN_BY_AI, missed_context, remember_unsent_reply
+from app.services.reply_ui import MEDIA_KEY
 from app.services.channel_task_limit import channel_task
 
 logger = get_logger(__name__)
@@ -233,7 +234,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         if adapter is not None:
             await adapter.send_typing(account, conversation)
 
-        response, bot_message_id = await _run_chat_agent(
+        response, bot_message_id, media = await _run_chat_agent(
             db, account, ai_config, inbound,
             org_id=org_id, agent_id=str(agent_id),
             customer_id=customer_id, session_id=session_id,
@@ -272,6 +273,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             'type': 'chat_response',
             'transfer_to_human': getattr(response, 'transfer_to_human', False),
             'end_chat': getattr(response, 'end_chat', False),
+            **({MEDIA_KEY: media} if media else {}),
         }, source=MessageSource.AI, message_id=bot_message_id,
             interactive=_offered_choices(response, choice_limits))
         if not delivery.ok and bot_message_id is not None:
@@ -597,8 +599,8 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
     """Run the AI agent for one turn. Workflow-enabled agents fall back to the
     plain agent on external channels (workflow forms are widget-only).
 
-    Returns (response, id of the stored reply row); response is None when the
-    agent hard-failed."""
+    Returns (response, id of the stored reply row, the pictures and videos it
+    shows); response is None when the agent hard-failed."""
     # Everything the model call needs, read before the connection is let go:
     # it isn't held through the call, and these rows would reload on access
     channel = account.channel_type
@@ -636,10 +638,10 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
             customer_id=customer_id,
             user_attributes=attributes,
         )
-        return response, chat_agent.last_bot_message_id
+        return response, chat_agent.last_bot_message_id, chat_agent.last_ui_extras.get(MEDIA_KEY)
     except Exception as e:
         logger.error(f"Chat agent error on {channel} session {session_id}: {e}")
-        return None, None
+        return None, None, None
     finally:
         await chat_agent.safe_cleanup_mcp_tools()
 
