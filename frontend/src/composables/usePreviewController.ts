@@ -21,6 +21,7 @@ import type { WidgetController } from '../webclient/panel/controller'
 import type { PreviewConversation } from '../webclient/panel/preview-sample'
 import { NO_HOST_CAPABILITIES } from './useHostMessages'
 import { PANEL_COPY } from '../webclient/copy'
+import { layerNeedsPanel } from '../webclient/ui-layer'
 import { followUpsOn } from '../webclient/widget-answers'
 import { emptyHistory } from './useConversationHistory'
 import { useCurrency } from './useCurrency'
@@ -192,7 +193,7 @@ export function usePreviewController(
         hostVisible: ref(false),
         // No embed loader: no expand, no frosted backdrop.
         hostCapabilities: ref({ ...NO_HOST_CAPABILITIES }),
-        useAskAiPanel: isAskAnythingStyle,
+        useAskAiPanel: computed(() => isAskAnythingStyle.value && !layerNeedsPanel(customization.value)),
         // The dashboard keeps its own ⌘K.
         askAiHotkey: ref(false),
         formatCurrency,

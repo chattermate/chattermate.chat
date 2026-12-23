@@ -161,6 +161,8 @@ const moduleImports = {
   headerMenuSection: '/src/modules/enterprise/components/agent/HeaderMenuSection.vue',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
+  // The agent's Ticket form tab: the form visitors report an issue with (nothing in open source)
+  agentTicketForm: '/src/modules/enterprise/components/ticketForm/TicketFormTab.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
   // A WhatsApp number that stays in the owner's WhatsApp Business app (nothing

@@ -60,6 +60,7 @@ const props = defineProps<{
 
 const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const PromoGateNotice = enterpriseComponent(moduleImports.promoGateNotice)
+const AgentTicketForm = enterpriseComponent(moduleImports.agentTicketForm)
 const agentData = ref({ ...props.agent })
 
 // Avatar picker (preset avatars + upload)
@@ -460,6 +461,7 @@ const isMCPLocked = computed(() => isLocked('mcp'))
 const isAdvancedLocked = computed(() => isLocked('advanced'))
 const isTicketingLocked = computed(() => isLocked('ticketing'))
 const isLeadCaptureLocked = computed(() => isLocked('lead-capture'))
+const isTicketFormLocked = computed(() => isLocked('ticket-form'))
 const isJourneysLocked = computed(() => isLocked('journeys'))
 const isOfflineMessageLocked = computed(() => isLocked('offline-message'))
 const isHandoverMessageLocked = computed(() => isLocked('handover-message'))
@@ -718,13 +720,13 @@ onMounted(async () => {
     const urlParams = new URLSearchParams(window.location.search)
     const tab = urlParams.get('tab')
     // A link to a tab the plan locks opens its upgrade modal over the Agent tab.
-    const lockedTabs: Record<string, GateKey> = { 'lead-capture': 'lead-capture', 'mcp-tools': 'mcp', journeys: 'journeys', advanced: 'advanced', 'workflow-builder': 'workflow' }
+    const lockedTabs: Record<string, GateKey> = { 'lead-capture': 'lead-capture', 'ticket-form': 'ticket-form', 'mcp-tools': 'mcp', journeys: 'journeys', advanced: 'advanced', 'workflow-builder': 'workflow' }
     if (tab && lockedTabs[tab] && isLocked(lockedTabs[tab])) {
         // switchTab so the URL names the tab on show, not the locked one.
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && ['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)) {
+    } else if (tab && ['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', ...(hasEnterpriseModule ? ['ticket-form'] : []), 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
         // Show workflow builder tab by default when using workflow
@@ -963,6 +965,16 @@ onMounted(async () => {
                             <font-awesome-icon v-if="hasEnterpriseModule && isLeadCaptureLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
                         </button>
                         <button
+                            v-if="hasEnterpriseModule"
+                            class="tab-button"
+                            :class="{ 'active': activeTab === 'ticket-form', 'locked': isTicketFormLocked }"
+                            @click="isTicketFormLocked ? (upgradeModalType = 'ticket-form', showUpgradeModal = true) : switchTab('ticket-form')"
+                            :title="isTicketFormLocked ? 'Upgrade your plan to unlock the Ticket form' : 'Ticket form'"
+                        >
+                            Ticket form
+                            <font-awesome-icon v-if="isTicketFormLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
+                        </button>
+                        <button
                             class="tab-button"
                             :class="{ 'active': activeTab === 'mcp-tools', 'locked': isMCPLocked }"
                             @click="isMCPLocked ? (upgradeModalType = 'mcp', showUpgradeModal = true) : switchTab('mcp-tools')"
@@ -1130,6 +1142,17 @@ onMounted(async () => {
                         <div v-if="activeTab === 'lead-capture'" class="tab-content">
                             <AgentLeadCaptureTab
                                 :agent-id="agentData.id"
+                            />
+                        </div>
+
+                        <!-- Ticket form Tab -->
+                        <div v-if="activeTab === 'ticket-form'" class="tab-content">
+                            <AgentTicketForm
+                                :agent-id="agentData.id"
+                                :customization="previewCustomization"
+                                :agent-name="agentData.display_name || agentData.name"
+                                :orb-seed="agentData.name"
+                                @edit-menu="switchTab('customization')"
                             />
                         </div>
 

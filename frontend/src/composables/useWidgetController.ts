@@ -23,7 +23,7 @@ import { useWidgetSocket } from './useWidgetSocket'
 import { useHostPrompt } from './useHostPrompt'
 import { useTypewriter } from './useTypewriter'
 import { useAnswerFeedback } from './useAnswerFeedback'
-import { setupLayer } from '../webclient/ui-layer'
+import { layerNeedsPanel, setupLayer } from '../webclient/ui-layer'
 import { useConversationHistory } from './useConversationHistory'
 import { usePageSuggestions } from './usePageSuggestions'
 import { useUnreadBadge } from './useUnreadBadge'
@@ -102,6 +102,17 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         sendAsVisitor: (text) => { void composer.sendAside(text) },
         requestNewChat: () => { if (!newChat.newChatArmed.value) newChat.requestNewChat() },
         refreshHistory: () => conversationHistory.refreshConversations(),
+        visitor: {
+            widgetId: () => widgetId.value ?? '',
+            token: () => auth.token.value,
+            identified: () => socket.visitorIdentified.value,
+            renew: async () => !!(await auth.checkAuthorization()),
+        },
+        showConversation: async (sessionId) => {
+            if (socket.currentSessionId.value === sessionId) return
+            socket.leaveConversation()
+            await auth.initializeWidget()
+        },
     })
 
     // Page messages, in-app actions and journeys. A tapped text reply goes through
@@ -272,7 +283,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         messages,
         gatingScreens: [
             workflow.showLandingPage, workflow.showFullScreenForm, emailGate.showEmailGate,
-            workflow.shouldShowNewConversationOption,
+            workflow.shouldShowNewConversationOption, computed(() => layerNeedsPanel(customization.value)),
         ],
         viewportWidth: () => window.innerWidth,
         reportSurface: (palette) => postToHost({ type: 'WIDGET_SURFACE', palette }),

@@ -24,7 +24,7 @@ import { livePresence, type WidgetPresence } from '../utils/widgetPresence'
 import { localTokenStore, readTokenClaims } from './useConversationToken'
 import { currentHostPage, isFramed } from '../webclient/frame-session'
 import { PANEL_COPY } from '../webclient/copy'
-import { formatLocale } from '../webclient/widget-language'
+import { cardLanguages } from '../webclient/widget-language'
 import type { Message } from '@/types/chat'
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'failed'
@@ -42,6 +42,18 @@ export interface SessionState {
 // a slow round trip, short enough that the visitor is not left staring at a button.
 const END_CHAT_TIMEOUT_MS = 5000
 
+/** A live message's files, as a restored message has them. */
+const liveAttachments = (data: { message_id?: number; attachments?: any }) =>
+    Array.isArray(data.attachments) && data.attachments.length ? {
+        attachments: data.attachments.map((att: any, idx: number) => ({
+            id: (data.message_id ?? 0) * 1000 + idx,
+            filename: att.filename,
+            file_url: att.file_url,
+            content_type: att.content_type,
+            file_size: att.file_size
+        }))
+    } : {}
+
 /** A live AI reply's stored row id (its thumbs refer to it), when the server sent one. */
 const replyId = (data: { message_id?: unknown }): { id?: number } =>
     typeof data.message_id === 'number' ? { id: data.message_id } : {}
@@ -55,16 +67,6 @@ const replyId = (data: { message_id?: unknown }): { id?: number } =>
 export const alreadyShown = (shown: Message[], fromHistory: Message): boolean =>
     shown.some((m) => (typeof m.id === 'number' && m.id === fromHistory.id) ||
         (m.message === fromHistory.message && m.created_at === fromHistory.created_at))
-
-/** The browser's preferred languages, at most five, most preferred first. */
-export const browserLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] =>
-    (nav.languages?.length ? [...nav.languages] : [nav.language]).filter(Boolean).slice(0, 5)
-
-/** The languages status cards are written in: the widget's own first, when it has one. */
-export const cardLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] => {
-    const own = formatLocale()
-    return (own ? [own, ...browserLanguages(nav)] : browserLanguages(nav)).slice(0, 5)
-}
 
 /**
  * `panel`: this socket is the widget panel's, which draws live steps, status cards
@@ -87,6 +89,8 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
     const humanAgent = ref<HumanAgent>({})
     const currentForm = ref<any>(null)
     const currentSessionId = ref<string>('')
+    // The embedding page told us who the visitor is
+    const visitorIdentified = ref(false)
     // Listeners other widget features add (see `on`). Re-attached to every new
     // socket, so they survive a reconnect that builds a fresh connection.
     const extraListeners: Array<[string, (...args: any[]) => void]> = []
@@ -331,21 +335,10 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
                         end_chat_reason: data.end_chat_reason,
                         end_chat_description: data.end_chat_description,
                         request_rating: data.request_rating
-                    }
+                    },
+                    ...liveAttachments(data)
                 }
-                
-                // Add attachments if present
-                if (data.attachments && Array.isArray(data.attachments)) {
-                    agentMessage.id = data.message_id
-                    agentMessage.attachments = data.attachments.map((att: any, idx: number) => ({
-                        id: data.message_id * 1000 + idx,
-                        filename: att.filename,
-                        file_url: att.file_url,
-                        content_type: att.content_type,
-                        file_size: att.file_size
-                    }))
-                }
-                
+
                 messages.value.push(agentMessage)
             // UPDATED CHECK: Look for the shopify_output object and products array
             } else if (data.shopify_output && typeof data.shopify_output === 'object' && data.shopify_output.products) {
@@ -378,6 +371,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
                     stream: true, // live reply → client-side typewriter reveal
                     // Knowledge-base citations (display gated by show_citations in the widget)
                     sources: Array.isArray(data.sources) && data.sources.length ? data.sources : undefined,
+                    ...liveAttachments(data),
                     attributes: {
                         end_chat: data.end_chat,
                         end_chat_reason: data.end_chat_reason,
@@ -437,12 +431,13 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             // Capture session_id immediately upon connection
             if (data.session_id) {
                 currentSessionId.value = data.session_id
+                visitorIdentified.value = !!data.authenticated
                 // Report every connection's conversation: the host page needs to know
                 // when a new one was created (a visitor starting a new chat used to
                 // happen with no signal at all) and whether it is still authenticated.
                 lastSessionState = {
                     session_id: data.session_id,
-                    authenticated: !!data.authenticated,
+                    authenticated: visitorIdentified.value,
                     created: !!data.created
                 }
                 onSessionStateCallback?.(lastSessionState)
@@ -822,6 +817,13 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
         currentForm.value = null
     }
 
+    /** Drop the conversation on screen: the next connect joins the visitor's open one. */
+    const leaveConversation = () => {
+        resetConversationState()
+        humanAgent.value = {}
+        freshConnectionNext = true
+    }
+
     // Must be a member of EndChatReasonType (backend/app/models/session_to_agent.py):
     // the column is an enum, and an unknown value makes close_session roll back and
     // silently leave the session open.
@@ -912,6 +914,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
         connectionStatus,
         sendMessage,
         endChat,
+        leaveConversation,
         loadChatHistory,
         connect,
         reconnect,
@@ -929,6 +932,7 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
         onWorkflowState,
         onWorkflowProceeded,
         currentSessionId,
+        visitorIdentified,
         setToken,
         setWidgetId,
         on,

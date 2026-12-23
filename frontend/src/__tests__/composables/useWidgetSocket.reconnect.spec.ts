@@ -123,6 +123,21 @@ describe('widget socket reconnection', () => {
     expect(socket.disconnect).toHaveBeenCalled()
   })
 
+  it('leaves the conversation on screen, so the next connection joins the open one', async () => {
+    const widget = await connectWidget()
+    widget.setToken(tokenFor('customer-1'))
+    socket.connected = true
+    fire('connect')
+    fire('chat_response', { type: 'agent_message', message: 'Hi', message_id: 1, session_id: 's1' })
+    widget.humanAgent.value = { human_agent_name: 'Sam' }
+
+    widget.leaveConversation()
+    expect(widget.messages.value).toEqual([])
+    expect(widget.humanAgent.value).toEqual({})
+    void widget.connect()
+    expect(socket.disconnect).toHaveBeenCalled()
+  })
+
   it('reconnects when the visitor changes', async () => {
     const widget = await connectWidget()
     widget.setToken(tokenFor('customer-1'))
