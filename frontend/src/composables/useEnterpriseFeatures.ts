@@ -161,6 +161,9 @@ const moduleImports = {
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // The agent's Live sessions tab: its button and its panel (nothing in open source)
+  agentLiveSessionsTab: '/src/modules/enterprise/components/agent/AgentLiveSessionsTab.vue',
+  agentLiveSessionsPanel: '/src/modules/enterprise/components/agent/AgentLiveSessionsPanel.vue',
   // A WhatsApp number that stays in the owner's WhatsApp Business app (nothing
   // in open source): choosing it while connecting, and how it works once connected
   whatsappPhoneAppSignup: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSignup.vue',
