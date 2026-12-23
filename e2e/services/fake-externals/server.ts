@@ -1,6 +1,6 @@
 // A recording stand-in for the third-party APIs the backend calls on its own:
 // Telegram, Meta Graph (WhatsApp / Messenger / Instagram), Slack, LINE, SMS
-// providers, HubSpot, Pipedrive, Jira, Shopify. The backend reaches it through the *_API_BASE overrides in
+// providers, HubSpot, Pipedrive, Jira, Shopify, TeamViewer (teamviewer.ts). The backend reaches it through the *_API_BASE overrides in
 // .env.e2e (see backend/app/core/external_urls.py); each provider is a path prefix.
 //
 // Every request is recorded (method, path, query, headers, body, the answer) and
@@ -99,6 +99,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { rejection } from './limits.ts'
+import { teamviewer } from './teamviewer.ts'
 
 export interface RecordedCall {
   at: string
@@ -201,7 +202,7 @@ function bearer(headers: Record<string, string>): string {
 
 // ---------- per-provider answers ----------
 
-interface Call {
+export interface Call {
   provider: string
   /** Where the backend reached this fake, e.g. http://127.0.0.1:14020. */
   origin: string
@@ -212,7 +213,7 @@ interface Call {
   body: Record<string, unknown> | null
 }
 
-interface Answer {
+export interface Answer {
   status: number
   body: unknown
   headers?: Record<string, string>
@@ -387,6 +388,8 @@ function answer(call: Call): Answer | Promise<Answer> {
       return jira(call)
     case 'shopify':
       return shopify(call)
+    case 'teamviewer':
+      return teamviewer(call)
     default:
       return ok({})
   }
