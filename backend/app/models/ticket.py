@@ -97,6 +97,10 @@ class ResolutionOutcome(_ValueStrEnum):
 TERMINAL_TICKET_STATUSES = {TicketStatus.RESOLVED, TicketStatus.CLOSED}
 OPEN_TICKET_STATUSES = [s.value for s in TicketStatus if s not in TERMINAL_TICKET_STATUSES]
 
+# Statuses an AI run holds a ticket in while it works; the ticket goes back to
+# where it was when the run ends.
+AI_RUN_STATUSES = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)
+
 # Legal status transitions, enforced centrally in TicketService.transition_status.
 TICKET_STATUS_TRANSITIONS = {
     TicketStatus.OPEN: {

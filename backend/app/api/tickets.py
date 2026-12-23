@@ -58,6 +58,7 @@ from app.models.ticket_activity import TicketActorType
 from app.models.user import User
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services import ticket_extensions
 from app.services.ticket import TicketService
 from app.services.ticket_access import check_ticketing_access
 from app.services.ticket_events import emit_ticket_update
@@ -147,6 +148,16 @@ def _get_ticket_or_404(
     )
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
+
+
+def _get_ticket_to_change(
+    db: Session, ticket_id: UUID, user: User, for_update: bool = False
+) -> Ticket:
+    ticket = _get_ticket_or_404(db, ticket_id, user, for_update=for_update)
+    reason = ticket_extensions.extension().read_only_reason(db, ticket)
+    if reason:
+        raise HTTPException(status_code=409, detail=reason)
     return ticket
 
 
@@ -401,7 +412,7 @@ async def update_ticket(
 ):
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     data = payload.model_dump(exclude_unset=True)
     try:
         if "status" in data:
@@ -434,6 +445,7 @@ async def update_ticket(
             )
         for key, value in data.items():
             setattr(ticket, key, value.value if hasattr(value, "value") else value)
+        service.changed(ticket)
         from app.services.ticket_jira import maybe_escalate_to_jira
         await maybe_escalate_to_jira(
             db, service, ticket, service.settings_repo.get_or_create(current_user.organization_id)
@@ -500,7 +512,7 @@ async def resolve_ticket(
     # Lock the row so a double-submitted resolve serializes: the second request
     # blocks until the first commits, then sees RESOLVED_PENDING_CONFIRMATION
     # and skips re-notifying the customer.
-    ticket = _get_ticket_or_404(db, ticket_id, current_user, for_update=True)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user, for_update=True)
     try:
         await service.resolve(
             ticket,
@@ -530,7 +542,7 @@ async def reopen_ticket(
 ):
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     if str(ticket.status) not in SETTLED_STATUSES:
         raise HTTPException(status_code=400, detail="Only resolved or closed tickets can be reopened")
     service.reopen(
@@ -555,7 +567,7 @@ async def investigate_ticket(
     """Manually (re-)enqueue an AI run — a full investigation by default."""
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     if str(ticket.status) in SETTLED_STATUSES:
         raise HTTPException(
             status_code=409,
@@ -648,7 +660,7 @@ async def approve_proposal(
     the customer is notified with the proposal's message."""
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     proposal = service.pending_proposal(ticket.id)
     if proposal is None:
         raise HTTPException(status_code=404, detail="No pending proposal for this ticket")
@@ -676,7 +688,7 @@ async def reject_proposal(
     the rejection reason as context."""
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     proposal = service.pending_proposal(ticket.id)
     if proposal is None:
         raise HTTPException(status_code=404, detail="No pending proposal for this ticket")
@@ -715,7 +727,7 @@ async def update_rca(
     """Edit the RCA's customer summary and/or stamp the reviewer byline."""
     check_ticketing_access(db, current_user.organization_id)
     service = _service(db)
-    ticket = _get_ticket_or_404(db, ticket_id, current_user)
+    ticket = _get_ticket_to_change(db, ticket_id, current_user)
     rca = service.run_repo.latest_rca(ticket.id)
     if rca is None:
         raise HTTPException(status_code=404, detail="No RCA document for this ticket")

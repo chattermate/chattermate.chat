@@ -42,6 +42,7 @@ from app.models.session_to_agent import SessionToAgent
 from app.models.ticket_activity import TicketActivity
 from app.models.ticket_settings import OrganizationTicketSettings
 from app.repositories.session_to_agent import visitors_other_chats
+from app.services import ticket_extensions
 
 logger = get_logger(__name__)
 
@@ -272,6 +273,9 @@ class TicketRepository:
             digits = search.strip().upper().removeprefix("TKT-")
             if digits.isdigit():
                 filters.append(Ticket.ticket_number == int(digits))
+            extra = ticket_extensions.extension().matches_search(organization_id, search.strip())
+            if extra is not None:
+                filters.append(extra)
             query = query.filter(or_(*filters))
 
         total = query.count()
@@ -569,26 +573,16 @@ class InvestigationRepository:
         )
         return (current or 0) + 1
 
-    def reap_orphaned_runs(self) -> int:
-        """Fail 'running' rows left behind by a dead worker (startup pass), and
-        un-stick their tickets. Without the ticket reset a crash mid-run leaves
-        the ticket in triaging/investigating with no active run — its ai_state
-        would read 'investigating' forever (nothing else recovers it)."""
-        orphaned = (
+    def fail_running(self, error: str) -> List[InvestigationRun]:
+        """Fail every 'running' row, for a worker that starts and so knows
+        nothing is. Returns them; the caller commits."""
+        running = (
             self.db.query(InvestigationRun)
             .filter(InvestigationRun.status == InvestigationRunStatus.RUNNING)
             .all()
         )
-        transient = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)
-        for run in orphaned:
+        for run in running:
             run.status = InvestigationRunStatus.FAILED
-            run.error = "Worker restarted while run was in progress"
+            run.error = error
             run.finished_at = datetime.now(timezone.utc)
-            # NB: self is InvestigationRepository — query the Ticket directly,
-            # not self.get_by_id (that resolves run ids).
-            ticket = self.db.query(Ticket).filter(Ticket.id == run.ticket_id).first()
-            if ticket is not None and str(ticket.status) in transient:
-                ticket.status = TicketStatus.OPEN.value
-        if orphaned:
-            self.db.commit()
-        return len(orphaned)
+        return running

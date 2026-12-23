@@ -411,6 +411,7 @@ def _reset_channel_hooks():
     """No test leaks an extension hook it registered into the next one."""
     yield
     app_hooks.reset()
-    from app.services import channel_opt_outs, whatsapp_outbound
+    from app.services import channel_opt_outs, ticket_extensions, whatsapp_outbound
+    ticket_extensions.reset()
     channel_opt_outs.reset_opt_out_listeners()
     whatsapp_outbound.forget_templates()

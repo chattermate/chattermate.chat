@@ -32,6 +32,7 @@ from app.models.investigation import (
 )
 from app.models.session_to_agent import SessionToAgent
 from app.models.ticket import (
+    AI_RUN_STATUSES,
     OPEN_TICKET_STATUSES,
     TICKET_STATUS_TRANSITIONS,
     ResolutionOutcome,
@@ -49,6 +50,7 @@ from app.models.ticket_settings import (
 )
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services import ticket_extensions
 from app.services.delivery_failures import report_delivery_failure, report_undelivered
 from app.services.message_delivery import deliver_to_customer
 from app.repositories.ticket import (
@@ -71,6 +73,8 @@ DUPLICATE_SIMILARITY_THRESHOLD = 0.90
 # Denormalized mirror value on session_to_agents.integration_type for native
 # tickets (Jira sessions keep 'JIRA').
 NATIVE_INTEGRATION_TYPE = "NATIVE"
+
+ORPHANED_RUN_ERROR = "Worker restarted while run was in progress"
 
 # Trailing window for the workspace CSAT stat. Wider than the 7-day resolution
 # stats because CSAT responses are sparse.
@@ -108,8 +112,11 @@ class TicketService:
     """Ticket lifecycle. Every mutation writes a TicketActivity row — the
     activity table is the audit trail, never bypass it."""
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, origin: Optional[UUID] = None):
+        """`origin` names the outside system whose request this is, if any
+        (see app.services.ticket_extensions)."""
         self.db = db
+        self.origin = origin
         self.repo = TicketRepository(db)
         self.activity_repo = TicketActivityRepository(db)
         self.settings_repo = TicketSettingsRepository(db)
@@ -228,13 +235,14 @@ class TicketService:
         """The customer brought this ticket's issue up again in another chat: add
         what they said, and link the chat so it hears the ticket's updates."""
         self.repo.link_session(ticket.id, session.session_id)
-        self._add_activity(
+        activity = self._add_activity(
             ticket,
             TicketActivityType.CUSTOMER_REPLIED,
             actor_type=TicketActorType.AI,
             body=f"Reported again in a new conversation:\n{details}",
             metadata={"session_id": str(session.session_id)},
         )
+        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
         if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
             # Left as it was, the ticket would close itself with this unread
             self.reopen(
@@ -286,6 +294,17 @@ class TicketService:
 
     # ---------- lifecycle ----------
 
+    def write_status(self, ticket: Ticket, new_status: str) -> None:
+        """The one place a ticket's status is assigned. Most callers want
+        transition_status, which also checks the move is legal and records it;
+        this alone is for the AI runs' own statuses, which come and go."""
+        ticket.status = new_status
+        self.changed(ticket)
+
+    def changed(self, ticket: Ticket) -> None:
+        """Announce a change to what the ticket's customer is told."""
+        ticket_extensions.notify_changed(self.db, ticket, self.origin)
+
     def transition_status(
         self,
         ticket: Ticket,
@@ -302,7 +321,6 @@ class TicketService:
         if new_status not in allowed:
             raise ValueError(f"Illegal status transition {current.value} -> {new_status.value}")
 
-        ticket.status = new_status
         now = datetime.now(timezone.utc)
         if new_status == TicketStatus.RESOLVED and ticket.resolved_at is None:
             ticket.resolved_at = now
@@ -316,6 +334,7 @@ class TicketService:
                 ticket.resolved_at = now
             if ticket.resolved_by_actor is None:
                 ticket.resolved_by_actor = "ai" if actor_type == TicketActorType.AI else "user"
+        self.write_status(ticket, new_status)
 
         self._add_activity(
             ticket,
@@ -419,6 +438,8 @@ class TicketService:
         if customer_message:
             ticket.customer_resolution_message = customer_message
         ticket.resolved_by_actor = "ai" if actor_type == TicketActorType.AI else "user"
+        if not already_pending:
+            ticket_extensions.extension().before_resolve(self.db, ticket, actor_type)
         self.transition_status(
             ticket,
             TicketStatus.RESOLVED_PENDING_CONFIRMATION,
@@ -452,12 +473,13 @@ class TicketService:
         actor_type: str = TicketActorType.USER,
         actor_user_id: Optional[UUID] = None,
     ) -> Ticket:
+        ticket_extensions.extension().before_reopen(self.db, ticket)
         ticket.reopened_count = (ticket.reopened_count or 0) + 1
         ticket.resolved_at = None
         ticket.closed_at = None
         ticket.confirmation_requested_at = None
         ticket.resolved_by_actor = None
-        ticket.status = TicketStatus.REOPENED
+        self.write_status(ticket, TicketStatus.REOPENED)
         self._add_activity(
             ticket,
             TicketActivityType.REOPENED,
@@ -469,6 +491,27 @@ class TicketService:
         return ticket
 
     # ---------- AI runs ----------
+
+    def release_from_run(self, ticket: Ticket, previous_status: Optional[str]) -> None:
+        """Put a ticket back where it was before an AI run took it, unless
+        someone has moved it since."""
+        if str(ticket.status) not in AI_RUN_STATUSES:
+            return
+        if not previous_status or previous_status in AI_RUN_STATUSES:
+            previous_status = TicketStatus.OPEN.value
+        self.write_status(ticket, previous_status)
+
+    def reap_orphaned_runs(self) -> int:
+        """Fail the runs a dead worker left behind (startup pass) and release
+        their tickets. Without that a crash mid-run leaves the ticket in
+        triaging/investigating with no active run, and nothing else recovers it."""
+        orphaned = self.run_repo.fail_running(ORPHANED_RUN_ERROR)
+        for run in orphaned:
+            if run.ticket is not None:
+                self.release_from_run(run.ticket, run.previous_status)
+        if orphaned:
+            self.db.commit()
+        return len(orphaned)
 
     def _investigation_over_budget(self, ticket: Ticket) -> bool:
         """True when a metered (hosted-model) org has no message credits left.
@@ -674,12 +717,14 @@ class TicketService:
     ) -> None:
         settings = settings or self.settings_repo.get_or_create(ticket.organization_id)
         template = settings.resolved_template or DEFAULT_RESOLVED_TEMPLATE
-        message = render_customer_template(
-            template, self._customer_name(ticket), ticket.display_number
-        )
-        if ticket.customer_resolution_message:
-            message = f"{message}\n\n{ticket.customer_resolution_message}"
-        await self.send_customer_message(ticket, message)
+        # Each customer under their own name and ticket number
+        for recipient in [ticket, *ticket_extensions.extension().resolved_with(self.db, ticket)]:
+            message = render_customer_template(
+                template, self._customer_name(recipient), recipient.display_number
+            )
+            if ticket.customer_resolution_message:
+                message = f"{message}\n\n{ticket.customer_resolution_message}"
+            await self.send_customer_message(recipient, message)
 
     async def request_csat(self, ticket: Ticket) -> None:
         """Ask the customer to rate the ticket, reusing the widget's existing
@@ -693,7 +738,7 @@ class TicketService:
         "not requested" rather than a CSAT that will never arrive.
         """
         session_record = self._primary_session(ticket)
-        if session_record is None:
+        if session_record is None or not self._may_notify(ticket):
             return
         message = (
             f"How did we do on ticket {ticket.display_number}? "
@@ -796,9 +841,14 @@ class TicketService:
     def can_notify_customer(self, ticket: Ticket) -> bool:
         """Whether any outbound path to the customer exists: a linked
         conversation, or a customer with an email for direct sending."""
+        if not self._may_notify(ticket):
+            return False
         if self.repo.get_session_ids(ticket.id):
             return True
         return bool(ticket.customer and ticket.customer.email)
+
+    def _may_notify(self, ticket: Ticket) -> bool:
+        return ticket_extensions.extension().notifies_customer(self.db, ticket)
 
     def _scrub_for_customer(self, ticket: Ticket, message: str) -> str:
         """Redact identifiers that aren't the recipient's own before delivery."""
@@ -827,6 +877,9 @@ class TicketService:
         identifiers are stripped: the investigator reads other customers'
         tickets and unscoped database rows, and at autonomy L3 its summary
         reaches the customer with no human in between."""
+        if not self._may_notify(ticket):
+            logger.info(f"Ticket {ticket.display_number}: its customer isn't messaged from here")
+            return
         message = self._scrub_for_customer(ticket, message)
         session_record = self._primary_session(ticket)
         if session_record is None:
@@ -967,6 +1020,7 @@ class TicketService:
                 "email_message_id": message_id,
             },
         )
+        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
         current = TicketStatus(str(ticket.status))
         if current == TicketStatus.RESOLVED_PENDING_CONFIRMATION and (
             TicketStatus.REOPENED in TICKET_STATUS_TRANSITIONS.get(current, set())

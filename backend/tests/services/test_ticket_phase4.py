@@ -230,27 +230,47 @@ class TestRunChaining:
 
 
 class TestOrphanReap:
-    def test_reap_resets_stranded_ticket(self, db, service, ticket):
+    @pytest.mark.parametrize("previous_status, expected", [
+        (None, "open"),  # a run from before the status was remembered
+        ("open", "open"),
+        ("in_progress", "in_progress"),
+        ("triaging", "open"),
+    ])
+    def test_reap_resets_stranded_ticket(self, db, service, ticket, previous_status, expected):
         """A worker crash mid-run must not leave the ticket stuck in a
         transient status with no active run."""
         from app.models.investigation import InvestigationRun, InvestigationRunStatus, InvestigationRunType
-        from app.repositories.ticket import InvestigationRepository
 
         run = InvestigationRun(
             ticket_id=ticket.id,
             organization_id=ticket.organization_id,
             run_type=InvestigationRunType.INVESTIGATION,
             status=InvestigationRunStatus.RUNNING,
+            previous_status=previous_status,
         )
         db.add(run)
         ticket.status = TicketStatus.INVESTIGATING
         db.commit()
 
-        reaped = InvestigationRepository(db).reap_orphaned_runs()
+        reaped = service.reap_orphaned_runs()
         db.expire_all()
         assert reaped == 1
         assert str(run.status) == InvestigationRunStatus.FAILED.value
-        assert str(ticket.status) == TicketStatus.OPEN.value
+        assert str(ticket.status) == expected
+
+    def test_reap_leaves_a_ticket_someone_moved(self, db, service, ticket):
+        from app.models.investigation import InvestigationRun, InvestigationRunStatus
+
+        db.add(InvestigationRun(
+            ticket_id=ticket.id, organization_id=ticket.organization_id,
+            status=InvestigationRunStatus.RUNNING, previous_status="open",
+        ))
+        ticket.status = TicketStatus.IN_PROGRESS
+        db.commit()
+
+        assert service.reap_orphaned_runs() == 1
+        db.expire_all()
+        assert str(ticket.status) == TicketStatus.IN_PROGRESS.value
 
 
 class TestAlertParsing:
