@@ -648,6 +648,26 @@ function shopifyProduct({ id, title, handle, variants, onOnlineStore }: CatalogP
 
 const shopifyProducts = catalog.map(shopifyProduct)
 
+const shopifyCollections = [
+  { id: 'gid://shopify/Collection/10', title: 'E2E Drinkware', handle: 'e2e-drinkware', image: null, products: ['1'] },
+  { id: 'gid://shopify/Collection/11', title: 'E2E Clothing', handle: 'e2e-clothing', image: null, products: ['2', '3'] },
+]
+
+/** `title:word*`: a word of the title starts so, for each one asked for. */
+function titleMatches(title: string, search: unknown): boolean {
+  const starts = [...String(search ?? '').matchAll(/title:([^\s*]+)\*/g)].map((m) => m[1].toLowerCase())
+  return starts.every((start) => title.toLowerCase().split(' ').some((word) => word.startsWith(start)))
+}
+
+/** The products a search like `(id:1 OR id:2) AND (collection_id:10)` finds. */
+function shopifyMembers(search: unknown) {
+  const numbers = (field: string) => [...String(search ?? '').matchAll(new RegExp(`\\b${field}:(\\d+)`, 'g'))].map((m) => m[1])
+  const ids = numbers('id')
+  const collections = numbers('collection_id')
+  const inside = shopifyCollections.filter((c) => collections.includes(c.id.split('/').at(-1) ?? '')).flatMap((c) => c.products)
+  return { nodes: inside.filter((id) => !ids.length || ids.includes(id)).map((id) => ({ id: `gid://shopify/Product/${id}` })) }
+}
+
 // Shops whose items are all on sale again (PUT /__shopify/back-on-sale/:shop)
 const backOnSale = new Set<string>()
 
@@ -801,10 +821,23 @@ function shopify({ action, body, url }: Call): Answer {
   }
   if (query.includes('query StoreWindowSearch')) {
     // `title:word* status:active published_status:published`: a word of the title starting so
-    const starts = [...String(variables.search ?? '').matchAll(/title:([^\s*]+)\*/g)].map((m) => m[1].toLowerCase())
-    const found = shopifyProducts.filter((p) => p.publishedAt
-      && starts.every((start) => p.title.toLowerCase().split(' ').some((word) => word.startsWith(start))))
+    const found = shopifyProducts.filter((p) => p.publishedAt && titleMatches(p.title, variables.search))
     return ok({ data: { products: { edges: found.map((node) => ({ node })) } } })
+  }
+  // `StoreWindowCollections(` and not `StoreWindowCollectionsById(`
+  if (query.includes('query StoreWindowCollections(')) {
+    return ok({ data: { collections: { nodes: shopifyCollections.filter((c) => titleMatches(c.title, variables.search)) } } })
+  }
+  if (query.includes('query StoreWindowCollectionsById')) {
+    const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
+    return ok({ data: { nodes: ids.map((id) => shopifyCollections.find((c) => c.id === id) ?? null) } })
+  }
+  if (query.includes('query StoreWindowInCollections')) return ok({ data: { products: shopifyMembers(variables.search) } })
+  if (query.includes('query StoreWindowMembers')) {
+    return ok({ data: {
+      ...(variables.anyNever ? { never: shopifyMembers(variables.never) } : {}),
+      ...(variables.anyMore ? { more: shopifyMembers(variables.more) } : {}),
+    } })
   }
   if (query.includes('query StoreWindowOrders')) {
     // What sold lately: the cap most, then the mug; a cancelled order for shirts doesn't count
@@ -820,7 +853,7 @@ function shopify({ action, body, url }: Call): Answer {
     return ok({ data: { nodes: ids.map((id) => shopifyProducts.find((p) => p.id === id) ?? null) } })
   }
   if (query.includes('query SearchProducts')) {
-    return ok({ data: { products: { edges: shopifyProducts.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } })
+    return ok({ data: { products: { edges: shopifyProducts.map((node) => ({ cursor: node.id, node })), pageInfo: { hasNextPage: false, endCursor: null } } } })
   }
   if (query.includes('query GetOrder')) {
     const order = shopifyOrders.get(String(variables.id ?? '').split('/').at(-1) ?? '')

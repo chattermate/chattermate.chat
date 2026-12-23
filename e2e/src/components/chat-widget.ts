@@ -613,6 +613,14 @@ export class ChatWidget {
     await this.page.emulateMedia({ reducedMotion: 'no-preference' })
   }
 
+  /** Puts the chat away with its own button. */
+  async minimize(): Promise<void> {
+    await step('Customer closes the chat', async () => {
+      await this.frame.getByRole('button', { name: 'Minimize chat' }).click()
+      await expect(this.panel).not.toHaveClass(/active/)
+    })
+  }
+
   async openWithKeyboard(): Promise<void> {
     await step('Customer opens the chat from the keyboard', async () => {
       await this.launcher.focus()
@@ -724,6 +732,14 @@ export class ChatWidget {
 
   openingProduct(title: string): Locator {
     return this.openingProducts.filter({ hasText: title })
+  }
+
+  /** How much of a phone's screen the open chat takes, from the bottom: 1 is all of it. */
+  async shareOfScreen(): Promise<number> {
+    return this.page.evaluate(() => {
+      const box = document.querySelector('#chattermate-container')!.getBoundingClientRect()
+      return Math.round((window.innerHeight - box.top) / window.innerHeight * 100) / 100
+    })
   }
 
   get selectedOpeningProducts(): Locator {
