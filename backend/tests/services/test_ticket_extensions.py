@@ -26,12 +26,14 @@ from fastapi import HTTPException
 
 import app as app_package
 from app.api.tickets import _get_ticket_to_change
+from app.models.investigation import InvestigationRun
 from app.models.ticket import Ticket, TicketStatus
 from app.models.ticket_activity import TicketActivity, TicketActivityType
 from app.services import ticket_extensions
 from app.services.customer_erasure import erase_customers
 from app.services.ticket import TicketService
 from app.services.ticket_extensions import TicketExtension
+from app.services.ticket_files import TicketFile
 from app.workers.ticket_investigator import _apply_triage, _fail_run
 
 STATUS_WRITE = re.compile(r"\bticket\w*\.status\s*=(?!=)|\bTicket\.status\s*:")
@@ -76,6 +78,9 @@ class Recorder(TicketExtension):
 
     def resolved_with(self, db, ticket):
         return self.also
+
+    def resolution_files(self, db, ticket):
+        return self.files
 
     def before_reopen(self, db, ticket):
         self.reopened += 1
@@ -181,7 +186,7 @@ class TestCustomerMessages:
         self, db, service, extension, test_organization, test_customer
     ):
         ticket = make_ticket(service, test_organization, customer_id=test_customer.id)
-        other = make_ticket(service, test_organization, title="Same thing")
+        other = make_ticket(service, test_organization, title="Same thing", customer_id=test_customer.id)
         extension.also = [other]
         with patch.object(service, "send_customer_message", AsyncMock()) as send:
             await service.resolve(ticket, outcome="fixed", customer_message="Typed")
@@ -189,6 +194,19 @@ class TestCustomerMessages:
         assert set(sent) == {ticket.id, other.id}
         assert all("From the extension" in text for text in sent.values())
         assert other.display_number in sent[other.id] and ticket.display_number not in sent[other.id]
+
+    @pytest.mark.asyncio
+    async def test_the_extensions_files_are_read_once_and_sent_to_each(
+        self, db, service, extension, test_organization, test_customer
+    ):
+        tickets = [make_ticket(service, test_organization, title=str(i), customer_id=test_customer.id)
+                   for i in range(2)]
+        extension.files = [TicketFile("a.png", "a.png", "image/png")]
+        with patch("app.services.ticket_files.load_upload", AsyncMock(return_value=b"x")) as load, \
+                patch.object(service, "send_customer_message", AsyncMock()) as send:
+            await service.send_answer(tickets[0], "[ticket]", tickets)
+        load.assert_awaited_once()
+        assert [len(call.kwargs["files"]) for call in send.await_args_list] == [1, 1]
 
     @pytest.mark.asyncio
     async def test_a_silenced_ticket_reaches_nobody(
@@ -206,6 +224,25 @@ class TestCustomerMessages:
         ticket = make_ticket(service, test_organization)
         service.record_customer_email_reply(ticket, "Still broken", "sam@example.com")
         assert extension.replies == ["Still broken"]
+
+
+class TestCancellingARun:
+    def test_a_working_run_is_called_off_and_the_ticket_put_back(self, db, service, test_organization):
+        ticket = make_ticket(service, test_organization)
+        run = db.query(InvestigationRun).filter_by(ticket_id=ticket.id).one()
+        run.status, run.previous_status = "running", TicketStatus.IN_PROGRESS.value
+        service.write_status(ticket, TicketStatus.INVESTIGATING)
+        service.cancel_run(ticket)
+        assert (run.status, ticket.status) == ("cancelled", "in_progress")
+        assert run.finished_at is not None
+        service.cancel_run(ticket)  # nothing left to call off
+        assert ticket.status == "in_progress"
+
+    def test_a_read_only_ticket_gets_no_new_run(self, db, service, extension, test_organization):
+        ticket = make_ticket(service, test_organization)
+        service.cancel_run(ticket)
+        extension.reason = "Merged"
+        assert service.enqueue_run(ticket) is None
 
 
 def test_the_search_box_also_looks_where_the_extension_says(db, service, extension, test_organization):

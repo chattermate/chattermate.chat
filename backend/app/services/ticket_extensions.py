@@ -30,6 +30,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.core.logger import get_logger
 from app.models.ticket import Ticket
 from app.models.ticket_activity import TicketActivity
+from app.services.ticket_files import TicketFile
 
 logger = get_logger(__name__)
 
@@ -64,6 +65,10 @@ class TicketExtension:
 
     def resolved_with(self, db: Session, ticket: Ticket) -> List[Ticket]:
         """Other tickets whose customers hear about this one's resolution too."""
+        return []
+
+    def resolution_files(self, db: Session, ticket: Ticket) -> List[TicketFile]:
+        """The files that go with customer_resolution_message."""
         return []
 
     def before_reopen(self, db: Session, ticket: Ticket) -> None:

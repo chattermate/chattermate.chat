@@ -66,7 +66,7 @@ async def store_upload(content: bytes, folder: str, file_name: str, content_type
 PUBLIC_UPLOAD_FOLDERS = ("agents", "user", "help_center")
 # Private folders handed to clients as short-lived signed links, the local
 # counterpart of an S3 presigned URL.
-SIGNED_UPLOAD_FOLDERS = ("chat_attachments",)
+SIGNED_UPLOAD_FOLDERS = ("chat_attachments", "ticket_media")
 
 
 def upload_key(stored: str) -> str:

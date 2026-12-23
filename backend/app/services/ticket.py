@@ -15,7 +15,7 @@ limitations under the License.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -25,6 +25,7 @@ from app.core.logger import get_logger
 from app.models.chat_history import thread_speaker
 from app.models.investigation import (
     InvestigationRun,
+    InvestigationRunStatus,
     InvestigationRunType,
     InvestigationTrigger,
     ProposalStatus,
@@ -53,6 +54,7 @@ from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import ticket_extensions
 from app.services.delivery_failures import report_delivery_failure, report_undelivered
 from app.services.message_delivery import deliver_to_customer
+from app.services.ticket_files import LoadedFile, attach_to_chat, load_files
 from app.repositories.ticket import (
     InvestigationRepository,
     TicketActivityRepository,
@@ -513,6 +515,17 @@ class TicketService:
             self.db.commit()
         return len(orphaned)
 
+    def cancel_run(self, ticket: Ticket) -> None:
+        """Call off the ticket's waiting or working AI run and put the ticket back
+        where it was. A run already working stops counting: what it finds no
+        longer moves the ticket."""
+        run = self.run_repo.get_active_for_ticket(ticket.id)
+        if run is None:
+            return
+        run.status = InvestigationRunStatus.CANCELLED
+        run.finished_at = datetime.now(timezone.utc)
+        self.release_from_run(ticket, run.previous_status)
+
     def _investigation_over_budget(self, ticket: Ticket) -> bool:
         """True when a metered (hosted-model) org has no message credits left.
         Fails open (never blocks) for own-key orgs, unlimited plans, self-host
@@ -535,6 +548,8 @@ class TicketService:
         context_note: Optional[str] = None,
         settings: Optional[OrganizationTicketSettings] = None,
     ) -> Optional[InvestigationRun]:
+        if ticket_extensions.extension().read_only_reason(self.db, ticket):
+            return None
         settings = settings or self.settings_repo.get_or_create(ticket.organization_id)
         if run_type == InvestigationRunType.INVESTIGATION:
             done = self.run_repo.count_for_ticket(ticket.id, InvestigationRunType.INVESTIGATION)
@@ -717,14 +732,24 @@ class TicketService:
     ) -> None:
         settings = settings or self.settings_repo.get_or_create(ticket.organization_id)
         template = settings.resolved_template or DEFAULT_RESOLVED_TEMPLATE
-        # Each customer under their own name and ticket number
-        for recipient in [ticket, *ticket_extensions.extension().resolved_with(self.db, ticket)]:
+        await self.send_answer(
+            ticket, template, [ticket, *ticket_extensions.extension().resolved_with(self.db, ticket)]
+        )
+
+    async def send_answer(self, ticket: Ticket, template: str, recipients: List[Ticket]) -> None:
+        """Send this ticket's customer message and its files to the customers of
+        these tickets, each under their own name and ticket number."""
+        recipients = [r for r in recipients if self.can_notify_customer(r)]
+        if not recipients:
+            return
+        files = await load_files(ticket_extensions.extension().resolution_files(self.db, ticket))
+        for recipient in recipients:
             message = render_customer_template(
                 template, self._customer_name(recipient), recipient.display_number
             )
             if ticket.customer_resolution_message:
                 message = f"{message}\n\n{ticket.customer_resolution_message}"
-            await self.send_customer_message(recipient, message)
+            await self.send_customer_message(recipient, message, files=files)
 
     async def request_csat(self, ticket: Ticket) -> None:
         """Ask the customer to rate the ticket, reusing the widget's existing
@@ -865,7 +890,8 @@ class TicketService:
         return scrubbed or message
 
     async def send_customer_message(
-        self, ticket: Ticket, message: str, record_activity: bool = True
+        self, ticket: Ticket, message: str, record_activity: bool = True,
+        files: Sequence[LoadedFile] = (),
     ) -> None:
         """Deliver a ticket message to the customer: through the linked
         conversation's channel (widget socket or email/WhatsApp/... adapter)
@@ -883,7 +909,7 @@ class TicketService:
         message = self._scrub_for_customer(ticket, message)
         session_record = self._primary_session(ticket)
         if session_record is None:
-            await self._send_direct_email(ticket, message, record_activity)
+            await self._send_direct_email(ticket, message, record_activity, files)
             return
         channel = getattr(session_record, "channel", None) or WEB_CHANNEL
         chat_repo = ChatRepository(self.db)
@@ -899,10 +925,12 @@ class TicketService:
                 "customer_id": session_record.customer_id,
                 "attributes": {"ticket_number": ticket.display_number},
             })
+            attached = await attach_to_chat(self.db, stored, files)
             delivery = await deliver_to_customer(self.db, session_record, {
                 "message": message,
                 "type": "chat_response",
                 "session_id": str(session_record.session_id),
+                **({"attachments": attached} if attached else {}),
             }, message_id=stored.id, source=MessageSource.SYSTEM)
             if not delivery.ok:
                 await report_delivery_failure(self.db, stored.id, delivery)
@@ -935,10 +963,10 @@ class TicketService:
         if channel == WEB_CHANNEL:
             to_email = self._deliverable_email(ticket)
             if to_email:
-                await self._email_customer_copy(ticket, message, to_email)
+                await self._email_customer_copy(ticket, message, to_email, files)
 
     async def _send_direct_email(
-        self, ticket: Ticket, message: str, record_activity: bool
+        self, ticket: Ticket, message: str, record_activity: bool, files: Sequence[LoadedFile]
     ) -> None:
         """Email fallback for tickets with no linked conversation."""
         to_email = self._deliverable_email(ticket)
@@ -947,7 +975,7 @@ class TicketService:
                 f"Ticket {ticket.display_number}: no linked session or mailable customer email to notify"
             )
             return
-        if not await self._email_customer_copy(ticket, message, to_email):
+        if not await self._email_customer_copy(ticket, message, to_email, files):
             return
         if ticket.first_response_at is None:
             ticket.first_response_at = datetime.now(timezone.utc)
@@ -971,7 +999,9 @@ class TicketService:
             return None
         return email
 
-    async def _email_customer_copy(self, ticket: Ticket, message: str, to_email: str) -> bool:
+    async def _email_customer_copy(
+        self, ticket: Ticket, message: str, to_email: str, files: Sequence[LoadedFile]
+    ) -> bool:
         """Email a ticket reply to a customer through the org's email channel.
         The single send point for both the widget (web) supplement and the
         no-session fallback. Returns whether the mail was sent.
@@ -987,6 +1017,7 @@ class TicketService:
             body=message,
             ticket_id=ticket.id,
             in_reply_to=self.last_customer_email_message_id(ticket),
+            files=files,
         )
 
     def last_customer_email_message_id(self, ticket: Ticket) -> Optional[str]:
