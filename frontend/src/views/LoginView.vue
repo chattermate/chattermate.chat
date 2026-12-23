@@ -66,7 +66,7 @@ const {
 })
 // The organization's own sign-in, found from the address's domain
 const {
-    offer: companyOffer, leads: companyLeads, fromMemory: companyFromMemory,
+    offer: companyOffer, leads: companyLeads, fromMemory: companyFromMemory, required: companyRequired,
     usePassword: useCompanyPassword, remember: rememberCompany, forget: forgetCompany,
 } = useCompanySignIn({ email, enabled: !embeddedOrFramed })
 const companyProviders = computed(() => (companyOffer.value ? [companyOffer.value] : []))
@@ -362,7 +362,8 @@ const handleVerifyAndResetPassword = async () => {
                     </template>
 
                     <!-- SSO-first: the providers lead, the password stays one click away -->
-                    <template v-else-if="ssoFirst && !companyLeads">
+                    <!-- Not for a domain with its own sign-in: the organization chose its directory -->
+                    <template v-else-if="ssoFirst && !companyOffer">
                         <SsoButtons :providers="ssoProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="stack" @select="startSso" />
                         <button v-if="!passwordFormOpened" type="button" class="password-toggle" :disabled="busy" @click="openPasswordForm">
                             <font-awesome-icon :icon="['fas', 'envelope']" class="password-toggle-icon" aria-hidden="true" />
@@ -371,7 +372,7 @@ const handleVerifyAndResetPassword = async () => {
                     </template>
 
                     <div v-if="showPasswordForm && !companyFromMemory" class="password-block" :class="{ 'is-revealed': passwordFormOpened }">
-                        <div v-if="ssoFirst && !companyLeads" class="auth-divider" aria-hidden="true"><span>or</span></div>
+                        <div v-if="ssoFirst && !companyOffer" class="auth-divider" aria-hidden="true"><span>or</span></div>
                         <form @submit.prevent="handleLogin" class="auth-form">
                             <div class="field">
                                 <label for="email">Email</label>
@@ -381,7 +382,11 @@ const handleVerifyAndResetPassword = async () => {
                             <!-- The address is on a company sign-in's domain: it replaces the password -->
                             <template v-if="companyLeads">
                                 <SsoButtons :providers="companyProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="stack" @select="startCompanySignIn" />
-                                <button type="button" class="password-toggle" :disabled="busy" @click="useCompanyPassword">
+                                <!-- Required: only admins still have a password that works -->
+                                <button v-if="companyRequired" type="button" class="password-toggle is-quiet" :disabled="busy" @click="useCompanyPassword">
+                                    Admin sign-in
+                                </button>
+                                <button v-else type="button" class="password-toggle" :disabled="busy" @click="useCompanyPassword">
                                     <font-awesome-icon :icon="['fas', 'envelope']" class="password-toggle-icon" aria-hidden="true" />
                                     Use password instead
                                 </button>
@@ -403,7 +408,7 @@ const handleVerifyAndResetPassword = async () => {
                     </div>
 
                     <!-- Password-first: the providers follow the form -->
-                    <template v-if="ssoAvailable && !ssoFirst && !companyLeads && !companyFromMemory">
+                    <template v-if="ssoAvailable && !ssoFirst && !companyOffer">
                         <div class="auth-divider" aria-hidden="true"><span>or</span></div>
                         <SsoButtons :providers="ssoProviders" :loading-key="ssoRedirecting" :disabled="busy" layout="row" @select="startSso" />
                     </template>
@@ -780,6 +785,13 @@ const handleVerifyAndResetPassword = async () => {
 .password-toggle:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+}
+/* Company sign-in required: the password is for admins, so it stays out of the way. */
+.password-toggle.is-quiet {
+    padding: 6px 10px;
+    font-size: 13px;
+    font-weight: var(--font-weight-normal);
+    color: var(--muted);
 }
 
 .password-block {

@@ -18,7 +18,7 @@ limitations under the License.
  * Company sign-in on the login page: once the address typed is on a domain
  * whose organization signs in with its own directory, the page offers that
  * sign-in instead of the password (which stays one click away, for admins
- * and anyone the directory doesn't cover).
+ * and anyone the directory doesn't cover) and none of the other providers.
  *
  * Only the domain is looked up, a moment after typing stops, once per domain.
  * The last company sign-in used is remembered on this device, so the next
@@ -128,6 +128,8 @@ export function useCompanySignIn({ email, enabled }: CompanySignInOptions) {
   const leads = computed(() => offer.value !== null && passwordChosenFor.value !== domain.value)
   /** It leads from memory, with nothing typed. */
   const fromMemory = computed(() => leads.value && !email.value.trim())
+  /** Only the company sign-in lets this domain in (admins keep the password). */
+  const required = computed(() => offer.value?.required === true)
 
   const usePassword = () => {
     passwordChosenFor.value = domain.value
@@ -159,5 +161,5 @@ export function useCompanySignIn({ email, enabled }: CompanySignInOptions) {
   })
   onBeforeUnmount(() => clearTimeout(timer))
 
-  return { offer, leads, fromMemory, domain, usePassword, remember, forget }
+  return { offer, leads, fromMemory, required, domain, usePassword, remember, forget }
 }
