@@ -32,6 +32,16 @@ export class TicketsPage {
     return this.page.locator('.activity-feed')
   }
 
+  /** Comments on the open ticket: a note to the team, or sent to `sendTo`. */
+  async comment(body: string, { sendTo }: { sendTo?: string } = {}): Promise<void> {
+    await step(`Comment on the ticket${sendTo ? `, to ${sendTo}` : ''}`, async () => {
+      await this.activity.getByRole('textbox').fill(body)
+      if (sendTo) await this.activity.getByRole('checkbox', { name: `Send to ${sendTo}` }).check()
+      await this.activity.getByRole('button', { name: 'Comment' }).click()
+      await expect(this.activity.getByText(body)).toBeVisible()
+    })
+  }
+
   get status(): Locator {
     return this.page.getByLabel('Status', { exact: true })
   }

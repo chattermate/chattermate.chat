@@ -98,6 +98,16 @@ class ResolutionOutcome(_ValueStrEnum):
 TERMINAL_TICKET_STATUSES = {TicketStatus.RESOLVED, TicketStatus.CLOSED}
 OPEN_TICKET_STATUSES = [s.value for s in TicketStatus if s not in TERMINAL_TICKET_STATUSES]
 
+# A ticket the team has already settled. It can be reopened, but nothing may
+# push it forward — notably no new AI run, which would otherwise churn a closed
+# ticket and re-notify the customer. Mirrored by isReopenable in
+# TicketDetailView.vue, which disables the Investigate button on these.
+SETTLED_STATUSES = (
+    TicketStatus.RESOLVED.value,
+    TicketStatus.CLOSED.value,
+    TicketStatus.RESOLVED_PENDING_CONFIRMATION.value,
+)
+
 # Statuses an AI run holds a ticket in while it works; the ticket goes back to
 # where it was when the run ends.
 AI_RUN_STATUSES = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)

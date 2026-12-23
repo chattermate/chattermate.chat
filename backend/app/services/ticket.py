@@ -253,14 +253,9 @@ class TicketService:
             body=f"Reported again in a new conversation:\n{details}",
             metadata={"session_id": str(session.session_id)},
         )
-        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
-        if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
-            # Left as it was, the ticket would close itself with this unread
-            self.reopen(
-                ticket,
-                reason="Customer reported the issue again before confirming the resolution",
-                actor_type=TicketActorType.CUSTOMER,
-            )
+        self._customer_replied(
+            ticket, activity, "Customer reported the issue again before confirming the resolution"
+        )
         self._mirror_session_columns(session, ticket)
 
     def _mirror_session_columns(self, session_record: SessionToAgent, ticket: Ticket) -> None:
@@ -427,7 +422,26 @@ class TicketService:
             TicketActorType.USER, TicketActorType.AI
         ) and not is_internal:
             ticket.first_response_at = datetime.now(timezone.utc)
+        if not is_internal:
+            self.changed(ticket)
         return activity
+
+    def record_customer_comment(self, ticket: Ticket, body: str) -> TicketActivity:
+        """A comment the customer made on the ticket in another system."""
+        activity = self.add_comment(
+            ticket, body, is_internal=False, actor_type=TicketActorType.CUSTOMER
+        )
+        self._customer_replied(
+            ticket, activity, "Customer commented before confirming the resolution"
+        )
+        return activity
+
+    def _customer_replied(self, ticket: Ticket, activity: TicketActivity, reopen_reason: str) -> None:
+        """The customer wrote on the ticket: say so, and reopen one waiting for
+        them to confirm. Left as it was, it would close itself with this unread."""
+        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
+        if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
+            self.reopen(ticket, reason=reopen_reason, actor_type=TicketActorType.CUSTOMER)
 
     async def resolve(
         self,
@@ -1067,16 +1081,9 @@ class TicketService:
                 "email_message_id": message_id,
             },
         )
-        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
-        current = TicketStatus(str(ticket.status))
-        if current == TicketStatus.RESOLVED_PENDING_CONFIRMATION and (
-            TicketStatus.REOPENED in TICKET_STATUS_TRANSITIONS.get(current, set())
-        ):
-            self.reopen(
-                ticket,
-                reason="Customer replied by email before confirming the resolution",
-                actor_type=TicketActorType.CUSTOMER,
-            )
+        self._customer_replied(
+            ticket, activity, "Customer replied by email before confirming the resolution"
+        )
         return activity
 
     def _primary_session(self, ticket: Ticket) -> Optional[SessionToAgent]:

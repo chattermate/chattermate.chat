@@ -39,7 +39,8 @@ class TicketExtension:
     """The hooks, each a no-op until an extension overrides it."""
 
     def ticket_changed(self, db: Session, ticket: Ticket, origin: Optional[UUID]) -> None:
-        """The ticket's status, title or resolution may have changed. Called
+        """The ticket's status, title, resolution or the comments its customer
+        sees may have changed. Called
         more than once for some changes, so compare before acting. `origin` is
         who made the change, when that wasn't this product."""
 

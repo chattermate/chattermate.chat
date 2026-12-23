@@ -226,6 +226,29 @@ class TestCustomerMessages:
         service.record_customer_email_reply(ticket, "Still broken", "sam@example.com")
         assert extension.replies == ["Still broken"]
 
+    @pytest.mark.parametrize("before, after", [
+        (TicketStatus.RESOLVED_PENDING_CONFIRMATION, "reopened"),
+        (TicketStatus.CLOSED, "closed"),
+        (TicketStatus.IN_PROGRESS, "in_progress"),
+    ])
+    def test_a_customers_comment_is_theirs_and_reopens_what_waits_for_them(
+        self, db, service, extension, test_organization, before, after
+    ):
+        ticket = make_ticket(service, test_organization)
+        service.write_status(ticket, before)
+        comment = service.record_customer_comment(ticket, "Still broken")
+        assert (comment.activity_type, comment.actor_type, comment.is_internal) == ("comment", "customer", False)
+        assert extension.replies == ["Still broken"]
+        assert ticket.status == after
+
+    def test_only_a_comment_the_customer_sees_is_announced(self, db, service, extension, test_organization):
+        ticket = make_ticket(service, test_organization)
+        before = len(extension.changes)
+        service.add_comment(ticket, "For us")
+        assert len(extension.changes) == before
+        service.add_comment(ticket, "For them", is_internal=False)
+        assert len(extension.changes) == before + 1
+
 
 class TestCancellingARun:
     def test_a_working_run_is_called_off_and_the_ticket_put_back(self, db, service, test_organization):

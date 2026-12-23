@@ -53,7 +53,7 @@ from app.models.schemas.ticket import (
     TicketUpdate,
     TicketActivityOut,
 )
-from app.models.ticket import Ticket, TicketSource, TicketStatus
+from app.models.ticket import SETTLED_STATUSES, Ticket, TicketSource
 from app.models.ticket_activity import TicketActorType
 from app.models.user import User
 from app.repositories.chat import ChatRepository
@@ -68,16 +68,6 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 MAX_PAGE_SIZE = 100
-
-# A ticket the team has already settled. It can be reopened, but nothing may
-# push it forward — notably no new AI run, which would otherwise churn a closed
-# ticket and re-notify the customer. Mirrored by isReopenable in
-# TicketDetailView.vue, which disables the Investigate button on these.
-SETTLED_STATUSES = (
-    TicketStatus.RESOLVED.value,
-    TicketStatus.CLOSED.value,
-    TicketStatus.RESOLVED_PENDING_CONFIRMATION.value,
-)
 
 
 def require_any_permission(*permissions: str):

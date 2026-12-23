@@ -396,6 +396,7 @@ async function submitResolve() {
           :activities="activities"
           :can-comment="true"
           :can-message-customer="canNotifyCustomer"
+          :recipient="page.recipient"
           :is-saving="isSavingComment"
           @comment="addComment"
         />
