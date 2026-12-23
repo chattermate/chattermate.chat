@@ -19,7 +19,11 @@
 //     &shopify=<domain> → a Shopify storefront for that shop: window.Shopify, and a cart at
 //                        /cart/add.js and /cart (kept in a cookie, per browser, as a store's is).
 //                        /products/<handle> is a product's page there (services/shopify-catalog.ts);
-//                        /products/<handle>.js and /recommendations/products.json answer its scripts
+//                        /products/<handle>.js and /recommendations/products.json answer its scripts;
+//                        /cart?widget=<id>&… is the cart page with the widget on it
+//     &consent=given|refused → what the shopper told the store's cookie banner (the
+//                        Customer Privacy API, loaded on request as Shopify does); without it the
+//                        store has no such API
 //
 //   http://127.0.0.1:13000/cdn-down/<anything>
 //                      → a site whose CDN can't reach its server: HTTP 522 with the CDN's own
@@ -62,6 +66,7 @@ interface Embed {
   trigger: boolean
   /** The site's own search box. */
   search: boolean
+  consent: string | null
   iframe: boolean
   tokenProvider: boolean
   /** Where the loader comes from: the current build, or the frozen last release. */
@@ -162,8 +167,9 @@ function cartJson(req: IncomingMessage): string {
     item_count: ids.length,
     total_price: ids.length * PRICE_CENTS,
     currency: 'USD',
-    items: [...counts].map(([id, quantity]) => ({
-      variant_id: Number(id), product_title: `Item ${id}`, quantity, image: null, final_line_price: quantity * PRICE_CENTS,
+    // The last one added first, as Shopify lists them
+    items: [...counts].reverse().map(([id, quantity]) => ({
+      variant_id: Number(id), handle: catalog.find((p) => p.variants.some((v) => String(v.id) === id))?.handle ?? null, product_title: `Item ${id}`, quantity, image: null, final_line_price: quantity * PRICE_CENTS,
     })),
   })
 }
@@ -223,6 +229,14 @@ function iframeSnippet(widgetId: string): string {
   return `<iframe class="chattermate-iframe" src="${src}" width="100%" height="600" frameborder="0" title="AI Assistant" allow="clipboard-write *"></iframe>`
 }
 
+/** Shopify's Customer Privacy API: not on the page until a script asks for it. */
+function consentApi(given: boolean): string {
+  return `window.Shopify.loadFeatures = function (features, done) {
+        window.Shopify.customerPrivacy = { preferencesProcessingAllowed: function () { return ${given} } }
+        setTimeout(done, 0)
+      };`
+}
+
 function page(embed: Embed): string {
   if (embed.iframe) {
     return `<!doctype html>
@@ -241,6 +255,7 @@ function page(embed: Embed): string {
     embed.config ? `window.chattermateConfig = ${JSON.stringify(JSON.parse(embed.config))};` : '',
     embed.token ? `window.chattermateToken = ${JSON.stringify(embed.token)};` : '',
     embed.shopify ? `window.Shopify = { shop: ${JSON.stringify(embed.shopify)}, routes: { root: '/' }, currency: { active: 'USD', rate: '1.0' } };` : '',
+    embed.consent ? consentApi(embed.consent === 'given') : '',
     // What a site's own code does: ask its server for a fresh token when the widget needs one
     embed.tokenProvider
       ? 'window.chattermateConfig = Object.assign({}, window.chattermateConfig, { tokenProvider: function () { return window.chattermateE2eToken() } });'
@@ -291,7 +306,7 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
       res.writeHead(200, { 'content-type': 'application/json' }).end(cartJson(req))
       return
     }
-    if (url.pathname === '/cart') {
+    if (url.pathname === '/cart' && !url.searchParams.has('widget')) {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(cartPage(req))
       return
     }
@@ -309,7 +324,7 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
       res.writeHead(200, { 'content-type': 'text/javascript' }).end(JSON.stringify(productJson(product)))
       return
     }
-    if (url.pathname !== '/' && !product) {
+    if (!['/', '/cart'].includes(url.pathname) && !product) {
       res.writeHead(404).end()
       return
     }
@@ -322,6 +337,7 @@ function serve(listenPort: number, loader: string, legacy: boolean): void {
         token: params.get('token'),
         trigger: params.get('trigger') === '1',
         search: params.get('search') === '1',
+        consent: params.get('consent'),
         iframe: params.get('snippet') === 'iframe',
         tokenProvider: params.get('tokenProvider') === '1',
         loader: legacy && params.get('loader') === 'current' ? loaderUrl : loader,

@@ -49,6 +49,10 @@ export interface EmbedOptions {
   shopifyStore?: string
   /** ...and this product's page there, by its handle (services/shopify-catalog.ts). */
   productPage?: string
+  /** ...or its cart page. */
+  cartPage?: boolean
+  /** What the shopper told that store's cookie banner; unset: the store has none. */
+  consent?: 'given' | 'refused'
   /**
    * A first visit on a slow network: the frame page loads, but the widget's bundle is
    * held back (so the widget inside never starts) until letChatLoad().
@@ -241,6 +245,7 @@ export class ChatWidget {
       if (options.context) params.set('context', JSON.stringify(options.context))
       if (options.prompt) params.set('prompt', JSON.stringify(options.prompt))
       if (options.shopifyStore) params.set('shopify', options.shopifyStore)
+      if (options.consent) params.set('consent', options.consent)
       if (options.tokenProvider) {
         params.set('tokenProvider', '1')
         await this.answerTokenRequests(options.tokenProvider)
@@ -256,7 +261,7 @@ export class ChatWidget {
       }
       const site = options.legacyLoader || inPageFallback ? env.customerSiteLegacyUrl
         : options.onOtherOrigin ? env.customerSiteOtherUrl : env.customerSiteUrl
-      const path = options.productPage ? `/products/${options.productPage}` : '/'
+      const path = options.productPage ? `/products/${options.productPage}` : options.cartPage ? '/cart' : '/'
       if (options.chatHeldBack) {
         const held = new Promise<void>((resolve) => { this.releaseHeldChat = resolve })
         await this.page.route('**/assets/widget.js**', async (route) => {
@@ -719,6 +724,30 @@ export class ChatWidget {
 
   openingProduct(title: string): Locator {
     return this.openingProducts.filter({ hasText: title })
+  }
+
+  get selectedOpeningProducts(): Locator {
+    return this.frame.getByRole('radiogroup').getByRole('radio', { checked: true })
+  }
+
+  /** The heading over them, which says why they are here. */
+  openingHeading(text: string): Locator {
+    return this.frame.getByRole('heading', { name: text })
+  }
+
+  /** Forgets the products the customer looked at before. */
+  get clearViewedItems(): Locator {
+    return this.frame.getByRole('button', { name: 'Clear viewed items' })
+  }
+
+  /** The customer adds something to the store's cart on the store itself, not in the chat. */
+  async addToStoreCart(variantId: number): Promise<void> {
+    await step('Customer adds to the store cart', async () => {
+      const added = await this.page.evaluate((id) => fetch('/cart/add.js', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id, quantity: 1 }] }),
+      }).then((response) => response.ok), variantId)
+      expect(added, 'the store took the item').toBe(true)
+    })
   }
 
   /** The questions offered with the picked product, or about the store. */

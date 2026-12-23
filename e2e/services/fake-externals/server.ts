@@ -801,6 +801,15 @@ function shopify({ action, body, url }: Call): Answer {
       && starts.every((start) => p.title.toLowerCase().split(' ').some((word) => word.startsWith(start))))
     return ok({ data: { products: { edges: found.map((node) => ({ node })) } } })
   }
+  if (query.includes('query StoreWindowOrders')) {
+    // What sold lately: the cap most, then the mug; a cancelled order for shirts doesn't count
+    const order = (id: number, cancelledAt: string | null = null) =>
+      ({ test: false, cancelledAt, lineItems: { nodes: [{ product: { id: `gid://shopify/Product/${id}` } }] } })
+    return ok({ data: { orders: {
+      nodes: [order(1), order(2), order(2), ...[1, 2, 3].map(() => order(3, '2026-01-01T00:00:00Z'))],
+      pageInfo: { hasNextPage: false, endCursor: null },
+    } } })
+  }
   if (query.includes('query StoreWindowProducts')) {
     const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
     return ok({ data: { nodes: ids.map((id) => shopifyProducts.find((p) => p.id === id) ?? null) } })
