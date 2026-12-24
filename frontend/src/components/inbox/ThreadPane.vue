@@ -25,6 +25,7 @@ import { useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { ChatDetail, ConversationNote, Message } from '@/types/chat'
 import type { Teammate } from '@/services/users'
+import type { TeachDraft } from '@/types/taughtAnswers'
 import { chatService } from '@/services/chat'
 import { ticketService } from '@/services/tickets'
 import { userService } from '@/services/user'
@@ -50,9 +51,10 @@ import ThreadMessage from './ThreadMessage.vue'
 import ThreadComposer, { type ComposerMode } from './ThreadComposer.vue'
 import ThreadNote from './ThreadNote.vue'
 import HandoverSummaryCard from './HandoverSummaryCard.vue'
+import TeachAnswerDialog from '@/components/agent/train/TeachAnswerDialog.vue'
 import { useComposerDrafts } from './composerDrafts'
 import { customerName } from './inboxPresentation'
-import { buildTimeline, canEditReply, faqEditorLink, handoverIndex, knowledgeDraft, type FaqDraft } from './threadContent'
+import { buildTimeline, canEditReply, faqEditorLink, handoverIndex, knowledgeDraft, teachDrafts, type FaqDraft } from './threadContent'
 
 const props = defineProps<{
   chat: ChatDetail
@@ -76,6 +78,7 @@ const currentUserId = userService.getUserId()
 const canManage = permissionChecks.canTakeOverChats()
 const canManageAll = permissionChecks.canManageAllChats()
 const canEditKnowledge = canAccessPath('/faq') && permissionChecks.canManageKnowledge()
+const canTeach = permissionChecks.canTeachAgents()
 const canUseNativeTickets = permissionChecks.canManageTickets()
 
 // What the thread's composable reports, passed up (unread is the list's job)
@@ -310,26 +313,25 @@ const onJiraCreated = (ticketKey: string) => {
 const showsHandover = computed(() => !!(props.chat.transfer_reason || props.chat.transfer_description))
 const handoverAt = computed(() => handoverIndex(formattedMessages.value, props.chat.handed_over_at))
 
-/** The help center editor with a question and its answer filled in, when the
- * conversation has both; nothing for someone who can't edit knowledge. */
-function faqLink(draft: FaqDraft | null): string | null {
-  return canEditKnowledge && draft ? faqEditorLink(draft) : null
-}
-
 // The team answered what the AI couldn't: that answer, for the next customer
 const teamAnswer = computed<FaqDraft | null>(() =>
-  canEditKnowledge ? knowledgeDraft(formattedMessages.value, handoverAt.value, 'team') : null
+  canEditKnowledge ? knowledgeDraft(formattedMessages.value, handoverAt.value) : null
 )
-const knowledgeLink = computed(() => faqLink(teamAnswer.value))
+const knowledgeLink = computed(() => (teamAnswer.value ? faqEditorLink(teamAnswer.value) : null))
 
-// Each AI answer can be corrected: its question, and the answer to fix
-const correctionLinks = computed(() =>
-  formattedMessages.value.map((m, index) =>
-    m.message_type === 'bot' && m.attributes?.source !== 'system'
-      ? faqLink(knowledgeDraft(formattedMessages.value, index, 'this'))
-      : null
-  )
-)
+// Each AI answer can be improved: a better one is what the AI says next time
+const improvable = computed(() => (canTeach ? teachDrafts(formattedMessages.value) : []))
+const teaching = ref<TeachDraft | null>(null)
+
+function improveOf(index: number): (() => void) | null {
+  const draft = improvable.value[index]
+  return draft ? () => { teaching.value = draft } : null
+}
+
+function onTaught() {
+  teaching.value = null
+  toast.success('Saved. Your AI will use this answer.')
+}
 
 const timeline = computed(() => buildTimeline(formattedMessages.value, props.chat.notes ?? [], {
   handoverAt: showsHandover.value ? handoverAt.value : null,
@@ -431,7 +433,7 @@ defineExpose({ requestClose })
           :customer-name="name"
           :agent-name="agentName"
           :current-user-id="currentUserId"
-          :correction-link="correctionLinks[entry.index]"
+          :improve="improveOf(entry.index)"
           :editable="isEditable(formattedMessages[entry.index])"
           :save-edit="(text: string) => saveEdit(formattedMessages[entry.index], text)"
           :retry="() => retryReply(formattedMessages[entry.index])"
@@ -504,6 +506,14 @@ defineExpose({ requestClose })
         <button type="button" class="modal-btn primary" data-autofocus @click="confirmTakeover">Take over chat</button>
       </template>
     </BaseModal>
+
+    <TeachAnswerDialog
+      v-if="teaching"
+      :agent-id="chat.agent.id"
+      :draft="teaching"
+      @saved="onTaught"
+      @close="teaching = null"
+    />
 
     <JiraTicketModal
       v-if="showJiraModal"

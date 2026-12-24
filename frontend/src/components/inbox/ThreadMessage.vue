@@ -49,8 +49,8 @@ const props = defineProps<{
   customerName: string
   agentName: string
   currentUserId: string | null
-  /** Where "Correct this answer" goes; none when the viewer can't edit knowledge */
-  correctionLink?: string | null
+  /** Opens "Improve this answer"; none when the viewer can't teach the AI, or it isn't an answer */
+  improve?: (() => void) | null
   downloadUrl: (fileUrl: string) => string
   fileSize: (bytes: number) => string
   /** Your reply, still editable: Edit shows, and saves through \`saveEdit\` */
@@ -201,7 +201,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
           <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
         </span>
         <span v-else-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
-        <router-link v-if="side === 'ai' && correctionLink" :to="correctionLink" class="correct">Correct this answer</router-link>
+        <button v-if="side === 'ai' && improve" type="button" class="edit-btn" @click="improve">Improve this answer</button>
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
       </span>
@@ -400,16 +400,6 @@ const showFixLink = computed(() => !!failure.value?.action_url
   margin-left: 4px;
   color: var(--accent-ink);
   font-weight: 600;
-}
-
-.correct {
-  color: var(--accent-ink);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.correct:hover {
-  text-decoration: underline;
 }
 
 .edit-btn {

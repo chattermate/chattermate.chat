@@ -40,6 +40,7 @@ import AgentWorkflowTab from './AgentWorkflowTab.vue'
 import AgentMCPToolsTab from './AgentMCPToolsTab.vue'
 import AgentLeadCaptureTab from './AgentLeadCaptureTab.vue'
 import AgentActionsTab from './actions/AgentActionsTab.vue'
+import TrainTab from './train/TrainTab.vue'
 import AgentJourneysTab from './journeys/AgentJourneysTab.vue'
 import UpgradeModal from '@/components/common/UpgradeModal.vue'
 import AgentEditDialog, { type AgentEdit } from './AgentEditDialog.vue'
@@ -716,7 +717,7 @@ onMounted(async () => {
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && (['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
+    } else if (tab && (['agent', 'preview', 'train', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
         || (tab === 'live-sessions' && hasEnterpriseModule))) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
@@ -922,6 +923,14 @@ onMounted(async () => {
                             @click="switchTab('preview')"
                         >
                             Test & Preview
+                        </button>
+                        <!-- Right after testing it: an answer that isn't right is fixed here -->
+                        <button
+                            class="tab-button"
+                            :class="{ 'active': activeTab === 'train' }"
+                            @click="switchTab('train')"
+                        >
+                            Train your AI
                         </button>
                         <!-- The install code: its own tab right after trying it, so
                              nobody has to hunt for it among the settings -->
@@ -1137,6 +1146,11 @@ onMounted(async () => {
                             <AgentMCPToolsTab
                                 :agent-id="agentData.id"
                             />
+                        </div>
+
+                        <!-- Train your AI Tab -->
+                        <div v-if="activeTab === 'train'" class="tab-content">
+                            <TrainTab :agent-id="agentData.id" @test="switchTab('preview')" />
                         </div>
 
                         <!-- Actions Tab -->

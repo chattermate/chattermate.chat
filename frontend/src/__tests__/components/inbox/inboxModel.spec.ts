@@ -25,7 +25,7 @@ import {
 } from '@/components/inbox/inboxViews'
 import { avatarTone, customerName, rowChips, transferReasonLabel } from '@/components/inbox/inboxPresentation'
 import { elapsedLabel, minutesSince, pausedUntilLabel, waitDuration, WAITING_LATE_MINUTES } from '@/components/inbox/inboxTime'
-import { buildTimeline, canEditReply, dayLabel, faqEditorLink, handoverIndex, knowledgeDraft, sentByMe } from '@/components/inbox/threadContent'
+import { buildTimeline, canEditReply, dayLabel, faqEditorLink, handoverIndex, knowledgeDraft, teachDrafts, sentByMe } from '@/components/inbox/threadContent'
 import { matchMentionables, mentionedIds, mentionParts, mentionQuery } from '@/components/inbox/mentions'
 import { channelGlyph, channelLabel } from '@/utils/channelGlyphs'
 import type { InboxCounts } from '@/types/chat'
@@ -269,16 +269,16 @@ describe('knowledge drafts', () => {
   ]
 
   it("takes the question the customer asked and every line of the team's answer", () => {
-    expect(knowledgeDraft(thread, 3, 'team')).toEqual({
+    expect(knowledgeDraft(thread, 3)).toEqual({
       question: 'Hi, can I return a jacket delivered to Berlin for a refund?',
       answer: 'Yes: returns within the EU are free for 30 days.\n\nI have emailed you a prepaid label.',
     })
   })
 
   it('offers nothing until the team has answered, or for a question too thin to publish', () => {
-    expect(knowledgeDraft(thread.slice(0, 3), 3, 'team')).toBeNull()
-    expect(knowledgeDraft([{ message_type: 'user', message: 'hi?' }, { message_type: 'agent', message: 'Hello, how can I help you today?' }], 1, 'team')).toBeNull()
-    expect(knowledgeDraft([{ message_type: 'user', message: 'Where is my parcel now?' }, { message_type: 'agent', message: 'Sure' }], 1, 'team')).toBeNull()
+    expect(knowledgeDraft(thread.slice(0, 3), 3)).toBeNull()
+    expect(knowledgeDraft([{ message_type: 'user', message: 'hi?' }, { message_type: 'agent', message: 'Hello, how can I help you today?' }], 1)).toBeNull()
+    expect(knowledgeDraft([{ message_type: 'user', message: 'Where is my parcel now?' }, { message_type: 'agent', message: 'Sure' }], 1)).toBeNull()
   })
 
   it("pairs the team's reply with the question asked after the handover, past a system notice", () => {
@@ -289,7 +289,7 @@ describe('knowledge drafts', () => {
       { message_type: 'agent', message: "You're now connected with a member of our team.", attributes: { source: 'system' } },
       { message_type: 'agent', message: 'Yes, we ship to Norway in 5 to 7 working days.' },
     ]
-    expect(knowledgeDraft(thread, 1, 'team')).toEqual({
+    expect(knowledgeDraft(thread, 1)).toEqual({
       question: 'Do you ship to Norway?',
       answer: 'Yes, we ship to Norway in 5 to 7 working days.',
     })
@@ -302,27 +302,37 @@ describe('knowledge drafts', () => {
       { message_type: 'user', message: 'Thanks, it was charged twice.' },
       { message_type: 'agent', message: 'The payment provider charged you twice. The duplicate is refunded and reaches your card in 3 to 5 working days.' },
     ]
-    expect(knowledgeDraft(priya, 1, 'team')).toEqual({
+    expect(knowledgeDraft(priya, 1)).toEqual({
       question: 'Thanks, it was charged twice.',
       answer: 'The payment provider charged you twice. The duplicate is refunded and reaches your card in 3 to 5 working days.',
     })
     // The holding reply alone is no answer
-    expect(knowledgeDraft(priya.slice(0, 3), 1, 'team')).toBeNull()
+    expect(knowledgeDraft(priya.slice(0, 3), 1)).toBeNull()
     // A later short reply doesn't replace the full one
-    expect(knowledgeDraft([...priya, { message_type: 'user', message: 'Great, thank you!' }, { message_type: 'agent', message: 'Anytime!' }], 1, 'team')?.answer)
+    expect(knowledgeDraft([...priya, { message_type: 'user', message: 'Great, thank you!' }, { message_type: 'agent', message: 'Anytime!' }], 1)?.answer)
       .toContain('3 to 5 working days')
   })
 
-  it("drafts a correction from an AI answer and the question it answered", () => {
-    expect(knowledgeDraft(thread, 1, 'this')).toEqual({
-      question: 'Hi, can I return a jacket delivered to Berlin for a refund?',
-      answer: "I can't find our refund policy for the EU.",
-    })
+  it('pairs each AI answer with what the customer wrote just before it, to improve', () => {
+    const chat = [
+      { message_type: 'bot', message: 'Hi! How can I help?' },
+      { message_type: 'user', message: 'What does it cost?' },
+      { message_type: 'bot', message: '$20' },
+      { message_type: 'user', message: 'too expensive' },
+      { message_type: 'bot', message: 'I see.' },
+      { message_type: 'bot', message: 'The chat was closed.', attributes: { source: 'system' } },
+      { message_type: 'agent', message: 'Hello, I am Maya.' },
+      { message_type: 'bot', message: '  ' },
+    ]
+    expect(teachDrafts(chat)).toEqual([
+      null, null, { question: 'What does it cost?', said: '$20' },
+      null, { question: 'too expensive', said: 'I see.' }, null, null, null,
+    ])
   })
 
   it("skips a team notice: it is not an answer", () => {
     const withNotice = [thread[0], { message_type: 'agent', message: "You're now connected with a member of our team.", attributes: { source: 'system' } }]
-    expect(knowledgeDraft(withNotice, 1, 'team')).toBeNull()
+    expect(knowledgeDraft(withNotice, 1)).toBeNull()
   })
 
   // The agent can word the teammate-joined notice itself or switch it off
@@ -331,9 +341,9 @@ describe('knowledge drafts', () => {
     const reply = { message_type: 'agent', message: 'Yes, send it over and we will review it within two working days.' }
     const ownWords = { message_type: 'agent', message: 'Hi, this is the Thailiving team.', attributes: { source: 'system' } }
     const expected = { question: question.message, answer: reply.message }
-    expect(knowledgeDraft([question, ownWords], 1, 'team')).toBeNull()
-    expect(knowledgeDraft([question, ownWords, reply], 1, 'team')).toEqual(expected)
-    expect(knowledgeDraft([question, reply], 1, 'team')).toEqual(expected)
+    expect(knowledgeDraft([question, ownWords], 1)).toBeNull()
+    expect(knowledgeDraft([question, ownWords, reply], 1)).toEqual(expected)
+    expect(knowledgeDraft([question, reply], 1)).toEqual(expected)
   })
 
   it('places the handover card before the first team message, notice or not', () => {
