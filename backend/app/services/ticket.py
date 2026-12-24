@@ -20,7 +20,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.channels.constants import MessageSource
+from app.channels.constants import MessageSource, is_widget_channel
 from app.core.logger import get_logger
 from app.models.chat_history import thread_speaker
 from app.models.investigation import (
@@ -872,14 +872,14 @@ class TicketService:
             if stored is not None and delivery is None:
                 await report_undelivered(self.db, stored, "send_failed")
 
-        # Widget (web) sessions are delivered over Socket.IO to the browser tab
-        # only, but a ticket reply almost always arrives after the visitor has
+        # Widget sessions (a Shopify storefront's included) are delivered over
+        # Socket.IO to the browser tab only, but a ticket reply almost always arrives after the visitor has
         # closed the chat — so it reaches nobody. When we have a real inbox for
         # them, also email the reply through the org's connected email channel
         # (their own domain) so async ticket updates actually land. External
         # channels (WhatsApp/Telegram/email) already deliver asynchronously via
-        # their own adapter, so this supplement is web-only.
-        if channel == WEB_CHANNEL:
+        # their own adapter, so this supplement is widget-only.
+        if is_widget_channel(channel):
             to_email = self._deliverable_email(ticket)
             if to_email:
                 await self._email_customer_copy(ticket, message, to_email)

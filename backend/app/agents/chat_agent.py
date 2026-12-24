@@ -561,9 +561,8 @@ class ChatAgent(ChatAgentMCPMixin):
             # `organization` relationship after this block closes.
             organization = getattr(self.agent_data, "organization", None) if self.agent_data else None
             agent_type = getattr(self.agent_data, "agent_type", None) if self.agent_data else None
-            # Which surface guardrail events are attributed to. Derived once:
-            # `channel` is 'web' for the widget and the channel name otherwise.
-            self._guardrail_surface = Surface.WIDGET if self.channel == "web" else Surface.CHANNEL
+            # Which surface guardrail events are attributed to, derived once.
+            self._guardrail_surface = Surface.WIDGET if is_widget_channel(self.channel) else Surface.CHANNEL
             self._guardrail_ctx = GuardrailContext(
                 org_name=getattr(organization, "name", None),
                 domain=getattr(organization, "domain", None),

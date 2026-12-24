@@ -19,7 +19,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.channels.constants import MessageSource
+from app.channels.constants import MessageSource, is_widget_channel
 from app.core.logger import get_logger
 from app.models.session_to_agent import SessionStatus
 from app.repositories.chat import ChatRepository
@@ -31,10 +31,6 @@ from app.services.message_delivery import deliver_to_customer
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
 
 logger = get_logger(__name__)
-
-# The widget shows handover state in its own UI, so only external channels need
-# a message spelling out what just happened.
-WEB_CHANNEL = 'web'
 
 # Sent when a chat is queued for the team but nobody has picked it up yet. The
 # widget composes an availability-aware line of its own; channels get this.
@@ -67,7 +63,7 @@ async def notify_customer(
     Skips the widget by default, which renders handover state in its own UI —
     pass channels_only=False for a message the visitor should actually read.
     """
-    if channels_only and getattr(session, 'channel', None) in (None, WEB_CHANNEL):
+    if channels_only and is_widget_channel(getattr(session, 'channel', None)):
         return
     try:
         stored = ChatRepository(db).create_message({

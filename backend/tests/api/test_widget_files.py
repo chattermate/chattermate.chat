@@ -93,8 +93,28 @@ def test_a_visitor_uploads_and_takes_back_a_file(client, db, test_widget, sessio
     assert db.query(FileAttachment).count() == 0
 
 
-def test_files_wait_for_a_person_to_reply(client, test_widget, session, auth):
+def test_the_ai_alone_takes_no_files(client, test_widget, session, auth):
     assert _upload(client, test_widget, session, auth).status_code == 403
+
+
+def test_a_chat_waiting_for_a_person_takes_no_files(client, db, test_widget, session, auth):
+    session.status = SessionStatus.TRANSFERRED
+    db.commit()
+    assert _upload(client, test_widget, session, auth).status_code == 403
+
+
+def test_a_person_who_joined_takes_files_before_replying(client, db, test_widget, test_user, session, auth):
+    """The widget offers files as soon as a teammate joins."""
+    session.user_id = test_user.id
+    db.commit()
+    assert _upload(client, test_widget, session, auth).status_code == 201
+
+
+def test_a_closed_chat_takes_no_files_whoever_held_it(client, db, test_widget, test_user, session, auth):
+    session.user_id = test_user.id
+    session.status = SessionStatus.CLOSED
+    db.commit()
+    assert _upload(client, test_widget, session, auth).status_code == 409
 
 
 def test_an_agent_that_takes_no_files_gets_none(client, db, test_widget, test_agent, session, person_replied, auth):
