@@ -49,7 +49,7 @@ describe('widget fonts', () => {
     loadWidgetFonts('"Open Sans", sans-serif', ready)
     loadWidgetFonts('Open Sans', vi.fn())
     expect(sheets().filter((h) => h === familyHref('Open Sans'))).toHaveLength(1)
-    expect(familyHref('Open Sans')).toBe('https://fonts.googleapis.com/css2?family=Open+Sans&display=swap')
+    expect(familyHref('Open Sans')).toBe('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;500;600;700&display=swap')
     expect(load).toHaveBeenCalledWith('1em "Open Sans"')
     await flush()
     expect(ready).toHaveBeenCalledOnce()

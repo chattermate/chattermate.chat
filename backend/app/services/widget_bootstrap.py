@@ -33,7 +33,7 @@ from app.core.security import create_conversation_token
 from app.models.agent import Agent
 from app.models.widget import Widget
 from app.repositories.widget import WidgetRepository
-from app.services import conversation_token, launcher, widget_language, widget_plan, widget_ui
+from app.services import conversation_token, launcher, reply_ui, widget_language, widget_plan, widget_ui
 from app.services.visitor_attachments import added_file_kinds
 from app.services.widget_help_center import widget_help_center_url
 from app.services.widget_presence import widget_presence
@@ -168,6 +168,7 @@ def launcher_look(db: Session, widget: Widget, accept_language: Optional[str] = 
         "widget_display": metadata.get('widget_display'),
         "launcher": metadata.get(launcher.LAUNCHER_KEY),
         "launcher_logo_url": logo_url,
+        "layer_window": reply_ui.window_size(db, agent),
         "copy": widget_language.loader_words(widget_language.visitor_pack(db, agent, accept_language)),
     }
 
@@ -234,4 +235,7 @@ async def initial_data(db: Session, session: WidgetSession, accept_language: Opt
         "planFeatures": widget_plan.features(db, agent.organization_id, widget_plan.PAGE_FEATURES),
         # The words for a language other than English (None: English)
         "language": widget_language.visitor_pack(db, agent, accept_language),
+        # What the chat UI layer starts with (None: no layer, or nothing to say)
+        "layer": reply_ui.page_data(db, agent),
+        "layerWindow": reply_ui.window_size(db, agent),
     }

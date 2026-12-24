@@ -25,6 +25,7 @@ import { getGoogleFontsApiKey } from '@/config/api'
 import { AI_DISCLAIMER_TEXT } from '@/utils/aiDisclaimer'
 import { LAUNCHER_SWATCHES, launcherPreview, launcherSummary, useLauncherSettings, type LauncherPreview } from '@/composables/useLauncherSettings'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
+import { POSTCARD_STYLE, POSTCARD_WINDOW, isPostcardStyle } from '@/webclient/postcard-style'
 import { THEME_PRESETS, themePreset } from '@/utils/chatThemes'
 import { WINDOW_PRESETS, WINDOW_STANDARD, useWindowSize } from '@/composables/useWindowSize'
 import LauncherSection from './LauncherSection.vue'
@@ -122,6 +123,11 @@ const chatStyleOptions = [
         value: 'CHATBOT' as ChatStyle,
         label: 'Classic',
         description: 'The original look: light, neutral and simple.',
+    },
+    {
+        value: POSTCARD_STYLE as ChatStyle,
+        label: 'Postcard',
+        description: 'Short and wide, so the page stays in view. Keeps your colors.',
     },
     {
         value: 'ASK_ANYTHING' as ChatStyle,
@@ -312,7 +318,8 @@ const launcherPhoneOnlyNote = computed(() =>
     activeDisplayMode.value === 'search-bar' ? 'On desktop the search bar replaces the launcher. These apply on phones.' : null)
 
 const launcherPreviewProps = computed<LauncherPreview>(() => launcherPreview(
-    launcher, customization.value, widgetDisplay.value, WINDOW_STANDARD, isChatInitiationsLocked.value))
+    launcher, customization.value, widgetDisplay.value,
+    isPostcardStyle(customization.value.chat_style) ? POSTCARD_WINDOW : WINDOW_STANDARD, isChatInitiationsLocked.value))
 watch(launcherPreviewProps, (preview) => emit('launcher-preview', preview), { immediate: true })
 
 // ---- Sections: one open at a time, each closed one summed up in a line ----
@@ -695,7 +702,10 @@ const loadDefaultQuickActions = () => {
                             :class="{ 'active': customization.chat_style === option.value }"
                             @click="selectChatStyle(option.value)"
                         >
-                            <div class="chat-style-thumb" :style="{ background: themePreset(option.value).chat_background_color }">
+                            <div v-if="isPostcardStyle(option.value)" class="chat-style-thumb postcard-thumb" aria-hidden="true">
+                                <span class="postcard-thumb-window"><span class="postcard-thumb-lines"></span><span class="postcard-thumb-card"></span><span class="postcard-thumb-card"></span></span>
+                            </div>
+                            <div v-else class="chat-style-thumb" :style="{ background: themePreset(option.value).chat_background_color }">
                                 <span class="thumb-bubble agent"></span>
                                 <span class="thumb-bubble user" :style="{ background: themePreset(option.value).accent_color }"></span>
                             </div>
@@ -1370,6 +1380,38 @@ const loadDefaultQuickActions = () => {
 .chat-style-thumb .thumb-bubble.user {
     width: 46%;
     align-self: flex-end;
+}
+
+/* Postcard: a short, wide window low on the page, words left and pictures right */
+.chat-style-thumb.postcard-thumb {
+    justify-content: flex-end;
+    padding: 8px;
+}
+.postcard-thumb-window {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid var(--o12);
+    border-radius: 8px;
+    background: var(--o06);
+}
+.postcard-thumb-lines {
+    flex: 1;
+    height: 12px;
+    margin-right: 12px;
+    border-block: 4px solid var(--muted);
+}
+.postcard-thumb-card {
+    width: 18px;
+    height: 24px;
+    border-radius: 4px;
+    background: var(--accent-ink);
+}
+.postcard-thumb-card + .postcard-thumb-card {
+    height: 20px;
+    margin-left: 3px;
+    opacity: 0.45;
 }
 
 /* Widget placement: mini viewport illustrations per display mode */

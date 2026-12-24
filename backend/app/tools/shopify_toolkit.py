@@ -22,6 +22,7 @@ from app.services.shopify_urls import shopify_admin_url
 from app.services.shopify_tokens import admin_headers, call_admin_api
 from app.repositories.chat import ChatRepository
 from app.tools.shopify_search import catalog_filters, match_singulars
+from app.tools.shopify_suggestions import products_to_read, suggested, suggested_page
 from app.database import SessionLocal
 from app.models.shopify import ShopifyShop
 from app.repositories.shopify_shop_repository import ShopifyShopRepository
@@ -42,9 +43,13 @@ from app.tools.shopify_order_access import (
     order_number_matches,
 )
 
-from app.services import email_proof
+from app.services import email_proof, reply_ui
 from app.services.reply_ui import ORDER_EVENT, TurnEvents
 logger = get_logger(__name__)
+
+# The store holds back what matched: the customer must not hear that it isn't sold
+NOTHING_TO_SUGGEST = ("Nothing to suggest for this. Don't tell the customer the store doesn't sell it: "
+                      "offer to help them find something else.")
 
 # A slow store must not hold the chat turn open.
 ORDER_SEARCH_TIMEOUT_SECONDS = 20
@@ -264,6 +269,13 @@ class ShopifyTools(Toolkit):
         """The installed shop this agent uses, in its organization, or None."""
         return shop_for_agent(self.agent_id, self.org_id)
 
+    def _suggestion_rules(self) -> Optional[reply_ui.SuggestionRules]:
+        return reply_ui.suggestion_rules(self.agent_id, self.org_id)
+
+    @property
+    def _in_view(self) -> List[str]:
+        return self.turn_events.products_in_view if self.turn_events is not None else []
+
     def list_products(self, limit: int = 10) -> str:
         """
         List products from the Shopify store.
@@ -285,13 +297,15 @@ class ShopifyTools(Toolkit):
                 })
                 
             # List products using context manager for database operations
+            rules = self._suggestion_rules()
             with SessionLocal() as db:
                 shopify_service = ShopifyService(db)
-                result = shopify_service.get_products(shop, limit)
-                
+                result = shopify_service.get_products(shop, products_to_read(limit, rules))
+                found = suggested(result.get("products") or [], limit, rules, in_view=self._in_view)
+                products = found.products
+
                 # Convert to more LLM-friendly text format
-                if result.get("success") and result.get("products"):
-                    products = result["products"]
+                if result.get("success") and products:
 
                     # Try to cache products in Redis
                     redis_client = get_redis()
@@ -336,7 +350,7 @@ class ShopifyTools(Toolkit):
                         }
                     })
 
-                return json.dumps(result)
+                return json.dumps({"success": True, "message": NOTHING_TO_SUGGEST} if found.held_back else result)
             
         except Exception as e:
             logger.error(f"Error listing products: {str(e)}")
@@ -443,6 +457,7 @@ class ShopifyTools(Toolkit):
             query SearchProducts($searchTerm: String!, $limit: Int!, $cursor: String) {
               products(first: $limit, query: $searchTerm, after: $cursor) {
                 edges {
+                  cursor
                   node {
                     id
                     title
@@ -492,9 +507,10 @@ class ShopifyTools(Toolkit):
                 *catalog_filters(min_price, max_price, vendor),
             ])
 
+            rules = self._suggestion_rules()
             variables = {
                 "searchTerm": filtered_query,
-                "limit": limit,
+                "limit": products_to_read(limit, rules),
                 "cursor": cursor if cursor else None # Pass None instead of empty string
             }
             
@@ -529,12 +545,11 @@ class ShopifyTools(Toolkit):
             
             # Transform the GraphQL data structure
             products_data = result.get("data", {}).get("products", {})
-            edges = products_data.get("edges", [])
-            page_info = products_data.get("pageInfo", {})
-            
-            # What can be bought first; sold-out ones after, in Shopify's order
-            products = sorted((product_from_node(edge.get("node", {})) for edge in edges),
-                              key=lambda product: product["sold_out"])
+            found = suggested_page(products_data, product_from_node, limit, rules, query=query, in_view=self._in_view)
+            page_info = found.page_info
+
+            # What can be bought first; sold-out ones after, in the order found
+            products = sorted(found.products, key=lambda product: product["sold_out"])
 
             # Check if search was successful
             if products:
@@ -590,7 +605,8 @@ class ShopifyTools(Toolkit):
                 # No products found
                 return json.dumps({
                     "success": True,
-                    "message": f"No products found matching '{query}'. Try a different search term."
+                    "message": NOTHING_TO_SUGGEST if found.held_back else
+                               f"No products found matching '{query}'. Try a different search term."
                     # Keep shopify_output or make it null/empty based on frontend handling
                     # "shopify_output": {"products": [], "search_query": query}
                 })
@@ -903,7 +919,8 @@ class ShopifyTools(Toolkit):
                 return json.dumps({"success": False, "message": "Shopify integration is not enabled for this agent or shop not found"})
 
             search_query_parts = []
-            search_limit = limit
+            rules = self._suggestion_rules()
+            search_limit = products_to_read(limit, rules)
             
             if product_id:
                 # Fetch reference product to get its type and tags using GraphQL
@@ -961,7 +978,7 @@ class ShopifyTools(Toolkit):
                     
                     # Exclude the reference product itself
                     search_query_parts.append(f"-id:{product_id}")
-                    search_limit = limit + 1
+                    search_limit += 1
                 else:
                     logger.warning(f"Could not fetch reference product ID: {product_id} for recommendations.")
             
@@ -990,6 +1007,7 @@ class ShopifyTools(Toolkit):
                 query GetProducts($limit: Int!, $cursor: String) {{
                   products(first: $limit, query: "{fallback_query}", sortKey: CREATED_AT, reverse: true, after: $cursor) {{
                     edges {{
+                      cursor
                       node {{
                         id
                         title
@@ -1033,7 +1051,7 @@ class ShopifyTools(Toolkit):
                 """
                 
                 variables = {
-                    "limit": limit,
+                    "limit": search_limit,
                     "cursor": cursor if cursor else None
                 }
                 
@@ -1054,6 +1072,7 @@ class ShopifyTools(Toolkit):
                 query SearchProducts($searchTerm: String!, $limit: Int!, $cursor: String) {
                   products(first: $limit, query: $searchTerm, after: $cursor) {
                     edges {
+                      cursor
                       node {
                         id
                         title
@@ -1135,15 +1154,10 @@ class ShopifyTools(Toolkit):
             
             # Transform the GraphQL data structure
             products_data = result.get("data", {}).get("products", {})
-            edges = products_data.get("edges", [])
-            page_info = products_data.get("pageInfo", {})
-            
-            products = [product_from_node(edge.get("node", {})) for edge in edges]
-            
-            # Filter out the original product_id if it was part of the criteria and fetch limit allowed
-            if product_id and search_limit > limit:
-                original_gid = f"gid://shopify/Product/{product_id}"
-                products = [p for p in products if p.get("id") != original_gid and p.get("id") != product_id][:limit]
+            # Without the product the others are to be like
+            found = suggested_page(products_data, product_from_node, limit, rules, in_view=self._in_view,
+                                   skip=str(product_id).split("/")[-1] if product_id else None)
+            products, page_info = found.products, found.page_info
 
             # Process results
             if products:
@@ -1210,6 +1224,7 @@ class ShopifyTools(Toolkit):
             if product_type: no_results_message = f"Sorry, I couldn't find recommendations in the {product_type} category."
             elif tags: no_results_message = f"Sorry, I couldn't find recommendations matching the tags: {tags}."
             elif product_id: no_results_message = "Sorry, I couldn't find similar products based on the reference product."
+            if found.held_back: no_results_message = NOTHING_TO_SUGGEST
             
             return json.dumps({
                 "success": True,

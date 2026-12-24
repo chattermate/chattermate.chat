@@ -94,7 +94,10 @@ from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
 from app.services.host_events import event_replies, events_with_message_context
 from app.services.reply_turns import wait_for_reply, writing_reply
+from app.services.message_about import about_attributes, named_about, set_about
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
+from app.services.turn_context import TurnInput, with_turn_context
+from app.services.turn_context import collect as collect_turn_context
 from app.services.reply_limits import refuse_over_reply_limit
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
@@ -535,7 +538,10 @@ async def handle_widget_chat(sid, data):
             return
 
         session_id = session['session_id']
-        
+        # What it is about, when the visitor picked something. Read before the database
+        # is, since the store may be asked for the product's title
+        about = await named_about(session, data.get('about'))
+
         # Upload files if provided
         uploaded_files = []
         uploader = Uploader(org_id, customer_id=customer_id)
@@ -636,6 +642,10 @@ async def handle_widget_chat(sid, data):
             session[PAGE_SESSION_KEY] = page
         else:
             session.pop(PAGE_SESSION_KEY, None)
+        # For this reply, and stored with the message
+        set_about(session, about)
+        # Read once: the visitor's next message can replace it in the session while this one waits
+        message_attributes = about_attributes(session)
 
         # A human-only agent answers nothing: no model, no workflow, and no
         # transfer either — the chat was never with the AI, so there is nothing
@@ -722,6 +732,10 @@ async def handle_widget_chat(sid, data):
             # rather than hold it through the call
             release_connection(db)
             with writing_reply(session_id):
+                # What an extension knows about this moment (the visitor's shared screen)
+                agent_kwargs = with_turn_context(agent_kwargs, await collect_turn_context(TurnInput(
+                    session_id=session_id, org_id=str(org_id), agent_id=str(session['agent_id']),
+                    customer_id=str(customer_id), message=message)))
                 chat_agent = await create_widget_agent(agent_kwargs)
                 try:
                     # Get response from ai agent (this already handles end chat internally)
@@ -730,7 +744,8 @@ async def handle_widget_chat(sid, data):
                         session_id=chat_agent.agent.session_id,
                         org_id=org_id,
                         agent_id=session['agent_id'],
-                        customer_id=customer_id)
+                        customer_id=customer_id,
+                        user_attributes=message_attributes)
                 finally:
                     await chat_agent.safe_cleanup_mcp_tools()
             if isinstance(response, PausedTurn):
@@ -751,6 +766,7 @@ async def handle_widget_chat(sid, data):
                 "organization_id": org_id,
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
@@ -829,6 +845,7 @@ async def handle_widget_chat(sid, data):
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
                 "user_id": active_session.user_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
@@ -852,7 +869,8 @@ async def handle_widget_chat(sid, data):
                     'transfer_to_human': False,
                     'session_id': session_id,
                     'created_at': timestamp,
-                    'attachments': attachments_data if attachments_data else None
+                    'attachments': attachments_data if attachments_data else None,
+                    'attributes': message_attributes,
                 }, room=user_room, namespace='/agent')
 
             # Emit to both session room and user's personal room
@@ -863,7 +881,8 @@ async def handle_widget_chat(sid, data):
                 'transfer_to_human': False,
                 'session_id': session_id,
                 'timestamp': timestamp,
-                'attachments': attachments_data if attachments_data else None
+                'attachments': attachments_data if attachments_data else None,
+                'attributes': message_attributes,
             }, room=session_id, namespace='/agent')    
             if not team_paged:
                 await notify_customer_message(db, active_session, user_msg, reopened=reopened)
@@ -879,6 +898,7 @@ async def handle_widget_chat(sid, data):
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
                 "user_id": active_session.user_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
@@ -902,7 +922,8 @@ async def handle_widget_chat(sid, data):
                     'transfer_to_human': False,
                     'session_id': session_id,
                     'created_at': timestamp,
-                    'attachments': attachments_data if attachments_data else None
+                    'attachments': attachments_data if attachments_data else None,
+                    'attributes': message_attributes,
                 }, room=user_room, namespace='/agent')
 
 
@@ -914,7 +935,8 @@ async def handle_widget_chat(sid, data):
                 'transfer_to_human': False,
                 'session_id': session_id,
                 'timestamp': timestamp,
-                'attachments': attachments_data if attachments_data else None
+                'attachments': attachments_data if attachments_data else None,
+                'attributes': message_attributes,
             }, room=session_id, namespace='/agent')    
 
             # Nothing is going to answer this on its own, so acknowledge once —

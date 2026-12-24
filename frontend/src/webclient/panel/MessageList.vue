@@ -74,7 +74,7 @@ defineExpose({ follow, scrollToBottom, remember, restore })
         :aria-busy="loadingHistory"
         @scroll.passive="onScroll"
     >
-        <div ref="content" class="cm-thread__content">
+        <div ref="content" class="cm-thread__content" data-cm-content>
             <JourneyPlan v-if="journeyProgress" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
 
             <template v-for="(message, index) in messages" :key="index">
@@ -122,6 +122,8 @@ defineExpose({ follow, scrollToBottom, remember, restore })
     flex-direction: column;
 }
 .cm-thread {
+    /* Holds the hidden labels in the messages, or they spill out and the panel scrolls too */
+    position: relative;
     flex-grow: 1;
     min-height: 0;
     overflow-y: auto;

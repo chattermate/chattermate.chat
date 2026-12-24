@@ -68,7 +68,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Widget install | Enterprise: the Widget tab's "Copy prompt for my AI builder" carries this widget's snippet; "What gets copied" stays closed until asked for. Open source: no prompt | `specs/widget/ai-install-prompt.spec.ts` | P2 | ✅ |
 | Widget chat | First authorization answer lost (socket gets the anonymous token) → widget authorizes again and chats | `specs/widget/widget-chat.spec.ts` | P1 | ✅ |
 | Widget chat | A visitor whose token runs out (`@slow`) or is revoked (`@redis`) while the page is open gets the chat back when the connection drops: the refused reconnect authorizes again, once, for a live token instead of retrying the dead one | `specs/widget/token-lapse.spec.ts` | P1 | ✅ |
-| Widget chat | Email-first agent (gate → chat, person recorded), Ask anything panel, lead capture with no email asked — each also with the first authorization lost | `specs/widget/chat-styles.spec.ts` | P1 | ✅ |
+| Widget chat | Email-first agent (gate → chat, person recorded), Ask anything panel, lead capture with no email asked — each also with the first authorization lost; the Postcard style's short, wide window, and one scrollbar in a long chat | `specs/widget/chat-styles.spec.ts` | P1 | ✅ |
 | Widget chat | Agent wraps up → customer rates the chat → rating stored against the agent | `specs/widget/rating.spec.ts` | P1 | ✅ |
 | Widget chat | Reply buttons on: AI offers buttons, a tap answers and they go at once; off: no buttons | `specs/widget/reply-buttons.spec.ts` | P2 | ✅ |
 | Widget chat | A second browser that types a customer's email gets its own empty conversation (the owner keeps theirs), can't rename them or make them a lead, and an address claimed before its owner signs in yields none of their chats | `specs/widget/conversation-ownership.spec.ts` | P1 | ✅ |
@@ -93,6 +93,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Knowledge | A website still being read is listed once, marked as crawling, and answered from its first pages | `specs/knowledge/knowledge-learning.spec.ts` | P1 | ✅ |
 | Knowledge | A website whose server is down (CDN 522) is crawled for real, fails with "is down right now" on the source, and none of the CDN's error page becomes knowledge | `specs/knowledge/knowledge-site-down.spec.ts` | P1 | ✅ |
 | Knowledge | An agent with no knowledge warns and links an org source from the warning; removing an agent's last source warns it will have none left; the Knowledge page asks which agent a source is for, and tags one added for none | `specs/knowledge/knowledge-agent-linking.spec.ts` | P1 | ✅ |
+| Agents | The agent list shows where each agent answers: the website chat and every channel connected to it | `specs/agents/agent-channels.spec.ts` | P3 | ✅ |
 | AI config | Rejected key is reported (exact message) and agents keep working; the saved key is the one used | `specs/settings/ai-config.org.spec.ts` | P1 | ✅ |
 | Tickets | AI opens a ticket → listed → agent changes status | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |
 | Tickets | Resolving tells the customer in their chat | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |

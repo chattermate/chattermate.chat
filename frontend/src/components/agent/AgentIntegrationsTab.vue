@@ -17,6 +17,7 @@ limitations under the License.
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue'
 import { checkShopifyConnection } from '@/services/shopify'
+import { shopifyAppUrl } from '@/utils/shopifyAdmin'
 import channelsService, { type ChannelAccount } from '@/services/channels'
 import { useUpgradePlan } from '@/composables/useUpgradePlan'
 import LockedNote from '@/components/common/LockedNote.vue'
@@ -278,7 +279,6 @@ const fetchShopifyStatus = async () => {
     const data = await checkShopifyConnection()
     shopifyConnected.value = data.connected
     shopifyShopDomain.value = data.shop_domain || ''
-    console.log('Shopify connection status:', data)
   } catch (error) {
     console.error('Error checking Shopify connection:', error)
     shopifyConnected.value = false
@@ -466,13 +466,16 @@ onMounted(async () => {
           >
             Connect
           </router-link>
-          <router-link
+          <a
             v-else
-            to="/settings/integrations"
+            :href="shopifyAppUrl(shopifyShopDomain)"
+            target="_blank"
+            rel="noopener"
             class="connect-btn"
+            title="Open ChatterMate in your Shopify admin"
           >
             Manage
-          </router-link>
+          </a>
         </div>
         <div v-if="shopifyConnected" class="ticket-toggle">
           <div class="toggle-header">

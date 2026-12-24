@@ -9,6 +9,9 @@ import { frameBase } from './loader/frameAddress.js'
 import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
+import { openingWindow } from './loader/layerWindow.js'
+import { layerSheetCss } from './loader/layerSheet.js'
+import { actionCardCss } from './loader/actionCardCss.js'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
@@ -117,7 +120,9 @@ import {
     hasOpened: false, // whether the visitor has opened the chat at least once
     panel: { ...DEFAULT_FRAME }, // How the frame asks to be framed (pickPanelLook)
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
+    layerWindow: null, // The size the Postcard style or a chat UI layer opens the corner window at (layerWindow.js)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
+    cardId: 'chattermate-card', // A chat UI layer's card by the launcher (actionCard.js)
     // The loader's words in the widget's language (loaderCopy.js), from its look
     copy: { ...ENGLISH_LOADER_COPY },
   }
@@ -264,6 +269,7 @@ import {
   function applyLook(look) {
     if (isValidHexColor(look.chat_bubble_color)) config.chatBubbleColor = look.chat_bubble_color
     config.panel = pickPanelLook(look.panel)
+    config.layerWindow = openingWindow(look)
     if (typeof look.chat_style === 'string') config.chatStyle = look.chat_style
     // The frame page's early look has words only for a language other than English;
     // the widget's own update always has them
@@ -412,7 +418,12 @@ import {
   }, (function () { try { return window.sessionStorage } catch (e) { return null } })())
   // The chat UI layer's side on the page ("Add to cart" on a Shopify storefront),
   // when the build has one (scripts/widget-ext.ts). Sent only once the widget is listening.
-  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame) : null
+  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame, {
+    isOpen: function () { return !!controller && controller.isOpen() },
+    open: function () { if (controller) controller.open() },
+    showCard: function (card) { return !!panelHost && panelHost.showCard(card) },
+    hideCard: function () { if (panelHost) panelHost.hideCard() },
+  }) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
   // origin - which is only known once it says hello, so until then hello is all it
@@ -1241,20 +1252,22 @@ import {
       #${config.buttonId}, #${config.buttonId}.mobile-closed { display: none !important; }
       `}
     `
-    style.textContent += panelCss(
-      { button: config.buttonId, container: config.containerId, peek: config.peekId },
-      {
-        mode,
-        side,
-        floating: isFloatingWindow(),
-        sizeIsExplicit,
-        dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
-        peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
-        sideOffset: config.launcherRight || 20,
-        zIndex: config.zIndex,
-      },
-      config.panel,
-    )
+    const layout = {
+      mode,
+      side,
+      floating: isFloatingWindow(),
+      sizeIsExplicit,
+      layerWindow: config.layerWindow,
+      dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
+      peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
+      sideOffset: config.launcherRight || 20,
+      zIndex: config.zIndex,
+    }
+    style.textContent += panelCss({ button: config.buttonId, container: config.containerId, peek: config.peekId }, layout, config.panel)
+    if (pageExtension) style.textContent += actionCardCss({ button: config.buttonId, card: config.cardId }, layout, config.panel)
+    if (opensAsSheet()) {
+      style.textContent += layerSheetCss({ container: config.containerId, backdrop: config.backdropId }, config.layerWindow.height, config.zIndex)
+    }
     style.textContent += shellCss(config.containerId, { accent: config.chatBubbleColor, elevation: config.panel.elevation, palette: isAskAiModal() })
     syncPanelClasses()
     // Remove existing style if it exists
@@ -1285,6 +1298,12 @@ import {
   function isFloatingWindow() {
     const mode = config.displayMode
     return mode !== 'sidebar-left' && mode !== 'sidebar-right' && !isAskAiModal()
+  }
+
+  // On a phone a chat UI layer's opening comes from the bottom, unless the site has
+  // said itself how the chat opens there (mobileMode).
+  function opensAsSheet() {
+    return isFloatingWindow() && !!config.layerWindow && !!config.layerWindow.phone && !devOverrides.mobileMode
   }
 
   // Run `cb` once the launcher is visible: now, if it already is.
@@ -1545,7 +1564,9 @@ import {
       post: postToFrame,
       canAnnounce: function () { return widgetMounted },
       canExpand: function () { return isFloatingWindow() && !isMobileDevice() },
+      canFitContent: function () { return isMobileDevice() ? opensAsSheet() : isFloatingWindow() && !sizeIsExplicit.height },
       isPhone: isMobileDevice,
+      opensAsSheet: opensAsSheet,
     })
     panelHost = panel
     panel.sync()
@@ -1579,6 +1600,7 @@ import {
     function showStartingState() {
       const waiting = widgetStarting && isOpen
       button.classList.toggle('loading', waiting)
+      container.classList.toggle('cm-starting', waiting)
       if (waiting) openShell.show()
       else openShell.hide()
     }
@@ -1617,7 +1639,7 @@ import {
 
       // The peek fades as the panel grows, so it seems to turn into it.
       panel.toggled(isOpen)
-
+      if (pageExtension && pageExtension.toggled) pageExtension.toggled(isOpen)
 
       // Handle mobile button visibility
       if (isMobileDevice()) {
@@ -1949,11 +1971,13 @@ import {
       iframe.className = 'chattermate-iframe'
       // Screen readers announce a frame by its title.
       iframe.title = config.copy.chat
-      // A srcdoc frame inherited this from the page; a real frame must be granted it.
+      // A srcdoc frame inherited these from the page; a real frame must be granted them.
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
-      // The last two are for videos in the chat: full screen, and one press to play.
-      iframe.setAttribute('allow', 'clipboard-write *; fullscreen *; autoplay *')
+      // Clipboard for Copy; screen and microphone only when the visitor shares
+      // them (the browser asks them each time). The last two are for videos in the
+      // chat: full screen, and one press to play.
+      iframe.setAttribute('allow', 'clipboard-write *; display-capture *; microphone *; fullscreen *; autoplay *')
       watchForPolicyRefusal(src, generation)
       iframe.src = src
       iframe.addEventListener('load', function () {
@@ -1990,6 +2014,7 @@ import {
       }
       widgetMounted = true
       setWidgetStarting(false)
+      if (config.layerWindow) panel.settle()
       focusChatOpenedEarly()
       // Developer display overrides, known now. Dashboard defaults merge later; the
       // CUSTOMIZATION_UPDATE reply re-sends the final values.
@@ -2271,7 +2296,7 @@ import {
       peekTimeoutId = setTimeout(() => {
         peekTimeoutId = null
         if (isDestroyed || isOpen || !shouldShowInitiation()) return
-        if (panel.show('', getRandomInitiationMessage())) markInitiationShown()
+        if (panel.greet(getRandomInitiationMessage())) markInitiationShown()
       }, PEEK_DWELL_MS)
     })
 

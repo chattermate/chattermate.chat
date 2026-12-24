@@ -62,7 +62,7 @@ const baseController = () => ({
     quickActions: ref<string[]>([]),
     welcomeMessageText: ref(''),
     hostVisible: ref(true),
-    hostCapabilities: ref<HostCapabilities>({ expand: false, backdrop: false, navigate: false, swipe: false }),
+    hostCapabilities: ref<HostCapabilities>({ expand: false, backdrop: false, navigate: false, swipe: false, contentHeight: false, sheet: false }),
     themeVars: ref<Record<string, string>>({}),
     containerStyles: ref<Record<string, string>>({}),
     useAskAiPanel: ref(false),

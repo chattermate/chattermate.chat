@@ -68,16 +68,9 @@ api.interceptors.request.use(
     // the app moves to, even once the address no longer has those params.
     const app = embeddedShopifyApp()
 
-    // Shopify endpoints, and the agent and chat ones the embedded app shares
-    const isShopifyEndpoint =
-      config.url?.includes('/shopify/') ||
-      config.url?.endsWith('/shopify') ||
-      config.url?.includes('/agent/') ||
-      config.url?.includes('/chats/')
-
     await refreshIfExpired(config.url)
 
-    if (app && isShopifyEndpoint && getSessionToken) {
+    if (app && takesSessionToken(config.url) && getSessionToken) {
       try {
         const token = await getSessionToken(app)
         if (token) {
@@ -93,6 +86,10 @@ api.interceptors.request.use(
   },
   (error) => Promise.reject(error),
 )
+
+/** Shopify endpoints, and the agent and chat ones the embedded app shares. */
+const takesSessionToken = (url = ''): boolean =>
+  url.includes('/shopify/') || url.endsWith('/shopify') || url.includes('/agent/') || url.includes('/chats/')
 
 /** The App Bridge app when this page runs inside Shopify admin, else null. */
 function embeddedShopifyApp(): unknown {
@@ -194,8 +191,9 @@ api.interceptors.response.use(
     // error (or asks to reopen the app) rather than leaving for our login.
     if (error.response?.status === 401 && embeddedShopifyApp()) {
       // Session tokens are kept for their minute: one refused (a device clock
-      // far off) is dropped and the request tried once more with a new one
-      if (originalRequest && forgetSessionToken && !originalRequest._shopifyRetry) {
+      // far off) is dropped and the request tried once more with a new one.
+      // A call that never carries it says nothing about it
+      if (originalRequest && takesSessionToken(originalRequest.url) && forgetSessionToken && !originalRequest._shopifyRetry) {
         originalRequest._shopifyRetry = true
         forgetSessionToken()
         return api(originalRequest)

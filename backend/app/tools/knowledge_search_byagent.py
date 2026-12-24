@@ -30,6 +30,8 @@ from agno.vectordb.pgvector import PgVector, SearchType
 from app.knowledge.embedder import get_embedder
 from uuid import UUID
 
+# What the model reads when the search itself broke, which is not "nothing found"
+SEARCH_FAILED = "Error searching knowledge base."
 NO_RESULTS = "No relevant information found in the knowledge base."
 NO_FURTHER_RESULTS = (
     "No further results for this topic in the knowledge base beyond what earlier "
@@ -179,7 +181,7 @@ class KnowledgeSearchByAgent(Toolkit):
         except Exception as e:
             logger.error(f"Error searching knowledge base: {str(e)}")
             logger.error(f"Full traceback: {traceback.format_exc()}")
-            return "Error searching knowledge base."
+            return SEARCH_FAILED
 
     def _page_context(self, db, hits: List[_Hit]) -> Tuple[List[_Hit], Dict[str, _Hit]]:
         """Context for each hit on a chunked page, fetched in one query.

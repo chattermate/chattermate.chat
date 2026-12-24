@@ -38,9 +38,12 @@ import ConversationEnded from './ConversationEnded.vue'
 import PreviewModal from './PreviewModal.vue'
 import HistoryScreen from './history/HistoryScreen.vue'
 import PastConversation from './history/PastConversation.vue'
-import { uiLayer } from '../ui-layer'
+import { layerOpensChat, uiLayer } from '../ui-layer'
+import { isPostcardStyle } from '../postcard-style'
 import { usePanelVisibility } from '../../composables/usePanelVisibility'
 import { usePanelActivity, usePanelCascade, usePanelExpand } from '../../composables/usePanelHostMotion'
+import { useContentHeight } from '../../composables/useContentHeight'
+import { usePhoneSheet } from '../../composables/usePhoneSheet'
 import { postToHost } from '../host-bridge'
 import { widgetLanguage } from '../widget-language'
 // The shared widget surface first (markdown, message rows, header name); the panel's own rules build on it
@@ -51,6 +54,7 @@ import '../widget-panel-answers.css'
 import '../widget-panel-history.css'
 import '../widget-panel-composer.css'
 import '../widget-panel-start.css'
+import '../widget-panel-postcard.css'
 import '../widget-panel-cards.css'
 import '../widget-panel-screens.css'
 import '../widget-panel-shared.css'
@@ -62,7 +66,7 @@ const {
     showLandingPage, landingPageData, showFullScreenForm, fullScreenFormData, awaitingEmail,
     shouldShowNewConversationOption, newChatArmed, canStartNewChat, startingNewChat, newChatError,
     messages, loadingHistory, loading, shownPrompt, journeyProgress, pendingConfirm, replyChips,
-    awaitingHistory, hostCapabilities, history,
+    awaitingHistory, hostCapabilities, history, heldForEmail,
 } = ctrl
 
 // The loader's motion: the open cascade, the expand, the working dot while hidden.
@@ -92,7 +96,8 @@ watch(awaitingEmail, (awaiting, wasAwaiting) => {
 })
 
 const { report, focusIfShown } = usePanelVisibility(ctrl.hostVisible, {
-    focus: focusField,
+    // A sheet shows what can be tapped first: a keyboard would cover it
+    focus: () => { if (!isSheet.value) focusField() },
     onHide: () => list.value?.remember(),
     onShow: () => list.value?.restore(),
 })
@@ -122,11 +127,47 @@ const showComposer = computed(() => !shouldShowNewConversationOption.value)
 const composerTop = uiLayer.composerTop ?? []
 const overlays = uiLayer.overlays ?? []
 
+// The chat UI layer opens the chat itself: the email card then waits for the first
+// message, and the window is as tall as what it shows.
+const layerOpens = computed(layerOpensChat)
+const postcard = computed(() => isPostcardStyle(ctrl.customization.value.chat_style))
+const fitsContent = computed(() => layerOpens.value || postcard.value)
+
 // The start state stands in for the conversation while there is nothing at all to
-// show in it, for every chat style (the Ask Anything welcome included).
-const nothingInThread = computed(() =>
-    messages.value.length === 0 && !loadingHistory.value && !awaitingHistory.value && !loading.value
+// show in it, for every chat style (the Ask Anything welcome included). It waits for
+// a history on its way. The layer's screen, once shown, stays until the history has
+// something: opening the chat asks for it, and what was picked meanwhile must not be lost.
+const historyDue = computed(() => loadingHistory.value || awaitingHistory.value)
+const nothingInThread = computed<boolean>((shown) =>
+    messages.value.length === 0 && (!historyDue.value || (layerOpens.value && shown === true)) && !loading.value
     && !shownPrompt.value && !journeyProgress.value && !pendingConfirm.value && replyChips.value.length === 0)
+
+const showEmailCard = computed(() =>
+    awaitingEmail.value && (!layerOpens.value || !nothingInThread.value || heldForEmail.value))
+watch(showEmailCard, (shown) => {
+    if (!shown || !layerOpens.value || !heldForEmail.value) return
+    // Asked for only now, so an empty field is no mistake yet
+    if (!ctrl.emailInput.value.trim()) ctrl.emailGateError.value = ''
+    nextTick(() => emailCard.value?.focus())
+})
+
+const panelEl = ref<HTMLElement | null>(null)
+const bodyEl = ref<HTMLElement | null>(null)
+const { isSheet, noteFocus } = usePhoneSheet({
+    offered: computed(() => fitsContent.value && hostCapabilities.value.sheet),
+    opening: nothingInThread,
+    visible: ctrl.hostVisible,
+})
+// The short opening is the point of the Postcard style; there is more to see once there is a conversation
+const canExpand = computed(() => hostCapabilities.value.expand && !(postcard.value && nothingInThread.value && !expanded.value))
+useContentHeight({
+    active: computed(() => fitsContent.value && hostCapabilities.value.contentHeight && (isSheet.value || !hostCapabilities.value.sheet)),
+    paused: expanded,
+    opening: nothingInThread,
+    panel: panelEl,
+    body: bodyEl,
+    post: toHost,
+})
 
 // The panel's corners come from the theme, except where the display squares them (sidebars).
 // The display styles' height: 100% resolves against a frame page with no height;
@@ -152,10 +193,10 @@ const rootStyle = computed(() => ({
             <StatusBanner />
             <AskAiSurface />
         </template>
-        <div v-else class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }">
+        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing, 'cm-postcard': postcard }" @focusin="noteFocus">
             <FrontScreen v-if="showBlocked || showWorkflowScreen" :blocked="showBlocked" />
             <template v-else>
-                <PanelHeader :can-expand="hostCapabilities.expand" :expanded="expanded" @expand="toggleExpand" />
+                <PanelHeader :can-expand="canExpand" :expanded="expanded" @expand="toggleExpand" />
                 <StatusBanner />
                 <NewChatConfirm
                     v-if="newChatArmed && canStartNewChat"
@@ -166,8 +207,8 @@ const rootStyle = computed(() => ({
                 />
                 <!-- Scrolls as a whole when the card and the start state outgrow a short
                      panel; the conversation scrolls itself (MessageList). -->
-                <div class="cm-panel__body">
-                    <EmailCard v-if="awaitingEmail" ref="emailCard" />
+                <div ref="bodyEl" class="cm-panel__body">
+                    <EmailCard v-if="showEmailCard" ref="emailCard" />
                     <PastConversation v-if="history.showing && history.viewing" />
                     <HistoryScreen v-else-if="history.showing" />
                     <Transition v-else name="cm-start" mode="out-in">

@@ -757,7 +757,9 @@ export function useWidgetSocket({ panel = false, sendsPage = true }: { panel?: b
             message: newMessage,
             message_type: 'user',
             created_at: new Date().toISOString(),
-            session_id: ''
+            session_id: '',
+            // As a restored message has it
+            ...(extra.about ? { attributes: { about: extra.about } } : {})
         }
         
         // Shown from memory: the previews come with the staged files
