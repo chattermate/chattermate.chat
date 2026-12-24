@@ -365,6 +365,10 @@ class Settings(BaseSettings):
     #                                      reply that answered, never after "I
     #                                      couldn't find that" (agents/lead_ask.py).
     AGENT_LEAD_ASK_AFTER_ANSWER: bool = os.getenv("AGENT_LEAD_ASK_AFTER_ANSWER", "true").lower() == "true"
+    # AGENT_LEAD_DEFERS_TO_INSTRUCTIONS  -> the business's own instructions on when to
+    #                                      ask for contact details win over lead
+    #                                      capture (agents/lead_ask.py).
+    AGENT_LEAD_DEFERS_TO_INSTRUCTIONS: bool = os.getenv("AGENT_LEAD_DEFERS_TO_INSTRUCTIONS", "true").lower() == "true"
     # AGENT_OFFER_TEAM_ONLY_IF_REACHABLE -> only an agent that can hand a chat over
     #                                      offers the team; the others promise no
     #                                      person (agents/reach_the_team.py).

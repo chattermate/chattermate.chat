@@ -49,6 +49,15 @@ LEAD_ASK_OPTIONAL_TIMING = (
     "only getting the email."
 )
 
+# Last word of the lead rules, end-of-chat ones included: they sit after the
+# business's own instructions and outside their fence, so an agent told "only ask
+# for an email once they want a demo" asked everyone (AGENT_LEAD_DEFERS_TO_INSTRUCTIONS)
+LEAD_DEFERS_TO_INSTRUCTIONS = (
+    "\nIf your instructions above say when, whether or how to ask for a name, an email, a phone "
+    "number or other contact details, they win over the LEAD CAPTURE and END CHAT rules: ask only "
+    "when they allow it, and when they do not, never ask and end the chat normally."
+)
+
 
 def ask_blocked_reason(response) -> str | None:
     """Why this reply must not carry a lead ask, or None when it may."""

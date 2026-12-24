@@ -55,7 +55,8 @@ from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
-from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
+from app.agents.lead_ask import (
+    LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_DEFERS_TO_INSTRUCTIONS, place_lead_question)
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
 from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
 from app.agents.guardrail_policy import (
@@ -886,6 +887,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     "declined to share them. When you do end, also generate a closing message in the message "
                     "field, e.g: Thank you for your time. Have a great day!"
                 )
+                if settings.AGENT_LEAD_DEFERS_TO_INSTRUCTIONS:
+                    system_message += LEAD_DEFERS_TO_INSTRUCTIONS
             elif self.agent_data.ask_for_rating:
                 system_message += f"\n{end_chat_with_rating}"
             else:
