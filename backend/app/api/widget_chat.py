@@ -70,7 +70,7 @@ from app.services.human_routing import (
     notify_customer,
 )
 from app.services.host_action_runtime import (
-    finish_expired_turn, offered_actions, replay_open_call, start_paused_turn, waiting_on_page,
+    finish_expired_turn, offered_actions, pass_over_card, replay_open_call, start_paused_turn, waiting_on_page,
 )
 from app.services.ai_access import acknowledge_form, plan_allows_ai, tell_customer_ai_is_off, workflow_may_run
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
@@ -707,8 +707,19 @@ async def handle_widget_chat(sid, data):
 
         # Check if agent uses workflow and no human agent has taken over. A plan
         # without workflows falls through to the normal AI agent below.
-        if (ai_replies_enabled and active_session.workflow_id and active_session.user_id is None
-                and plan_feature_on(db, org_id, WORKFLOW_FEATURE)):
+        uses_workflow = bool(ai_replies_enabled and active_session.workflow_id and active_session.user_id is None
+                             and plan_feature_on(db, org_id, WORKFLOW_FEATURE))
+        ai_answers = (not uses_workflow and ai_replies_enabled and active_session.status == SessionStatus.OPEN
+                      and active_session.user_id is None)
+        # The visitor wrote instead of answering a confirm card: that action did
+        # not run. Whoever answers this message, the card is closed (the widget
+        # has already taken it away); when the AI answers, its reply is finished
+        # first, then this message is answered.
+        if data.get('passed_card') and await pass_over_card(
+                sid, session, data.get('passed_card'), db, resume=ai_answers) and ai_answers:
+            await emit_bot_typing(session_id)
+
+        if uses_workflow:
             await emit_bot_typing(session_id)
             # Handle workflow chat using the dedicated service
             workflow_chat_service = WorkflowChatService(db)
@@ -731,7 +742,7 @@ async def handle_widget_chat(sid, data):
             # below), so it asks for the visitor's contact details too (#536), and
             # from the agent that stored it, so it carries the live handover card.
             chat_agent = workflow_chat_service.reply_agent
-        elif ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None: # open and user has not taken over
+        elif ai_answers: # open and user has not taken over
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.
             if waiting_on_page(db, session_id):

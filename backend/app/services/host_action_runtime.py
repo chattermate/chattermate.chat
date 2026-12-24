@@ -36,13 +36,13 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.agents.chat_agent import ChatResponse
-from app.agents.guardrail_policy import visitor_data_block
 from app.agents.host_actions import server_actions
 from app.agents.host_actions.server_actions import (
     ActionFailed, Approval, Refusal, ServerAction, ServerActionContext,
 )
 from app.agents.host_actions.turns import (
-    RESULT_LABEL, PausedTurn, args_hash, argument_problem, invalid_args_text, result_text,
+    CARD_EXPIRED_TEXT, CARD_PASSED_OVER_TEXT, PausedTurn, args_hash, argument_problem, invalid_args_text,
+    outcome_block, result_text,
 )
 from app.core.encryption import decrypt_value, encrypt_value
 from app.core.config import settings
@@ -135,6 +135,11 @@ def offered_actions(db: Session, session: dict) -> List[AgentAction]:
 
 # --- Pausing and dispatching -------------------------------------------------
 
+def _action_of(call: AgentActionCall, db: Session) -> Optional[AgentAction]:
+    """The declared action a call names; None for a server-run one, or one deleted since."""
+    return AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
+
+
 def _call_args(call: AgentActionCall) -> Dict[str, Any]:
     if not call.args_ciphertext:
         return {}
@@ -166,7 +171,7 @@ async def _dispatch(sid: str, session: dict, call: AgentActionCall, db: Session)
     if server is not None:
         await _ask_for_server_action(sid, session, call, server, db)
         return
-    action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
+    action = _action_of(call, db)
     await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
 
 
@@ -177,7 +182,7 @@ async def _send(sid: str, session: dict, call: AgentActionCall, db: Session) -> 
     if server is not None:
         await _ask_for_server_action(sid, session, call, server, db)
         return
-    action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
+    action = _action_of(call, db)
     problem = argument_problem(action.parameters, _call_args(call)) if action else None
     if problem is None:
         await sio.emit('action_request', _request_payload(call, action, session), to=sid, namespace=WIDGET_NAMESPACE)
@@ -315,8 +320,7 @@ async def _ask_for_server_action(sid: str, session: dict, call: AgentActionCall,
     if isinstance(prepared, Refusal) and prepared.show:
         session[SHOW_KEY] = sorted(set(session.get(SHOW_KEY) or []) | {prepared.show})
         await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
-    text = visitor_data_block(RESULT_LABEL, NOT_OFFERED_TEXT.format(reason=reason),
-                              limit=settings.ACTION_RESULT_MAX_BYTES)
+    text = outcome_block(NOT_OFFERED_TEXT.format(reason=reason))
     await _settle(sid, session, call, ActionCallStatus.ERROR, text,
                   error_code='refused', confirmed=None, db=db)
 
@@ -401,8 +405,20 @@ def _deadline(call: AgentActionCall, action: Optional[AgentAction], sent_at: dat
 
 def _past_deadline(call: AgentActionCall, db: Session) -> bool:
     """True once the page has had all its time to answer a call."""
-    action = AgentActionRepository(db).get(call.agent_id, call.action_id) if call.action_id else None
-    return datetime.now(timezone.utc) >= _deadline(call, action, _sent_at(call, db))
+    return datetime.now(timezone.utc) >= _deadline(call, _action_of(call, db), _sent_at(call, db))
+
+
+def _on_card(call: AgentActionCall, db: Session) -> bool:
+    """True while an open call waits on the visitor's confirm card: every
+    server-run action, and a page action unless it never asks (one deleted
+    since the call was made asks, to be safe), until the visitor approves it
+    and the page starts running it."""
+    if call.confirmed:
+        return False
+    if _server_action(call) is not None:
+        return True
+    action = _action_of(call, db)
+    return action is None or action.confirm != ActionConfirmPolicy.NEVER.value
 
 
 def waiting_on_page(db: Session, session_id: str) -> bool:
@@ -426,11 +442,35 @@ async def finish_expired_turn(sid: str, session: dict, db: Session) -> bool:
     call = repo.open_call(_uuid(session['session_id']))
     if call is None or not _past_deadline(call, db):
         return False
-    text = result_text(ActionCallStatus.ABANDONED)
+    # Most often a card nobody answered: the model must not read that as the app failing
+    text = outcome_block(CARD_EXPIRED_TEXT) if _on_card(call, db) else result_text(ActionCallStatus.ABANDONED)
     if not repo.claim(call, ActionCallStatus.ABANDONED, result_ciphertext=encrypt_value(text)):
         return False
     logger.info(f"Abandoned host action call {call.tool_call_id} (run {call.run_id}); finishing its reply")
     await _after_outcome(sid, session, call, ActionCallStatus.ABANDONED, db, final=True)
+    return True
+
+
+async def pass_over_card(sid: str, session: dict, call_id: Any, db: Session, resume: bool = True) -> bool:
+    """The visitor wrote a message instead of answering the confirm card of
+    the call the reply waits on: it did not run. Close it and, when `resume`
+    (the AI answers this chat), finish that reply with no more actions, so the
+    new message is answered next instead of waiting behind a card. True when
+    this did; only one worker ever does."""
+    wanted = _parse_call_id(call_id)
+    repo = AgentActionCallRepository(db)
+    call = repo.open_call(_uuid(session['session_id'])) if wanted else None
+    # Only the card on screen, and never a call the page is already running
+    if call is None or call.id != wanted or not _on_card(call, db):
+        return False
+    text = outcome_block(CARD_PASSED_OVER_TEXT)
+    if not repo.claim(call, ActionCallStatus.UNANSWERED, result_ciphertext=encrypt_value(text)):
+        return False
+    logger.info(f"Host action call {call.tool_call_id} (run {call.run_id}) passed over by a new message")
+    if resume:
+        await _after_outcome(sid, session, call, ActionCallStatus.UNANSWERED, db, final=True)
+    else:
+        repo.skip_pending(call.run_id)
     return True
 
 
@@ -471,7 +511,9 @@ async def handle_page_result(sid: str, session: dict, data: dict, db: Session) -
         await _answer_server_action(sid, session, call, server, answer, db)
         return
     if status is None:
-        # "approved" is only an answer to a server-run call
+        # A yes to a page action's card: the page runs it now, and reports how it went
+        if call is not None:
+            repo.mark_confirmed(call)
         return
     error = data.get('error')[:200] if isinstance(data.get('error'), str) else None
     confirmed = data.get('confirmed') if isinstance(data.get('confirmed'), bool) else None

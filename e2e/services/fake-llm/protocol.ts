@@ -50,6 +50,9 @@ export interface ScenarioRule {
    * time a tool result comes back, and `reply` follows the last. Wins over toolCall.
    */
   toolCalls?: ToolCall[]
+  /** Ask for every one of `toolCalls` in a single answer, as a model calling tools in
+   *  parallel does; `reply` follows once their results are back. */
+  atOnce?: boolean
   reply: Reply
   fault?: Fault
 }

@@ -94,6 +94,14 @@ class RuleBuilder {
     return this.reply(message, { lead_question: question, could_not_answer: opts.couldNotAnswer ?? false })
   }
 
+  /** The model asks for all these tools in one answer (parallel tool calls), then answers. */
+  callToolsAtOnce(calls: ToolCall[]) {
+    return {
+      thenReply: (message: string, fields?: Record<string, unknown>): Script =>
+        this.script.add({ match: this.match, toolCalls: calls, atOnce: true, reply: { message, fields, usage: this.usage }, ...this.fault() }),
+    }
+  }
+
   /** The model calls a backend tool first, then answers with `reply` once the result is back. */
   callTool(name: string, args: Record<string, unknown>) {
     return this.callTools([{ name, arguments: args }])

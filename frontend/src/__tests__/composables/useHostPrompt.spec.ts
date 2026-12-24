@@ -36,15 +36,18 @@ const setup = (initial: Message[] = []) => {
     const revealing = ref(false)
     const sendQuickAction = vi.fn()
     const afterAnswer = vi.fn()
+    const listeners = new Map<string, (data: unknown) => void>()
+    const on = (event: string, listener: (data: unknown) => void) => { listeners.set(event, listener) }
     let result!: ReturnType<typeof useHostPrompt>
     app = createApp({
         setup() {
-            result = useHostPrompt({ messages, loading, revealing, on: vi.fn(), emit: vi.fn(), sendQuickAction, afterAnswer })
+            result = useHostPrompt({ messages, loading, revealing, on, emit: vi.fn(), sendQuickAction, afterAnswer })
             return () => null
         },
     })
     app.mount(document.createElement('div'))
-    return { ...result, messages, loading, revealing, sendQuickAction, afterAnswer }
+    const serverSends = (event: string, data: unknown) => listeners.get(event)?.(data)
+    return { ...result, messages, loading, revealing, sendQuickAction, afterAnswer, serverSends }
 }
 
 const actionChip: PageChip = { label: 'Apply coupon', kind: 'action', value: 'apply_coupon' }
@@ -203,6 +206,20 @@ describe('useHostPrompt', () => {
             expect(host.messages.value).toEqual([])
             expect(host.replyChips.value).toEqual([])
         })
+    })
+
+    it('a message sent while a confirm card waits names the card, which goes', () => {
+        const host = setup()
+        expect(host.takePassedCard()).toEqual({})
+        host.serverSends('action_request', {
+            call_id: 'call-9', name: 'set_behaviour', label: 'Change how the agent behaves', args: {},
+            confirm: 'always', timeout_s: 20,
+        })
+        expect(host.pendingConfirm.value?.request.call_id).toBe('call-9')
+
+        expect(host.takePassedCard()).toEqual({ passed_card: 'call-9' })
+        expect(host.pendingConfirm.value).toBeNull()
+        expect(host.takePassedCard()).toEqual({})
     })
 
     it('sends a text reply through the message box', () => {

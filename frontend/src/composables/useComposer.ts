@@ -70,6 +70,11 @@ export interface ComposerOptions {
     holdForEmail?: Readonly<Ref<boolean>>
     /** A send was just held for the email: ask for it (submit what was typed). */
     askForEmail?: () => void
+    /**
+     * The reply is paused on a confirm card: a message sent now answers it
+     * (beforeSend says which card), so it goes out instead of being held.
+     */
+    cardWaiting?: Readonly<Ref<boolean>>
 }
 
 const toOutgoingFile = (file: StagedAttachment): OutgoingFile => ({
@@ -96,6 +101,7 @@ export function useComposer({
     isWorkflowAgent,
     holdForEmail = computed(() => false),
     askForEmail = () => {},
+    cardWaiting = computed(() => false),
 }: ComposerOptions) {
     const { loading, hasStartedChat, connectionStatus } = socket
     const { emailInput, shouldCollectEmail } = emailGate
@@ -109,7 +115,10 @@ export function useComposer({
     // A pasted password, key or card number is held back (the server also hides them).
     const secretInMessage = computed(() => looksSecret(newMessage.value))
 
-    const canSendWhenIdle = () => connectionStatus.value === 'connected' && !loading.value
+    // A reply in flight holds a send, unless it waits on a card the message answers.
+    const replyHoldsSend = () => loading.value && !cardWaiting.value
+
+    const canSendWhenIdle = () => connectionStatus.value === 'connected' && !replyHoldsSend()
 
     // A message held until the email is in (redesigned panel only, see holdForEmail).
     const heldForEmail = ref(false)
@@ -151,7 +160,7 @@ export function useComposer({
             return
         }
 
-        if (loading.value && hasStartedChat.value) {
+        if (replyHoldsSend() && hasStartedChat.value) {
             pendingSend.value = true
             return
         }
@@ -176,8 +185,9 @@ export function useComposer({
     // `loading`, so hasStartedChat tells the two apart: a conversation the visitor
     // just closed must not receive the message typed into the one before it. A drop
     // leaves it in the box, where the composer shows it has not been sent.
-    watch(loading, (isReplying) => {
-        if (isReplying || !pendingSend.value) return
+    // A card shown while it waited releases it too: the message answers the card.
+    watch(replyHoldsSend, (holding) => {
+        if (holding || !pendingSend.value) return
         pendingSend.value = false
         if (connectionStatus.value === 'connected' && hasStartedChat.value) void sendMessage()
     })
