@@ -17,6 +17,7 @@ limitations under the License.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import AskAiSurface from '@/webclient/AskAiSurface.vue'
 import MessageItem from '@/webclient/panel/MessageItem.vue'
 import MessageList from '@/webclient/panel/MessageList.vue'
 import { fakeController, mountWithController, type FakeController } from './panelFakeController'
@@ -64,6 +65,20 @@ describe("improving an answer in the dashboard's preview", () => {
         mountExchange(true)
         await improveButton()!.trigger('click')
         expect(post).toHaveBeenCalledWith({ type: 'IMPROVE_ANSWER', question: 'Do you do returns?', said: 'Returns are free.' })
+    })
+
+    it('is offered in the Ask AI palette too, once the answer has typed out', () => {
+        vi.spyOn(frameSession, 'previewTeaches').mockReturnValue(true)
+        const mountPalette = (typing: boolean) => {
+            wrapper?.unmount()
+            ctrl = fakeController({ isStreaming: () => typing })
+            ctrl.messages.value = [answer({ message_type: 'user', message: 'Do you do returns?' }), answer({ id: 7 })]
+            wrapper = mountWithController(AskAiSurface, ctrl, {})
+        }
+        mountPalette(true)
+        expect(improveButton()).toBeUndefined()
+        mountPalette(false)
+        expect(wrapper!.findAll('button').filter(b => b.text() === 'Improve this answer')).toHaveLength(1)
     })
 
     it("is never offered on a customer's site, nor for a greeting nobody asked for", () => {

@@ -3070,6 +3070,29 @@ input:checked + .slider:before {
 
 /* Past phone width the tabs wrap instead of scrolling: the scrollbar is hidden,
    so tabs past the edge (Widget, Advanced) could not be found with a mouse */
+/* Phones: the description above the preview, which takes the full width */
+@media (max-width: 768px) {
+    .preview-container {
+        flex-direction: column;
+        width: 100%;
+        box-sizing: border-box;
+        align-items: center;
+        gap: var(--space-md);
+        padding: var(--space-md);
+    }
+
+    .preview-header {
+        flex: none;
+        max-width: 100%;
+    }
+
+    .preview-wrapper {
+        /* The inline previewWrapperStyles set 500px for the "Ask anything" style */
+        min-width: 0 !important;
+        padding: 0;
+    }
+}
+
 @media (min-width: 769px) {
     .tabs-navigation.horizontal {
         flex-wrap: wrap;
