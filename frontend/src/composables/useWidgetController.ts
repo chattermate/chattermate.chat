@@ -24,6 +24,7 @@ import { useHostPrompt } from './useHostPrompt'
 import { useTypewriter } from './useTypewriter'
 import { useAnswerFeedback } from './useAnswerFeedback'
 import { layerMessageAbout, layerOpensChat, setupLayer } from '../webclient/ui-layer'
+import { isAskAiStyle } from '../webclient/ask-ai-style'
 import { useConversationHistory } from './useConversationHistory'
 import { usePageSuggestions } from './usePageSuggestions'
 import { useUnreadBadge } from './useUnreadBadge'
@@ -67,7 +68,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
 
     // Aurora is the new dark ask-me-anything design (shares the ASK_ANYTHING flow).
     const isAuroraStyle = computed(() => customization.value.chat_style === 'AURORA')
-    const isAskAnythingStyle = computed(() => customization.value.chat_style === 'ASK_ANYTHING' || isAuroraStyle.value)
+    const isAskAnythingStyle = computed(() => isAskAiStyle(customization.value.chat_style))
 
     const socket = useWidgetSocket({ panel: true })
     const { messages, loading, errorMessage, showError, loadingHistory, hasStartedChat, connectionStatus, humanAgent } = socket
