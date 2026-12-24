@@ -21,6 +21,8 @@ from typing import Dict, Optional, List, Set
 from app.core.config import settings
 from app.core.s3 import upload_file_to_s3
 from app.services.file_storage import resolve_public_url
+from app.services.file_kinds import FileKind
+from app.services.rich_media import known_file_kinds
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -31,6 +33,7 @@ ALLOWED_DOCUMENT_TYPES = {'application/pdf', 'application/msword',
                           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                           'text/plain', 'text/csv', 'application/vnd.ms-excel',
                           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
+# An installed extension's kinds (rich_media.py) are taken only where they are asked for
 ALLOWED_FILE_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_DOCUMENT_TYPES
 
 # Security: SVG removed from default allowed types due to XSS risks
@@ -115,6 +118,19 @@ FILE_TYPE_CATEGORIES = {
 }
 
 
+# What the person sending it is told; the log has the reason
+NOT_STORED = "Failed to upload file. Try again."
+
+
+def _known_extensions() -> Dict[str, str]:
+    """Every extension -> MIME type, an installed extension's kinds included."""
+    return {**EXTENSION_TO_MIME, **{ext: mime for kind in known_file_kinds() for ext, mime in kind.types.items()}}
+
+
+def _added_kind(content_type: str) -> Optional[FileKind]:
+    return next((kind for kind in known_file_kinds() if kind.has(content_type)), None)
+
+
 class FileUploadService:
     """Service for handling file uploads to S3 or local storage with enhanced security"""
     
@@ -130,6 +146,12 @@ class FileUploadService:
         Returns:
             (is_valid, error_message)
         """
+        added = _added_kind(claimed_content_type)
+        if added is not None:
+            if added.matches(file_content, claimed_content_type):
+                return True, None
+            return False, f"File content does not match the claimed type '{claimed_content_type}'"
+
         if claimed_content_type not in MAGIC_BYTES:
             logger.warning(f"Unknown content type for magic byte validation: {claimed_content_type}")
             return False, f"File type '{claimed_content_type}' is not allowed"
@@ -186,10 +208,11 @@ class FileUploadService:
         if not ext:
             return False, "File must have an extension"
         
-        if ext not in EXTENSION_TO_MIME:
+        extensions = _known_extensions()
+        if ext not in extensions:
             return False, f"File extension '{ext}' is not allowed. Allowed extensions: {', '.join(sorted(EXTENSION_TO_MIME.keys()))}"
         
-        expected_mime = EXTENSION_TO_MIME[ext]
+        expected_mime = extensions[ext]
         
         # Handle jpg/jpeg equivalence
         if claimed_content_type in {'image/jpeg', 'image/jpg'} and expected_mime in {'image/jpeg', 'image/jpg'}:
@@ -240,17 +263,25 @@ class FileUploadService:
         return allowed
     
     @staticmethod
+    def size_limit(content_type: str) -> int:
+        """The most bytes a file of that type may have."""
+        if content_type in ALLOWED_IMAGE_TYPES:
+            return MAX_IMAGE_SIZE
+        added = _added_kind(content_type)
+        return added.max_bytes if added is not None else MAX_FILE_SIZE
+
+    @staticmethod
     def validate_file_size(file_size: int, content_type: str) -> tuple[bool, Optional[str]]:
         """
         Validate file size based on content type
         Returns: (is_valid, error_message)
         """
-        if content_type in ALLOWED_IMAGE_TYPES and file_size > MAX_IMAGE_SIZE:
-            return False, f"Image file size exceeds maximum allowed size of {MAX_IMAGE_SIZE / (1024*1024):.1f}MB"
-        
-        if file_size > MAX_FILE_SIZE:
-            return False, f"File size exceeds maximum allowed size of {MAX_FILE_SIZE / (1024*1024):.1f}MB"
-        
+        limit = FileUploadService.size_limit(content_type)
+        if file_size > limit:
+            added = _added_kind(content_type)
+            kind = "Image file" if content_type in ALLOWED_IMAGE_TYPES else added.label if added is not None else "File"
+            return False, f"{kind} size exceeds maximum allowed size of {limit / (1024*1024):.1f}MB"
+
         return True, None
     
     @staticmethod
@@ -259,12 +290,81 @@ class FileUploadService:
         types_to_use = allowed_types if allowed_types is not None else ALLOWED_FILE_TYPES
         
         extensions = []
-        for ext, mime in EXTENSION_TO_MIME.items():
+        for ext, mime in _known_extensions().items():
             if mime in types_to_use:
                 extensions.append(ext.upper().replace('.', ''))
         
         return ', '.join(sorted(set(extensions)))
     
+    @staticmethod
+    def check_type(filename: str, content_type: str, allowed_types: Optional[Set[str]] = None) -> None:
+        """Refuse (ValueError) a file by its name and claimed type, before its
+        content is read."""
+        types_allowed = allowed_types if allowed_types is not None else ALLOWED_FILE_TYPES
+        is_valid, error = FileUploadService.validate_extension(filename, content_type)
+        if not is_valid:
+            logger.warning(f"Extension validation failed for {filename}: {error}")
+            raise ValueError(error)
+        if not FileUploadService.validate_file_type(content_type, types_allowed):
+            friendly_types = FileUploadService.get_friendly_allowed_types_message(types_allowed)
+            raise ValueError(f"File type '{content_type}' is not allowed. Allowed types: {friendly_types}")
+
+    @staticmethod
+    def check_content(filename: str, content_type: str, content: bytes) -> None:
+        """Refuse (ValueError) a file that is too large, or not what it claims to be."""
+        is_valid, error = FileUploadService.validate_file_size(len(content), content_type)
+        if not is_valid:
+            raise ValueError(error)
+        is_valid, error = FileUploadService.validate_magic_bytes(content, content_type)
+        if not is_valid:
+            logger.warning(f"Magic byte validation failed for {filename}: {error}")
+            raise ValueError(f"Security check failed: {error}")
+
+    @staticmethod
+    async def store_file(content: bytes, filename: str, content_type: str, org_id: str,
+                         allowed_types: Optional[Set[str]] = None) -> Dict[str, any]:
+        """Validate a file's bytes and store them with the organization's chat
+        attachments, under a name of our own.
+
+        Returns 'file_url', 'signed_url', 'filename', 'content_type' and 'size'.
+        Raises ValueError when the file isn't allowed or can't be stored.
+        """
+        if not content or not filename:
+            raise ValueError("Missing required file data: content and filename")
+        FileUploadService.check_type(filename, content_type, allowed_types)
+        FileUploadService.check_content(filename, content_type, content)
+        try:
+            # check_type only passes known extensions
+            extension = os.path.splitext(filename)[1].lower()
+            unique_filename = f"{uuid.uuid4()}{extension}"
+            folder = f"chat_attachments/{org_id}"
+            if settings.S3_FILE_STORAGE:
+                file_url = await upload_file_to_s3(
+                    file_content=content,
+                    folder=folder,
+                    filename=unique_filename,
+                    content_type=content_type
+                )
+            else:
+                upload_dir = os.path.join("uploads", folder)
+                os.makedirs(upload_dir, exist_ok=True)
+                with open(os.path.join(upload_dir, unique_filename), "wb") as f:
+                    f.write(content)
+                file_url = f"/uploads/{folder}/{unique_filename}"
+            signed_url = await resolve_public_url(file_url)
+        except Exception as e:
+            logger.error(f"Error storing an attachment: {str(e)}", exc_info=True)
+            raise ValueError(NOT_STORED)
+
+        logger.info(f"Successfully uploaded file: {filename} -> {file_url}")
+        return {
+            'file_url': file_url,
+            'signed_url': signed_url,
+            'filename': filename,
+            'content_type': content_type,
+            'size': len(content)
+        }
+
     @staticmethod
     async def upload_file(
         file_data: dict,
@@ -274,111 +374,27 @@ class FileUploadService:
         allowed_types: Optional[Set[str]] = None
     ) -> Dict[str, any]:
         """
-        Upload a file to S3 or local storage with enhanced security validation.
-        
+        Store a file sent inside a message as base64 (see store_file).
+
         Args:
             file_data: Dict with 'content' (base64), 'filename', 'content_type', 'size'
             org_id: Organization ID
             customer_id: Optional customer ID (for widget users)
             user_id: Optional user ID (for authenticated users)
             allowed_types: Optional set of allowed MIME types for this upload
-        
-        Returns:
-            Dict with 'file_url', 'signed_url', 'filename', 'content_type', 'size'
-        
+
         Raises:
             ValueError: If validation fails or upload fails
         """
+        filename = file_data.get('filename', '')
+        content_type = file_data.get('content_type', 'application/octet-stream')
+        if not file_data.get('content') or not filename:
+            raise ValueError("Missing required file data: content and filename")
+        # By name and type first: a file that can't be sent isn't worth decoding
+        FileUploadService.check_type(filename, content_type, allowed_types)
         try:
-            filename = file_data.get('filename', '')
-            content_type = file_data.get('content_type', 'application/octet-stream')
-            
-            # Validate file data
-            if not file_data.get('content') or not filename:
-                raise ValueError("Missing required file data: content and filename")
-            
-            # Determine which types are allowed
-            types_allowed = allowed_types if allowed_types is not None else ALLOWED_FILE_TYPES
-            friendly_types = FileUploadService.get_friendly_allowed_types_message(types_allowed)
-            
-            # Step 1: Validate extension matches claimed content type
-            is_valid, error = FileUploadService.validate_extension(filename, content_type)
-            if not is_valid:
-                logger.warning(f"Extension validation failed for {filename}: {error}")
-                raise ValueError(error)
-            
-            # Step 2: Validate file type is allowed
-            if not FileUploadService.validate_file_type(content_type, types_allowed):
-                raise ValueError(f"File type '{content_type}' is not allowed. Allowed types: {friendly_types}")
-            
-            # Step 3: Decode base64 content
-            try:
-                file_content = base64.b64decode(file_data['content'])
-            except Exception as e:
-                logger.error(f"Error decoding base64 content: {str(e)}")
-                raise ValueError("Invalid file content encoding")
-            
-            file_size = len(file_content)
-            
-            # Step 4: Validate file size
-            is_valid, error_message = FileUploadService.validate_file_size(file_size, content_type)
-            if not is_valid:
-                raise ValueError(error_message)
-            
-            # Step 5: SECURITY - Validate magic bytes to prevent MIME spoofing
-            is_valid, magic_error = FileUploadService.validate_magic_bytes(file_content, content_type)
-            if not is_valid:
-                logger.warning(f"Magic byte validation failed for {filename}: {magic_error}")
-                raise ValueError(f"Security check failed: {magic_error}")
-            
-            logger.info(f"File validation passed for {filename}: type={content_type}, size={file_size}")
-            
-            # Generate unique filename with sanitized extension
-            file_extension = os.path.splitext(filename)[1].lower()
-            # Additional sanitization: only allow known extensions
-            if file_extension not in EXTENSION_TO_MIME:
-                raise ValueError(f"File extension '{file_extension}' is not allowed")
-            
-            unique_filename = f"{uuid.uuid4()}{file_extension}"
-            
-            # Determine folder based on auth type
-            folder = f"chat_attachments/{org_id}"
-            
-            # Upload to S3 if enabled, otherwise save locally
-            if settings.S3_FILE_STORAGE:
-                file_url = await upload_file_to_s3(
-                    file_content=file_content,
-                    folder=folder,
-                    filename=unique_filename,
-                    content_type=content_type
-                )
-            else:
-                # Save locally
-                upload_dir = os.path.join("uploads", folder)
-                os.makedirs(upload_dir, exist_ok=True)
-                
-                file_path = os.path.join(upload_dir, unique_filename)
-                with open(file_path, "wb") as f:
-                    f.write(file_content)
-                
-                file_url = f"/uploads/{folder}/{unique_filename}"
-
-            signed_url = await resolve_public_url(file_url)
-
-            logger.info(f"Successfully uploaded file: {filename} -> {file_url}")
-            
-            return {
-                'file_url': file_url,
-                'signed_url': signed_url,
-                'filename': filename,
-                'content_type': content_type,
-                'size': file_size
-            }
-            
-        except ValueError:
-            # Re-raise validation errors
-            raise
+            content = base64.b64decode(file_data['content'])
         except Exception as e:
-            logger.error(f"Error in FileUploadService.upload_file: {str(e)}", exc_info=True)
-            raise ValueError(f"Failed to upload file: {str(e)}")
-
+            logger.error(f"Error decoding base64 content: {str(e)}")
+            raise ValueError("Invalid file content encoding")
+        return await FileUploadService.store_file(content, filename, content_type, org_id, allowed_types)

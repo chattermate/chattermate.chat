@@ -16,7 +16,8 @@ limitations under the License.
 
 <script setup lang="ts">
 // Files waiting to go with the next message: images as thumbnails that open the
-// preview, anything else with a file icon; each with its size and a Remove button.
+// preview, anything else with a file icon; each with its size (or how much of it is
+// uploaded) and a Remove button.
 import { inject } from 'vue'
 import { WIDGET_CTX } from './controller'
 import { PANEL_COPY } from '../copy'
@@ -44,7 +45,14 @@ const { uploadedAttachments } = ctrl
             </span>
             <span class="cm-staged__info">
                 <span class="cm-staged__name">{{ file.filename }}</span>
-                <span class="cm-staged__size">{{ ctrl.formatFileSize(file.size) }}</span>
+                <progress
+                    v-if="file.progress !== undefined"
+                    class="cm-staged__progress"
+                    max="1"
+                    :value="file.progress"
+                    :aria-label="PANEL_COPY.uploadingFile(file.filename)"
+                ></progress>
+                <span v-else class="cm-staged__size">{{ ctrl.formatFileSize(file.size) }}</span>
             </span>
             <button
                 type="button"
@@ -64,5 +72,6 @@ const { uploadedAttachments } = ctrl
 .cm-staged__thumb { width: 36px; height: 36px; flex-shrink: 0; padding: 0; border: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .cm-staged__thumb img { width: 100%; height: 100%; object-fit: cover; }
 .cm-staged__info { display: flex; flex-direction: column; min-width: 0; }
+.cm-staged__progress { width: 120px; max-width: 100%; height: 6px; margin: 5px 0; }
 .cm-staged__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 </style>

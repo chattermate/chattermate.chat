@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from typing import List, Optional
 from app.models.agent import Agent, AgentType
 import json
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 from uuid import UUID
 from app.core.logger import get_logger
 
@@ -180,11 +180,13 @@ class AgentRepository:
         rows = self.db.query(Agent.id).filter(Agent.organization_id == org_id).limit(limit).all()
         return [row.id for row in rows]
 
-    def get_all_agents(self, org_id: UUID) -> List[Agent]:
-        """Get all agents for organization"""
-        return self.db.query(Agent)\
-            .filter(Agent.organization_id == org_id)\
-            .all()
+    def get_all_agents(self, org_id: UUID, with_customization: bool = False) -> List[Agent]:
+        """Get all agents for organization. with_customization loads every
+        agent's customization up front, for a caller that reads them all."""
+        query = self.db.query(Agent).filter(Agent.organization_id == org_id)
+        if with_customization:
+            query = query.options(selectinload(Agent.customization))
+        return query.all()
 
     def get_default_or_first_agent(self, org_id: UUID) -> Optional[Agent]:
         """The organization's default agent (its signup's), else its oldest one.

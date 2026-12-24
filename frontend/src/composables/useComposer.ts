@@ -17,32 +17,15 @@ limitations under the License.
 import { computed, ref, watch, type Ref } from 'vue'
 import { isValidEmail } from '../types/widget'
 import { looksSecret } from '../utils/secretGuard'
-import { revokeBlobUrls } from './useWidgetFiles'
+import type { StagedFile } from './useStagedFiles'
 import { PANEL_COPY } from '../webclient/copy'
-
-/** A file staged in the composer (see useWidgetFiles). */
-export interface StagedAttachment {
-    content: string
-    filename: string
-    type: string
-    size: number
-    url?: string
-    file_url?: string
-}
-
-export interface OutgoingFile {
-    content: string
-    filename: string
-    content_type: string
-    size: number
-}
 
 /** The parts of the widget socket the composer reads and sends through. */
 export interface ComposerSocket {
     loading: Ref<boolean>
     hasStartedChat: Ref<boolean>
     connectionStatus: Ref<string>
-    sendMessage: (text: string, email: string, files: OutgoingFile[], extra: Record<string, unknown>) => Promise<unknown>
+    sendMessage: (text: string, email: string, files: StagedFile[], extra: Record<string, unknown>) => Promise<unknown>
 }
 
 export interface ComposerOptions {
@@ -50,7 +33,11 @@ export interface ComposerOptions {
     emailGate: { emailInput: Ref<string>; shouldCollectEmail: Readonly<Ref<boolean>> }
     hasConversationToken: Ref<boolean>
     isAskAnythingStyle: Readonly<Ref<boolean>>
-    uploadedAttachments: Ref<StagedAttachment[]>
+    uploadedAttachments: Ref<StagedFile[]>
+    /** A file is still on its way to the server: the message waits for it. */
+    isUploading?: Readonly<Ref<boolean>>
+    /** Drops the staged files, and what was uploaded of them. */
+    clearFiles: () => void
     /** Authorizes the visitor; runs before the first message once an email is typed. */
     authorize: () => Promise<unknown>
     /** Runs just before a message goes out; returns extra fields to send with it. */
@@ -72,13 +59,6 @@ export interface ComposerOptions {
     askForEmail?: () => void
 }
 
-const toOutgoingFile = (file: StagedAttachment): OutgoingFile => ({
-    content: file.content, // base64 content
-    filename: file.filename,
-    content_type: file.type,
-    size: file.size,
-})
-
 /**
  * The message box: what is typed, whether it can be typed into or sent, and the
  * send itself. A message typed while a reply is still coming is held and sent the
@@ -90,6 +70,8 @@ export function useComposer({
     hasConversationToken,
     isAskAnythingStyle,
     uploadedAttachments,
+    isUploading = computed(() => false),
+    clearFiles,
     authorize,
     beforeSend,
     afterSend,
@@ -142,7 +124,7 @@ export function useComposer({
 
     const sendMessage = async () => {
         if (!newMessage.value.trim() && uploadedAttachments.value.length === 0) return
-        if (secretInMessage.value) return
+        if (secretInMessage.value || isUploading.value) return
 
         // Nothing reaches the agent before the email does: hold it and ask.
         if (holdForEmail.value) {
@@ -161,13 +143,12 @@ export function useComposer({
             await authorize()
         }
 
-        const files = uploadedAttachments.value.map(toOutgoingFile)
         const extra = beforeSend()
 
-        await socket.sendMessage(newMessage.value, emailInput.value, files, extra)
+        await socket.sendMessage(newMessage.value, emailInput.value, uploadedAttachments.value, extra)
 
-        uploadedAttachments.value.forEach(revokeBlobUrls)
         newMessage.value = ''
+        // The message has them now, with the previews it shows
         uploadedAttachments.value = []
         afterSend()
     }
@@ -213,7 +194,7 @@ export function useComposer({
     // held for the email the same way; beside a draft it goes out by itself, and
     // only when it could go now (no reply in flight, no email still to give).
     const sendAside = async (text: string) => {
-        const hasDraft = !!newMessage.value.trim() || uploadedAttachments.value.length > 0
+        const hasDraft = !!newMessage.value.trim() || uploadedAttachments.value.length > 0 || isUploading.value
         if (!hasDraft) {
             sendQuickAction(text)
             return
@@ -227,7 +208,7 @@ export function useComposer({
     // Empties the box and drops staged files (a new chat starts clean).
     const clearComposer = () => {
         newMessage.value = ''
-        uploadedAttachments.value = []
+        clearFiles()
         heldForEmail.value = false
     }
 

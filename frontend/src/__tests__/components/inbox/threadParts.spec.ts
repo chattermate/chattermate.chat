@@ -247,14 +247,20 @@ describe('ThreadMessage', () => {
         agentName: 'Shop assistant',
         currentUserId: 'me',
         correctionLink: '/faq?question=Hi',
-        isImage: () => false,
-        imageUrl: (u: string) => u,
         downloadUrl: (u: string) => u,
         fileSize: () => '1 KB',
         ...props,
       },
       global: { stubs: { RouterLink: RouterLinkStub, 'font-awesome-icon': true } },
     })
+
+  it('names the product the visitor picked before asking, and nothing for the store in general', () => {
+    const tag = (about?: object) => mountMessage({ attributes: about ? { about } : {} }).find('.message-tag')
+    expect(tag({ kind: 'product', handle: 'linen-shirt', title: 'Linen shirt' }).text()).toContain('Linen shirt')
+    expect(tag({ kind: 'product', handle: 'linen-shirt' }).text()).toBe('About linen-shirt')
+    expect(tag({ kind: 'store' }).exists()).toBe(false)
+    expect(tag().exists()).toBe(false)
+  })
 
   it('the customer on the left with their initials', () => {
     const wrapper = mountMessage({})
@@ -375,6 +381,7 @@ describe('ThreadMessage', () => {
     expect(note.text()).toContain('More than 24 hours have passed. Send a template.')
     expect(note.findAll('a')).toHaveLength(0)
   })
+
   describe('editing your reply', () => {
     const mine = { message_type: 'agent', user_id: 'me', id: 5, message: 'Your refund is on its way' }
 

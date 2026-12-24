@@ -16,7 +16,7 @@ limitations under the License.
 
 import os
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Request
-from typing import List, Union
+from typing import Dict, List, Union
 from app.core.logger import get_logger
 from app.core.model_catalog import DEFAULT_CHATTERMATE_MODEL
 from app.database import get_db, release_connection
@@ -41,6 +41,7 @@ from app.models.schemas.agent_customization import CustomizationCreate, Customiz
 from uuid import UUID
 from app.core.config import settings
 from app.services import customization_keys, launcher, telegram_webhooks
+from app.services.agent_channels import connected_channels
 from app.services.agent_copy import duplicate_agent, other_agent_uses_photo
 from app.services.agent_quota import check_agent_quota
 from app.services.agent_removal import LastAgentError, delete_agent, removal_impact
@@ -430,6 +431,20 @@ async def get_agent_roster(
     return agents
 
 
+@router.get("/channels", response_model=Dict[UUID, List[str]])
+async def get_agent_channels(
+    auth_info: dict = Depends(
+        require_any_unified_permission("view_agents", "manage_agents")),
+    db: Session = Depends(get_db)
+):
+    """The channels each agent is connected to besides the website chat, by
+    agent id. An agent with none is left out.
+
+    Declared before /{agent_id} so the literal path wins the route match.
+    """
+    return connected_channels(db, auth_info["organization_id"])
+
+
 @router.get("/guardrail-default")
 async def get_guardrail_default(
     auth_info: dict = Depends(
@@ -502,12 +517,15 @@ async def get_organization_agents(
         
         agent_repo = AgentRepository(db)
         knowledge_repo = KnowledgeRepository(db)
-        agents = agent_repo.get_all_agents(auth_info["organization_id"])
+        agents = agent_repo.get_all_agents(
+            auth_info["organization_id"], with_customization=True)
+        # One query for all agents: one per agent slowed the list as agents grew
+        knowledge_by_agent = knowledge_repo.get_by_agents(agent.id for agent in agents)
 
         response = []
         for agent in agents:
-            knowledge_items = knowledge_repo.get_by_agent(agent.id)
-            
+            knowledge_items = knowledge_by_agent.get(agent.id, [])
+
             # photo_url is signed by CustomizationResponse on serialization.
             customization = agent.customization
 

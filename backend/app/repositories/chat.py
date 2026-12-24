@@ -928,6 +928,7 @@ class ChatRepository:
         """Get detailed chat information for a session"""
         # Here, not at the top: the service delivers through this repository
         from app.services.message_edits import edit_window_minutes
+        from app.services.visitor_attachments import added_file_kinds
 
         if isinstance(session_id, str):
             session_id = UUID(session_id)
@@ -945,6 +946,8 @@ class ChatRepository:
                 Agent.name.label('agent_name'),
                 Agent.display_name.label('agent_display_name'),
                 Agent.answers_with_ai.label('agent_ai_replies_enabled'),
+                # Ungrouped: a json column, like Customer.meta_data below
+                Agent.allowed_attachment_types.label('agent_file_types'),
                 SessionToAgent.status.label('status'),
                 SessionToAgent.channel.label('channel'),
                 SessionToAgent.group_id.label('group_id'),
@@ -1070,6 +1073,9 @@ class ChatRepository:
             'imported_at': result.imported_at,
             # Minutes a person's sent reply stays editable here; None: never
             'message_edit_minutes': edit_window_minutes(result.channel),
+            # What a reply here may carry beyond the core's own file types
+            'file_kinds': [kind.for_clients()
+                           for kind in added_file_kinds(self.db, org_id, result.agent_file_types)],
             # The team's notes: never in `messages`, which is what the customer saw
             'notes': ConversationNoteRepository(self.db).for_session(result.session_id),
             'created_at': result.created_at,

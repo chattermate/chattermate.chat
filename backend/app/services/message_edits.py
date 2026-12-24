@@ -31,7 +31,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from app.channels import get_adapter
+from app.channels import ChannelAdapter, get_adapter
 from app.channels.constants import MessageSource, is_widget_channel
 from app.core.logger import get_logger
 from app.core.socketio import sio
@@ -40,6 +40,7 @@ from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.models.user import User
 from app.repositories.channels import ChannelAccountRepository, ChannelConversationRepository
 from app.services.agent_rooms import emit_to_org_inbox
+from app.services.channel_files import message_files, reply_with_links, split_files
 from app.services.message_delivery import WEB_CHANNEL
 from app.utils.sanitize import sanitize_message
 
@@ -91,6 +92,18 @@ def _check(session: SessionToAgent, message: ChatHistory, user: User, now: datet
         raise EditRefused(400, f"Replies can be edited for {int(EDIT_WINDOW.total_seconds() // 60)} minutes after sending")
 
 
+def _channel_text(db: Session, adapter: ChannelAdapter, message: ChatHistory, text: str) -> str:
+    """The new text as the platform's copy holds it: with the links to the
+    reply's files that were sent under the old one."""
+    _, linked = split_files(adapter, message_files(db, message.id))
+    if reply_with_links(adapter, message.message or '', linked) is None:
+        return adapter.format_outbound(text)
+    changed = reply_with_links(adapter, text, linked)
+    if changed is None:
+        raise EditRefused(400, "This is too long to send with the message's files. Shorten it and try again")
+    return changed
+
+
 async def _change_channel_copy(db: Session, session: SessionToAgent, message: ChatHistory, text: str) -> None:
     """The platform's copy first: if it won't change, nothing does."""
     adapter = get_adapter(_channel(session))
@@ -98,7 +111,8 @@ async def _change_channel_copy(db: Session, session: SessionToAgent, message: Ch
     account = ChannelAccountRepository(db).get_by_id(conversation.channel_account_id) if conversation else None
     if not message.external_message_id or account is None or not account.is_active:
         raise EditRefused(409, "This message can't be changed on the channel any more")
-    result = await adapter.edit_text(account, conversation, message.external_message_id, adapter.format_outbound(text))
+    result = await adapter.edit_text(account, conversation, message.external_message_id,
+                                     _channel_text(db, adapter, message, text))
     if not result.ok:
         logger.warning(f"Channel edit refused for message {message.id}: {result.error}")
         raise EditRefused(502, "The channel didn't accept the change. The message is as it was")

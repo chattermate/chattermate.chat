@@ -2,6 +2,7 @@ import { expect, type Frame, type FrameLocator, type Locator, type Page, type Re
 import { env } from '../env'
 import { unique } from '../support/ids'
 import { step } from '../support/step'
+import type { FileToSend } from '../support/files'
 
 /**
  * How long after an open the panel focuses its field: frontend usePanelVisibility's
@@ -47,6 +48,14 @@ export interface EmbedOptions {
   prompt?: { message: string; suggestions?: string[]; open?: boolean }
   /** The page is a Shopify storefront of this shop, with a cart. */
   shopifyStore?: string
+  /** ...and this product's page there, by its handle (services/shopify-catalog.ts). */
+  productPage?: string
+  /** ...or its cart page. */
+  cartPage?: boolean
+  /** What the shopper told that store's cookie banner; unset: the store has none. */
+  consent?: 'given' | 'refused'
+  /** The store's cookie banner is up. */
+  cookieBanner?: boolean
   /**
    * A first visit on a slow network: the frame page loads, but the widget's bundle is
    * held back (so the widget inside never starts) until letChatLoad().
@@ -239,6 +248,8 @@ export class ChatWidget {
       if (options.context) params.set('context', JSON.stringify(options.context))
       if (options.prompt) params.set('prompt', JSON.stringify(options.prompt))
       if (options.shopifyStore) params.set('shopify', options.shopifyStore)
+      if (options.consent) params.set('consent', options.consent)
+      if (options.cookieBanner) params.set('banner', '1')
       if (options.tokenProvider) {
         params.set('tokenProvider', '1')
         await this.answerTokenRequests(options.tokenProvider)
@@ -254,6 +265,7 @@ export class ChatWidget {
       }
       const site = options.legacyLoader || inPageFallback ? env.customerSiteLegacyUrl
         : options.onOtherOrigin ? env.customerSiteOtherUrl : env.customerSiteUrl
+      const path = options.productPage ? `/products/${options.productPage}` : options.cartPage ? '/cart' : '/'
       if (options.chatHeldBack) {
         const held = new Promise<void>((resolve) => { this.releaseHeldChat = resolve })
         await this.page.route('**/assets/widget.js**', async (route) => {
@@ -261,10 +273,10 @@ export class ChatWidget {
           await route.continue()
         })
         // The held bundle keeps the page's load event from firing
-        await this.page.goto(`${site}/?${params}`, { waitUntil: 'domcontentloaded' })
+        await this.page.goto(`${site}${path}?${params}`, { waitUntil: 'domcontentloaded' })
         return
       }
-      await this.page.goto(`${site}/?${params}`)
+      await this.page.goto(`${site}${path}?${params}`)
     })
   }
 
@@ -484,11 +496,12 @@ export class ChatWidget {
   }
 
   /** Attaches a file and sends it with `text`, as a visitor picking it from their device. */
-  async sendFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
+  async sendFile(file: FileToSend, text: string): Promise<void> {
     await step(`Customer sends ${file.name}`, async () => {
       await this.frame.locator('input[type="file"]').setInputFiles({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.content) })
       await this.messageInput.fill(text)
-      await this.messageInput.press('Enter')
+      // Not Enter: Send waits for the upload
+      await this.sendButton.click()
       await expect(this.customerMessages.last()).toContainText(text)
     })
   }
@@ -605,6 +618,14 @@ export class ChatWidget {
     await this.page.emulateMedia({ reducedMotion: 'no-preference' })
   }
 
+  /** Puts the chat away with its own button. */
+  async minimize(): Promise<void> {
+    await step('Customer closes the chat', async () => {
+      await this.frame.getByRole('button', { name: 'Minimize chat' }).click()
+      await expect(this.panel).not.toHaveClass(/active/)
+    })
+  }
+
   async openWithKeyboard(): Promise<void> {
     await step('Customer opens the chat from the keyboard', async () => {
       await this.launcher.focus()
@@ -616,6 +637,11 @@ export class ChatWidget {
   /** Inside the widget frame, for page objects of parts this class doesn't know. */
   get content(): FrameLocator {
     return this.frame
+  }
+
+  /** The card a store's chat puts by the launcher, on the site's page. */
+  get launcherCard(): Locator {
+    return this.page.locator('#chattermate-card')
   }
 
   /** The chat panel; it carries `.active` while open. */
@@ -706,6 +732,13 @@ export class ChatWidget {
     return this.messageLog.locator('.message.agent-message .message-bubble')
   }
 
+  /** Picks a file for the message box, without sending it. */
+  async chooseFile(file: FileToSend): Promise<void> {
+    await step(`Customer picks ${file.name}`, async () => {
+      await this.frame.locator('input[type="file"]').setInputFiles({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.content) })
+    })
+  }
+
   /** A file a reply carried, as its download link in the chat */
   attachment(filename: string): Locator {
     return this.messageLog.getByRole('link', { name: filename })
@@ -713,6 +746,104 @@ export class ChatWidget {
 
   // Product cards, the product sheet, the cart bar, status cards and the email check
   // are the chat UI layer's: only a build with it (the enterprise suite) has them.
+
+  /** The products the chat opens with, to pick from. */
+  get openingProducts(): Locator {
+    return this.frame.getByRole('radiogroup').getByRole('radio')
+  }
+
+  openingProduct(title: string): Locator {
+    return this.openingProducts.filter({ hasText: title })
+  }
+
+  /** One of the products the Postcard style shows as a stack of photos. */
+  stackedProduct(title: string): Locator {
+    return this.openingProducts.and(this.frame.getByRole('radio', { name: title, exact: true }))
+  }
+
+  /** What is said beside that stack about the product on top. */
+  get selectedStackedProduct(): Locator {
+    return this.frame.locator('.cm-selected')
+  }
+
+  /** Whether the messages outgrew their list and only that list scrolls, not the panel around it too. */
+  async onlyMessagesScroll(): Promise<boolean> {
+    const listScrolls = await this.messageLog.evaluate((list) => list.scrollHeight > list.clientHeight)
+    return listScrolls && await this.openingFits()
+  }
+
+  /** Whether all the empty chat shows is in view: nothing past a side, nothing to scroll to. */
+  async openingFits(): Promise<boolean> {
+    return this.frame.locator('.cm-panel__body').evaluate((body) =>
+      body.scrollWidth <= body.clientWidth && body.scrollHeight <= body.clientHeight + 1)
+  }
+
+  /** The open chat's own size on the page, once it has stopped moving. */
+  async windowSize(): Promise<{ width: number; height: number }> {
+    return this.page.locator('#chattermate-container').evaluate((el) => {
+      const { width, height } = (el as HTMLElement).getBoundingClientRect()
+      return { width: Math.round(width), height: Math.round(height) }
+    })
+  }
+
+  /** How much of a phone's screen the open chat takes, from the bottom: 1 is all of it. */
+  async shareOfScreen(): Promise<number> {
+    return this.page.evaluate(() => {
+      const box = document.querySelector('#chattermate-container')!.getBoundingClientRect()
+      return Math.round((window.innerHeight - box.top) / window.innerHeight * 100) / 100
+    })
+  }
+
+  get selectedOpeningProducts(): Locator {
+    return this.frame.getByRole('radiogroup').getByRole('radio', { checked: true })
+  }
+
+  /** The heading over them, which says why they are here. */
+  openingHeading(text: string): Locator {
+    return this.frame.getByRole('heading', { name: text })
+  }
+
+  /** Forgets the products the customer looked at before. */
+  get clearViewedItems(): Locator {
+    return this.frame.getByRole('button', { name: 'Clear viewed items' })
+  }
+
+  /** The customer adds something to the store's cart on the store itself, not in the chat. */
+  async addToStoreCart(variantId: number): Promise<void> {
+    await step('Customer adds to the store cart', async () => {
+      const added = await this.page.evaluate((id) => fetch('/cart/add.js', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ id, quantity: 1 }] }),
+      }).then((response) => response.ok), variantId)
+      expect(added, 'the store took the item').toBe(true)
+    })
+  }
+
+  /** The questions offered with the picked product, or about the store. */
+  get openingQuestions(): Locator {
+    return this.frame.getByRole('list', { name: 'Questions to ask' }).getByRole('button')
+  }
+
+  async askOpeningQuestion(question: string): Promise<void> {
+    await step(`Customer taps "${question}"`, async () => {
+      await this.openingQuestions.filter({ hasText: question }).click()
+      await expect(this.customerMessages.last()).toContainText(question)
+    })
+  }
+
+  /** The product named above the customer's own message about it. */
+  askedAbout(title: string): Locator {
+    return this.messageLog.locator('.message.user-message').last().getByText(title, { exact: true }).filter({ visible: true })
+  }
+
+  /** In the message box: takes the product the next message is about off. */
+  removeProduct(title: string): Locator {
+    return this.frame.getByRole('button', { name: `Remove ${title}` })
+  }
+
+  /** The product a question was about, under its answer, to buy. */
+  buyCard(title: string): Locator {
+    return this.frame.getByRole('region', { name: title })
+  }
 
   /** One product's card in the chat. */
   productCard(title: string): Locator {

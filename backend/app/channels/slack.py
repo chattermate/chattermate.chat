@@ -355,6 +355,7 @@ class SlackAdapter(ChannelAdapter):
     """
 
     channel_type: ClassVar[str] = ChannelType.SLACK.value
+    max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
     supports_edit: ClassVar[bool] = True
     shared_conversations: ClassVar[bool] = True
 

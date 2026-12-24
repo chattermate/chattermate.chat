@@ -18,6 +18,7 @@ import api from './api'
 import type { Conversation, ChatDetail, ConversationNote, CustomerInfo, InboxCounts, InboxSort, InboxViewKey, Message } from '@/types/chat'
 import { isEmbeddedShopify } from '@/utils/shopifyEmbed'
 import emitter from '@/utils/emitter'
+import type { OutgoingFile } from '@/composables/useStagedFiles'
 
 /**
  * How long a reply or a close may take before the inbox says it didn't go
@@ -26,13 +27,8 @@ import emitter from '@/utils/emitter'
  */
 export const CUSTOMER_SEND_TIMEOUT_MS = 60_000
 
-/** A file sent with a reply, base64 */
-export interface ReplyFile {
-  content: string
-  filename: string
-  content_type: string
-  size: number
-}
+/** A file sent with a reply */
+export type ReplyFile = OutgoingFile
 
 /** A reply from the inbox; the same client_id sent again stores nothing twice */
 export interface ReplyPayload {
@@ -174,6 +170,23 @@ export const chatService = {
     const response = await api.post(`/sessions/${sessionId}/messages`, payload,
       { timeout: CUSTOMER_SEND_TIMEOUT_MS })
     return response.data as SentReply
+  },
+
+  /** Keep a file for your next reply in the chat (one too large to go inside it) */
+  async holdReplyFile(sessionId: string, file: File, onProgress: (done: number) => void, signal: AbortSignal): Promise<number> {
+    const form = new FormData()
+    form.append('file', file)
+    const response = await api.post(`/sessions/${sessionId}/files`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      signal,
+      onUploadProgress: ({ loaded, total }) => { if (total) onProgress(loaded / total) },
+    })
+    return response.data.id
+  },
+
+  /** Take back a file kept for a reply */
+  async dropReplyFile(sessionId: string, uploadId: number): Promise<void> {
+    await api.delete(`/sessions/${sessionId}/files/${uploadId}`)
   },
 
   /** Open a closed chat again, held by you: you reply next. */

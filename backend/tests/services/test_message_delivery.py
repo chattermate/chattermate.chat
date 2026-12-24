@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.channels.app_hooks import EventKind, register_event_listener
-from app.channels.constants import MessageSource
+from app.channels.constants import WIDGET_CHANNELS, MessageSource
 from app.channels.base import SendResult, WindowStatus
 from app.channels.interactive import from_options
 from app.channels.interactive_limits import INSTAGRAM_LIMITS, WHATSAPP_LIMITS
@@ -75,8 +75,11 @@ def make_channel_session(db, test_agent, test_customer, test_organization):
 
 
 @pytest.mark.asyncio
-async def test_web_session_uses_socket_emit_only(db, test_agent, test_customer, test_organization, mock_sio):
-    session = make_session(db, test_agent, test_customer, test_organization, 'web')
+@pytest.mark.parametrize("channel", sorted(WIDGET_CHANNELS))
+async def test_widget_session_uses_socket_emit_only(
+        db, test_agent, test_customer, test_organization, mock_sio, channel):
+    """The widget in a Shopify storefront is still the widget."""
+    session = make_session(db, test_agent, test_customer, test_organization, channel)
     result = await deliver_to_customer(db, session, {'message': 'hi'}, source=MessageSource.HUMAN)
     assert result.ok is True
     mock_sio.emit.assert_awaited_once_with(

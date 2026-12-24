@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
+import type { FileToSend } from '../support/files'
 import { PushNotices } from '../components/push-notices'
 
 /** The inbox sending a reply: POST /sessions/{id}/messages */
@@ -407,7 +408,7 @@ export class InboxPage {
   }
 
   /** Attaches a file and sends it with `text`, as the agent picking it from their device */
-  async replyWithFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
+  async replyWithFile(file: FileToSend, text: string): Promise<void> {
     await step(`Agent replies "${text}" with ${file.name}`, async () => {
       // The composer's picker is a hidden <input type="file"> behind its + button
       await this.page.locator('.composer-wrap input[type="file"]')

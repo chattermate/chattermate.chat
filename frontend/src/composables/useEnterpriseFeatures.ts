@@ -146,6 +146,12 @@ const moduleImports = {
   inboxNewView: '/src/modules/enterprise/components/inbox/InboxNewView.vue',
   // Export in the inbox list's header (nothing in open source)
   inboxExport: '/src/modules/enterprise/components/inbox/InboxExport.vue',
+  // Pictures and videos an answer showed from its source page, and an attached
+  // file played in place (nothing in open source: the file's link is there)
+  inboxAnswerMedia: '/src/modules/enterprise/components/inbox/InboxAnswerMedia.vue',
+  attachmentPlayer: '/src/modules/enterprise/components/media/AttachmentPlayer.vue',
+  // More to insert in a help article (nothing in open source)
+  articleInsertTools: '/src/modules/enterprise/components/faq/ArticleInsertTools.vue',
   // The team's saved replies (settings page)
   savedRepliesView: '/src/modules/enterprise/views/SavedRepliesView.vue',
   // WordPress connect: teach the agent the site through the plugin (nothing in open source)
@@ -165,6 +171,9 @@ const moduleImports = {
   agentTicketForm: '/src/modules/enterprise/components/ticketForm/TicketFormTab.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // The agent's Live sessions tab: its button and its panel (nothing in open source)
+  agentLiveSessionsTab: '/src/modules/enterprise/components/agent/AgentLiveSessionsTab.vue',
+  agentLiveSessionsPanel: '/src/modules/enterprise/components/agent/AgentLiveSessionsPanel.vue',
   // A WhatsApp number that stays in the owner's WhatsApp Business app (nothing
   // in open source): choosing it while connecting, and how it works once connected
   whatsappPhoneAppSignup: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSignup.vue',

@@ -36,6 +36,24 @@ export interface WidgetUiLayer {
     replyKeys?: string[]
     /** Drawn under an AI answer's text, in order. Each gets `message` and `index`. */
     answerParts?: Component[]
+    /** What shows an attached file of this type in place, above its link; undefined when the
+     * link is enough. Gets `src` and `label` (the file's name). */
+    attachmentPlayer?(contentType: string): Component | undefined
+    /**
+     * The empty chat's opening, in place of the greeting and the suggestions (recent
+     * chats and the help center stay below it). Shown while showsStartScreen says so,
+     * in a window as tall as its content (useContentHeight); an email the agent
+     * collects is then asked for with the first message, not before.
+     */
+    startScreen?: Component
+    /** Whether startScreen has something to show now. Reactive: read inside a computed. */
+    showsStartScreen?(): boolean
+    /** What the visitor's next message is about (a product they picked), sent and kept with it. */
+    messageAbout?(): MessageAbout | null
+    /** Drawn in the visitor's own message that says what it is about. Gets `about`. */
+    aboutTag?: Component
+    /** Drawn inside the message box, before its text (what the next message is about). */
+    composerStart?: Component
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
     /** Drawn in the header before the minimize button, in the live widget and the preview. */
@@ -54,14 +72,25 @@ export interface WidgetUiLayer {
     languages?: WidgetLanguageHook
 }
 
+/** What a message is about: one product of the store, or the store in general (message_about.py). */
+export type MessageAbout =
+    /** The title comes back from the server with a restored message; it never takes the widget's word for it. */
+    | { kind: 'product'; handle: string; title?: string }
+    | { kind: 'store' }
+
 /** What a live widget gives its layer. */
 export interface WidgetUiLayerHost {
+    /** What the server's side of the layer sent with the page (reply_ui.page_data); empty when nothing. */
+    pageData: Readonly<Record<string, unknown>>
     on: (event: string, listener: (...args: any[]) => void) => void
     emit: (event: string, data?: unknown) => void
     /** Send a message as the visitor (and show it), as a tapped reply does. A draft in the box stays. */
     sendAsVisitor: (text: string) => void
     /** Ask the visitor whether to end this chat, as the header's New chat does. */
     requestNewChat: () => void
+    /** Say something in the chat that was said on the page: it joins the conversation once
+     * the visitor answers, as a message from the page does (ChatterMate.prompt). */
+    showPageMessage: (text: string) => void
     /** Read the visitor's conversation list again (the history screen). */
     refreshHistory: () => void
     /** Who the layer's own requests to the API come from. */
@@ -92,8 +121,33 @@ export interface LoaderExtension {
     api?: Record<string, (...args: any[]) => void>
     /** The widget frame is listening: say what the page offers. */
     announce(): void
+    /** The visitor opened or closed the chat. */
+    toggled?(open: boolean): void
     /** A message from the widget frame. Whether it was handled. */
     handleFrameMessage(data: Record<string, unknown>): boolean
     /** The widget is going away. */
     destroy(): void
+}
+
+/** A card by the launcher (loader/actionCard.js): something to say, and up to two buttons. */
+export interface ActionCard {
+    text: string
+    note?: string
+    buttons: { id: string; label: string; primary?: boolean }[]
+    /** They rest until the card is shown again or hidden. */
+    onButton(id: string): void
+    /** The visitor closed it. Not called when the chat opens, or the card is hidden. */
+    onClose(): void
+}
+
+/** What the loader gives its extension on the page. */
+export interface LoaderExtensionHost {
+    isOpen(): boolean
+    /** Open the chat, once it is ready when it isn't yet. */
+    open(): void
+    /** Raise one of the page's events (ChatterMate.on). */
+    emit(name: string, payload?: unknown): void
+    /** False when it can't be shown: the chat is open, a reply waits to be read, or there is no launcher. */
+    showCard(card: ActionCard): boolean
+    hideCard(): void
 }

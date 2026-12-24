@@ -23,6 +23,8 @@ limitations under the License.
 import { computed, ref } from 'vue'
 import type { Message } from '@/types/chat'
 import { getInitials } from '@/utils/text'
+import { isImageType } from '@/utils/chatFiles'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { renderChatMarkdown } from '@/utils/chatMarkdown'
 import { visitorFeedbackIn } from '@/utils/visitorFeedback'
 import { permissionChecks } from '@/utils/permissions'
@@ -37,6 +39,11 @@ import { BLOCKED_REPLY_TEXT, WHATSAPP_BLOCKED_HELP_URL, deliveryAdvice } from '@
 
 type Attachment = NonNullable<Message['attachments']>[number]
 
+const { hasEnterpriseModule, moduleImports, enterpriseComponent } = useEnterpriseFeatures()
+// What an answer showed from its source page, and a file played in place
+const AnswerMedia = enterpriseComponent(moduleImports.inboxAnswerMedia)
+const AttachmentPlayer = enterpriseComponent(moduleImports.attachmentPlayer)
+
 const props = defineProps<{
   message: Message & { timeAgo?: string }
   customerName: string
@@ -44,8 +51,6 @@ const props = defineProps<{
   currentUserId: string | null
   /** Where "Correct this answer" goes; none when the viewer can't edit knowledge */
   correctionLink?: string | null
-  isImage: (contentType: string) => boolean
-  imageUrl: (fileUrl: string) => string
   downloadUrl: (fileUrl: string) => string
   fileSize: (bytes: number) => string
   /** Your reply, still editable: Edit shows, and saves through \`saveEdit\` */
@@ -89,9 +94,16 @@ const threadAuthorTag = computed(() => {
   return props.message.attributes?.thread_history
     ? `Earlier in the thread · ${threadAuthor.value}` : `From ${threadAuthor.value}`
 })
+// The product the visitor picked before asking (message_about.py); its handle when the store didn't name it
+const productAskedAbout = computed<string | null>(() => {
+  const about = props.message.attributes?.about
+  return about?.title || about?.handle || null
+})
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
+// An image that doesn't load leaves its link
+const brokenImages = ref(new Set<number>())
 // Why it didn't reach the customer, and what to do
 const failure = computed(() => deliveryAdvice(props.message.attributes))
 // A fix in our own dashboard is in Settings, which not everyone can open
@@ -145,15 +157,25 @@ const showFixLink = computed(() => !!failure.value?.action_url
           <MessageTag v-if="message.attributes?.source === 'phone'" icon="fa-solid fa-mobile-screen" label="Sent from the WhatsApp app" />
           <MessageTag v-if="message.attributes?.source === 'journey'" icon="fa-solid fa-route" label="Journey step" />
           <MessageTag v-if="message.attributes?.source === 'host'" icon="fa-solid fa-window-maximize" label="Shown by the site" />
+          <MessageTag v-if="productAskedAbout" icon="fa-solid fa-tag" :label="`About ${productAskedAbout}`" />
           <div class="markdown" v-html="renderChatMarkdown(message.message || '')"></div>
+          <AnswerMedia v-if="hasEnterpriseModule && message.attributes?.media" :message="message" />
           <QuickReplyChips :sent="message.attributes?.interactive_sent" />
           <ul v-if="attachments.length" class="attachments">
             <li v-for="attachment in attachments" :key="attachment.id">
               <img
-                v-if="isImage(attachment.content_type)"
-                :src="imageUrl(attachment.file_url)"
+                v-if="isImageType(attachment.content_type) && !brokenImages.has(attachment.id)"
+                :src="downloadUrl(attachment.file_url)"
                 :alt="attachment.filename"
+                loading="lazy"
                 class="attachment-image"
+                @error="brokenImages.add(attachment.id)"
+              />
+              <AttachmentPlayer
+                v-else-if="hasEnterpriseModule"
+                :type="attachment.content_type"
+                :src="downloadUrl(attachment.file_url)"
+                :label="attachment.filename"
               />
               <a :href="downloadUrl(attachment.file_url)" target="_blank" rel="noopener" class="attachment-link">
                 {{ attachment.filename }}

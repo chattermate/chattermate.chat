@@ -14,16 +14,17 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from dataclasses import dataclass, replace
-from typing import Optional
+from dataclasses import dataclass, field, replace
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.socketio import sio
+from app.database import release_connection
 from app.channels import ChannelAdapter, SendResult, get_adapter, WindowStatus
 from app.channels.app_hooks import OutboundRecord, emit_channel_event, outbound_event
 from app.channels.base import InteractiveMessage
-from app.channels.constants import MessageSource
+from app.channels.constants import MessageSource, is_widget_channel
 from app.channels.interactive import (
     DEFAULT_CHOICES_BODY, to_text_fallback, validate_interactive,
 )
@@ -33,9 +34,14 @@ from app.models.channels import ChannelAccount, ChannelConversation
 from app.models.session_to_agent import SessionToAgent
 from app.repositories.channels import ChannelAccountRepository, ChannelConversationRepository
 from app.repositories.chat import ChatRepository
+from app.services import rich_media
 from app.services.business_message import forget_business_message
+from app.services.channel_files import (
+    OutboundFile, link_messages, message_files, reply_with_links, send_file, split_files,
+)
 from app.services.channel_send_problems import track_send
-from app.services.channel_status import record_sent
+from app.services.channel_status import record_file_sent, record_sent
+from app.services.reply_ui import MEDIA_KEY
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
@@ -68,6 +74,10 @@ class _Sent:
     as_text: bool = False
     # A reply too long to carry its choices went out first on its own
     lead: Optional[SendResult] = None
+    # The platform's ids for the files that followed as messages of their own
+    file_message_ids: List[str] = field(default_factory=list)
+    # The text arrived, but one of the files didn't in any form
+    files_failed: Optional[SendResult] = None
 
 
 async def deliver_to_customer(db: Session, session_record: SessionToAgent, payload: dict,
@@ -94,7 +104,7 @@ async def deliver_to_customer(db: Session, session_record: SessionToAgent, paylo
     if not isinstance(channel, str) or not channel:
         channel = WEB_CHANNEL
 
-    if channel == WEB_CHANNEL:
+    if is_widget_channel(channel):
         await sio.emit('chat_response', payload, room=session_id, namespace='/widget')
         return DeliveryResult(ok=True)
 
@@ -131,20 +141,17 @@ async def _deliver_to_channel(db: Session, session_record: SessionToAgent,
         return DeliveryResult(ok=False, reason='window_expired')
 
     text = payload.get('message') or ''
-    if not text.strip():
-        # Nothing textual to forward (e.g. attachment-only payloads until
-        # media support lands) — not a failure.
+    files = message_files(db, message_id) if message_id is not None and payload.get('attachments') else []
+    if payload.get(MEDIA_KEY):
+        release_connection(db)  # not held while the business's site answers
+        files += await rich_media.answer_files(adapter, payload[MEDIA_KEY])
+    if not text.strip() and not files:
         return DeliveryResult(ok=True)
 
-    sent = await _send_reply(adapter, account, conversation, text, interactive)
+    sent = await _send_with_files(adapter, account, conversation, text, interactive, files)
     track_send(db, account, sent.result)
     if not sent.result.ok:
-        logger.error(f"Failed delivering to {channel} session {session_id}: {sent.result.error}")
-        code = sent.result.error_code
-        return DeliveryResult(ok=False, reason=sent.result.error or 'send_failed',
-                              can_template=sent.result.can_template,
-                              error_code=str(code) if code is not None else None,
-                              auth_failed=sent.result.auth_failed)
+        return _failed(channel, session_id, sent.result)
     if message_id is not None:
         await _record_delivery(db, adapter, account, message_id, sent)
     if source == MessageSource.HUMAN:
@@ -163,7 +170,45 @@ async def _deliver_to_channel(db: Session, session_record: SessionToAgent,
             record=OutboundRecord(message_id=message_id, external_message_id=result.external_message_id,
                                   source=source, text=announced_text, interactive=choices),
         ))
+    if sent.files_failed is not None:
+        return _failed(channel, session_id, sent.files_failed)
     return DeliveryResult(ok=True, external_message_id=sent.result.external_message_id)
+
+
+def _failed(channel: str, session_id: str, result: SendResult) -> DeliveryResult:
+    logger.error(f"Failed delivering to {channel} session {session_id}: {result.error}")
+    return DeliveryResult(ok=False, reason=result.error or 'send_failed',
+                          can_template=result.can_template,
+                          error_code=str(result.error_code) if result.error_code is not None else None,
+                          auth_failed=result.auth_failed)
+
+
+async def _send_with_files(adapter: ChannelAdapter, account: ChannelAccount,
+                           conversation: ChannelConversation, text: str,
+                           interactive: Optional[InteractiveMessage], files: List[OutboundFile]) -> _Sent:
+    """Send the reply, then its files one by one. Files that go as links are
+    written under the reply where they fit, so they cost no extra message."""
+    shown, linked = split_files(adapter, files)
+    joined = None if interactive else reply_with_links(adapter, text, linked)
+    if joined is not None:
+        sent = _Sent(result=await adapter.send_text(account, conversation, joined))
+        linked = []
+    else:
+        sent = await _send_reply(adapter, account, conversation, text, interactive) if text.strip() else None
+    if sent is not None and not sent.result.ok:
+        return sent
+    results = [await send_file(adapter, account, conversation, file) for file in shown]
+    for links in link_messages(adapter, linked):
+        results.append(await adapter.send_text(account, conversation, links))
+    failed = next((result for result in results if not result.ok), None)
+    if sent is None:
+        first, *results = results
+        sent = _Sent(result=failed or first)
+    else:
+        sent.files_failed = failed
+    sent.file_message_ids = [result.external_message_id for result in results
+                             if result.ok and result.external_message_id]
+    return sent
 
 
 async def _record_delivery(db: Session, adapter: ChannelAdapter, account: ChannelAccount,
@@ -181,6 +226,8 @@ async def _record_delivery(db: Session, adapter: ChannelAdapter, account: Channe
         external_message_id = sent.result.external_message_id
         if adapter.reports_delivery_status and external_message_id:
             await record_sent(db, message_id, account.id, external_message_id)
+            for file_message_id in sent.file_message_ids:
+                await record_file_sent(db, message_id, account.id, file_message_id)
         elif external_message_id and (sent.choices is not None or adapter.supports_edit):
             # A tap is matched back to the message that offered it; an edit
             # changes the platform's copy by this id

@@ -76,6 +76,8 @@ export function useWidgetCustomization() {
                 launcher_logo_url: newCustomization.launcher_logo_url,
                 // How the loader frames the panel: radius, shadow, glow, frosted backdrop.
                 panel: panelFrameFor(newCustomization),
+                // The size the chat UI layer opens the corner window at, when it does
+                layer_window: window.__INITIAL_DATA__?.layerWindow ?? null,
                 // The launcher's labels and error card in the widget's language
                 copy: loaderCopy(),
             }

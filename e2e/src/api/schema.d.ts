@@ -2501,6 +2501,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/help-center/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Article
+         * @description An unsaved article body as the published page renders it.
+         */
+        post: operations["preview_article_api_v1_help_center_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/help-center/generate/estimate": {
         parameters: {
             query?: never;
@@ -3369,6 +3389,29 @@ export interface paths {
          *     phrase a bypass. Filtering conversations needs a name.
          */
         get: operations["get_agent_roster_api_v1_agent_roster_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Channels
+         * @description The channels each agent is connected to besides the website chat, by
+         *     agent id. An agent with none is left out.
+         *
+         *     Declared before /{agent_id} so the literal path wins the route match.
+         */
+        get: operations["get_agent_channels_api_v1_agent_channels_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4401,6 +4444,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/widgets/{widget_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Visitor File
+         * @description Upload a file for the visitor's next message in this conversation.
+         */
+        post: operations["upload_visitor_file_api_v1_widgets__widget_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/widgets/{widget_id}/files/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Visitor File
+         * @description Take back a file that wasn't sent.
+         */
+        delete: operations["remove_visitor_file_api_v1_widgets__widget_id__files__upload_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/widgets": {
         parameters: {
             query?: never;
@@ -4930,6 +5013,47 @@ export interface paths {
          */
         post: operations["send_reply_api_v1_sessions__session_id__messages_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Reply File
+         * @description Upload a file for your next reply in this chat. Images and documents can
+         *     travel in the reply itself; a large one can not.
+         */
+        post: operations["upload_reply_file_api_v1_sessions__session_id__files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/files/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Reply File
+         * @description Take back a file that wasn't sent.
+         */
+        delete: operations["remove_reply_file_api_v1_sessions__session_id__files__upload_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6162,6 +6286,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/shared/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open Shared File
+         * @description Open an attachment through a link sent to a customer on a messaging
+         *     channel (see app.services.shared_file_links). The signature is the
+         *     authorization.
+         */
+        get: operations["open_shared_file_api_v1_files_shared__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/download/{file_path}": {
         parameters: {
             query?: never;
@@ -7001,6 +7147,16 @@ export interface components {
              */
             groups: components["schemas"]["app__models__schemas__user_group__UserGroupResponse"][];
         };
+        /** ArticlePreview */
+        ArticlePreview: {
+            /** Html */
+            html: string;
+        };
+        /** ArticlePreviewRequest */
+        ArticlePreviewRequest: {
+            /** Answer */
+            answer: string;
+        };
         /** Audience */
         Audience: {
             /**
@@ -7136,6 +7292,16 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_upload_reply_file_api_v1_sessions__session_id__files_post */
+        Body_upload_reply_file_api_v1_sessions__session_id__files_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_upload_visitor_file_api_v1_widgets__widget_id__files_post */
+        Body_upload_visitor_file_api_v1_widgets__widget_id__files_post: {
+            /** File */
+            file: string;
+        };
         /** BootstrapRequest */
         BootstrapRequest: {
             /** Host Origin */
@@ -7265,6 +7431,11 @@ export interface components {
             /** Message Edit Minutes */
             message_edit_minutes?: number | null;
             /**
+             * File Kinds
+             * @default []
+             */
+            file_kinds: components["schemas"]["FileKindInfo"][];
+            /**
              * Notes
              * @default []
              */
@@ -7327,7 +7498,7 @@ export interface components {
          * ChatStyle
          * @enum {string}
          */
-        ChatStyle: "CHATBOT" | "ASK_ANYTHING" | "GLASS" | "TERMINAL" | "PLAYFUL" | "CALM_MINT" | "AURORA" | "SUNRISE";
+        ChatStyle: "CHATBOT" | "ASK_ANYTHING" | "GLASS" | "TERMINAL" | "PLAYFUL" | "CALM_MINT" | "AURORA" | "SUNRISE" | "POSTCARD";
         /** Chip */
         Chip: {
             /** Label */
@@ -8265,6 +8436,20 @@ export interface components {
              */
             is_phone: boolean;
         };
+        /**
+         * FileKindInfo
+         * @description A kind of file a chat takes beyond the usual ones (services/file_kinds.py).
+         */
+        FileKindInfo: {
+            /** Category */
+            category: string;
+            /** Types */
+            types: {
+                [key: string]: string;
+            };
+            /** Max Bytes */
+            max_bytes: number;
+        };
         /** Finish */
         Finish: {
             /**
@@ -8395,6 +8580,20 @@ export interface components {
             label: string;
             /** Url */
             url: string;
+        };
+        /**
+         * HeldUpload
+         * @description Send it by its id: a message's files take {"upload_id": id}.
+         */
+        HeldUpload: {
+            /** Id */
+            id: number;
+            /** Filename */
+            filename: string;
+            /** Content Type */
+            content_type: string;
+            /** File Size */
+            file_size: number;
         };
         /**
          * HelpCenterAgentOption
@@ -10133,16 +10332,22 @@ export interface components {
         };
         /**
          * ReplyFile
-         * @description A file sent with a reply, base64; FileUploadService checks the rest.
+         * @description A file sent with a reply: base64 content with its name and type, or the
+         *     id of one uploaded beforehand. FileUploadService checks the rest.
          */
         ReplyFile: {
+            /** Upload Id */
+            upload_id?: number | null;
             /** Content */
-            content: string;
+            content?: string | null;
             /** Filename */
-            filename: string;
+            filename?: string | null;
             /** Content Type */
-            content_type: string;
-            /** Size */
+            content_type?: string | null;
+            /**
+             * Size
+             * @default 0
+             */
             size: number;
         };
         /**
@@ -16668,6 +16873,41 @@ export interface operations {
             };
         };
     };
+    preview_article_api_v1_help_center_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArticlePreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArticlePreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     generation_estimate_api_v1_help_center_generate_estimate_get: {
         parameters: {
             query?: {
@@ -18426,6 +18666,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_channels_api_v1_agent_channels_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string[];
+                    };
                 };
             };
         };
@@ -20500,6 +20762,79 @@ export interface operations {
             };
         };
     };
+    upload_visitor_file_api_v1_widgets__widget_id__files_post: {
+        parameters: {
+            query: {
+                session_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                widget_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_visitor_file_api_v1_widgets__widget_id__files_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldUpload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_visitor_file_api_v1_widgets__widget_id__files__upload_id__delete: {
+        parameters: {
+            query: {
+                session_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                widget_id: string;
+                upload_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_widgets_api_v1_widgets_get: {
         parameters: {
             query?: never;
@@ -21637,6 +21972,75 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentReplyResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_reply_file_api_v1_sessions__session_id__files_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_reply_file_api_v1_sessions__session_id__files_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldUpload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_reply_file_api_v1_sessions__session_id__files__upload_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                upload_id: number;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -23545,6 +23949,40 @@ export interface operations {
             header?: never;
             path: {
                 file_path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_shared_file_api_v1_files_shared__attachment_id__get: {
+        parameters: {
+            query?: {
+                exp?: number | null;
+                sig?: string | null;
+            };
+            header?: never;
+            path: {
+                attachment_id: number;
             };
             cookie?: never;
         };

@@ -16,6 +16,7 @@ limitations under the License.
 Answer options an agent can turn on for the redesigned widget, kept in
 customization_metadata.answers so they need no migration:
 - `follow_ups`: up to three follow-up questions under an answer.
+- `media`: pictures and videos from the page an answer was written from.
 """
 
 from typing import Any, List, Optional
@@ -24,14 +25,23 @@ from app.channels.interactive_limits import WIDGET_FOLLOW_UP_LIMITS, Interactive
 
 ANSWERS_KEY = 'answers'
 FOLLOW_UPS_KEY = 'follow_ups'
+MEDIA_KEY = 'media'
 
 
 def offers_follow_ups(agent: Any) -> bool:
     """Whether the agent turned follow-up chips on."""
     customization = getattr(agent, 'customization', None)
-    metadata = getattr(customization, 'customization_metadata', None) or {}
-    answers = metadata.get(ANSWERS_KEY) if isinstance(metadata, dict) else None
-    return isinstance(answers, dict) and answers.get(FOLLOW_UPS_KEY) is True
+    return _turned_on(getattr(customization, 'customization_metadata', None), FOLLOW_UPS_KEY)
+
+
+def shows_page_media(customization_metadata: Any) -> bool:
+    """Whether the agent's answers show media from their pages."""
+    return _turned_on(customization_metadata, MEDIA_KEY)
+
+
+def _turned_on(customization_metadata: Any, key: str) -> bool:
+    answers = customization_metadata.get(ANSWERS_KEY) if isinstance(customization_metadata, dict) else None
+    return isinstance(answers, dict) and answers.get(key) is True
 
 
 def follow_up_limits(offered: bool) -> Optional[InteractiveLimits]:

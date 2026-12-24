@@ -25,12 +25,14 @@ import { getGoogleFontsApiKey } from '@/config/api'
 import { AI_DISCLAIMER_TEXT } from '@/utils/aiDisclaimer'
 import { LAUNCHER_SWATCHES, launcherPreview, launcherSummary, useLauncherSettings, type LauncherPreview } from '@/composables/useLauncherSettings'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
+import { POSTCARD_STYLE, POSTCARD_WINDOW, isPostcardStyle } from '@/webclient/postcard-style'
 import { THEME_PRESETS, themePreset } from '@/utils/chatThemes'
 import { WINDOW_PRESETS, WINDOW_STANDARD, useWindowSize } from '@/composables/useWindowSize'
 import LauncherSection from './LauncherSection.vue'
 import CustomizationSection from './CustomizationSection.vue'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
-import { followUpsOn, withFollowUpsSetting } from '@/webclient/widget-answers'
+import { answerMediaOn, followUpsOn, withAnswerMediaSetting, withFollowUpsSetting } from '@/webclient/widget-answers'
+import type { GateKey } from './featureGates'
 import { actionLabel, actionMatch, toQuickAction } from '@/webclient/quick-actions'
 import { useFeatureLock } from '@/composables/useFeatureLock'
 import UpgradeCard from './UpgradeCard.vue'
@@ -78,10 +80,9 @@ const isSubscriptionActive = computed(() => subscriptionStorage.isSubscriptionAc
 // saved on Free, the widget just shows every-page actions there.
 const { isLocked } = useFeatureLock()
 const isPageRulesLocked = computed(() => isLocked('page-suggestions'))
-// Quick actions themselves and follow-up chips need a paid plan; saved ones stay saved
+// Quick actions themselves need a paid plan; saved ones stay saved
 const isQuickActionsLocked = computed(() => isLocked('quick-actions'))
 const isChatInitiationsLocked = computed(() => isLocked('chat-initiation'))
-const isFollowUpsLocked = computed(() => isLocked('follow-ups'))
 
 // Upgrade handler
 const handleUpgrade = () => {
@@ -122,6 +123,11 @@ const chatStyleOptions = [
         value: 'CHATBOT' as ChatStyle,
         label: 'Classic',
         description: 'The original look: light, neutral and simple.',
+    },
+    {
+        value: POSTCARD_STYLE as ChatStyle,
+        label: 'Postcard',
+        description: 'Short and wide, so the page stays in view. Keeps your colors.',
     },
     {
         value: 'ASK_ANYTHING' as ChatStyle,
@@ -176,14 +182,34 @@ const selectChatStyle = (value: ChatStyle) => {
     emit('preview', { ...customization.value })
 }
 
-// Follow-up questions under answers (customization_metadata.answers).
-const followUps = computed<boolean>({
-    get: () => followUpsOn(customization.value),
-    set: (on) => {
-        customization.value.customization_metadata =
-            withFollowUpsSetting(customization.value.customization_metadata as Record<string, any>, on)
+// Answer options that need a paid plan (customization_metadata.answers)
+interface PaidAnswerOption {
+    gate: GateKey
+    title: string
+    description: string
+    isOn: typeof followUpsOn
+    withSetting: typeof withFollowUpsSetting
+}
+const paidAnswerOptions: PaidAnswerOption[] = [
+    {
+        gate: 'follow-ups',
+        title: 'Suggest follow-up questions',
+        description: 'Shows up to three questions to ask next under an answer.',
+        isOn: followUpsOn,
+        withSetting: withFollowUpsSetting,
     },
-})
+    {
+        gate: 'answer-media',
+        title: 'Show images and videos in answers',
+        description: 'Shows them from the page behind the answer. For a source you added earlier, remove it and add it again.',
+        isOn: answerMediaOn,
+        withSetting: withAnswerMediaSetting,
+    },
+]
+const setAnswerOption = (option: PaidAnswerOption, event: Event) => {
+    customization.value.customization_metadata = option.withSetting(
+        customization.value.customization_metadata as Record<string, any>, (event.target as HTMLInputElement).checked)
+}
 
 // ---- Widget placement (stored in customization_metadata.widget_display) ----
 // The embed loader reads these as site-wide defaults; options set in the install
@@ -292,7 +318,8 @@ const launcherPhoneOnlyNote = computed(() =>
     activeDisplayMode.value === 'search-bar' ? 'On desktop the search bar replaces the launcher. These apply on phones.' : null)
 
 const launcherPreviewProps = computed<LauncherPreview>(() => launcherPreview(
-    launcher, customization.value, widgetDisplay.value, WINDOW_STANDARD, isChatInitiationsLocked.value))
+    launcher, customization.value, widgetDisplay.value,
+    isPostcardStyle(customization.value.chat_style) ? POSTCARD_WINDOW : WINDOW_STANDARD, isChatInitiationsLocked.value))
 watch(launcherPreviewProps, (preview) => emit('launcher-preview', preview), { immediate: true })
 
 // ---- Sections: one open at a time, each closed one summed up in a line ----
@@ -678,7 +705,10 @@ const loadDefaultQuickActions = () => {
                             :class="{ 'active': customization.chat_style === option.value }"
                             @click="selectChatStyle(option.value)"
                         >
-                            <div class="chat-style-thumb" :style="{ background: themePreset(option.value).chat_background_color }">
+                            <div v-if="isPostcardStyle(option.value)" class="chat-style-thumb postcard-thumb" aria-hidden="true">
+                                <span class="postcard-thumb-window"><span class="postcard-thumb-lines"></span><span class="postcard-thumb-card"></span><span class="postcard-thumb-card"></span></span>
+                            </div>
+                            <div v-else class="chat-style-thumb" :style="{ background: themePreset(option.value).chat_background_color }">
                                 <span class="thumb-bubble agent"></span>
                                 <span class="thumb-bubble user" :style="{ background: themePreset(option.value).accent_color }"></span>
                             </div>
@@ -1137,25 +1167,27 @@ const loadDefaultQuickActions = () => {
                         </span>
                     </label>
 
-                    <!-- Locked like the greeting messages; the saved switch stays as it was -->
-                    <div v-if="isFollowUpsLocked" class="citations-toggle follow-ups-locked" data-testid="follow-ups-locked">
-                        <div class="follow-ups-locked__head">
-                            <span class="citations-toggle-title">Suggest follow-up questions</span>
-                            <div class="premium-badge-small">
-                                <font-awesome-icon icon="fa-solid fa-crown" />
-                                <span>Premium</span>
+                    <!-- Locked like the greeting messages; a saved switch stays as it was -->
+                    <template v-for="option in paidAnswerOptions" :key="option.gate">
+                        <div v-if="isLocked(option.gate)" class="citations-toggle answer-option-locked" :data-testid="`${option.gate}-locked`">
+                            <div class="answer-option-locked__head">
+                                <span class="citations-toggle-title">{{ option.title }}</span>
+                                <div class="premium-badge-small">
+                                    <font-awesome-icon icon="fa-solid fa-crown" />
+                                    <span>Premium</span>
+                                </div>
                             </div>
+                            <UpgradeCard :gate="option.gate" lock @upgrade="handleUpgrade" />
                         </div>
-                        <UpgradeCard gate="follow-ups" lock @upgrade="handleUpgrade" />
-                    </div>
-                    <label v-else class="citations-toggle">
-                        <input type="checkbox" v-model="followUps">
-                        <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
-                        <span class="citations-toggle-text">
-                            <span class="citations-toggle-title">Suggest follow-up questions</span>
-                            <span class="citations-toggle-desc">Shows up to three questions to ask next under an answer.</span>
-                        </span>
-                    </label>
+                        <label v-else class="citations-toggle">
+                            <input type="checkbox" :checked="option.isOn(customization)" @change="setAnswerOption(option, $event)">
+                            <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
+                            <span class="citations-toggle-text">
+                                <span class="citations-toggle-title">{{ option.title }}</span>
+                                <span class="citations-toggle-desc">{{ option.description }}</span>
+                            </span>
+                        </label>
+                    </template>
 
                     <label class="citations-toggle">
                         <input type="checkbox" v-model="customization.collect_email">
@@ -1354,6 +1386,38 @@ const loadDefaultQuickActions = () => {
 .chat-style-thumb .thumb-bubble.user {
     width: 46%;
     align-self: flex-end;
+}
+
+/* Postcard: a short, wide window low on the page, words left and pictures right */
+.chat-style-thumb.postcard-thumb {
+    justify-content: flex-end;
+    padding: 8px;
+}
+.postcard-thumb-window {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid var(--o12);
+    border-radius: 8px;
+    background: var(--o06);
+}
+.postcard-thumb-lines {
+    flex: 1;
+    height: 12px;
+    margin-right: 12px;
+    border-block: 4px solid var(--muted);
+}
+.postcard-thumb-card {
+    width: 18px;
+    height: 24px;
+    border-radius: 4px;
+    background: var(--accent-ink);
+}
+.postcard-thumb-card + .postcard-thumb-card {
+    height: 20px;
+    margin-left: 3px;
+    opacity: 0.45;
 }
 
 /* Widget placement: mini viewport illustrations per display mode */
@@ -2139,12 +2203,12 @@ const loadDefaultQuickActions = () => {
     text-decoration: line-through;
     opacity: 0.7;
 }
-/* Follow-up questions on a plan without them: the greeting messages' locked card */
-.follow-ups-locked {
+/* An answer option on a plan without it: the greeting messages' locked card */
+.answer-option-locked {
     display: block;
     cursor: default;
 }
-.follow-ups-locked__head {
+.answer-option-locked__head {
     display: flex;
     align-items: center;
     justify-content: space-between;

@@ -16,7 +16,7 @@ limitations under the License.
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, status, Header, Request, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from typing import Optional, Tuple
 import uuid
 import os
@@ -31,24 +31,15 @@ from app.core.security import verify_conversation_token
 from app.models import User
 from app.core.auth import get_current_user
 from app.database import get_db
-from app.services.file_storage import SIGNED_UPLOAD_FOLDERS
+from app.repositories.file_attachment import FileAttachmentRepository
+from app.services.file_storage import SIGNED_UPLOAD_FOLDERS, public_url
+from app.services.shared_file_links import SHARED_FILE_ROUTE, opens_shared_file
 
 logger = get_logger(__name__)
 
 ATTACHMENTS_FOLDER = 'chat_attachments'
 
 router = APIRouter()
-
-# Allowed file types and size limits
-ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'}
-ALLOWED_DOCUMENT_TYPES = {'application/pdf', 'application/msword', 
-                          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                          'text/plain', 'text/csv', 'application/vnd.ms-excel',
-                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
-ALLOWED_FILE_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_DOCUMENT_TYPES
-
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
 
 
 async def get_current_user_or_widget(
@@ -169,6 +160,25 @@ async def serve_signed_local_file(
     if not os.path.isfile(path):
         raise _not_found()
     return _inline_attachment(path, os.path.basename(key))
+
+
+@router.get(SHARED_FILE_ROUTE)
+def open_shared_file(
+    attachment_id: int,
+    exp: Optional[int] = Query(None),
+    sig: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """Open an attachment through a link sent to a customer on a messaging
+    channel (see app.services.shared_file_links). The signature is the
+    authorization."""
+    if not opens_shared_file(attachment_id, exp, sig):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired link")
+    attachment = FileAttachmentRepository(db).get_attachment(attachment_id)
+    if attachment is None:
+        raise _not_found()
+    # The storage link expires soon, so the redirect must not be remembered
+    return RedirectResponse(public_url(attachment.file_url), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/download/{file_path:path}")

@@ -14,11 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from typing import ClassVar, List, Optional
+from types import MappingProxyType
+from typing import ClassVar, List, Mapping, Optional
 
 from app.channels.base import (
     DeliveryState, InboundMessage, InteractiveKind, InteractiveMessage,
-    InteractiveReply, InteractiveReplyType, InteractiveSection, SendResult, SharedLocation,
+    InteractiveReply, InteractiveReplyType, InteractiveSection, OutboundMedia, SendResult, SharedLocation,
     StatusEvent, WindowStatus,
 )
 from app.channels.constants import DEFAULT_TEMPLATE_LANGUAGE
@@ -32,6 +33,21 @@ logger = get_logger(__name__)
 
 # https://developers.facebook.com/docs/whatsapp/cloud-api/reference/messages
 MAX_MESSAGE_LENGTH = 4096
+# https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+_MAX_VIDEO_BYTES = 16 * 1024 * 1024
+_MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
+MEDIA_LIMITS = MappingProxyType({
+    "image/jpeg": _MAX_IMAGE_BYTES,
+    "image/png": _MAX_IMAGE_BYTES,
+    "video/mp4": _MAX_VIDEO_BYTES,
+    "application/pdf": _MAX_DOCUMENT_BYTES,
+    "application/msword": _MAX_DOCUMENT_BYTES,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": _MAX_DOCUMENT_BYTES,
+    "application/vnd.ms-excel": _MAX_DOCUMENT_BYTES,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": _MAX_DOCUMENT_BYTES,
+    "text/plain": _MAX_DOCUMENT_BYTES,
+})
 
 
 class WhatsAppAdapter(MetaBaseAdapter):
@@ -41,6 +57,7 @@ class WhatsAppAdapter(MetaBaseAdapter):
     interactive_limits: ClassVar[Optional[InteractiveLimits]] = WHATSAPP_LIMITS
     reports_delivery_status: ClassVar[bool] = True
     max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
+    media_limits: ClassVar[Mapping[str, int]] = MEDIA_LIMITS
 
     def parse_inbound(self, payload: dict) -> List[InboundMessage]:
         """Normalize a WhatsApp Cloud API webhook.
@@ -212,6 +229,26 @@ class WhatsAppAdapter(MetaBaseAdapter):
                 "to": conversation.external_conversation_id,
                 "type": "text",
                 "text": {"preview_url": False, "body": text},
+            },
+        )
+
+    async def send_media(self, account: ChannelAccount, conversation: ChannelConversation,
+                         media: OutboundMedia) -> SendResult:
+        kind = media.content_type.split("/")[0]
+        if kind not in ("image", "video"):
+            kind = "document"
+        content = {"link": media.url}
+        if kind == "document":
+            content["filename"] = media.filename
+        return await graph_post(
+            f"{account.external_account_id}/messages",
+            self.access_token(account),
+            {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": conversation.external_conversation_id,
+                "type": kind,
+                kind: content,
             },
         )
 

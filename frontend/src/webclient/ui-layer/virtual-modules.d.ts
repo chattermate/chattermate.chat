@@ -24,7 +24,6 @@ declare module 'virtual:cm-loader-ext' {
     const createLoaderExtension: null | ((win: Window,
         /** Whether the widget was listening; when it wasn't, announce() is the time to say it again. */
         postToFrame: (message: unknown) => boolean,
-        emitEvent: (name: string, payload?: unknown) => void,
-        openChat: () => void) => import('./types').LoaderExtension)
+        host: import('./types').LoaderExtensionHost) => import('./types').LoaderExtension)
     export default createLoaderExtension
 }

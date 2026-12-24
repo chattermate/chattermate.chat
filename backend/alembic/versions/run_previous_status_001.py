@@ -17,7 +17,7 @@ limitations under the License.
 """remember a ticket's status before an AI run
 
 Revision ID: run_previous_status_001
-Revises: merge_hc_link_reply_001
+Revises: postcard_chat_style_001
 Create Date: 2026-12-23
 
 investigation_runs.previous_status lets a worker that restarts mid-run put the
@@ -28,7 +28,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = 'run_previous_status_001'
-down_revision = 'merge_hc_link_reply_001'
+down_revision = 'postcard_chat_style_001'
 branch_labels = None
 depends_on = None
 

@@ -73,6 +73,15 @@ const service = (name: string, url: string, timeout: number) => ({
   timeout,
 })
 
+// First in webServer, which starts in order: another checkout's stack answers the same
+// health checks, and reusing it would run these tests on its app and database.
+const portCheck = {
+  name: 'port-check',
+  command: './scripts/stack.sh check',
+  wait: { stdout: /ports ok/ },
+  timeout: 30_000,
+}
+
 export default defineConfig({
   testDir: './specs',
   outputDir: './test-results',
@@ -104,6 +113,7 @@ export default defineConfig({
   projects,
 
   webServer: [
+    portCheck,
     service('fake-llm', `${env.fakeLlmUrl}/health`, 30_000),
     service('fake-externals', `${env.fakeExternalsUrl}/health`, 30_000),
     service('fake-mcp', `${env.fakeMcpUrl}/health`, 30_000),
