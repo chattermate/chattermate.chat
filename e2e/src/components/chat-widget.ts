@@ -830,6 +830,37 @@ export class ChatWidget {
     return this.messageLog.locator('.message.user-message').last().getByText(title, { exact: true }).filter({ visible: true })
   }
 
+  /** In a conversation: shows the store's products to pick from, or puts them away. */
+  get productsButton(): Locator {
+    return this.frame.getByRole('button', { name: /^(See|Hide) products$/ })
+  }
+
+  /** That row of products. */
+  get productRow(): Locator {
+    return this.frame.locator('.cm-shelf')
+  }
+
+  async pickProduct(title: string): Promise<void> {
+    await step(`Customer picks ${title}`, async () => {
+      if (await this.productRow.count() === 0) await this.productsButton.click()
+      await this.productRow.getByRole('button', { name: title }).click()
+      await expect(this.pickedProduct(title)).toBeVisible()
+    })
+  }
+
+  /** Above the message box: the product just picked, to open, buy or ask about. */
+  pickedProduct(title: string): Locator {
+    return this.frame.locator('.cm-picked').and(this.frame.getByRole('region', { name: title }))
+  }
+
+  /** Whether the row holds more than it shows, and moves to show it. */
+  async productRowScrolls(): Promise<boolean> {
+    return this.productRow.locator('.cm-carousel__track').evaluate((track) => {
+      track.scrollTo({ left: track.scrollWidth, behavior: 'instant' })
+      return track.scrollLeft > 0
+    })
+  }
+
   /** In the message box: takes the product the next message is about off. */
   removeProduct(title: string): Locator {
     return this.frame.getByRole('button', { name: `Remove ${title}` })

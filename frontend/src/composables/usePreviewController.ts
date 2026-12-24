@@ -23,6 +23,7 @@ import { NO_HOST_CAPABILITIES } from './useHostMessages'
 import { PANEL_COPY } from '../webclient/copy'
 import { followUpsOn } from '../webclient/widget-answers'
 import { layerOpensChat } from '../webclient/ui-layer'
+import { isAskAiStyle } from '../webclient/ask-ai-style'
 import { emptyHistory } from './useConversationHistory'
 import { useCurrency } from './useCurrency'
 import { usePreviewLanguage } from './usePreviewLanguage'
@@ -98,7 +99,7 @@ export function usePreviewController(
     live?: LiveConversation,
 ): WidgetController {
     const isAuroraStyle = computed(() => customization.value.chat_style === 'AURORA')
-    const isAskAnythingStyle = computed(() => customization.value.chat_style === 'ASK_ANYTHING' || isAuroraStyle.value)
+    const isAskAnythingStyle = computed(() => isAskAiStyle(customization.value.chat_style))
 
     usePreviewLanguage(customization)
     // A factory is read again when the language changes: the sample is in its words

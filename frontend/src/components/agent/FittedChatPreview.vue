@@ -23,9 +23,8 @@ limitations under the License.
 import { computed } from 'vue'
 import AgentChatPreviewPanel from './AgentChatPreviewPanel.vue'
 import { chatPreviewScale, type PreviewWindow } from '@/utils/chatPreviewFit'
+import { isAskAiStyle } from '@/webclient/ask-ai-style'
 import type { AgentCustomization } from '@/types/agent'
-
-const ASK_AI_STYLES: AgentCustomization['chat_style'][] = ['ASK_ANYTHING', 'AURORA']
 
 const props = defineProps<{
     customization: AgentCustomization
@@ -44,7 +43,7 @@ const panel = computed(() => ({
     orbSeed: props.orbSeed,
 }))
 const fit = computed(() => {
-    if (!props.previewWindow || ASK_AI_STYLES.includes(props.customization.chat_style)) return null
+    if (!props.previewWindow || isAskAiStyle(props.customization.chat_style)) return null
     const { windowWidth, windowHeight } = props.previewWindow
     const scale = chatPreviewScale(props.previewWindow, props.room)
     return {
