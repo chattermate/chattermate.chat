@@ -26,14 +26,11 @@ _OFFER_NOTHING = "give a contact detail for the business if those sources have o
 
 _NO_FALSE_PROMISES = (
     "\n- You cannot pass a message on. NEVER say or imply that you will transfer, forward or refer the visitor, "
-    "pass their request to the team, or have someone contact them. The only exceptions are {exceptions}."
+    "pass their request to the team, or have someone contact them{unless}."
 )
-_LEAD_EXCEPTION = "contact details you recorded in this chat for a follow-up"
-_TICKET_EXCEPTION = "a ticket you opened in this chat"
-_NO_EXCEPTIONS = (
-    "\n- You cannot pass a message on. NEVER say or imply that you will transfer, forward or refer the visitor, "
-    "pass their request to the team, or have someone contact them: nothing would happen."
-)
+_NOTHING_HAPPENS = ": nothing would happen"
+_AFTER_A_TICKET = "you have opened a ticket in this chat"
+_AFTER_CONTACT_DETAILS = "you have recorded their contact details in this chat"
 
 
 def offer_without_an_answer(can_open_ticket: bool) -> str:
@@ -44,24 +41,28 @@ def offer_without_an_answer(can_open_ticket: bool) -> str:
 def no_false_promises(can_open_ticket: bool, takes_contact_details: bool) -> str:
     """The rule for an agent that cannot hand over: promise no person or follow-up
     beyond the ticket or contact request it can really make."""
-    exceptions = [text for allowed, text in (
-        (can_open_ticket, _TICKET_EXCEPTION),
-        (takes_contact_details, _LEAD_EXCEPTION),
+    really_done = [text for allowed, text in (
+        (can_open_ticket, _AFTER_A_TICKET),
+        (takes_contact_details, _AFTER_CONTACT_DETAILS),
     ) if allowed]
-    if not exceptions:
-        return _NO_EXCEPTIONS
-    return _NO_FALSE_PROMISES.format(exceptions=" and ".join(exceptions))
+    unless = f", until {' or '.join(really_done)}" if really_done else _NOTHING_HAPPENS
+    return _NO_FALSE_PROMISES.format(unless=unless)
 
 
-def handover_off_rule(can_open_ticket: bool) -> str:
+def handover_off_rule(can_open_ticket: bool, takes_contact_details: bool) -> str:
     """For an agent that cannot hand over. Scoped to this chat on purpose: said as a
     flat "transfer is disabled", the model tells customers the product can't do it."""
-    instead = "help them yourself or open a ticket" if can_open_ticket else "help them yourself"
+    ways_on = ["help them yourself"]
+    if can_open_ticket:
+        ways_on.append("open a ticket")
+    if takes_contact_details:
+        # Asking for a person, a call or a demo is the clearest lead there is
+        ways_on.append("ask for their contact details (LEAD CAPTURE) so the business can follow up")
     return (
         "\n\nYou cannot hand this conversation to a human agent: that is not available in this chat. "
         "Do not offer it, and do not set transfer_to_human. This is a setting on you, not a fact about the "
         "business or its product: never tell the customer that the business has no human support or that the "
-        "product cannot transfer chats. If they ask to speak to a person, say you cannot put them through from "
-        f"here, then {instead}. If they ask what the product can do, answer from the knowledge base, not from "
-        "this setting."
+        "product cannot transfer chats. If they ask for a person, a call or a demo, say you cannot put them "
+        f"through from here, then {' or '.join(ways_on)}. If they ask what the product can do, answer from the "
+        "knowledge base, not from this setting."
     )

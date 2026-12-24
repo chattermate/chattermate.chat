@@ -49,13 +49,33 @@ LEAD_ASK_OPTIONAL_TIMING = (
     "only getting the email."
 )
 
-# Last word of the lead rules, end-of-chat ones included: they sit after the
-# business's own instructions and outside their fence, so an agent told "only ask
-# for an email once they want a demo" asked everyone (AGENT_LEAD_DEFERS_TO_INSTRUCTIONS)
-LEAD_DEFERS_TO_INSTRUCTIONS = (
-    "\nIf your instructions above say when, whether or how to ask for a name, an email, a phone "
-    "number or other contact details, they win over the LEAD CAPTURE and END CHAT rules: ask only "
-    "when they allow it, and when they do not, never ask and end the chat normally."
+# In place of the normal end-chat rules while a lead is pending: those would let
+# the model say goodbye before ever asking.
+_ASK_BEFORE_ENDING = (
+    " You have NOT yet collected this visitor's contact "
+    "details, so do NOT set end_chat=true yet — not even if the conversation seems to be "
+    "wrapping up or the visitor says \"thank you\", \"thanks\", \"bye\", or \"that's all\". "
+    "If the visitor is wrapping up and you have not asked yet, reply by asking for their "
+    "contact details now (see LEAD CAPTURE above) instead of ending. You may set end_chat=true "
+    "ONLY after you have recorded their details (request_lead_capture=true) OR they have clearly "
+    "declined to share them. When you do end, also generate a closing message in the message "
+    "field, e.g: Thank you for your time. Have a great day!"
+)
+LEAD_END_CHAT = "\nEND CHAT (lead-capture pending):" + _ASK_BEFORE_ENDING
+
+# The same, but the business's own instructions decide. The lead rules sit after
+# them and outside their fence, so an agent told "never ask for an email unless
+# they want a demo" asked everyone at goodbye. A clause added after LEAD_END_CHAT
+# didn't help: the limit has to be part of the rule (AGENT_LEAD_DEFERS_TO_INSTRUCTIONS).
+LEAD_END_CHAT_BY_INSTRUCTIONS = (
+    "\nTHE BUSINESS DECIDES WHEN TO ASK: before you ask for a name, an email, a phone number or consent to be "
+    "contacted, check your instructions above. If they say never to ask, or to ask only in some case (such as "
+    "after a demo request) that has not happened, do NOT ask, at any point and in any field of your response. This "
+    "wins over every LEAD CAPTURE rule. Once that case happens, ask right away. If they say nothing about it, "
+    "LEAD CAPTURE applies in full: ask in the first reply it allows."
+    "\nEND CHAT when your instructions do not let you ask, as above: say goodbye and set end_chat=true, without "
+    "asking for anything."
+    "\nEND CHAT in every other case (lead-capture pending):" + _ASK_BEFORE_ENDING
 )
 
 

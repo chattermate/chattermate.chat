@@ -65,16 +65,18 @@ def test_a_ticket_is_offered_only_by_an_agent_that_can_open_one():
     assert "ticket" not in flat_prompt(build_agent(transfer=False))
 
 
-def test_a_lead_agent_may_still_say_someone_will_follow_up():
+def test_a_lead_agent_takes_details_for_a_follow_up():
     prompt = flat_prompt(build_agent(transfer=False, lead=True))
 
-    assert "The only exceptions are contact details you recorded in this chat" in prompt
-    assert "a ticket you opened" not in prompt
+    assert "then help them yourself or ask for their contact details (LEAD CAPTURE)" in prompt
+    assert "or have someone contact them, until you have recorded their contact details in this chat." in prompt
+    assert "opened a ticket" not in prompt
 
 
 def test_the_rules_name_only_what_the_agent_can_do():
     assert "nothing would happen" in no_false_promises(can_open_ticket=False, takes_contact_details=False)
     both = no_false_promises(can_open_ticket=True, takes_contact_details=True)
-    assert "a ticket you opened in this chat and contact details" in both
+    assert "until you have opened a ticket in this chat or you have recorded their contact details" in both
     assert "ticket" not in offer_without_an_answer(can_open_ticket=False)
-    assert "ticket" not in handover_off_rule(can_open_ticket=False)
+    neither = handover_off_rule(can_open_ticket=False, takes_contact_details=False)
+    assert "ticket" not in neither and "contact details" not in neither

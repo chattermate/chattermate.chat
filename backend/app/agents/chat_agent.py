@@ -56,9 +56,10 @@ from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.lead_ask import (
-    LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_DEFERS_TO_INSTRUCTIONS, place_lead_question)
+    LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS, place_lead_question)
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
 from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
+from app.agents.taught_answers_prompt import SEARCH_NOT_NEEDED, taught_answers_prompt
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -74,6 +75,7 @@ from app.tools.jira_toolkit import JiraTools
 from app.tools.shopify_toolkit import ShopifyTools
 from app.utils.response_parser import GENERIC_ERROR_MESSAGE, parse_response_content
 from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
+from app.repositories.taught_answer import TaughtAnswerRepository
 import re
 import asyncio
 import json
@@ -558,6 +560,8 @@ class ChatAgent(ChatAgentMCPMixin):
                 except Exception as e:
                     logger.error(f"Failed to load lead capture config: {e}")
 
+            self.taught_answers = self._load_taught_answers(db, agent_id)
+
             # Guardrail context: plain scalars captured while the session is
             # still open, so prompt assembly never touches the detached
             # `organization` relationship after this block closes.
@@ -753,7 +757,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 To transfer to a human, set transfer_to_human to true in your response and provide a transfer_reason and transfer_description.
                 """
             elif honest_about_team:
-                system_message += handover_off_rule(can_open_ticket)
+                system_message += handover_off_rule(can_open_ticket, self._lead_pending())
             else:
                 # Scoped to THIS conversation on purpose. Stated as a flat
                 # "transfer is disabled", the model reads it as a fact about the
@@ -877,18 +881,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # before ever asking, so replace them with a gated version that forces the ask
             # first. Once the lead is captured (or capture is off), use the normal rules.
             if lead_pending:
-                system_message += (
-                    "\nEND CHAT (lead-capture pending): You have NOT yet collected this visitor's contact "
-                    "details, so do NOT set end_chat=true yet — not even if the conversation seems to be "
-                    "wrapping up or the visitor says \"thank you\", \"thanks\", \"bye\", or \"that's all\". "
-                    "If the visitor is wrapping up and you have not asked yet, reply by asking for their "
-                    "contact details now (see LEAD CAPTURE above) instead of ending. You may set end_chat=true "
-                    "ONLY after you have recorded their details (request_lead_capture=true) OR they have clearly "
-                    "declined to share them. When you do end, also generate a closing message in the message "
-                    "field, e.g: Thank you for your time. Have a great day!"
-                )
-                if settings.AGENT_LEAD_DEFERS_TO_INSTRUCTIONS:
-                    system_message += LEAD_DEFERS_TO_INSTRUCTIONS
+                system_message += (LEAD_END_CHAT_BY_INSTRUCTIONS if settings.AGENT_LEAD_DEFERS_TO_INSTRUCTIONS
+                                   else LEAD_END_CHAT)
             elif self.agent_data.ask_for_rating:
                 system_message += f"\n{end_chat_with_rating}"
             else:
@@ -1045,6 +1039,15 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 "You are a helpful customer service agent.",
             ]
 
+        # What the business taught this agent. After every other rule it wins over,
+        # workflow steps included, and before what changes with each conversation.
+        taught = taught_answers_prompt(self.taught_answers)
+        if taught:
+            if isinstance(system_message, list):
+                system_message = [*system_message, taught]
+            else:
+                system_message += "\n\n" + taught
+
         # Per-conversation context (e.g. the outbound template that opened this
         # thread). Appended last so it composes with the configured behaviour —
         # custom_system_prompt REPLACES the prompt, which is exactly what this
@@ -1119,6 +1122,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             system_message = (system_message or "") + _GROQ_JSON_INSTRUCTION
             if self.knowledge_tool is not None:
                 system_message += _SEARCH_FIRST_INSTRUCTION
+                if taught:
+                    system_message += SEARCH_NOT_NEEDED
             response_model = None
             structured_outputs = False
         else:
@@ -1185,6 +1190,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return recovered
         logger.info(f"json-tool re-ask recovered the turn's actions: {sorted(k for k, v in fields.items() if v)}")
         return _build_chat_response_from_capture({**fields, "message": recovered.message}, self._response_model)
+
+    @staticmethod
+    def _load_taught_answers(db, agent_id) -> list:
+        """The agent's switched-on taught answers. A reply without them beats no reply."""
+        if not agent_id:
+            return []
+        try:
+            return TaughtAnswerRepository(db).enabled_pairs(agent_id)
+        except Exception as e:
+            logger.error(f"Failed to load taught answers: {e}")
+            return []
 
     def _lead_pending(self) -> bool:
         """Lead capture is on and this visitor's lead isn't recorded yet."""

@@ -383,6 +383,13 @@ class Settings(BaseSettings):
     # JSON-decoded from the environment, so "org-a,org-b" would fail at startup.
     AGENT_HANDOVER_BUSY_LINE_ORGS: str = os.getenv("AGENT_HANDOVER_BUSY_LINE_ORGS", "")
 
+    # Train your AI: every switched-on answer is in the prompt of every reply, so
+    # the total is what keeps the cost flat (about 2,000 tokens in English).
+    TAUGHT_QUESTION_MAX_CHARS: int = 300
+    TAUGHT_ANSWER_MAX_CHARS: int = 2000
+    TAUGHT_ANSWERS_MAX: int = 100
+    TAUGHT_ANSWERS_TOTAL_CHARS: int = 8000
+
     # Help center (public FAQ site)
     # How the public help center URL is advertised (live_url):
     #   "path"      -> {BACKEND_URL}/help/{slug}, served same-origin as the API.

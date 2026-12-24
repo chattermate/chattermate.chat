@@ -22,7 +22,7 @@ os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
 from fastapi.staticfiles import StaticFiles
 from app.core.widget_assets import WidgetAssets
 import socketio
-from app.api import chat, organizations, users, ai_setup, knowledge, agent, notification, widget, widget_files, widget_frame, widget_apps, user_groups, roles, analytics, jira, shopify, workflow, workflow_node, mcp_tool, file_upload, token, lead_capture, agent_actions, journeys, people, tickets
+from app.api import chat, organizations, users, ai_setup, knowledge, agent, notification, widget, widget_files, widget_frame, widget_apps, user_groups, roles, analytics, jira, shopify, workflow, workflow_node, mcp_tool, file_upload, token, lead_capture, taught_answers, agent_actions, journeys, people, tickets
 from app.api import help_center as help_center_api
 from app.api import help_center_images
 from app.api import channels as channels_api
@@ -269,6 +269,12 @@ app.include_router(
     lead_capture.router,
     prefix=f"{settings.API_V1_STR}/agent",
     tags=["lead-capture"]
+)
+
+app.include_router(
+    taught_answers.router,
+    prefix=f"{settings.API_V1_STR}/agent",
+    tags=["taught-answers"]
 )
 
 app.include_router(

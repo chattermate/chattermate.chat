@@ -20,12 +20,9 @@ everyone, because the lead rules sit after its instructions.
 
 import pytest
 
-from app.agents.lead_ask import LEAD_DEFERS_TO_INSTRUCTIONS
+from app.agents.lead_ask import LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS
 from app.core.config import settings
 from tests.agents.prompt_matrix import CASES, build_agent, golden_path, raw_prompt, switch_off_all
-
-LEAD_RULES_END = "field, e.g: Thank you for your time. Have a great day!"
-LEAD_PENDING = "END CHAT (lead-capture pending)"
 
 
 @pytest.fixture(autouse=True)
@@ -35,20 +32,15 @@ def only_this_switch(monkeypatch):
 
 
 @pytest.mark.parametrize("case", sorted(CASES))
-def test_it_adds_only_the_clause_and_only_while_a_lead_is_pending(case):
+def test_it_changes_only_the_end_chat_rule_of_a_pending_lead(case):
     golden = golden_path(case).read_text(encoding="utf-8")
-    expected = golden
-    if LEAD_PENDING in golden:
-        head, tail = golden.split(LEAD_PENDING)
-        expected = head + LEAD_PENDING + tail.replace(
-            LEAD_RULES_END, LEAD_RULES_END + LEAD_DEFERS_TO_INSTRUCTIONS, 1)
-        assert expected != golden
+    assert (LEAD_END_CHAT in golden) == bool(CASES[case].get("lead"))
 
-    assert raw_prompt(build_agent(**CASES[case])) == expected
+    assert raw_prompt(build_agent(**CASES[case])) == golden.replace(LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS)
 
 
-def test_the_clause_comes_after_the_instructions_and_the_lead_rules():
+def test_the_rule_comes_after_the_instructions_and_the_lead_rules():
     prompt = raw_prompt(build_agent(lead=True, instructions=["Only ask for an email once they want a demo."]))
 
-    clause = prompt.index(LEAD_DEFERS_TO_INSTRUCTIONS)
-    assert prompt.index("Only ask for an email") < prompt.index("LEAD CAPTURE") < clause
+    rule = prompt.index(LEAD_END_CHAT_BY_INSTRUCTIONS)
+    assert prompt.index("Only ask for an email") < prompt.index("LEAD CAPTURE") < rule
