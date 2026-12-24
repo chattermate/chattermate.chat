@@ -25,6 +25,7 @@ import { getGoogleFontsApiKey } from '@/config/api'
 import { AI_DISCLAIMER_TEXT } from '@/utils/aiDisclaimer'
 import { LAUNCHER_SWATCHES, launcherPreview, launcherSummary, useLauncherSettings, type LauncherPreview } from '@/composables/useLauncherSettings'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
+import { isAskAiStyle } from '@/webclient/ask-ai-style'
 import { POSTCARD_STYLE, POSTCARD_WINDOW, isPostcardStyle } from '@/webclient/postcard-style'
 import { THEME_PRESETS, themePreset } from '@/utils/chatThemes'
 import { WINDOW_PRESETS, WINDOW_STANDARD, useWindowSize } from '@/composables/useWindowSize'
@@ -224,8 +225,7 @@ const displayModeOptions = [
 // The search bar opens the Ask AI answer panel, which is what the Ask Anything and
 // Aurora designs are; offering it with a chat-bubble design would promise a surface
 // that design doesn't have.
-const ASK_AI_CHAT_STYLES = ['ASK_ANYTHING', 'AURORA']
-const isAskAiTheme = computed(() => ASK_AI_CHAT_STYLES.includes(customization.value.chat_style as string))
+const isAskAiTheme = computed(() => isAskAiStyle(customization.value.chat_style))
 const isModeAvailable = (option: { askAiOnly?: boolean }) => !option.askAiOnly || isAskAiTheme.value
 
 // What the widget shows when the welcome title / subtitle are left empty, per design

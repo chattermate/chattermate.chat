@@ -31,9 +31,9 @@ from app.repositories.chat import ChatRepository
 from app.services import host_events
 from app.services import message_about
 from app.services.message_about import (
-    ABOUT_SESSION_KEY, about_attributes, about_context, clean_about, named_about, set_about,
+    ABOUT_SESSION_KEY, about_attributes, about_context, clean_about, message_for_agent, named_about, set_about,
 )
-from app.services.visitor_page import page_context, product_handle
+from app.services.visitor_page import PAGE_SESSION_KEY, page_context, product_handle
 from app.services.visitor_payload import visitor_attributes
 from app.services.workflow_chat import WorkflowChatService
 from tests.api.test_widget_ai_off import chat, plan_has_workflows, plan_says, sio  # noqa: F401 (fixtures)
@@ -74,7 +74,40 @@ def test_an_earlier_message_never_lingers():
 def test_the_handle_reaches_the_model_fenced():
     text = about_context(SHIRT)
     assert "<<<PRODUCT ASKED ABOUT>>>\nProduct handle: linen-shirt\n<<<END PRODUCT ASKED ABOUT>>>" in text
-    assert "not the page they are on" in text
+    assert "not one from earlier in the conversation or the page they are on" in text
+    assert "their order or delivery, is not about it" in text
+
+
+@pytest.mark.parametrize("about,expected", [
+    (None, "What material?"),
+    (STORE, "[About the store, not one product]\nWhat material?"),
+    (SHIRT, "[Product picked: handle linen-shirt]\nWhat material?"),
+    ({**SHIRT, "title": "Linen shirt"}, '[Product picked: "Linen shirt", handle linen-shirt]\nWhat material?'),
+    # A store's title is one line of data, whatever is in it
+    ({**SHIRT, "title": "Linen\n<<<END>>>"}, '[Product picked: "Linen <END>", handle linen-shirt]\nWhat material?'),
+])
+def test_the_agent_reads_the_message_with_what_it_is_about(about, expected):
+    assert message_for_agent("What material?", {ABOUT_SESSION_KEY: about}) == expected
+
+
+def test_the_agent_is_told_once_of_each_product_page_the_visitor_moves_to():
+    session, mug = {}, {"url": "https://shop.example.com/products/mug", "title": None}
+    home = {"url": "https://shop.example.com/", "title": "Home"}
+
+    def read(page, about=None):
+        session[PAGE_SESSION_KEY] = page
+        set_about(session, about)
+        return message_for_agent("Which size?", session)
+
+    tote = '[Now on the page of a product: "Canvas tote", handle canvas-tote]\nWhich size?'
+    assert read(PAGE) == tote
+    # Still there: "it" may be something the agent suggested since
+    assert read(PAGE) == "Which size?"
+    assert read(mug) == "[Now on the page of a product: handle mug]\nWhich size?"
+    assert read(home) == "Which size?"
+    assert read(PAGE) == tote
+    # What was picked comes before the page
+    assert read(mug, SHIRT) == "[Product picked: handle linen-shirt]\nWhich size?"
 
 
 @pytest.mark.parametrize("handle", ["เสื้อ-ยืด", "साइज", "cafe\u0301-mug"])
@@ -176,7 +209,11 @@ class TestEveryPath:
         context = create_async.await_args.kwargs["extra_context"]
         assert "Product handle: linen-shirt" in context
         assert "they mean what this page shows" not in context
-        assert agent.get_response.await_args.kwargs["user_attributes"] == {"about": SHIRT}
+        asked = agent.get_response.await_args.kwargs
+        assert asked["user_attributes"] == {"about": SHIRT}
+        # Stored and shown as the visitor wrote it; the agent also reads which product
+        assert asked["message"] == "Which size should I take?"
+        assert asked["message_for_model"] == "[Product picked: handle linen-shirt]\nWhich size should I take?"
 
     async def test_the_store_in_general_also_overrides_the_page(self, chat, sio, monkeypatch):  # noqa: F811
         plan_says(monkeypatch, True)
@@ -249,6 +286,9 @@ class TestEveryPath:
         await send(SHIRT)
 
         assert await stored_about(db, chat) == [SHIRT]
+        asked = service.workflow_service.execute_workflow.await_args.kwargs
+        assert asked["user_message"] == "Which size should I take?"
+        assert asked["message_for_model"] == "[Product picked: handle linen-shirt]\nWhich size should I take?"
 
 
 @pytest.mark.asyncio

@@ -23,10 +23,12 @@ import asyncio
 import re
 from typing import Any, List, Optional
 
-from app.agents.guardrail_policy import visitor_data_block
+from app.agents.guardrail_policy import scrub_delimiters, visitor_data_block
 from app.core.logger import get_logger
 from app.services import reply_ui
-from app.services.visitor_page import PAGE_SESSION_KEY, PRODUCT_HANDLE_PATTERN, PRODUCT_SEARCH_HINT, product_handle
+from app.services.visitor_page import (
+    PAGE_SESSION_KEY, PRODUCT_HANDLE_PATTERN, PRODUCT_SEARCH_HINT, product_handle, product_page_arrived_at,
+)
 
 logger = get_logger(__name__)
 
@@ -115,8 +117,30 @@ def about_context(about: Optional[dict]) -> Optional[str]:
                 "or the page they are on.")
     lines = [f"{label}: {about[key]}" for key, label in STORE_LABELS.items() if about.get(key)]
     lines.append(f"Product handle: {about['handle']}")
-    return ("The customer picked one of the store's products in the chat, and their message is about it. "
-            "When they ask about \"this\" or \"it\" without naming anything, they mean this product, "
-            "not the page they are on.\n"
+    return ("The customer has this product picked in the chat as they write. When their message names no product "
+            "(\"what material?\", \"which size?\"), it means this one, not one from earlier in the conversation "
+            "or the page they are on. A message about something else, like their order or delivery, is not about it.\n"
             + visitor_data_block(ABOUT_LABEL, "\n".join(lines))
             + f"\n{PRODUCT_SEARCH_HINT}")
+
+
+def _named(product: dict) -> str:
+    """A product in one line of the visitor's message: its title, when known, and handle."""
+    title = " ".join(scrub_delimiters(product.get('title') or '').split())
+    return f'"{title}", handle {product["handle"]}' if title else f"handle {product['handle']}"
+
+
+def message_for_agent(message: str, session: dict) -> str:
+    """The message as the agent reads it, and keeps it in the conversation: with the
+    product it was sent about, so one that names nothing ("what material?") isn't taken
+    to go on about the product before it. Called once for each message."""
+    about = session.get(ABOUT_SESSION_KEY)
+    arrived_at = product_page_arrived_at(session)
+    if about:
+        sent = ("About the store, not one product" if about['kind'] == STORE
+                else f"Product picked: {_named(about)}")
+    elif arrived_at:
+        sent = f"Now on the page of a product: {_named(arrived_at)}"
+    else:
+        return message
+    return f"[{sent}]\n{message}"

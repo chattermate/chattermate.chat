@@ -15,6 +15,8 @@ limitations under the License.
 """
 
 import asyncio
+from typing import Optional
+
 from app.core.logger import get_logger
 from app.agents.chat_agent import ChatAgent, ChatResponse, NoTransferGroup
 from app.database import release_connection
@@ -49,7 +51,8 @@ class WorkflowChatService:
         session: dict,
         sio,
         namespace: str = '/widget',
-        source: str = None
+        source: str = None,
+        message_for_model: Optional[str] = None
     ) -> ChatResponse:
         """
         Handle chat processing for workflow-enabled agents
@@ -63,6 +66,7 @@ class WorkflowChatService:
             session: Session data containing agent and AI config
             sio: SocketIO instance for emitting events
             namespace: SocketIO namespace
+            message_for_model: What the workflow's AI reads, when it needs more than the message
             
         Returns:
             ChatResponse: The response from workflow execution
@@ -93,7 +97,8 @@ class WorkflowChatService:
             org_id=org_id,
             agent_id=session['agent_id'],
             customer_id=customer_id,
-            source=source
+            source=source,
+            message_for_model=message_for_model
         )
         
         if workflow_result.success:

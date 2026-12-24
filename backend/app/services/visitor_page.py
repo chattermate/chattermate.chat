@@ -33,6 +33,8 @@ PAGE_TITLE_MAX = 200
 # The socket session key the widget's current page is kept under for this turn
 PAGE_SESSION_KEY = 'page'
 PAGE_LABEL = "CURRENT PAGE"
+# The product page (its handle) the visitor's last message in this socket session came from
+_LAST_PRODUCT_PAGE_KEY = 'last_product_page'
 
 # A store product's handle, as its page's address spells it
 PRODUCT_HANDLE_PATTERN = rf'[\w{COMBINING_MARKS}-]{{1,255}}'
@@ -102,6 +104,16 @@ def product_handle(url: Optional[str]) -> Optional[str]:
         return None
     match = _PRODUCT_PATH.match(unquote(urlsplit(url).path))
     return match.group(1).lower() if match else None
+
+
+def product_page_arrived_at(session: dict) -> Optional[dict]:
+    """The product page this message comes from, when the visitor's last one didn't.
+    Called once for each message: it remembers where this one came from."""
+    page = session.get(PAGE_SESSION_KEY) or {}
+    handle = product_handle(page.get('url'))
+    before = session.get(_LAST_PRODUCT_PAGE_KEY)
+    session[_LAST_PRODUCT_PAGE_KEY] = handle
+    return {'handle': handle, 'title': page.get('title')} if handle and handle != before else None
 
 
 def page_context(page: Optional[dict], this_is_the_page: bool = True) -> Optional[str]:
