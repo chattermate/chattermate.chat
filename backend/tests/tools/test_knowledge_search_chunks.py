@@ -185,3 +185,58 @@ def test_not_yet_rechunked_whole_page_row_is_bounded(tool, monkeypatch):
     assert len(result) < 600
     assert result.endswith("(page continues — not yet re-indexed in full)")
     assert "sentence. " in result
+
+
+class _Picker:
+    """Offers a page's media as one line (the real one is the chat UI layer's)."""
+    instructions = ""
+
+    def __init__(self):
+        self.offered, self.resets = [], 0
+
+    def offer(self, media):
+        self.offered.append(media)
+        return "MEDIA " + media[0]["label"]
+
+    def reset(self):
+        self.resets += 1
+
+
+def _with_media(doc: Document, media) -> Document:
+    doc.meta_data["media"] = media
+    return doc
+
+
+def test_a_page_offers_its_media_once_after_its_text(tool):
+    media = [{"type": "image", "url": "https://x.com/a.png", "label": "The gloves"}]
+    tool.page_media = _Picker()
+    tool.agent_knowledge.search.return_value = [
+        _with_media(_chunk(PAGE, 1, 2, "one"), media), _with_media(_chunk(PAGE, 2, 2, "two"), media)]
+    tool._db.execute.return_value.fetchall.return_value = []
+
+    assert tool.search_knowledge_base("q").endswith("(part 2/2) two\nMEDIA The gloves")
+    assert tool.page_media.offered == [media]
+    tool.reset_turn()
+    assert tool.page_media.resets == 1
+
+
+def test_media_is_not_mentioned_to_an_agent_that_does_not_show_it(tool):
+    media = [{"type": "image", "url": "https://x.com/a.png", "label": "The gloves"}]
+    tool.agent_knowledge.search.return_value = [_with_media(_chunk(PAGE, 1, 1, "one"), media)]
+    result = tool.search_knowledge_base("q")
+    assert result.endswith(" one") and "gloves" not in result and "a.png" not in result
+
+
+@pytest.mark.parametrize("media", ["x", {}, [], None, 5])
+def test_media_metadata_of_another_shape_is_ignored(tool, media):
+    tool.page_media = _Picker()
+    tool.agent_knowledge.search.return_value = [_with_media(_chunk(PAGE, 1, 1, "one"), media)]
+    assert tool.search_knowledge_base("q").endswith(" one")
+
+
+def test_a_failing_picker_does_not_cost_the_search(tool):
+    tool.page_media = MagicMock()
+    tool.page_media.offer.side_effect = ValueError("boom")
+    tool.agent_knowledge.search.return_value = [
+        _with_media(_chunk(PAGE, 1, 1, "one"), [{"label": "x"}])]
+    assert tool.search_knowledge_base("q").endswith(" one")

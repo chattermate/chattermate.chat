@@ -2,6 +2,7 @@ import { expect, type Frame, type FrameLocator, type Locator, type Page, type Re
 import { env } from '../env'
 import { unique } from '../support/ids'
 import { step } from '../support/step'
+import type { FileToSend } from '../support/files'
 
 /**
  * How long after an open the panel focuses its field: frontend usePanelVisibility's
@@ -495,11 +496,12 @@ export class ChatWidget {
   }
 
   /** Attaches a file and sends it with `text`, as a visitor picking it from their device. */
-  async sendFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
+  async sendFile(file: FileToSend, text: string): Promise<void> {
     await step(`Customer sends ${file.name}`, async () => {
       await this.frame.locator('input[type="file"]').setInputFiles({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.content) })
       await this.messageInput.fill(text)
-      await this.messageInput.press('Enter')
+      // Not Enter: Send waits for the upload
+      await this.sendButton.click()
       await expect(this.customerMessages.last()).toContainText(text)
     })
   }
@@ -723,6 +725,13 @@ export class ChatWidget {
   /** Bot and human-agent replies — the widget renders both the same way. */
   get agentMessages(): Locator {
     return this.messageLog.locator('.message.agent-message .message-bubble')
+  }
+
+  /** Picks a file for the message box, without sending it. */
+  async chooseFile(file: FileToSend): Promise<void> {
+    await step(`Customer picks ${file.name}`, async () => {
+      await this.frame.locator('input[type="file"]').setInputFiles({ name: file.name, mimeType: file.mimeType, buffer: Buffer.from(file.content) })
+    })
   }
 
   /** A file a reply carried, as its download link in the chat */

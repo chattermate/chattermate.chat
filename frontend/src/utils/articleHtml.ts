@@ -17,12 +17,16 @@ limitations under the License.
 
 import DOMPurify from 'dompurify'
 import { resolveUploadUrl } from '@/config/api'
+import { EMBED_SANDBOX, isEmbedUrl } from '@/utils/embedFrames'
 
 /** Where the team's help center lives in the dashboard; article links point here. */
 export const READER_PATH = '/help-center'
 
 const EXTERNAL_LINK = /^(https?:|mailto:)/i
 const WEB_IMAGE = /^https?:/i
+
+// A frame that isn't one we allow, or a video that isn't an https file, is removed
+const VIDEO_FILE = /^https:\/\//i
 
 // Its own instance: the app-wide one strips every image (utils/sanitize.ts),
 // and articles are written with screenshots.
@@ -36,6 +40,18 @@ purifier.addHook('afterSanitizeAttributes', (node) => {
     if (src.startsWith('/') && !src.startsWith('//')) element.setAttribute('src', resolveUploadUrl(src))
     else if (!WEB_IMAGE.test(src)) element.remove()
     element.setAttribute('loading', 'lazy')
+    return
+  }
+  if (element.tagName === 'IFRAME') {
+    if (!isEmbedUrl(element.getAttribute('src'))) element.remove()
+    element.setAttribute('sandbox', EMBED_SANDBOX)
+    element.setAttribute('loading', 'lazy')
+    return
+  }
+  if (element.tagName === 'VIDEO') {
+    if (!VIDEO_FILE.test(element.getAttribute('src') || '')) element.remove()
+    element.setAttribute('controls', '')
+    element.setAttribute('preload', 'metadata')
     return
   }
   if (element.tagName !== 'A') return
@@ -52,10 +68,13 @@ purifier.addHook('afterSanitizeAttributes', (node) => {
 const CONFIG = {
   ALLOWED_TAGS: [
     'p', 'br', 'hr', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'code', 'pre', 'blockquote',
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a', 'img',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'a', 'img', 'iframe', 'video',
     'table', 'thead', 'tbody', 'tr', 'th', 'td',
   ],
-  ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'colspan', 'rowspan'],
+  ALLOWED_ATTR: [
+    'href', 'src', 'alt', 'title', 'colspan', 'rowspan',
+    'allow', 'allowfullscreen', 'referrerpolicy', 'controls', 'playsinline', 'aria-label',
+  ],
   ALLOW_DATA_ATTR: false,
 }
 

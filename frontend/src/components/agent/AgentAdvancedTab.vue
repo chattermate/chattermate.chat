@@ -16,10 +16,13 @@ limitations under the License.
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 import type { Agent } from '@/types/agent'
 import { agentService } from '@/services/agent'
 import { toast } from 'vue-sonner'
+import { useAttachmentCategories } from '@/composables/useAttachmentCategories'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
+import UpgradeCard from './UpgradeCard.vue'
 
 const props = defineProps<{
   agent: Agent
@@ -33,6 +36,7 @@ const emit = defineEmits<{
 const agentRef = ref(props.agent)
 
 // "Remember returning customers" (enterprise; nothing in open source)
+const router = useRouter()
 const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const AgentCustomerMemory = enterpriseComponent(moduleImports.agentCustomerMemory)
 
@@ -118,55 +122,26 @@ const updateAttachmentsSetting = async (enabled: boolean) => {
   }
 }
 
-// Allowed file type categories
-const fileTypeCategories = [
-  { value: 'images', label: 'Images', description: 'JPG, PNG, GIF, WebP' },
-  { value: 'documents', label: 'PDF Documents', description: 'PDF files' },
-  { value: 'office', label: 'Office Files', description: 'DOC, DOCX, XLS, XLSX' },
-  { value: 'text', label: 'Text Files', description: 'TXT, CSV' }
-]
+const { categories: fileTypeCategories, videosLocked, isAllowed, switched } = useAttachmentCategories()
 
-// Check if a category is selected
-const isCategorySelected = (category: string): boolean => {
-  const types = agentRef.value.allowed_attachment_types
-  // If null or empty, all types are allowed
-  if (!types || types.length === 0) return true
-  return types.includes(category)
-}
+const isCategorySelected = (category: string): boolean =>
+  isAllowed(agentRef.value.allowed_attachment_types, category)
 
 // Toggle a file type category
 const toggleFileTypeCategory = async (category: string) => {
+  const allowedTypes = switched(agentRef.value.allowed_attachment_types, category)
+  if (allowedTypes === undefined) {
+    toast.error('At least one file type must be allowed', { duration: 2000 })
+    return
+  }
   try {
-    let currentTypes = agentRef.value.allowed_attachment_types || []
-    
-    // If currently empty (all allowed), start with all categories
-    if (currentTypes.length === 0) {
-      currentTypes = fileTypeCategories.map(c => c.value)
-    }
-    
-    let newTypes: string[]
-    if (currentTypes.includes(category)) {
-      // Remove category (but ensure at least one remains)
-      newTypes = currentTypes.filter(t => t !== category)
-      if (newTypes.length === 0) {
-        toast.error('At least one file type must be allowed', { duration: 2000 })
-        return
-      }
-    } else {
-      // Add category
-      newTypes = [...currentTypes, category]
-    }
-    
-    // If all categories selected, set to null (allow all)
-    const finalTypes = newTypes.length === fileTypeCategories.length ? null : newTypes
-    
     const updatedAgent = await agentService.updateAgent(agentRef.value.id, {
-      allowed_attachment_types: finalTypes
+      allowed_attachment_types: allowedTypes
     })
-    
+
     agentRef.value.allowed_attachment_types = updatedAgent.allowed_attachment_types
     emit('update', updatedAgent)
-    
+
     toast.success('Allowed file types updated', { duration: 2000 })
   } catch (err) {
     console.error('Failed to update allowed file types:', err)
@@ -362,6 +337,7 @@ const updateTokenAuthSetting = async (enabled: boolean) => {
           <p class="extra-note">
             Customers can upload files once a human agent joins the conversation.
           </p>
+          <UpgradeCard v-if="videosLocked" class="videos-upgrade" gate="chat-videos" lock @upgrade="router.push('/settings/subscription')" />
         </div>
 
         <div v-else class="card-extra">
@@ -670,6 +646,10 @@ input:checked + .slider:before {
 }
 
 .file-types-grid + .extra-note {
+  margin-top: var(--space-md);
+}
+
+.videos-upgrade {
   margin-top: var(--space-md);
 }
 

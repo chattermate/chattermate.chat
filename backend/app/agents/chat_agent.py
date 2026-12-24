@@ -434,6 +434,10 @@ class ChatAgent(ChatAgentMCPMixin):
         # drew from it for the reply
         self.turn_events = turn_events
         self.last_ui_extras = {}
+        # Pictures and videos from the pages the answer was written from: what the
+        # model may pick, and what it picked this turn (reply_ui.py)
+        self.page_media = None
+        self._turn_media = []
         # Channels that can show tappable choices get a reply schema that
         # offers them (ChannelChatResponse); everyone else's is unchanged.
         self._response_model = ChannelChatResponse if choice_limits is not None else ChatResponse
@@ -486,6 +490,8 @@ class ChatAgent(ChatAgentMCPMixin):
             plan = widget_plan.features(db, org_id, (MY_ORDERS_FEATURE, SHOP_IN_CHAT_FEATURE)) if org_id else {}
             self.offers_my_orders = plan.get(MY_ORDERS_FEATURE, False)
             self.cards_add_to_cart = plan.get(SHOP_IN_CHAT_FEATURE, False) and self._shows_product_cards()
+            if self.knowledge_tool is not None and self._can_show_page_media(custom_system_prompt):
+                self.page_media = reply_ui.media_picker(db, org_id, agent_id)
             if agent_id and org_id and session_id:
                 try:
                     shopify_config_repo = AgentShopifyConfigRepository(db)
@@ -693,6 +699,8 @@ class ChatAgent(ChatAgentMCPMixin):
                 system_message = wrap_operator_block(custom_system_prompt)
             elif self.agent_data.instructions:
                 system_message = wrap_operator_block("\n".join(self.agent_data.instructions)) + knowledge_tool_prompt
+                if self.page_media is not None:
+                    system_message += f"\n\n{self.page_media.instructions}"
                 # Grounding rule: scopes the agent by what its knowledge base
                 # can support rather than by a topic list. Sits beside
                 # knowledge_tool_prompt, outside the operator fence, so a
@@ -1482,6 +1490,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
         # Signal the widget to collect the visitor's contact details (handoff happened,
         # whether or not a live agent was available).
         updated_response.request_contact = True
+        # This line replaces the answer the media was picked for
+        self._turn_media = []
 
         # Prepare message attributes
         attributes = {
@@ -1562,6 +1572,11 @@ Keep your responses concise and focused. Provide clear, actionable information i
         everywhere else they are written out in the reply (reply_ui.py)."""
         return is_widget_channel(self.channel) and reply_ui.installed()
 
+    def _can_show_page_media(self, custom_system_prompt: Optional[str]) -> bool:
+        """The widget panel draws them and a messaging channel sends them. A
+        workflow's prompt is the builder's own, and its replies are text."""
+        return not custom_system_prompt and (self.turn_events is not None or not is_widget_channel(self.channel))
+
     def _products_for_surface(self, response_content: ChatResponse) -> None:
         """A reply's products as this surface shows them: cards carry the links, so
         the text loses its URLs; without cards the products are listed in the text."""
@@ -1585,6 +1600,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             extras["handover"] = self.last_handover
         # Only the layer's own keys (reply_ui.payload_keys): never the reply's
         self.last_ui_extras = reply_ui.reply_extras(self.turn_events)
+        if self._turn_media:
+            self.last_ui_extras[reply_ui.MEDIA_KEY] = self._turn_media
         extras.update(self.last_ui_extras)
         return extras
 
@@ -1701,6 +1718,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         when it called host actions."""
         # Reset citation collection and shown chunks for this turn
         if self.knowledge_tool is not None:
+            self.knowledge_tool.page_media = self.page_media
             self.knowledge_tool.reset_turn()
         self._json_tool_capture.clear()
         _salvaged_content = None
@@ -1750,6 +1768,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
         else:
             response_content = parse_response_content(response, self._response_model)
 
+        # The model's picks leave the text before anything else reads it
+        response_content.message, self._turn_media = reply_ui.take_media(self.page_media, response_content.message)
+
         # Attach knowledge-base citations gathered during this turn (overrides any
         # value the LLM may have produced — this field is system-managed).
         if self.knowledge_tool is not None and self.knowledge_tool.collected_sources:
@@ -1782,6 +1803,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
             session_id=session_id,
         )
         drop_stale_choices(response_content, model_message)
+        if response_content.message != model_message:
+            # Picked for the answer that was replaced
+            self._turn_media = []
 
         # Enrich Shopify response with full product data from Redis
         response_content = enrich_shopify_response(response_content, session_id, fallback_cache_key=self._shopify_fallback_cache_key())
@@ -1870,6 +1894,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 chat_repo = ChatRepository(db)
                 self.agent.session_id = session_id
                 if self.knowledge_tool is not None:
+                    self.knowledge_tool.page_media = self.page_media
                     self.knowledge_tool.reset_turn()
                 release_connection(db)
                 self._json_tool_capture.clear()

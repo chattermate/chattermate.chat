@@ -35,7 +35,7 @@ from tests.conftest import engine, TestingSessionLocal, create_tables, Base
 from app.models.organization import Organization
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import ai_pause
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 # Create a test FastAPI app
 app = FastAPI()
@@ -1316,6 +1316,35 @@ class TestEditOnAChannelThatCan:
         assert _edit(client_with_error_mock, held_chat, reply, "Fixed").status_code == status.HTTP_200_OK
         platform.adapter.edit_text.assert_awaited_once_with(platform.account, platform.conversation, '77', "Fixed")
 
+    @pytest.fixture
+    def reply_with_a_link(self, db, held_chat, user_with_manage_chats_permission, platform):
+        """Its file went as a link under the text."""
+        from app.models.file_attachment import FileAttachment
+        platform.adapter.media_limits, platform.adapter.max_text_length = {}, 300
+        reply = _sent_reply(db, held_chat, user_with_manage_chats_permission, external_message_id='77')
+        db.add(FileAttachment(file_url="/uploads/x", filename="manual.pdf", content_type="application/pdf",
+                              file_size=10, chat_history_id=reply.id, organization_id=held_chat.organization_id))
+        db.commit()
+        return reply
+
+    def test_the_links_to_its_files_stay(self, client_with_error_mock, held_chat, platform, announced,
+                                         reply_with_a_link):
+        assert _edit(client_with_error_mock, held_chat, reply_with_a_link, "Fixed").status_code == status.HTTP_200_OK
+        sent = platform.adapter.edit_text.await_args.args[3]
+        assert sent.startswith("Fixed\n\nmanual.pdf: http")
+
+    def test_a_text_too_long_to_keep_them_is_refused(self, client_with_error_mock, held_chat, platform, announced,
+                                                     reply_with_a_link):
+        response = _edit(client_with_error_mock, held_chat, reply_with_a_link, "x" * 290)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        platform.adapter.edit_text.assert_not_awaited()
+
+    def test_links_that_went_on_their_own_are_not_repeated(self, client_with_error_mock, held_chat, platform,
+                                                           announced, reply_with_a_link):
+        platform.adapter.max_text_length = 40
+        _edit(client_with_error_mock, held_chat, reply_with_a_link, "Fixed")
+        assert platform.adapter.edit_text.await_args.args[3] == "Fixed"
+
     def test_when_the_platform_refuses_nothing_changes(self, client_with_error_mock, db, held_chat,
                                                        user_with_manage_chats_permission, platform, announced):
         from app.channels.base import SendResult
@@ -1850,7 +1879,7 @@ def _uploaded(name):
 
 def test_a_reply_with_files_stores_them_with_it(client_with_error_mock, db, held_chat, reply_delivery):
     from unittest.mock import AsyncMock
-    with patch('app.services.agent_reply.FileUploadService.upload_file',
+    with patch('app.services.message_files.FileUploadService.upload_file',
                new=AsyncMock(return_value=_uploaded("notes.txt"))):
         response = _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
 
@@ -1866,8 +1895,8 @@ def test_a_file_that_isnt_allowed_refuses_the_reply_and_drops_what_was_uploaded(
 ):
     from unittest.mock import AsyncMock
     upload = AsyncMock(side_effect=[_uploaded("a.txt"), ValueError("File type not allowed")])
-    with patch('app.services.agent_reply.FileUploadService.upload_file', new=upload), \
-         patch('app.services.agent_reply.delete_upload', new=AsyncMock()) as delete:
+    with patch('app.services.message_files.FileUploadService.upload_file', new=upload), \
+         patch('app.services.message_files.delete_upload', new=AsyncMock()) as delete:
         response = _reply(client_with_error_mock, held_chat, "Two files", files=[FILE, FILE])
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
@@ -1877,10 +1906,37 @@ def test_a_file_that_isnt_allowed_refuses_the_reply_and_drops_what_was_uploaded(
     reply_delivery.assert_not_awaited()
 
 
+def test_a_file_uploaded_first_goes_with_the_reply(client_with_error_mock, db, held_chat, reply_delivery):
+    from unittest.mock import AsyncMock
+    base = f"/api/v1/session-to-agent/{held_chat.session_id}/files"
+    guide = b"%PDF-1.7" + b"\x00" * 32
+    with patch('app.services.file_upload_service.upload_file_to_s3',
+               new=AsyncMock(return_value="https://b.s3.amazonaws.com/chat_attachments/o/guide.pdf")), \
+         patch('app.services.file_upload_service.settings', new=MagicMock(S3_FILE_STORAGE=True)):
+        kept, removed = [client_with_error_mock.post(base, files={"file": ("guide.pdf", guide, "application/pdf")}).json()
+                         for _ in range(2)]
+        page = client_with_error_mock.post(base, files={"file": ("guide.pdf", b"<script>", "application/pdf")})
+    assert page.status_code == 422
+    with patch('app.services.held_uploads.delete_upload', new=AsyncMock()):
+        assert client_with_error_mock.delete(f"{base}/{removed['id']}").status_code == 204
+
+    response = _reply(client_with_error_mock, held_chat, "", files=[{"upload_id": kept["id"]}])
+
+    assert response.status_code == status.HTTP_200_OK
+    [stored] = _replies(db, held_chat)
+    assert [a.id for a in stored.attachments] == [kept["id"]]
+    assert [a["content_type"] for a in reply_delivery.await_args.args[2]["attachments"]] == ["application/pdf"]
+
+
+@pytest.mark.parametrize("file", [{}, {"content": "aGk="}, {"upload_id": 0}, {"filename": "a", "content_type": "b"}])
+def test_a_file_that_names_nothing_is_refused(client_with_error_mock, held_chat, file):
+    assert _reply(client_with_error_mock, held_chat, "Look", files=[file]).status_code == 422
+
+
 def test_a_retry_with_files_uploads_nothing_again(client_with_error_mock, db, held_chat, reply_delivery):
     from unittest.mock import AsyncMock
     upload = AsyncMock(return_value=_uploaded("notes.txt"))
-    with patch('app.services.agent_reply.FileUploadService.upload_file', new=upload):
+    with patch('app.services.message_files.FileUploadService.upload_file', new=upload):
         _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
         _reply(client_with_error_mock, held_chat, "", "c-f", files=[FILE])
 

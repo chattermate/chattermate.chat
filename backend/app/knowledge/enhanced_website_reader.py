@@ -22,7 +22,7 @@ import time
 from copy import deepcopy
 from datetime import datetime
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple, Optional, Callable
+from typing import Any, Dict, List, Tuple, Optional, Callable
 from urllib.parse import urljoin, urlparse, urldefrag, urlunparse
 from app.knowledge.crawler_identity import CRAWLER_USER_AGENT
 from app.knowledge.url_safety import BlockedHostError, safe_stream
@@ -51,6 +51,7 @@ from app.knowledge.domains import registrable_domain
 from app.knowledge.failure_advice import FailureCause, SourceUnreadable
 from app.knowledge.login_wall import is_auth_path, looks_like_login_wall
 from app.knowledge.main_content import select_main_node
+from app.services.rich_media import MEDIA_META_KEY, keep_page_embeds, page_media
 
 # Initialize logger for this module
 logger = get_logger(__name__)
@@ -159,7 +160,7 @@ class EnhancedWebsiteReader(WebsiteReader):
     _wrong_certificate_hosts: Dict[str, bool] = field(default_factory=dict, repr=False)
     # Each page's title and description, read before cleaning strips <head>,
     # for the widget's link cards. Keyed by URL: pages are read on many threads.
-    _page_meta: Dict[str, Dict[str, str]] = field(default_factory=dict, repr=False)
+    _page_meta: Dict[str, Dict[str, Any]] = field(default_factory=dict, repr=False)
     # Set by the knowledge base for the source being read: no new pages are
     # fetched once it passes (see app/knowledge/deadline.py).
     deadline: Optional[Deadline] = None
@@ -482,6 +483,28 @@ class EnhancedWebsiteReader(WebsiteReader):
         if meta:
             self._page_meta[page_url] = meta
 
+    def _remember_page_media(self, page_url: Optional[str], node: Tag, base_url: Optional[str], title: str) -> None:
+        """Keep the pictures and videos an answer from this page may show."""
+        if not page_url:
+            return
+        media = page_media(node, base_url or page_url, title)
+        if media:
+            self._page_meta.setdefault(page_url, {})[MEDIA_META_KEY] = media
+
+    def _remember_rendered_media(self, page_url: str, rendered: Optional[BeautifulSoup], base_url: Optional[str]) -> None:
+        """The same for a page whose text came from the browser: the HTML as served
+        often has no pictures yet. Works on a copy, as the page's links are still
+        to be read from its menus."""
+        if rendered is None:
+            return
+        page = deepcopy(rendered)
+        title = self._page_title(page)
+        keep_page_embeds(page)
+        self._clean_soup(page)
+        main_node = select_main_node(page, min_chars=self.min_content_length)
+        if main_node is not None:
+            self._remember_page_media(page_url, main_node, base_url, title)
+
     def _extract_main_content(self, soup: BeautifulSoup, base_url: Optional[str] = None,
                               page_url: Optional[str] = None) -> str:
         """
@@ -505,6 +528,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         self._remember_page_meta(page_url, page_title, soup)
 
         # Remove undesirable elements first
+        keep_page_embeds(soup)
         self._clean_soup(soup)
 
         main_node = select_main_node(soup, min_chars=self.min_content_length)
@@ -520,6 +544,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         content = self._get_clean_text(main_node, include_links=True, base_url=base_url)
         if len(content) >= self.min_content_length:
             content = self._prepend_title(page_title, content)
+            self._remember_page_media(page_url, main_node, base_url, page_title)
             logger.info(f"✓ Content extracted from <{main_node.name}> ({len(content)} chars)")
             return content
         logger.debug(f"  Main content node too short: {len(content)} chars")
@@ -940,6 +965,7 @@ class EnhancedWebsiteReader(WebsiteReader):
                             logger.info(f"✓ Crawl4AI extracted {len(crawl4ai_content)} chars (vs {len(content) if content else 0} from BeautifulSoup)")
                             content = crawl4ai_content
                             soup = crawl4ai_soup if crawl4ai_soup else soup
+                            self._remember_rendered_media(current_url, crawl4ai_soup, link_base)
                         elif crawl4ai_soup:
                             # Try to extract from crawl4ai soup
                             crawl4ai_extracted = self._extract_main_content(crawl4ai_soup, link_base, current_url)
@@ -1009,6 +1035,7 @@ class EnhancedWebsiteReader(WebsiteReader):
                                 logger.info(f"✓ Crawl4AI successfully extracted {len(crawl4ai_content)} chars")
                                 content = crawl4ai_content
                                 soup = crawl4ai_soup if crawl4ai_soup else soup
+                                self._remember_rendered_media(current_url, crawl4ai_soup, link_base)
                             elif crawl4ai_soup:
                                 # Try to extract from crawl4ai soup
                                 content = self._extract_main_content(crawl4ai_soup, link_base, current_url)

@@ -28,6 +28,7 @@ import { useCurrency } from './useCurrency'
 import { usePreviewLanguage } from './usePreviewLanguage'
 import { useWidgetPresentation } from './useWidgetPresentation'
 import { useWidgetStyles } from './useWidgetStyles'
+import { isImageType } from '../utils/chatFiles'
 
 /** What the dashboard knows that the widget would learn from its startup data. */
 export interface PreviewContext {
@@ -261,8 +262,8 @@ export function usePreviewController(
         previewModal: ref(false),
         previewFile: ref(null),
         formatFileSize: (bytes) => `${bytes} B`,
-        isImage: (type) => type.startsWith('image/'),
-        isImageAttachment: (contentType) => contentType.startsWith('image/'),
+        isImage: isImageType,
+        fileProblem: ref(''),
         getDownloadUrl: (fileUrl) => fileUrl || '',
         getPreviewUrl: (file) => file.file_url || file.url,
         handleFileSelect: asyncNoop,
@@ -270,7 +271,7 @@ export function usePreviewController(
         handleDragOver: noop,
         handleDragLeave: noop,
         handlePaste: asyncNoop,
-        removeAttachment: asyncNoop,
+        removeAttachment: noop,
         openPreview: noop,
         closePreview: noop,
 

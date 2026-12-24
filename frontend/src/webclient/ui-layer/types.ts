@@ -35,6 +35,9 @@ export interface WidgetUiLayer {
     replyKeys?: string[]
     /** Drawn under an AI answer's text, in order. Each gets `message` and `index`. */
     answerParts?: Component[]
+    /** What shows an attached file of this type in place, above its link; undefined when the
+     * link is enough. Gets `src` and `label` (the file's name). */
+    attachmentPlayer?(contentType: string): Component | undefined
     /**
      * The empty chat's opening, in place of the greeting and the suggestions (recent
      * chats and the help center stay below it). Shown while showsStartScreen says so,

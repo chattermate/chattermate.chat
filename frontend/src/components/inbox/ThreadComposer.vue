@@ -21,7 +21,8 @@ limitations under the License.
  * Note writes to the team: amber, never sent to the customer, and "@" picks a
  * teammate to mention. Enter sends, Shift+Enter breaks the line; on a touch
  * keyboard Enter breaks the line and the button sends. The attach
- * control comes from the parent (#attach), which owns the upload state; more
+ * control and the files it picked come from the parent (#attach, #files), which
+ * owns the upload state; more
  * reply tools (#tools) reach the draft through COMPOSER_HANDLE, and the details
  * panel's help center through useReplyTarget. The box grows with its text, and
  * (not on phones) its top edge drags it taller or shorter.
@@ -52,6 +53,8 @@ const props = defineProps<{
   canTakeOver: boolean
   canSend: boolean
   hasFiles: boolean
+  /** A file is still on its way to the server: the reply waits for it */
+  uploading?: boolean
   /** WhatsApp's 24h window closed: only a template reopens it */
   showTemplateNotice: boolean
   teammates: Mentionable[]
@@ -71,7 +74,7 @@ const root = ref<HTMLElement | null>(null)
 const isNote = computed(() => mode.value === 'note')
 const hasText = computed(() => !!message.value.trim())
 const sendDisabled = computed(() =>
-  isNote.value ? !hasText.value : (!props.canSend || (!hasText.value && !props.hasFiles))
+  isNote.value ? !hasText.value : (!props.canSend || !!props.uploading || (!hasText.value && !props.hasFiles))
 )
 
 function chooseReply() {
@@ -272,6 +275,8 @@ defineExpose({ focus: () => input.value?.focus() })
         </ul>
       </div>
 
+      <slot v-if="!isNote" name="files" />
+
       <div class="bar">
         <div class="tools">
           <template v-if="!isNote">
@@ -292,7 +297,7 @@ defineExpose({ focus: () => input.value?.focus() })
               @click="submit"
             >{{ isNote ? 'Add note' : 'Send' }}</button>
             <ActionMenu
-              v-if="!isNote && canSend && (hasText || hasFiles)"
+              v-if="!isNote && !sendDisabled"
               label="More send options"
               side="above"
               :items="[{ id: 'send-and-close', label: 'Send and close' }]"

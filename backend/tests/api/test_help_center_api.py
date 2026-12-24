@@ -427,3 +427,20 @@ def test_update_faq_rejects_url_paths_that_would_shadow_a_route(
     faq = _create_faq(db, test_organization.id)
 
     assert client.put(f"{BASE}/faqs/{faq.id}", json={"url_path": bad}).status_code == 400
+
+
+# ---------- writing an article: the preview ----------
+
+def test_preview_renders_like_the_published_page(client):
+    answer = "## Pair\n\n<script>alert(1)</script><iframe src='https://evil.example'></iframe>\n\n[next](/a/x)"
+    html = client.post(f"{BASE}/preview", json={"answer": answer}).json()["html"]
+    assert "Pair</h2>" in html
+    assert "<script" not in html and "evil.example" not in html
+    assert 'href="/help-center/a/x"' in html
+    assert client.post(f"{BASE}/preview", json={"answer": ""}).json() == {"html": ""}
+
+
+def test_preview_needs_manage_knowledge(client, test_user, db):
+    test_user.role.permissions.clear()
+    db.commit()
+    assert client.post(f"{BASE}/preview", json={"answer": "x"}).status_code == 403

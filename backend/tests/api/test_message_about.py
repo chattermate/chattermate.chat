@@ -211,10 +211,10 @@ class TestEveryPath:
         chat.user_id = test_user.id
         session = await sio.get_session("sid", namespace="/widget")
 
-        async def next_message_arrives(files):
+        def next_message_arrives(files):
             set_about(session, STORE)
             return []
-        monkeypatch.setattr(widget_chat, "_client_attachments", next_message_arrives)
+        monkeypatch.setattr(widget_chat, "client_files", next_message_arrives)
         await send(SHIRT)
 
         assert session[ABOUT_SESSION_KEY] == STORE and team_messages(sio)

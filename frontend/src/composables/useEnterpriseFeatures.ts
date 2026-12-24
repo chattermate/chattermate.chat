@@ -146,6 +146,12 @@ const moduleImports = {
   inboxNewView: '/src/modules/enterprise/components/inbox/InboxNewView.vue',
   // Export in the inbox list's header (nothing in open source)
   inboxExport: '/src/modules/enterprise/components/inbox/InboxExport.vue',
+  // Pictures and videos an answer showed from its source page, and an attached
+  // file played in place (nothing in open source: the file's link is there)
+  inboxAnswerMedia: '/src/modules/enterprise/components/inbox/InboxAnswerMedia.vue',
+  attachmentPlayer: '/src/modules/enterprise/components/media/AttachmentPlayer.vue',
+  // More to insert in a help article (nothing in open source)
+  articleInsertTools: '/src/modules/enterprise/components/faq/ArticleInsertTools.vue',
   // The team's saved replies (settings page)
   savedRepliesView: '/src/modules/enterprise/views/SavedRepliesView.vue',
   // WordPress connect: teach the agent the site through the plugin (nothing in open source)

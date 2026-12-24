@@ -128,6 +128,9 @@
     background: var(--cm-card);
     color: var(--cm-muted);
 }
+.chat-container.cm-surface.cm-ui-2 .cm-staged__progress {
+    accent-color: var(--cm-accent);
+}
 .chat-container.cm-surface.cm-ui-2 .cm-staged__size {
     color: var(--cm-muted);
     font-size: 11.5px;

@@ -456,7 +456,7 @@ class TestBootstrap:
         data = response.json()
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
-            "customer", "workflow", "allowAttachments", "presence",
+            "customer", "workflow", "allowAttachments", "fileKinds", "presence",
             "helpCenterUrl", "planFeatures", "language", "layer", "layerWindow", "widgetData",
         }
         # No chat UI layer in this build, so nothing to start it with
@@ -478,6 +478,7 @@ class TestBootstrap:
         assert f'agentName: "{data["agentName"]}"' in page
         assert f'workflow: {str(data["workflow"]).lower()}' in page
         assert f'allowAttachments: {str(data["allowAttachments"]).lower()}' in page
+        assert f"fileKinds: {json.dumps(data["fileKinds"])}" in page
         assert "helpCenterUrl: null" in page
 
     def test_an_identified_visitor_keeps_their_identity(self, client, test_widget, identified_token):

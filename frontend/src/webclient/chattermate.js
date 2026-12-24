@@ -1975,8 +1975,9 @@ import {
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
       // Clipboard for Copy; screen and microphone only when the visitor shares
-      // them (the browser asks them each time).
-      iframe.setAttribute('allow', 'clipboard-write *; display-capture *; microphone *')
+      // them (the browser asks them each time). The last two are for videos in the
+      // chat: full screen, and one press to play.
+      iframe.setAttribute('allow', 'clipboard-write *; display-capture *; microphone *; fullscreen *; autoplay *')
       watchForPolicyRefusal(src, generation)
       iframe.src = src
       iframe.addEventListener('load', function () {

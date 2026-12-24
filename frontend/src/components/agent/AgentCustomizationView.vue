@@ -31,7 +31,8 @@ import { WINDOW_PRESETS, WINDOW_STANDARD, useWindowSize } from '@/composables/us
 import LauncherSection from './LauncherSection.vue'
 import CustomizationSection from './CustomizationSection.vue'
 import ColorSwatchPicker from './ColorSwatchPicker.vue'
-import { followUpsOn, withFollowUpsSetting } from '@/webclient/widget-answers'
+import { answerMediaOn, followUpsOn, withAnswerMediaSetting, withFollowUpsSetting } from '@/webclient/widget-answers'
+import type { GateKey } from './featureGates'
 import { actionLabel, actionMatch, toQuickAction } from '@/webclient/quick-actions'
 import { useFeatureLock } from '@/composables/useFeatureLock'
 import UpgradeCard from './UpgradeCard.vue'
@@ -79,10 +80,9 @@ const isSubscriptionActive = computed(() => subscriptionStorage.isSubscriptionAc
 // saved on Free, the widget just shows every-page actions there.
 const { isLocked } = useFeatureLock()
 const isPageRulesLocked = computed(() => isLocked('page-suggestions'))
-// Quick actions themselves and follow-up chips need a paid plan; saved ones stay saved
+// Quick actions themselves need a paid plan; saved ones stay saved
 const isQuickActionsLocked = computed(() => isLocked('quick-actions'))
 const isChatInitiationsLocked = computed(() => isLocked('chat-initiation'))
-const isFollowUpsLocked = computed(() => isLocked('follow-ups'))
 
 // Upgrade handler
 const handleUpgrade = () => {
@@ -182,14 +182,34 @@ const selectChatStyle = (value: ChatStyle) => {
     emit('preview', { ...customization.value })
 }
 
-// Follow-up questions under answers (customization_metadata.answers).
-const followUps = computed<boolean>({
-    get: () => followUpsOn(customization.value),
-    set: (on) => {
-        customization.value.customization_metadata =
-            withFollowUpsSetting(customization.value.customization_metadata as Record<string, any>, on)
+// Answer options that need a paid plan (customization_metadata.answers)
+interface PaidAnswerOption {
+    gate: GateKey
+    title: string
+    description: string
+    isOn: typeof followUpsOn
+    withSetting: typeof withFollowUpsSetting
+}
+const paidAnswerOptions: PaidAnswerOption[] = [
+    {
+        gate: 'follow-ups',
+        title: 'Suggest follow-up questions',
+        description: 'Shows up to three questions to ask next under an answer.',
+        isOn: followUpsOn,
+        withSetting: withFollowUpsSetting,
     },
-})
+    {
+        gate: 'answer-media',
+        title: 'Show images and videos in answers',
+        description: 'Shows them from the page behind the answer. For a source you added earlier, remove it and add it again.',
+        isOn: answerMediaOn,
+        withSetting: withAnswerMediaSetting,
+    },
+]
+const setAnswerOption = (option: PaidAnswerOption, event: Event) => {
+    customization.value.customization_metadata = option.withSetting(
+        customization.value.customization_metadata as Record<string, any>, (event.target as HTMLInputElement).checked)
+}
 
 // ---- Widget placement (stored in customization_metadata.widget_display) ----
 // The embed loader reads these as site-wide defaults; options set in the install
@@ -1141,25 +1161,27 @@ const loadDefaultQuickActions = () => {
                         </span>
                     </label>
 
-                    <!-- Locked like the greeting messages; the saved switch stays as it was -->
-                    <div v-if="isFollowUpsLocked" class="citations-toggle follow-ups-locked" data-testid="follow-ups-locked">
-                        <div class="follow-ups-locked__head">
-                            <span class="citations-toggle-title">Suggest follow-up questions</span>
-                            <div class="premium-badge-small">
-                                <font-awesome-icon icon="fa-solid fa-crown" />
-                                <span>Premium</span>
+                    <!-- Locked like the greeting messages; a saved switch stays as it was -->
+                    <template v-for="option in paidAnswerOptions" :key="option.gate">
+                        <div v-if="isLocked(option.gate)" class="citations-toggle answer-option-locked" :data-testid="`${option.gate}-locked`">
+                            <div class="answer-option-locked__head">
+                                <span class="citations-toggle-title">{{ option.title }}</span>
+                                <div class="premium-badge-small">
+                                    <font-awesome-icon icon="fa-solid fa-crown" />
+                                    <span>Premium</span>
+                                </div>
                             </div>
+                            <UpgradeCard :gate="option.gate" lock @upgrade="handleUpgrade" />
                         </div>
-                        <UpgradeCard gate="follow-ups" lock @upgrade="handleUpgrade" />
-                    </div>
-                    <label v-else class="citations-toggle">
-                        <input type="checkbox" v-model="followUps">
-                        <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
-                        <span class="citations-toggle-text">
-                            <span class="citations-toggle-title">Suggest follow-up questions</span>
-                            <span class="citations-toggle-desc">Shows up to three questions to ask next under an answer.</span>
-                        </span>
-                    </label>
+                        <label v-else class="citations-toggle">
+                            <input type="checkbox" :checked="option.isOn(customization)" @change="setAnswerOption(option, $event)">
+                            <span class="citations-toggle-track"><span class="citations-toggle-thumb"></span></span>
+                            <span class="citations-toggle-text">
+                                <span class="citations-toggle-title">{{ option.title }}</span>
+                                <span class="citations-toggle-desc">{{ option.description }}</span>
+                            </span>
+                        </label>
+                    </template>
 
                     <label class="citations-toggle">
                         <input type="checkbox" v-model="customization.collect_email">
@@ -2175,12 +2197,12 @@ const loadDefaultQuickActions = () => {
     text-decoration: line-through;
     opacity: 0.7;
 }
-/* Follow-up questions on a plan without them: the greeting messages' locked card */
-.follow-ups-locked {
+/* An answer option on a plan without it: the greeting messages' locked card */
+.answer-option-locked {
     display: block;
     cursor: default;
 }
-.follow-ups-locked__head {
+.answer-option-locked__head {
     display: flex;
     align-items: center;
     justify-content: space-between;

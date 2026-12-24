@@ -24,6 +24,8 @@ interface Window {
         initialToken?: string;
         workflow?: boolean;
         allowAttachments?: boolean;
+        /** Files a visitor may send besides the usual ones. */
+        fileKinds?: import('../utils/chatFiles').AddedFileKind[];
         /** How soon the header may claim someone replies. */
         presence?: import('../utils/widgetPresence').WidgetPresence;
         /** The org's live public help center, when it has one. */
