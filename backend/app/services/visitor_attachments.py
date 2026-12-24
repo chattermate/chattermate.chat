@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.models.agent import Agent
 from app.models.chat_history import ChatHistory
+from app.models.session_to_agent import SessionToAgent
 from app.services import rich_media
 from app.services.file_kinds import FileKind
 from app.services.file_upload_service import FileUploadService
@@ -32,14 +33,23 @@ NOT_HANDED_OVER = "Attachments are only available when the chat is handed over t
 
 def attachment_refusal(db: Session, agent: Optional[Agent], session_id: str) -> Optional[str]:
     """Why a visitor can't send a file in this conversation, or None when they
-    can: the agent takes files, and a person has replied."""
+    can: the agent takes files, and a person has the chat or has replied in it."""
     if agent and not agent.allow_attachments:
         return NOT_ALLOWED
-    person_replied = db.query(ChatHistory.id).filter(
+    return None if _reached_a_person(db, session_id) else NOT_HANDED_OVER
+
+
+def _reached_a_person(db: Session, session_id: str) -> bool:
+    """Whether a teammate holds the chat or has replied in it. The widget offers
+    files as soon as one joins, before their first reply."""
+    held = db.query(SessionToAgent.session_id).filter(
+        SessionToAgent.session_id == session_id,
+        SessionToAgent.user_id.isnot(None),
+    ).first()
+    return held is not None or db.query(ChatHistory.id).filter(
         ChatHistory.session_id == session_id,
         ChatHistory.message_type == 'agent',
-    ).first()
-    return None if person_replied else NOT_HANDED_OVER
+    ).first() is not None
 
 
 def _categories(allowed: Optional[List[str]]) -> Set[str]:

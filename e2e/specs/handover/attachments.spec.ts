@@ -3,8 +3,8 @@ import { test, expect, env, logoPng, unique, AI_REPLY, type ChatWidget, type Fak
 test.describe('attachments', () => {
   test.use({ agentSettings: { transferToHuman: true, allowAttachments: true } })
 
-  /** A teammate has taken over and replied, so the customer can send files too. */
-  async function withATeammate(agent: TestAgent, widget: ChatWidget, inbox: InboxPage, llm: FakeLlm): Promise<void> {
+  /** A teammate has taken over the chat, and said nothing yet. */
+  async function teammateJoins(agent: TestAgent, widget: ChatWidget, inbox: InboxPage, llm: FakeLlm): Promise<void> {
     await llm.script(agent, (s) => s.otherwise().handOver('Let me connect you with a teammate.'))
     await widget.embed()
     await widget.open()
@@ -13,6 +13,11 @@ test.describe('attachments', () => {
     await inbox.goto()
     await inbox.openConversationWith(widget.customer.name)
     await inbox.takeOver()
+  }
+
+  /** A teammate has taken over and replied. */
+  async function withATeammate(agent: TestAgent, widget: ChatWidget, inbox: InboxPage, llm: FakeLlm): Promise<void> {
+    await teammateJoins(agent, widget, inbox, llm)
     await inbox.reply('Please send me the receipt.')
     await expect(widget.lastAgentMessage()).toHaveText('Please send me the receipt.', AI_REPLY)
   }
@@ -31,6 +36,12 @@ test.describe('attachments', () => {
     // The stored file is not reachable without the signature.
     const unsigned = new URL(href!, 'http://x').pathname
     expect((await request.get(`${env.backendUrl}${unsigned}`)).status()).toBe(403)
+  })
+
+  test('a customer can send a file as soon as a teammate joins, before they reply @handover', async ({ agent, widget, inbox, llm }) => {
+    await teammateJoins(agent, widget, inbox, llm)
+    await widget.sendFile({ name: 'receipt.txt', mimeType: 'text/plain', content: 'Total 42.00' }, 'Here it is')
+    await expect(inbox.attachment('receipt.txt')).toBeVisible(AI_REPLY)
   })
 
   test('a teammate sends a picture, which shows in the chat @handover', async ({ agent, widget, inbox, llm }) => {

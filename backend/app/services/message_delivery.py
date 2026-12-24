@@ -24,7 +24,7 @@ from app.database import release_connection
 from app.channels import ChannelAdapter, SendResult, get_adapter, WindowStatus
 from app.channels.app_hooks import OutboundRecord, emit_channel_event, outbound_event
 from app.channels.base import InteractiveMessage
-from app.channels.constants import MessageSource
+from app.channels.constants import MessageSource, is_widget_channel
 from app.channels.interactive import (
     DEFAULT_CHOICES_BODY, to_text_fallback, validate_interactive,
 )
@@ -104,7 +104,7 @@ async def deliver_to_customer(db: Session, session_record: SessionToAgent, paylo
     if not isinstance(channel, str) or not channel:
         channel = WEB_CHANNEL
 
-    if channel == WEB_CHANNEL:
+    if is_widget_channel(channel):
         await sio.emit('chat_response', payload, room=session_id, namespace='/widget')
         return DeliveryResult(ok=True)
 
