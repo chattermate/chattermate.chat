@@ -94,7 +94,7 @@ from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
 from app.services.host_events import event_replies, events_with_message_context
 from app.services.reply_turns import wait_for_reply, writing_reply
-from app.services.message_about import about_attributes, named_about, set_about
+from app.services.message_about import about_attributes, message_for_agent, named_about, set_about
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.turn_context import TurnInput, with_turn_context
 from app.services.turn_context import collect as collect_turn_context
@@ -646,6 +646,7 @@ async def handle_widget_chat(sid, data):
         set_about(session, about)
         # Read once: the visitor's next message can replace it in the session while this one waits
         message_attributes = about_attributes(session)
+        message_for_model = message_for_agent(message, session)
 
         # A human-only agent answers nothing: no model, no workflow, and no
         # transfer either — the chat was never with the AI, so there is nothing
@@ -690,7 +691,8 @@ async def handle_widget_chat(sid, data):
                 session=session,
                 sio=sio,
                 namespace='/widget',
-                source=session.get('source')
+                source=session.get('source'),
+                message_for_model=message_for_model
             )
             
             # If response is None, it means a form was displayed and no regular response should be sent
@@ -745,7 +747,8 @@ async def handle_widget_chat(sid, data):
                         org_id=org_id,
                         agent_id=session['agent_id'],
                         customer_id=customer_id,
-                        user_attributes=message_attributes)
+                        user_attributes=message_attributes,
+                        message_for_model=message_for_model)
                 finally:
                     await chat_agent.safe_cleanup_mcp_tools()
             if isinstance(response, PausedTurn):

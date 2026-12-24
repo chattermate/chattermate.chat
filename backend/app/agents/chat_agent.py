@@ -1610,12 +1610,14 @@ Keep your responses concise and focused. Provide clear, actionable information i
         serves a single turn, so the last one stored is this turn's reply."""
         self.last_bot_message_id = chat_repo.create_message(message_data).id
 
-    async def get_response(self, message: str, session_id: str = None, org_id: str = None, agent_id: str = None, customer_id: str = None, user_attributes: dict = None) -> ChatResponse:
+    async def get_response(self, message: str, session_id: str = None, org_id: str = None, agent_id: str = None, customer_id: str = None, user_attributes: dict = None,
+                           message_for_model: Optional[str] = None) -> ChatResponse:
         """
         Get a response from the agent.
 
         `user_attributes` are stored on the customer's message row (e.g. the
-        button a channel customer tapped). The stored reply's row id is left
+        button a channel customer tapped). `message_for_model` is what the model
+        reads when it needs more than the words stored and shown. The stored reply's row id is left
         on `last_bot_message_id` so a caller can annotate that exact row.
         """
         self.last_bot_message_id = None
@@ -1688,7 +1690,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 # Get AI response; storing the message left a read open,
                 # which mustn't hold the connection through the model call
                 release_connection(db)
-                return await self._run_turn(message, session_id, org_id, agent_id, customer_id, db, chat_repo)
+                return await self._run_turn(message_for_model or message, session_id, org_id, agent_id, customer_id, db, chat_repo)
 
         except Exception as e:
             return self._error_turn(e, session_id, org_id, agent_id, customer_id)
