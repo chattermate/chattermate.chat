@@ -25,7 +25,7 @@ import {
 } from '@/components/inbox/inboxViews'
 import { avatarTone, customerName, rowChips, transferReasonLabel } from '@/components/inbox/inboxPresentation'
 import { elapsedLabel, minutesSince, pausedUntilLabel, waitDuration, WAITING_LATE_MINUTES } from '@/components/inbox/inboxTime'
-import { buildTimeline, canEditReply, dayLabel, faqEditorLink, handoverIndex, knowledgeDraft, teachDrafts, sentByMe } from '@/components/inbox/threadContent'
+import { buildTimeline, canEditReply, dayLabel, faqEditorLink, handoverIndex, knowledgeDraft, sentByMe } from '@/components/inbox/threadContent'
 import { matchMentionables, mentionedIds, mentionParts, mentionQuery } from '@/components/inbox/mentions'
 import { channelGlyph, channelLabel } from '@/utils/channelGlyphs'
 import type { InboxCounts } from '@/types/chat'
@@ -311,23 +311,6 @@ describe('knowledge drafts', () => {
     // A later short reply doesn't replace the full one
     expect(knowledgeDraft([...priya, { message_type: 'user', message: 'Great, thank you!' }, { message_type: 'agent', message: 'Anytime!' }], 1)?.answer)
       .toContain('3 to 5 working days')
-  })
-
-  it('pairs each AI answer with what the customer wrote just before it, to improve', () => {
-    const chat = [
-      { message_type: 'bot', message: 'Hi! How can I help?' },
-      { message_type: 'user', message: 'What does it cost?' },
-      { message_type: 'bot', message: '$20' },
-      { message_type: 'user', message: 'too expensive' },
-      { message_type: 'bot', message: 'I see.' },
-      { message_type: 'bot', message: 'The chat was closed.', attributes: { source: 'system' } },
-      { message_type: 'agent', message: 'Hello, I am Maya.' },
-      { message_type: 'bot', message: '  ' },
-    ]
-    expect(teachDrafts(chat)).toEqual([
-      null, null, { question: 'What does it cost?', said: '$20' },
-      null, { question: 'too expensive', said: 'I see.' }, null, null, null,
-    ])
   })
 
   it("skips a team notice: it is not an answer", () => {

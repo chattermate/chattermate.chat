@@ -40,9 +40,12 @@ import AgentWorkflowTab from './AgentWorkflowTab.vue'
 import AgentMCPToolsTab from './AgentMCPToolsTab.vue'
 import AgentLeadCaptureTab from './AgentLeadCaptureTab.vue'
 import AgentActionsTab from './actions/AgentActionsTab.vue'
+import TeachablePreview from './train/TeachablePreview.vue'
 import TrainTab from './train/TrainTab.vue'
 import AgentJourneysTab from './journeys/AgentJourneysTab.vue'
 import UpgradeModal from '@/components/common/UpgradeModal.vue'
+import { permissionChecks } from '@/utils/permissions'
+import { IMPROVE_ANSWER } from '@/utils/teachDraft'
 import AgentEditDialog, { type AgentEdit } from './AgentEditDialog.vue'
 import { FEATURE_GATES, type GateKey } from './featureGates'
 import { useFeatureLock } from '@/composables/useFeatureLock'
@@ -217,6 +220,7 @@ const instructionsText = computed({
     }
 })
 
+const canTeach = permissionChecks.canTeachAgents()
 const iframeUrl = computed(() => {
     if (!widget.value?.id) return ''
     return `${baseUrl.value}/widgets/${widget.value.id}/frame`
@@ -1051,6 +1055,9 @@ onMounted(async () => {
                                     <p class="section-description">
                                         This is how your chat widget will appear to users. The preview shows the exact interface they will interact with.
                                     </p>
+                                    <p v-if="canTeach && !agentData.require_token_auth" class="section-description">
+                                        Not the right answer? Click “{{ IMPROVE_ANSWER }}” under it. Your visitors don't see that button.
+                                    </p>
                                 </div>
                                 <div class="preview-wrapper" :style="previewWrapperStyles">
                                     <!-- Token auth required notice -->
@@ -1070,14 +1077,7 @@ onMounted(async () => {
                                         </p>
                                     </div>
                                     <!-- Normal preview iframe -->
-                                    <iframe
-                                        v-else-if="widget?.id"
-                                        :src="iframeUrl"
-                                        class="widget-preview"
-                                        frameborder="0"
-                                        title="Widget Preview"
-                                        allow="clipboard-write *"
-                                    ></iframe>
+                                    <TeachablePreview v-else-if="widget?.id" :agent-id="agentData.id" :frame-url="iframeUrl" />
                                     <div v-else class="loading-preview">
                                         Loading widget preview...
                                     </div>
@@ -2258,16 +2258,6 @@ input:checked + .slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
-}
-
-.widget-preview {
-    width: 100%;
-    max-width: 384px;
-    height: 560px;
-    border: none;
-    background: none;
-    border-radius: var(--radius-lg);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
 }
 
 .preview-container {

@@ -28,6 +28,7 @@ import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { renderChatMarkdown } from '@/utils/chatMarkdown'
 import { visitorFeedbackIn } from '@/utils/visitorFeedback'
 import { permissionChecks } from '@/utils/permissions'
+import { IMPROVE_ANSWER } from '@/utils/teachDraft'
 import { navIconSvg } from '@/components/layout/navIcons'
 import MessageStatusTicks from '@/components/conversations/MessageStatusTicks.vue'
 import QuickReplyChips from '@/components/conversations/QuickReplyChips.vue'
@@ -204,7 +205,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
           <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
         </span>
         <span v-else-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
-        <button v-if="side === 'ai' && improvable" type="button" class="edit-btn" @click="emit('improve')">Improve this answer</button>
+        <button v-if="side === 'ai' && improvable" type="button" class="edit-btn" @click="emit('improve')">{{ IMPROVE_ANSWER }}</button>
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
       </span>

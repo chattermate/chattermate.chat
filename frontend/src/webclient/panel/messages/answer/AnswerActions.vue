@@ -17,20 +17,23 @@ limitations under the License.
 <script setup lang="ts">
 /**
  * Under an answer: copy it, and thumb it up or down. A second tap on a thumb
- * takes it back. Thumbs show once the reply is stored (it has an id).
+ * takes it back. Thumbs show once the reply is stored (it has an id). In the
+ * dashboard's preview, also a way to teach the AI a better answer.
  */
 import { computed, onUnmounted, ref } from 'vue'
 import { PANEL_COPY } from '../../../copy'
 import { copyText } from '../../../clipboard'
+import { IMPROVE_ANSWER } from '../../../../utils/teachDraft'
 import type { VisitorFeedback } from '../../answer-extras'
 
 const props = defineProps<{
     feedback: VisitorFeedback | null
     canRate: boolean
+    canImprove?: boolean
     /** The answer's text as shown. */
     text: () => string
 }>()
-const emit = defineEmits<{ feedback: [value: VisitorFeedback | null] }>()
+const emit = defineEmits<{ feedback: [value: VisitorFeedback | null]; improve: [] }>()
 
 const copied = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
@@ -63,10 +66,12 @@ const downPressed = computed(() => props.feedback === 'down')
                 <svg width="15" height="15" viewBox="0 0 24 24" :fill="downPressed ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3zm0 0l-4 8a2.5 2.5 0 0 1-2.5-2.5V15H5.3a2 2 0 0 1-2-2.3l1.2-7A2 2 0 0 1 6.5 4H17"></path></svg>
             </button>
         </template>
+        <button v-if="canImprove" type="button" class="cm-answer-actions__btn cm-answer-actions__improve cm-press" @click="emit('improve')">{{ IMPROVE_ANSWER }}</button>
     </div>
 </template>
 
 <style scoped>
 .cm-answer-actions { display: flex; align-items: center; gap: 2px; }
 .cm-answer-actions__btn { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; }
+.cm-answer-actions__improve { width: auto; padding: 0 8px; font: inherit; font-size: 13px; font-weight: 600; }
 </style>

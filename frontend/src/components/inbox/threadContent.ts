@@ -15,7 +15,6 @@ limitations under the License.
 */
 
 import type { ConversationNote, Message } from '@/types/chat'
-import type { TeachDraft } from '@/types/taughtAnswers'
 
 /** A reply you sent: stored with your id, or just sent from this tab (no id back yet) */
 export function sentByMe(message: Pick<Message, 'message_type' | 'user_id' | 'client_id'>, currentUserId: string | null): boolean {
@@ -214,19 +213,4 @@ export function knowledgeDraft(messages: Draftable[], index: number): FaqDraft |
     at = firstTeamReply(messages, next)
   }
   return found
-}
-
-/**
- * For each message, the exchange to improve: an AI answer and what the customer
- * wrote before it, a question or not ("too expensive"). Null for every message
- * that isn't an AI answer to someone.
- */
-export function teachDrafts(messages: Draftable[]): Array<TeachDraft | null> {
-  let asked = ''
-  return messages.map((m) => {
-    const text = m.message?.trim() ?? ''
-    if (m.message_type === 'user') asked = text || asked
-    const answers = m.message_type === 'bot' && m.attributes?.source !== 'system'
-    return answers && asked && text ? { question: asked, said: text } : null
-  })
 }

@@ -20,6 +20,8 @@ import { nextTick } from 'vue'
 import MessageItem from '@/webclient/panel/MessageItem.vue'
 import MessageList from '@/webclient/panel/MessageList.vue'
 import { fakeController, mountWithController, type FakeController } from './panelFakeController'
+import * as frameSession from '@/webclient/frame-session'
+import * as hostBridge from '@/webclient/host-bridge'
 import type { WidgetMessage } from '@/types/widget'
 
 /**
@@ -45,6 +47,33 @@ const mountAnswer = (message: WidgetMessage, overrides: Partial<FakeController> 
     wrapper = mountWithController(MessageItem, ctrl, { message, index })
     return wrapper
 }
+
+describe("improving an answer in the dashboard's preview", () => {
+    afterEach(() => vi.restoreAllMocks())
+    const improveButton = () => wrapper!.findAll('button').find(b => b.text() === 'Improve this answer')
+    const mountExchange = (previewed: boolean, asked = 'Do you do returns?') => {
+        vi.spyOn(frameSession, 'previewTeaches').mockReturnValue(previewed)
+        ctrl = fakeController()
+        const reply = answer({ id: 7 })
+        ctrl.messages.value = [answer({ message_type: 'user', message: asked }), reply]
+        wrapper = mountWithController(MessageItem, ctrl, { message: reply, index: 1 })
+    }
+
+    it('hands the question and the reply to the dashboard', async () => {
+        const post = vi.spyOn(hostBridge, 'postToHost').mockImplementation(() => {})
+        mountExchange(true)
+        await improveButton()!.trigger('click')
+        expect(post).toHaveBeenCalledWith({ type: 'IMPROVE_ANSWER', question: 'Do you do returns?', said: 'Returns are free.' })
+    })
+
+    it("is never offered on a customer's site, nor for a greeting nobody asked for", () => {
+        mountExchange(false)
+        expect(improveButton()).toBeUndefined()
+        wrapper!.unmount()
+        mountExchange(true, '')
+        expect(improveButton()).toBeUndefined()
+    })
+})
 
 describe('answer actions', () => {
     it('thumbs a stored reply up, and a second tap takes it back', async () => {

@@ -40,6 +40,28 @@ test.describe('Train your AI', () => {
     await expect(trainPage.row(QUESTION)).toContainText(RIGHT)
   })
 
+  test('a wrong answer found while testing is put right there, and visitors never see the button @agents', async ({ agent, widget, llm, trainPage }) => {
+    await llm.script(agent, (s) => s.when(/pro plan/i).reply(WRONG).otherwise().reply('Noted.'))
+    await trainPage.openPreview(agent.id)
+    await trainPage.askInPreview(QUESTION)
+    await expect(trainPage.preview.getByText(WRONG)).toBeVisible(AI_REPLY)
+    await trainPage.improveInPreview()
+    await expect(trainPage.question).toHaveValue(QUESTION)
+    await trainPage.write({ answer: RIGHT })
+    await trainPage.expectSavedFromPreview()
+
+    await trainPage.askInPreview('Anything else?')
+    await expect(trainPage.preview.getByText('Noted.')).toBeVisible(AI_REPLY)
+    expect(await latestPrompt(llm, agent)).toContain(RIGHT)
+
+    await widget.embed()
+    await widget.open()
+    await widget.send(QUESTION)
+    await expect(widget.lastAgentMessage()).toContainText(WRONG, AI_REPLY)
+    await expect(widget.answerButtons('Copy answer')).toBeVisible()
+    await expect(widget.answerButtons('Improve this answer')).toHaveCount(0)
+  })
+
   test('an answer switched off or deleted is not used any more @agents', async ({ agent, widget, llm, trainPage }) => {
     await llm.script(agent, (s) => s.otherwise().reply('Noted.'))
     await trainPage.open(agent.id)

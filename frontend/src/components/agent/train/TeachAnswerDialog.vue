@@ -22,6 +22,7 @@ import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
 import BaseModal from '@/components/common/BaseModal.vue'
 import { useTeachForm } from '@/composables/useTeachForm'
 import type { TaughtAnswer, TaughtAnswerLimits, TeachDraft } from '@/types/taughtAnswers'
+import { IMPROVE_ANSWER } from '@/utils/teachDraft'
 
 const props = withDefaults(defineProps<{
   agentId: string
@@ -46,7 +47,7 @@ const refusalBox = ref<HTMLElement | null>(null)
 const keepEditing = ref<HTMLButtonElement | null>(null)
 
 const title = computed(() => {
-  if (props.draft) return 'Improve this answer'
+  if (props.draft) return IMPROVE_ANSWER
   return props.taught ? 'Edit answer' : 'Add answer'
 })
 const tooLong = (count: number) => `Too long. Remove ${count} ${count === 1 ? 'character' : 'characters'}.`

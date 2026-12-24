@@ -37,6 +37,7 @@ import { useVisualViewport } from '@/composables/useVisualViewport'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { chatHandler } from '@/utils/chatState'
 import { permissionChecks } from '@/utils/permissions'
+import { teachDraftAt } from '@/utils/teachDraft'
 import { canAccessPath } from '@/router/routePermissions'
 import AttachButton from './AttachButton.vue'
 import StagedReplyFiles from './StagedReplyFiles.vue'
@@ -54,7 +55,7 @@ import HandoverSummaryCard from './HandoverSummaryCard.vue'
 import TeachAnswerDialog from '@/components/agent/train/TeachAnswerDialog.vue'
 import { useComposerDrafts } from './composerDrafts'
 import { customerName } from './inboxPresentation'
-import { buildTimeline, canEditReply, faqEditorLink, handoverIndex, knowledgeDraft, teachDrafts, type FaqDraft } from './threadContent'
+import { buildTimeline, canEditReply, faqEditorLink, handoverIndex, knowledgeDraft, type FaqDraft } from './threadContent'
 
 const props = defineProps<{
   chat: ChatDetail
@@ -320,7 +321,7 @@ const teamAnswer = computed<FaqDraft | null>(() =>
 const knowledgeLink = computed(() => (teamAnswer.value ? faqEditorLink(teamAnswer.value) : null))
 
 // Each AI answer can be improved: a better one is what the AI says next time
-const toImprove = computed(() => (canTeach ? teachDrafts(formattedMessages.value) : []))
+const toImprove = computed(() => (canTeach ? formattedMessages.value.map((_, i, all) => teachDraftAt(all, i)) : []))
 const teaching = ref<TeachDraft | null>(null)
 
 function onTaught() {

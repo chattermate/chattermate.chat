@@ -33,11 +33,13 @@ import FollowUpChips from './answer/FollowUpChips.vue'
 import { agentFace } from '../agent-face'
 import { renderMarkdown } from '../../markdown'
 import { decorateAnswerLinks, type AnswerSource } from '../../answer-links'
-import { hostOrigin } from '../../host-bridge'
+import { hostOrigin, postToHost } from '../../host-bridge'
+import { previewTeaches } from '../../frame-session'
 import { feedbackOf, followUpsOf, isSystemNotice } from '../answer-extras'
 import { uiLayer } from '../../ui-layer'
 import { answerLabel } from '../../copy'
 import { serverText } from '../../widget-language'
+import { IMPROVE_ANSWER_MESSAGE, teachDraftAt } from '../../../utils/teachDraft'
 import type { WidgetMessage } from '../../../types/widget'
 
 const props = defineProps<{
@@ -74,6 +76,11 @@ const showActions = computed(() =>
     inConversation.value && !streaming.value && !!props.message.message && !isSystemNotice(props.message))
 const canRate = computed(() => typeof props.message.id === 'number')
 
+// In the dashboard's preview, a wrong answer can be put right on the spot
+const teaches = previewTeaches()
+const toImprove = computed(() => (teaches && inConversation.value ? teachDraftAt(messages.value, props.index) : null))
+const improve = () => postToHost({ type: IMPROVE_ANSWER_MESSAGE, ...toImprove.value })
+
 const body = ref<InstanceType<typeof AnswerBody> | null>(null)
 const answerText = () => body.value?.text() ?? ''
 </script>
@@ -94,7 +101,9 @@ const answerText = () => body.value?.text() ?? ''
             :feedback="feedbackOf(message)"
             :can-rate="canRate"
             :text="answerText"
+            :can-improve="!!toImprove"
             @feedback="value => ctrl.sendFeedback(message, value)"
+            @improve="improve"
         />
         <FollowUpChips
             v-if="followUps.length"
