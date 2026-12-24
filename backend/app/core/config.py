@@ -365,6 +365,10 @@ class Settings(BaseSettings):
     #                                      reply that answered, never after "I
     #                                      couldn't find that" (agents/lead_ask.py).
     AGENT_LEAD_ASK_AFTER_ANSWER: bool = os.getenv("AGENT_LEAD_ASK_AFTER_ANSWER", "true").lower() == "true"
+    # AGENT_OFFER_TEAM_ONLY_IF_REACHABLE -> only an agent that can hand a chat over
+    #                                      offers the team; the others promise no
+    #                                      person (agents/reach_the_team.py).
+    AGENT_OFFER_TEAM_ONLY_IF_REACHABLE: bool = os.getenv("AGENT_OFFER_TEAM_ONLY_IF_REACHABLE", "true").lower() == "true"
     # AGENT_HANDOVER_BUSY_LINE          -> the handover line says the team is busy,
     #                                      has been notified and will be there as
     #                                      soon as possible (transfer_agent.py).

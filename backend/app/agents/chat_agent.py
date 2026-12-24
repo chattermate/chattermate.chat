@@ -57,6 +57,7 @@ from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
+from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -709,8 +710,14 @@ class ChatAgent(ChatAgentMCPMixin):
                 # explicit guardrails node the builder adds, not injected here.
                 system_message += guardrail_scope_prompt(self._guardrail_ctx)
             
+            # Only an agent that can hand over offers the team. A workflow step
+            # keeps the old wording: the workflow hands over, to its own team.
+            honest_about_team = settings.AGENT_OFFER_TEAM_ONLY_IF_REACHABLE and not custom_system_prompt
+            can_hand_over = self._can_reach_a_person() if honest_about_team else self.transfer_to_human
+            can_open_ticket = self._can_open_ticket()
+
             # Add concise response instruction for better performance
-            system_message += """
+            accuracy_rules = """
             
 Keep your responses concise and focused. Provide clear, actionable information in 2-4 sentences unless a detailed explanation is specifically requested. Avoid unnecessary elaboration.
 
@@ -724,11 +731,15 @@ Keep your responses concise and focused. Provide clear, actionable information i
 - NEVER make up or guess URLs, domain names, email addresses, phone numbers, prices, plan names, dates, or any other specific detail. Do not "complete" or "correct" a domain or link from memory.
 - Only state a URL, contact detail, price, or fact if it appears in the knowledge base, tool results, or your configuration. Reproduce it exactly as written — do not alter the spelling, domain (e.g. .com vs .club), or path.
 - If you don't have a specific detail from those sources, say you don't have it and offer to connect the visitor with the team, rather than providing a plausible-looking guess."""
-
+            if honest_about_team and not can_hand_over:
+                accuracy_rules = accuracy_rules.replace(
+                    OFFER_THE_TEAM, offer_without_an_answer(can_open_ticket))
+                accuracy_rules += no_false_promises(can_open_ticket, self.lead_capture_enabled)
+            system_message += accuracy_rules
 
             
             # Add transfer instructions if enabled
-            if self.transfer_to_human:
+            if can_hand_over:
                 system_message += """
                 You have the ability to transfer this conversation to a human agent if needed. You should transfer the conversation if:
                 1. You are unable to answer the customer's question or solve their problem
@@ -740,6 +751,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 
                 To transfer to a human, set transfer_to_human to true in your response and provide a transfer_reason and transfer_description.
                 """
+            elif honest_about_team:
+                system_message += handover_off_rule(can_open_ticket)
             else:
                 # Scoped to THIS conversation on purpose. Stated as a flat
                 # "transfer is disabled", the model reads it as a fact about the
@@ -1177,6 +1190,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
     def _can_reach_a_person(self) -> bool:
         return bool(self.agent_data and self.transfer_to_human and getattr(self.agent_data, 'groups', None))
+
+    def _can_open_ticket(self) -> bool:
+        return bool(self.ticketing_enabled or (self.agent_data and self.agent_data.jira_enabled))
 
     def _reask_budget(self) -> float:
         """Seconds the re-ask may take: what is left of the turn's

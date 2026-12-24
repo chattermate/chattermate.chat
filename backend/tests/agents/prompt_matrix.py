@@ -37,6 +37,7 @@ GOLDEN_DIR = Path(__file__).parent / "golden_prompts"
 SWITCHES_OFF = {
     "AGENT_LINKS_DEFER_TO_INSTRUCTIONS": False,
     "AGENT_LEAD_ASK_AFTER_ANSWER": False,
+    "AGENT_OFFER_TEAM_ONLY_IF_REACHABLE": False,
 }
 
 
