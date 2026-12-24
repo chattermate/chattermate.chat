@@ -23,6 +23,9 @@ const GOOGLE_FONTS_CSS = 'https://fonts.googleapis.com/css2'
 /** The design fonts, as the frame page links them; linked here only when it didn't. */
 export const DESIGN_FONTS_HREF = `${GOOGLE_FONTS_CSS}?family=Space+Grotesk:wght@400;500;600;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap`
 
+// The weights the widget draws in. Google sends those a family has.
+const CUSTOM_FONT_WEIGHTS = '400;500;600;700'
+
 const DESIGN_FAMILIES = ['space grotesk', 'instrument sans', 'jetbrains mono']
 
 /** The first family in a CSS font-family value, unquoted. */
@@ -30,9 +33,9 @@ export function primaryFamily(fontFamily?: string): string {
   return fontFamily?.split(',')[0].trim().replace(/['"]/g, '') || ''
 }
 
-/** The Google Fonts stylesheet for one family, regular weight (what the widget used before). */
+/** The Google Fonts stylesheet for one family, in every weight the widget draws in. */
 export function familyHref(family: string): string {
-  return `${GOOGLE_FONTS_CSS}?family=${encodeURIComponent(family).replace(/%20/g, '+')}&display=swap`
+  return `${GOOGLE_FONTS_CSS}?family=${encodeURIComponent(family).replace(/%20/g, '+')}:wght@${CUSTOM_FONT_WEIGHTS}&display=swap`
 }
 
 function linkStylesheet(doc: Document, href: string) {

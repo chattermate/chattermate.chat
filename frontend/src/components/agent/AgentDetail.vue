@@ -33,6 +33,7 @@ import { chatPreviewScale } from '@/utils/chatPreviewFit'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
 import AgentIntegrationsTab from './AgentIntegrationsTab.vue'
 import AgentWidgetTab from './AgentWidgetTab.vue'
+import AgentPlacementNotice from './AgentPlacementNotice.vue'
 
 import AgentAdvancedTab from './AgentAdvancedTab.vue'
 import AgentInstructionsTab from './AgentInstructionsTab.vue'
@@ -314,6 +315,7 @@ const {
   fetchAgentJiraConfig,
   handleProjectChange,
   handleIssueTypeChange,
+  shopifyConnected,
   shopifyIntegrationEnabled,
   checkShopifyStatus,
   fetchAgentShopifyConfig,
@@ -321,6 +323,10 @@ const {
   saveShopifyConfig,
   shopifyShopDomain
 } = useAgentDetail(agentData, emit)
+
+// The Shopify store this agent answers in, '' when none
+const servedShop = computed(() =>
+    shopifyConnected.value && shopifyIntegrationEnabled.value ? shopifyShopDomain.value : '')
 
 const { cleanup } = useAgentChat(agentData.value.id)
 
@@ -1197,11 +1203,10 @@ onMounted(async () => {
 
                         <!-- Customization Tab -->
                         <div v-if="activeTab === 'customization'" class="tab-content">
-                            <p class="go-live-hint">
-                                Changes here show on your site once the chat is installed.
-                                <button type="button" class="go-live-hint__link" @click="switchTab('widget')">Get the install code</button>
-                            </p>
                             <div class="customization-tab-frame">
+                            <div class="customization-install">
+                                <AgentPlacementNotice :shop-domain="servedShop" @open-install="switchTab('widget')" />
+                            </div>
                             <div class="customization-tab-layout">
                                 <div class="customization-panel">
                                     <AgentCustomizationView
@@ -1827,26 +1832,6 @@ onMounted(async () => {
 
 .go-live-button:hover {
     filter: brightness(1.05);
-}
-
-.go-live-hint {
-    margin: 0 0 var(--space-md);
-    font-size: 13.5px;
-    color: var(--muted);
-}
-
-.go-live-hint__link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent-ink);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.go-live-hint__link:hover {
-    text-decoration: underline;
 }
 
 .mode-toggle {
@@ -2856,16 +2841,28 @@ input:checked + .slider:before {
 
 .customization-tab-frame {
     container: customization-tab / inline-size;
+    /* The settings and the notice over them share one width and inset */
+    --customization-width: 1040px;
+    --customization-inset: var(--space-lg);
+}
+
+.customization-install {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--customization-width);
+    margin: 0 auto;
+    /* The settings' cards sit a form's padding inside their column */
+    padding: 0 calc(var(--customization-inset) + var(--space-md));
 }
 
 .customization-tab-layout {
     display: flex;
     align-items: flex-start;
     gap: var(--space-xl);
-    padding: var(--space-lg);
+    padding: var(--customization-inset);
     /* Group the options + preview and center them rather than letting the
        preview column stretch across ultrawide screens. */
-    max-width: 1040px;
+    max-width: var(--customization-width);
     margin: 0 auto;
     justify-content: center;
 }
@@ -3026,8 +3023,11 @@ input:checked + .slider:before {
         font-size: 13.5px;
     }
 
+    .customization-tab-frame {
+        --customization-inset: var(--space-sm);
+    }
+
     .customization-tab-layout {
-        padding: var(--space-sm);
         gap: var(--space-md);
     }
     
