@@ -110,7 +110,7 @@ onMounted(load)
 
     <template v-else>
       <input
-        v-if="answers.length >= SEARCH_FROM"
+        v-if="answers.length >= SEARCH_FROM || query"
         v-model="query"
         type="search"
         class="input search"

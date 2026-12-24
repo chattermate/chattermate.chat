@@ -113,6 +113,12 @@ def test_questions_without_words_are_not_all_the_same(client, url):
     assert client.post(url, json={"question": "👍", "answer": "b"}).status_code == 201
 
 
+@pytest.mark.parametrize("one, other", [("Price in $?", "Price in €?"), ("Do you teach C?", "Do you teach C++?")])
+def test_questions_apart_only_by_a_symbol_are_different(client, url, one, other):
+    assert client.post(url, json={"question": one, "answer": "a"}).status_code == 201
+    assert client.post(url, json={"question": other, "answer": "b"}).status_code == 201
+
+
 def test_other_scripts_are_compared_by_their_words(client, url):
     assert client.post(url, json={"question": "দাম কত?", "answer": "a"}).status_code == 201
     # Apart only by a vowel sign

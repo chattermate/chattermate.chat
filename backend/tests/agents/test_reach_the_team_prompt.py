@@ -18,6 +18,8 @@ An agent only offers a person it can really reach. Every agent used to be told t
 were promised someone who never came.
 """
 
+from unittest.mock import Mock
+
 import pytest
 
 from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
@@ -71,6 +73,13 @@ def test_a_lead_agent_takes_details_for_a_follow_up():
     assert "then help them yourself or ask for their contact details (LEAD CAPTURE)" in prompt
     assert "or have someone contact them, until you have recorded their contact details in this chat." in prompt
     assert "opened a ticket" not in prompt
+
+
+def test_an_agent_with_tools_may_confirm_what_a_tool_arranged():
+    arranged = "until a tool you used in this chat has really arranged it"
+
+    assert arranged in flat_prompt(build_agent(transfer=False, mcp_tools=[Mock()]))
+    assert arranged not in flat_prompt(build_agent(transfer=False))
 
 
 def test_the_rules_name_only_what_the_agent_can_do():

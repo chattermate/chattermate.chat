@@ -34,8 +34,9 @@ from app.repositories.taught_answer import TaughtAnswerRepository
 from app.services.agent_ownership import get_owned_agent
 from app.utils.guardrails import detect_injection
 
-# Letters, numbers and the vowel signs of scripts like Bangla (which \w drops)
-_WORD_CATEGORIES = ("L", "N", "M")
+# Letters, numbers, the vowel signs of scripts like Bangla (which \w drops), and
+# symbols: "in $" and "in €", or C and C++, are different questions
+_WORD_CATEGORIES = ("L", "N", "M", "S")
 
 
 class TeachRefused(Exception):

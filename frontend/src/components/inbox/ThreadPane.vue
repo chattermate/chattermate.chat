@@ -320,13 +320,8 @@ const teamAnswer = computed<FaqDraft | null>(() =>
 const knowledgeLink = computed(() => (teamAnswer.value ? faqEditorLink(teamAnswer.value) : null))
 
 // Each AI answer can be improved: a better one is what the AI says next time
-const improvable = computed(() => (canTeach ? teachDrafts(formattedMessages.value) : []))
+const toImprove = computed(() => (canTeach ? teachDrafts(formattedMessages.value) : []))
 const teaching = ref<TeachDraft | null>(null)
-
-function improveOf(index: number): (() => void) | null {
-  const draft = improvable.value[index]
-  return draft ? () => { teaching.value = draft } : null
-}
 
 function onTaught() {
   teaching.value = null
@@ -433,7 +428,8 @@ defineExpose({ requestClose })
           :customer-name="name"
           :agent-name="agentName"
           :current-user-id="currentUserId"
-          :improve="improveOf(entry.index)"
+          :improvable="!!toImprove[entry.index]"
+          @improve="teaching = toImprove[entry.index]"
           :editable="isEditable(formattedMessages[entry.index])"
           :save-edit="(text: string) => saveEdit(formattedMessages[entry.index], text)"
           :retry="() => retryReply(formattedMessages[entry.index])"

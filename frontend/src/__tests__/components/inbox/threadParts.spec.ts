@@ -239,7 +239,6 @@ describe('HandoverSummaryCard', () => {
 })
 
 describe('ThreadMessage', () => {
-  const improve = vi.fn()
   const mountMessage = (message: Partial<Message>, props: Record<string, unknown> = {}) =>
     mount(ThreadMessage, {
       props: {
@@ -247,7 +246,7 @@ describe('ThreadMessage', () => {
         customerName: 'Maya Richter',
         agentName: 'Shop assistant',
         currentUserId: 'me',
-        improve,
+        improvable: true,
         downloadUrl: (u: string) => u,
         fileSize: () => '1 KB',
         ...props,
@@ -275,8 +274,8 @@ describe('ThreadMessage', () => {
     expect(wrapper.find('.ai-who').text()).toBe('Shop assistant · AI')
     const button = wrapper.findAll('button').find((b) => b.text() === 'Improve this answer')!
     await button.trigger('click')
-    expect(improve).toHaveBeenCalledOnce()
-    expect(mountMessage({ message_type: 'bot' }, { improve: null }).text()).not.toContain('Improve this answer')
+    expect(wrapper.emitted('improve')).toHaveLength(1)
+    expect(mountMessage({ message_type: 'bot' }, { improvable: false }).text()).not.toContain('Improve this answer')
   })
 
   it('a reply from the team: You for yours, their name for a teammate', () => {

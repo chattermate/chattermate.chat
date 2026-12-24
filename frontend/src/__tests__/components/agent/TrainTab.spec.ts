@@ -117,6 +117,13 @@ describe('TrainTab', () => {
     const wrapper = await mountTab(['a', 'b', 'c', 'd', 'e', 'f'].map((id) => taught(id)))
     await wrapper.find('input[type="search"]').setValue('ANSWER F')
     expect(wrapper.findAll('.item')).toHaveLength(1)
+
+    // Fewer than it takes to show the box: still there while it filters
+    service.remove.mockResolvedValue(undefined)
+    wrapper.findComponent(ActionMenu).vm.$emit('select', 'delete')
+    await flushPromises()
+    await wrapper.find('.btn.danger').trigger('click')
+    await flushPromises()
     await wrapper.find('input[type="search"]').setValue('zzz')
     expect(wrapper.text()).toContain('No answers match “zzz”')
   })
@@ -162,6 +169,8 @@ describe('TeachAnswerDialog', () => {
 
   it('lets someone paste too much, and says how much to cut', async () => {
     const wrapper = mountDialog()
+    await write(wrapper, '😀'.repeat(20), 'y')
+    expect(wrapper.text()).not.toContain('Too long')
     await write(wrapper, 'x'.repeat(21), 'y')
     expect(wrapper.text()).toContain('Too long. Remove 1 character.')
     expect(button(wrapper, 'Save').attributes('disabled')).toBeDefined()
@@ -199,6 +208,37 @@ describe('TeachAnswerDialog', () => {
     await flushPromises()
     expect(service.change).toHaveBeenCalledWith('agent-1', known, { question: 'Price?', answer: '$20', enabled: true })
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('still switches it on when replacing it takes a second try', async () => {
+    const wrapper = mountDialog()
+    const known = taught('a', { enabled: false })
+    service.teach.mockRejectedValue(refused(409, { code: 'already_taught', message: 'Already.', current: known }))
+    service.change.mockRejectedValueOnce(refused(409, { code: 'no_room', message: 'Your answers are too long together.' }))
+    service.change.mockResolvedValueOnce(taught('a'))
+    await write(wrapper, 'Price?', '$20')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    await button(wrapper, 'Replace it with mine').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('too long together')
+
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(service.change).toHaveBeenLastCalledWith('agent-1', known, expect.objectContaining({ enabled: true }))
+  })
+
+  it('keeps focus in the dialog when it refuses, or asks before leaving', async () => {
+    const wrapper = mount(TeachAnswerDialog, { props: { agentId: 'agent-1', limits: LIMITS }, global, attachTo: document.body })
+    service.teach.mockRejectedValue(new Error('offline'))
+    await write(wrapper, 'Price?', '$20')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.find('.refusal').element)
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(button(wrapper, 'Keep editing').element)
+    wrapper.unmount()
   })
 
   it('does not replace another answer while editing one', async () => {

@@ -18,6 +18,7 @@ What the model reads of the answers a business taught its agent.
 
 import pytest
 
+from app.agents import chat_agent
 from app.agents.taught_answers_prompt import SEARCH_NOT_NEEDED, TAUGHT_CLOSE, TAUGHT_OPEN, taught_answers_prompt
 from app.repositories.taught_answer import TaughtAnswerRepository
 from tests.agents.prompt_matrix import CASES, build_agent, golden_path, raw_prompt, switch_off_all
@@ -63,6 +64,17 @@ def test_every_agent_and_workflow_step_reads_them(case, taught):
 def test_a_model_told_to_search_first_may_skip_it_for_a_taught_answer(taught):
     assert SEARCH_NOT_NEEDED in raw_prompt(build_agent(**CASES["groq"]))
     assert SEARCH_NOT_NEEDED not in raw_prompt(build_agent(**CASES["transfer_off"]))
+
+
+def test_nothing_reads_the_database_after_them(monkeypatch):
+    """A failed read aborts its transaction: anything after it would fail the reply."""
+    reads = []
+    original = chat_agent.GuardrailContext
+    monkeypatch.setattr(chat_agent, "GuardrailContext", lambda **k: reads.append("guardrail") or original(**k))
+    monkeypatch.setattr(TaughtAnswerRepository, "enabled_pairs", lambda self, agent_id: reads.append("taught") or [])
+    build_agent(**CASES["transfer_off"])
+
+    assert reads == ["guardrail", "taught"]
 
 
 def test_a_failed_load_still_answers(monkeypatch):

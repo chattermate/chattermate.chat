@@ -49,8 +49,8 @@ const props = defineProps<{
   customerName: string
   agentName: string
   currentUserId: string | null
-  /** Opens "Improve this answer"; none when the viewer can't teach the AI, or it isn't an answer */
-  improve?: (() => void) | null
+  /** Offers "Improve this answer": it is an AI answer, and the viewer can teach the AI */
+  improvable?: boolean
   downloadUrl: (fileUrl: string) => string
   fileSize: (bytes: number) => string
   /** Your reply, still editable: Edit shows, and saves through \`saveEdit\` */
@@ -63,7 +63,10 @@ const props = defineProps<{
 const editing = ref(false)
 const edited = computed(() => !!props.message.attributes?.edited_at)
 
-defineEmits<{ (e: 'view-product', productId: string): void }>()
+const emit = defineEmits<{
+  (e: 'view-product', productId: string): void
+  (e: 'improve'): void
+}>()
 
 type Side = 'customer' | 'ai' | 'team' | 'system'
 
@@ -201,7 +204,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
           <a :href="WHATSAPP_BLOCKED_HELP_URL" target="_blank" rel="noopener noreferrer" class="delivery-fix">How to fix</a>
         </span>
         <span v-else-if="message.attributes?.delivery_status" class="delivery-failed">Not delivered</span>
-        <button v-if="side === 'ai' && improve" type="button" class="edit-btn" @click="improve">Improve this answer</button>
+        <button v-if="side === 'ai' && improvable" type="button" class="edit-btn" @click="emit('improve')">Improve this answer</button>
         <span v-if="edited" class="edited">Edited</span>
         <button v-if="editable && saveEdit && !editing" type="button" class="edit-btn" @click="editing = true">Edit</button>
       </span>

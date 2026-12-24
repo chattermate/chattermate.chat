@@ -43,6 +43,7 @@ const {
 const id = useId()
 const leaving = ref(false)
 const refusalBox = ref<HTMLElement | null>(null)
+const keepEditing = ref<HTMLButtonElement | null>(null)
 
 const title = computed(() => {
   if (props.draft) return 'Improve this answer'
@@ -61,11 +62,17 @@ function close() {
   else emit('close')
 }
 
-// On a phone the reason is below the fold
+// Focus stays in the dialog when the button that had it goes away or is
+// disabled. It also brings the reason into view: on a phone it is below the fold
 watch(refusal, async (reason) => {
   if (!reason) return
   await nextTick()
-  refusalBox.value?.scrollIntoView?.({ block: 'nearest' })
+  refusalBox.value?.focus()
+})
+watch(leaving, async (asking) => {
+  if (!asking) return
+  await nextTick()
+  keepEditing.value?.focus()
 })
 
 onMounted(loadLimits)
@@ -82,7 +89,7 @@ onMounted(loadLimits)
           class="input"
           rows="2"
           placeholder="How much does it cost?"
-          :disabled="saving"
+          :readonly="saving"
           :data-autofocus="question ? undefined : ''"
           :aria-invalid="questionOver > 0"
           :aria-describedby="questionOver ? `${id}-q-long` : undefined"
@@ -103,7 +110,7 @@ onMounted(loadLimits)
           class="input"
           rows="5"
           placeholder="Write it the way you would say it."
-          :disabled="saving"
+          :readonly="saving"
           :data-autofocus="question ? '' : undefined"
           :aria-invalid="answerOver > 0"
           :aria-describedby="answerOver ? `${id}-a-long` : undefined"
@@ -116,7 +123,7 @@ onMounted(loadLimits)
 
       <p v-if="draft" class="hint">This is not sent to the customer. Leave out names, emails and order numbers.</p>
 
-      <div v-if="refusal" ref="refusalBox" class="refusal" role="alert">
+      <div v-if="refusal" ref="refusalBox" class="refusal" role="alert" tabindex="-1">
         <p>{{ refusal.message }}</p>
         <blockquote v-if="refusal.current" class="quote" tabindex="0">{{ refusal.current.answer }}</blockquote>
         <button v-if="canReplace" type="button" class="btn" @click="finish(replaceCurrent())">Replace it with mine</button>
@@ -127,7 +134,7 @@ onMounted(loadLimits)
     <template #actions>
       <template v-if="leaving">
         <span class="leave" role="alert">Leave without saving?</span>
-        <button type="button" class="btn ghost" @click="leaving = false">Keep editing</button>
+        <button ref="keepEditing" type="button" class="btn ghost" @click="leaving = false">Keep editing</button>
         <button type="button" class="btn danger" @click="emit('close')">Leave</button>
       </template>
       <template v-else>
@@ -187,6 +194,7 @@ onMounted(loadLimits)
   border-radius: var(--radius-input);
   background: var(--coral-bg);
 }
+.refusal:focus { outline: none; }
 .refusal p { margin: 0; font-size: 13.5px; color: var(--text); }
 .leave { margin-right: auto; align-self: center; font-size: 14px; color: var(--text); }
 @media (max-width: 768px) {

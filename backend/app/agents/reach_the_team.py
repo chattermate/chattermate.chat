@@ -31,6 +31,7 @@ _NO_FALSE_PROMISES = (
 _NOTHING_HAPPENS = ": nothing would happen"
 _AFTER_A_TICKET = "you have opened a ticket in this chat"
 _AFTER_CONTACT_DETAILS = "you have recorded their contact details in this chat"
+_AFTER_A_TOOL = "a tool you used in this chat has really arranged it"
 
 
 def offer_without_an_answer(can_open_ticket: bool) -> str:
@@ -38,12 +39,14 @@ def offer_without_an_answer(can_open_ticket: bool) -> str:
     return _OFFER_A_TICKET if can_open_ticket else _OFFER_NOTHING
 
 
-def no_false_promises(can_open_ticket: bool, takes_contact_details: bool) -> str:
+def no_false_promises(can_open_ticket: bool, takes_contact_details: bool, has_other_tools: bool = False) -> str:
     """The rule for an agent that cannot hand over: promise no person or follow-up
-    beyond the ticket or contact request it can really make."""
+    beyond the ticket, the contact request or the tool call (a booked demo) it can
+    really make."""
     really_done = [text for allowed, text in (
         (can_open_ticket, _AFTER_A_TICKET),
         (takes_contact_details, _AFTER_CONTACT_DETAILS),
+        (has_other_tools, _AFTER_A_TOOL),
     ) if allowed]
     unless = f", until {' or '.join(really_done)}" if really_done else _NOTHING_HAPPENS
     return _NO_FALSE_PROMISES.format(unless=unless)

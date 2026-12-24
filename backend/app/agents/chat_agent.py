@@ -560,8 +560,6 @@ class ChatAgent(ChatAgentMCPMixin):
                 except Exception as e:
                     logger.error(f"Failed to load lead capture config: {e}")
 
-            self.taught_answers = self._load_taught_answers(db, agent_id)
-
             # Guardrail context: plain scalars captured while the session is
             # still open, so prompt assembly never touches the detached
             # `organization` relationship after this block closes.
@@ -580,6 +578,10 @@ class ChatAgent(ChatAgentMCPMixin):
                 org_id=str(org_id) if org_id else None,
                 agent_id=str(agent_id) if agent_id else None,
             )
+
+            # Last in this session: a failed read here aborts its transaction,
+            # and anything read after it would fail the whole reply
+            self.taught_answers = self._load_taught_answers(db, agent_id)
 
         self.api_key = api_key
         self.model_name = model_name
@@ -739,7 +741,10 @@ Keep your responses concise and focused. Provide clear, actionable information i
             if honest_about_team and not can_hand_over:
                 accuracy_rules = accuracy_rules.replace(
                     OFFER_THE_TEAM, offer_without_an_answer(can_open_ticket))
-                accuracy_rules += no_false_promises(can_open_ticket, self.lead_capture_enabled)
+                # Tools that can arrange something with the team, like a booked call
+                has_other_tools = bool(self.mcp_tools or self.extra_toolkits or host_action_functions)
+                accuracy_rules += no_false_promises(
+                    can_open_ticket, self.lead_capture_enabled, has_other_tools)
             system_message += accuracy_rules
 
             

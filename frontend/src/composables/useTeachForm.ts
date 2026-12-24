@@ -26,8 +26,9 @@ interface TeachFormStart {
   limits?: TaughtAnswerLimits | null
 }
 
-/** How many characters are over a limit; 0 when it fits or isn't known yet */
-const over = (text: string, limit: number | undefined) => (limit ? Math.max(0, text.trim().length - limit) : 0)
+/** How many characters are over a limit, counted as the server does (an emoji is
+ * one); 0 when it fits or isn't known yet */
+const over = (text: string, limit: number | undefined) => (limit ? Math.max(0, [...text.trim()].length - limit) : 0)
 
 /** The question and answer someone is writing, and saving them. The text stays
  * whatever happens: a failed or refused save never loses it. */
@@ -38,6 +39,9 @@ export function useTeachForm(agentId: () => string, start: TeachFormStart) {
   const question = ref(first.question)
   const answer = ref(first.answer)
   const saving = ref(false)
+  /** Taking the place of an answer that was off: a new answer is meant to be used.
+   * Kept until a save works, however many tries that takes */
+  const switchOn = ref(false)
   const refusal = ref<TeachRefusal | null>(null)
 
   const questionOver = computed(() => over(question.value, limits.value?.question_chars))
@@ -63,14 +67,14 @@ export function useTeachForm(agentId: () => string, start: TeachFormStart) {
   }
 
   /** The saved answer, or null when it was refused (see `refusal`). */
-  async function save(switchOn = false): Promise<TaughtAnswer | null> {
+  async function save(): Promise<TaughtAnswer | null> {
     if (!canSave.value) return null
     saving.value = true
     refusal.value = null
     const text = { question: question.value.trim(), answer: answer.value.trim() }
     try {
       return editing.value
-        ? await taughtAnswersService.change(agentId(), editing.value, { ...text, ...(switchOn ? { enabled: true } : {}) })
+        ? await taughtAnswersService.change(agentId(), editing.value, { ...text, ...(switchOn.value ? { enabled: true } : {}) })
         : await taughtAnswersService.teach(agentId(), text.question, text.answer)
     } catch (error) {
       refusal.value = teachRefusal(error, 'Not saved. Your text is still here. Try again.')
@@ -83,9 +87,9 @@ export function useTeachForm(agentId: () => string, start: TeachFormStart) {
   /** Save over the answer that is in the way. */
   async function replaceCurrent(): Promise<TaughtAnswer | null> {
     if (!canReplace.value) return null
-    const wasOff = refusal.value?.code === 'already_taught'
+    if (refusal.value?.code === 'already_taught') switchOn.value = true
     editing.value = refusal.value?.current ?? null
-    return save(wasOff)
+    return save()
   }
 
   /** Someone deleted the answer being edited: teach the text again. */
