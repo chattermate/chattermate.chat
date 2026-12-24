@@ -92,6 +92,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Knowledge | A website still being read is listed once, marked as crawling, and answered from its first pages | `specs/knowledge/knowledge-learning.spec.ts` | P1 | ✅ |
 | Knowledge | A website whose server is down (CDN 522) is crawled for real, fails with "is down right now" on the source, and none of the CDN's error page becomes knowledge | `specs/knowledge/knowledge-site-down.spec.ts` | P1 | ✅ |
 | Knowledge | An agent with no knowledge warns and links an org source from the warning; removing an agent's last source warns it will have none left; the Knowledge page asks which agent a source is for, and tags one added for none | `specs/knowledge/knowledge-agent-linking.spec.ts` | P1 | ✅ |
+| Agents | The agent list shows where each agent answers: the website chat and every channel connected to it | `specs/agents/agent-channels.spec.ts` | P3 | ✅ |
 | AI config | Rejected key is reported (exact message) and agents keep working; the saved key is the one used | `specs/settings/ai-config.org.spec.ts` | P1 | ✅ |
 | Tickets | AI opens a ticket → listed → agent changes status | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |
 | Tickets | Resolving tells the customer in their chat | `specs/tickets/ai-ticket.spec.ts` | P1 | ✅ |

@@ -145,7 +145,7 @@ export function getSHOPIFY_API_KEY(): string {
   return (
     (window.APP_CONFIG as any)?.VITE_SHOPIFY_API_KEY ||
     import.meta.env.VITE_SHOPIFY_API_KEY ||
-    '397046dc-0093-4499-ab45-a0afe3c3ee14'
+    ''
   )
 }
 

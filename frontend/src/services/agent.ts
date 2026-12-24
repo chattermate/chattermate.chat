@@ -44,6 +44,12 @@ export const agentService = {
     return response.data
   },
 
+  /** The channels each agent is connected to besides the website chat, by agent id. */
+  async getAgentChannels(): Promise<Record<string, string[]>> {
+    const response = await api.get('/agent/channels')
+    return response.data
+  },
+
   async getOrganizationAgents(): Promise<Agent[]> {
     const endpoint = agentEndpoint('/agent/list')
     const response = await api.get(endpoint)
