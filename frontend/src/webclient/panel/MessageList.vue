@@ -114,6 +114,8 @@ defineExpose({ follow, scrollToBottom, remember, restore })
     flex-direction: column;
 }
 .cm-thread {
+    /* Holds the hidden labels in the messages, or they spill out and the panel scrolls too */
+    position: relative;
     flex-grow: 1;
     min-height: 0;
     overflow-y: auto;

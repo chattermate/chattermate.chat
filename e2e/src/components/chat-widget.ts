@@ -752,6 +752,12 @@ export class ChatWidget {
     return this.frame.locator('.cm-selected')
   }
 
+  /** Whether the messages outgrew their list and only that list scrolls, not the panel around it too. */
+  async onlyMessagesScroll(): Promise<boolean> {
+    const listScrolls = await this.messageLog.evaluate((list) => list.scrollHeight > list.clientHeight)
+    return listScrolls && await this.openingFits()
+  }
+
   /** Whether all the empty chat shows is in view: nothing past a side, nothing to scroll to. */
   async openingFits(): Promise<boolean> {
     return this.frame.locator('.cm-panel__body').evaluate((body) =>
