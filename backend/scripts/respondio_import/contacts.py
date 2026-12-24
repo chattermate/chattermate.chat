@@ -33,12 +33,13 @@ are added beside the ones it has.
 from typing import Dict, Iterable, Optional
 from uuid import UUID
 
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models.customer import Customer
 from app.repositories.customer import CustomerRepository
 from app.utils.customer_names import is_placeholder_name
-from app.utils.phone import normalize_msisdn
+from app.utils.phone import normalize_msisdn, normalize_phone
 from scripts.respondio_import.records import ContactRecord
 from scripts.respondio_import.report import Tally
 
@@ -63,6 +64,20 @@ def stand_in_email(record: ContactRecord, phone: Optional[str]) -> Optional[str]
     return None
 
 
+def contact_phone(value: str, digits_are_international: bool = False) -> Optional[str]:
+    """The contact's number in E.164, or None.
+
+    Only a number written with its country code ('+34…' or '0034…') is
+    trusted: bare digits are often a national number ('612345678' is
+    Spanish, but '+612345678' is Australian), and guessing would hand one
+    person's history to another. digits_are_international says the file
+    writes every number with its code but without the '+'."""
+    value = (value or "").strip()
+    if value.startswith("00") or digits_are_international:
+        return normalize_msisdn(value)
+    return normalize_phone(value)
+
+
 def _email(value: str) -> Optional[str]:
     value = value.strip().lower()
     return value if "@" in value and " " not in value and len(value) <= 254 else None
@@ -81,8 +96,10 @@ class ContactImporter:
     """Imports contacts one at a time, in the caller's transaction, and
     remembers which customer each Respond.io contact id became."""
 
-    def __init__(self, db: Session, organization_id: UUID, tally: Tally):
+    def __init__(self, db: Session, organization_id: UUID, tally: Tally,
+                 digits_are_international: bool = False):
         self.db = db
+        self.digits_are_international = digits_are_international
         self.organization_id = organization_id
         self.repo = CustomerRepository(db)
         self.tally = tally
@@ -104,7 +121,7 @@ class ContactImporter:
         if record.contact_id and record.contact_id in self.customer_by_contact:
             self.tally.skip("the same contact ID appears twice in the file", record.row)
             return None
-        phone = normalize_msisdn(record.phone) if record.phone else None
+        phone = contact_phone(record.phone, self.digits_are_international) if record.phone else None
         if record.phone and not phone:
             self.tally.add(UNUSABLE_PHONE)
             record.details.setdefault("Phone (as exported)", record.phone)
@@ -130,7 +147,21 @@ class ContactImporter:
     def _existing(self, phone: Optional[str], email: str) -> Optional[Customer]:
         """Phone first, then email: the order a channel message is matched in."""
         found = self.repo.get_customer_by_phone(phone, self.organization_id) if phone else None
-        return found or self.repo.get_customer_by_email(email, self.organization_id)
+        return found or self._by_email(email)
+
+    def _by_email(self, email: str) -> Optional[Customer]:
+        """The customer with this email in any case (widget and token customers
+        keep the case they were given), the exact spelling first. A row merged
+        away still holds its email, so it stands for the customer it was merged
+        into, the one People shows."""
+        found = self.db.query(Customer).filter(
+            Customer.organization_id == self.organization_id,
+            func.lower(Customer.email) == email.lower(),
+        ).order_by(
+            case((Customer.merged_into_customer_id.is_(None), 0), else_=1),
+            case((Customer.email == email, 0), else_=1),
+        ).first()
+        return self.repo.resolve_merged(found.id) if found is not None and found.merged_into_customer_id else found
 
     def _create(self, record: ContactRecord, email: str, phone: Optional[str]) -> Customer:
         customer = Customer(

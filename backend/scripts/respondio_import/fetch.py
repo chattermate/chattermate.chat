@@ -38,6 +38,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.services.file_upload_service import MAX_FILE_SIZE
+from scripts.respondio_import.records import message_attachments
 
 API_BASE = "https://api.respond.io/v2"
 CONTACT_PAGE = 100   # the API's maximum
@@ -142,30 +143,28 @@ def _retry_after(response: httpx.Response) -> float:
 
 
 def _file_name(message_id, index: int, url: str, content_type: Optional[str]) -> str:
-    extension = Path(urlparse(url).path).suffix.lower()
-    if not extension or len(extension) > 6:
-        extension = mimetypes.guess_extension(content_type or "") or ""
+    # The type the server sent outranks the link's own suffix
+    extension = mimetypes.guess_extension(content_type or "") or Path(urlparse(url).path).suffix.lower()
+    if len(extension) > 6:
+        extension = ""
     return f"{message_id}-{index}{extension}"
 
 
 def _with_files(client: RespondioClient, message: dict, files_dir: Path) -> dict:
     """The message, with "files": each attachment it has, and where it was saved."""
     body = message.get("message") if isinstance(message.get("message"), dict) else {}
-    found = []
-    if body.get("type") == "attachment" and isinstance(body.get("attachment"), dict):
-        found.append(body["attachment"])
-    for extra in body.get("attachments") or []:
-        if isinstance(extra, dict):
-            found.append(extra)
     files = []
-    for index, attachment in enumerate(found):
+    for index, attachment in enumerate(message_attachments(body)):
         url = str(attachment.get("url") or "")
         entry = {"kind": attachment.get("type") or "file", "url": url,
                  "filename": attachment.get("fileName") or ""}
         if url:
-            target = files_dir / _file_name(message.get("messageId"), index, url, None)
-            content_type = client.download(url, target)
+            download = files_dir / f"{message.get('messageId')}-{index}.part"
+            content_type = client.download(url, download)
             if content_type is not None:
+                # Named once its type is known: a media link often has no extension
+                target = download.with_name(_file_name(message.get("messageId"), index, url, content_type))
+                download.replace(target)
                 entry.update(path=f"{FILES_DIR}/{target.name}", content_type=content_type)
         files.append(entry)
     return {**message, "files": files}

@@ -57,6 +57,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--messages-map", action="append", default=[], metavar="HEADER=FIELD",
                      help=f"name a messages column the import doesn't recognise; fields: {', '.join(MESSAGE_FIELDS)}")
     run.add_argument("--timezone", default="UTC", help="zone of dates without one, e.g. Europe/Madrid")
+    run.add_argument("--phones-without-plus", action="store_true",
+                     help="phone numbers are written with their country code but no '+', e.g. 34612345678")
     run.add_argument("--month-first", action="store_true", help="dates are written 12/31/2026, not 31/12/2026")
     run.add_argument("--encoding", help="file encoding, when not UTF-8 or Windows-1252")
     run.add_argument("--gap-hours", type=float, default=24,
@@ -87,7 +89,7 @@ def _options(args) -> ImportOptions:
     return ImportOptions(
         organization_id=args.org_id, folder=args.folder, contacts=args.contacts, messages=args.messages,
         channel=args.channel, contact_map=contact_map, message_map=message_map, tz=tz,
-        day_first=not args.month_first, encoding=args.encoding, gap=timedelta(hours=args.gap_hours),
+        day_first=not args.month_first, digits_are_international=args.phones_without_plus, encoding=args.encoding, gap=timedelta(hours=args.gap_hours),
         batch_size=args.batch_size, dry_run=args.dry_run,
     )
 

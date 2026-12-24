@@ -227,14 +227,29 @@ def _api_text(body: dict) -> str:
     return ""
 
 
+def message_attachments(body: dict) -> List[dict]:
+    """The attachments of an API message body: one on an attachment message,
+    any number on an email."""
+    found = []
+    if body.get("type") == "attachment" and isinstance(body.get("attachment"), dict):
+        found.append(body["attachment"])
+    found.extend(a for a in body.get("attachments") or [] if isinstance(a, dict))
+    return found
+
+
 def message_from_api(number: int, record: dict, channel_sources: Dict[str, str]) -> MessageRecord:
     """A message as the fetch step saved it: the API's Message plus "files",
     the attachments it downloaded."""
     body = record.get("message") if isinstance(record.get("message"), dict) else {}
+    files = record.get("files")
+    if files is None:
+        # Fetched without its files: still say what was sent, and where
+        files = [{"kind": a.get("type"), "url": a.get("url"), "filename": a.get("fileName")}
+                 for a in message_attachments(body)]
     attachments = [Attachment(kind=str(f.get("kind") or "file"), url=str(f.get("url") or ""),
                               path=str(f.get("path") or ""), content_type=str(f.get("content_type") or ""),
                               filename=str(f.get("filename") or ""))
-                   for f in record.get("files") or [] if isinstance(f, dict)]
+                   for f in files if isinstance(f, dict)]
     source = channel_sources.get(str(record.get("channelId")))
     return MessageRecord(
         row=number,

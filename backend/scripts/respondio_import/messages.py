@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session
 from app.models.chat_history import ChatHistory
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from scripts.respondio_import.attachments import AttachmentStore
-from scripts.respondio_import.records import Attachment, MessageRecord
+from scripts.respondio_import.records import OTHER_CHANNEL, Attachment, MessageRecord
 from scripts.respondio_import.report import Tally
 
 EXTERNAL_ID_PREFIX = "respondio:"
@@ -216,7 +216,7 @@ class MessageImporter:
                 session_id=session_id,
                 customer_id=customer_id,
                 organization_id=self.organization_id,
-                channel=next((m.channel for m in part if m.channel), None) or self.default_channel or "web",
+                channel=next((m.channel for m in part if m.channel), None) or self.default_channel or OTHER_CHANNEL,
                 status=SessionStatus.CLOSED,
                 imported_at=self.imported_at,
             )

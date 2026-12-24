@@ -37,7 +37,7 @@ from app.utils.phone import normalize_msisdn
 from scripts.respondio_import import __main__ as cli
 from scripts.respondio_import.columns import (CONTACT_FIELDS, MESSAGE_FIELDS, clean_cell, map_headers,
                                               parse_datetime, parse_overrides, split_tags)
-from scripts.respondio_import.contacts import CONTACT_ID_KEY
+from scripts.respondio_import.contacts import CONTACT_ID_KEY, contact_phone
 from scripts.respondio_import.fetch import RespondioClient, fetch
 from scripts.respondio_import.reader import LEGACY_ENCODING, UTF8, InputError, read_csv
 from scripts.respondio_import.records import message_from_api
@@ -232,6 +232,34 @@ def test_a_number_that_isnt_one_is_kept_in_details(db, test_organization, tmp_pa
     assert pepe.meta_data["Phone (as exported)"] == "0612 345"
 
 
+def test_bare_digits_are_not_taken_for_an_international_number():
+    assert contact_phone("+34 612 345 678") == "+34612345678"
+    assert contact_phone("0034612345678") == "+34612345678"
+    # National: as '+612345678' it would be someone in Australia
+    assert contact_phone("612345678") is None
+    assert contact_phone("34612345678", digits_are_international=True) == "+34612345678"
+
+
+def test_email_matches_in_any_case_and_never_a_merged_row(db, test_organization, tmp_path):
+    survivor = Customer(email="otra@example.com", organization_id=test_organization.id)
+    db.add(survivor)
+    db.flush()
+    db.add(Customer(email="respondio-9@noemail.com", organization_id=test_organization.id,
+                    merged_into_customer_id=survivor.id))
+    mixed = Customer(email="Maria@Tienda.es", full_name="Maria", organization_id=test_organization.id)
+    db.add(mixed)
+    db.commit()
+    path = _write(tmp_path / "c.csv", "Contact ID,Name,Email\n8,María,maria@tienda.es\n9,Pepe,\n")
+    report = import_into(db, _options(test_organization, contacts=path))
+    assert report.tallies["Contacts"].counts["matched"] == 2
+    assert db.query(Customer).filter(Customer.email.ilike("maria@tienda.es")).count() == 1
+    db.refresh(mixed)
+    assert mixed.meta_data[CONTACT_ID_KEY] == "8"
+    # Pepe's stand-in is held by a merged-away row: he is the customer it became
+    db.refresh(survivor)
+    assert survivor.meta_data[CONTACT_ID_KEY] == "9"
+
+
 # --- messages ------------------------------------------------------------
 
 def test_history_becomes_closed_imported_conversations(db, test_organization, files):
@@ -395,6 +423,20 @@ def test_a_dry_run_stores_no_file(db, test_organization, tmp_path, monkeypatch):
     assert db.query(FileAttachment).count() == 0
 
 
+def test_a_folder_fetched_without_files_keeps_their_links(db, test_organization, tmp_path):
+    folder = _api_folder(tmp_path)
+    lines = [json.loads(line) for line in (folder / "messages.jsonl").read_text().splitlines()]
+    for line in lines:
+        line.pop("files", None)
+    (folder / "messages.jsonl").write_text("\n".join(json.dumps(m) for m in lines))
+    (folder / "channels.json").unlink()
+    import_into(db, _options(test_organization, folder=folder))
+    photo = db.query(ChatHistory).filter(ChatHistory.external_message_id == "respondio:900").one()
+    assert photo.message == "[image] https://x/a.png"
+    # No channel list: not taken for a widget chat
+    assert db.query(SessionToAgent).one().channel == "api"
+
+
 def test_api_message_time_is_its_first_status():
     message = message_from_api(1, {"messageId": 1, "contactId": 2, "traffic": "outgoing",
                                    "sender": {"source": "workflow"}, "message": {"type": "text", "text": "hi"},
@@ -427,9 +469,10 @@ def test_fetch_pages_waits_when_told_and_downloads_files(tmp_path):
         if path.endswith("/message/list"):
             if "id:1" in path:
                 return httpx.Response(200, json={"items": [{"messageId": 10, "traffic": "incoming", "message": {
-                    "type": "attachment", "attachment": {"type": "image", "url": "https://files.example/p.png"}}}]})
+                    "type": "attachment", "attachment": {"type": "image", "url": "https://files.example/media/abc123?sig=1"}}}]})
             return httpx.Response(200, json={"items": []})
         if request.url.host == "files.example":
+            # A media link with no extension: named from its type
             return httpx.Response(200, content=png, headers={"content-type": "image/png"})
         return httpx.Response(404)
 

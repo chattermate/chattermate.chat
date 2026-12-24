@@ -57,6 +57,7 @@ class ImportOptions:
     message_map: Dict[str, str] = field(default_factory=dict)
     tz: tzinfo = timezone.utc
     day_first: bool = True
+    digits_are_international: bool = False
     encoding: Optional[str] = None
     gap: timedelta = DEFAULT_GAP
     batch_size: int = 500
@@ -141,7 +142,7 @@ def import_into(db: Session, options: ImportOptions) -> Report:
     commit = db.flush if options.dry_run else db.commit
     contacts = report.tally("Contacts")
     try:
-        importer = ContactImporter(db, org_id, contacts)
+        importer = ContactImporter(db, org_id, contacts, options.digits_are_international)
         importer.import_all(_contact_records(options, report, contacts), options.batch_size, commit)
 
         messages = Tally("Messages")
