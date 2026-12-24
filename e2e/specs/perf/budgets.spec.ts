@@ -7,8 +7,9 @@ import { test, expect, env, AI_REPLY } from '@e2e'
 const KB = 1024
 const BUDGETS = [
   // Raised from 60 KB for the launcher's sizes, icons, logo and animations (~3 KB gzipped), and from
-  // 82 KB for a chat UI layer that reads the store it is on (~2.5 KB gzipped; ~72 KB without a layer).
-  { file: 'embed loader (chattermate.min.js)', url: `${env.frontendUrl}/webclient/chattermate.min.js`, maxBytes: 95 * KB },
+  // 82 KB for a chat UI layer that reads the store it is on (~2.5 KB gzipped; ~72 KB without a layer),
+  // and from 95 KB for the card by the launcher and a layer that says when to show it (~3.5 KB gzipped).
+  { file: 'embed loader (chattermate.min.js)', url: `${env.frontendUrl}/webclient/chattermate.min.js`, maxBytes: 105 * KB },
   { file: 'widget script (widget.js)', url: `${env.backendUrl}/assets/widget.js`, maxBytes: 500 * KB },
   // Raised from 135 KB while the classic and redesigned widgets ship side by side: the classic
   // styles are ~122 KB, the redesign's global sheets ~19 KB, ~144 KB in all after dead classic
