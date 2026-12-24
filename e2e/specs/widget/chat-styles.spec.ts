@@ -78,4 +78,14 @@ test.describe('the Postcard style', () => {
     await expect(widget.lastAgentMessage()).toHaveText('It ships tomorrow.', AI_REPLY)
     expect((await widget.windowSize()).height).toBeGreaterThanOrEqual(opening.height)
   })
+
+  test('a long conversation has one scrollbar @widget', async ({ agent, widget, llm }) => {
+    const longReply = Array.from({ length: 40 }, (_, line) => `Step ${line + 1}.`).join('\n\n')
+    await llm.script(agent, (s) => s.otherwise().reply(longReply))
+    await widget.embed()
+    await widget.open()
+    await widget.send('How do I set it up?')
+    await expect(widget.lastAgentMessage()).toContainText('Step 40.', AI_REPLY)
+    await expect.poll(() => widget.onlyMessagesScroll()).toBe(true)
+  })
 })
