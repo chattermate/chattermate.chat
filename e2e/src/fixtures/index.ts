@@ -253,8 +253,9 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     await use(await makeAgent(agentSettings, groupIds))
   }, { box: true }],
 
-  customerPage: [async ({ browser }, use, testInfo) => {
-    const context = await newContext(browser, testInfo)
+  // The visitor's browser is the spec's own: test.use(ON_A_PHONE) is their phone
+  customerPage: [async ({ browser, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch }, use, testInfo) => {
+    const context = await newContext(browser, testInfo, { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch })
     await use(await context.newPage())
     await context.close()
   }, { box: true }],

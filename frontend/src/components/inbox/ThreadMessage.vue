@@ -89,6 +89,11 @@ const threadAuthorTag = computed(() => {
   return props.message.attributes?.thread_history
     ? `Earlier in the thread · ${threadAuthor.value}` : `From ${threadAuthor.value}`
 })
+// The product the visitor picked before asking (message_about.py); its handle when the store didn't name it
+const productAskedAbout = computed<string | null>(() => {
+  const about = props.message.attributes?.about
+  return about?.title || about?.handle || null
+})
 const products = computed(() => props.message.attributes?.shopify_output?.products ?? props.message.shopify_output?.products ?? [])
 const feedback = computed(() => (side.value === 'ai' ? visitorFeedbackIn(props.message.attributes) : null))
 const attachments = computed<Attachment[]>(() => props.message.attachments ?? [])
@@ -145,6 +150,7 @@ const showFixLink = computed(() => !!failure.value?.action_url
           <MessageTag v-if="message.attributes?.source === 'phone'" icon="fa-solid fa-mobile-screen" label="Sent from the WhatsApp app" />
           <MessageTag v-if="message.attributes?.source === 'journey'" icon="fa-solid fa-route" label="Journey step" />
           <MessageTag v-if="message.attributes?.source === 'host'" icon="fa-solid fa-window-maximize" label="Shown by the site" />
+          <MessageTag v-if="productAskedAbout" icon="fa-solid fa-tag" :label="`About ${productAskedAbout}`" />
           <div class="markdown" v-html="renderChatMarkdown(message.message || '')"></div>
           <QuickReplyChips :sent="message.attributes?.interactive_sent" />
           <ul v-if="attachments.length" class="attachments">

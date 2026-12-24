@@ -99,6 +99,7 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { rejection } from './limits.ts'
+import { catalog, CURRENCY, discounts, type CatalogProduct } from '../shopify-catalog.ts'
 
 export interface RecordedCall {
   at: string
@@ -621,11 +622,8 @@ function shopifyOrderNode(order: ShopifyOrder) {
   }
 }
 
-type FakeVariant = { id: number; onSale: boolean; size?: string }
-
-function shopifyProduct(id: number, title: string, variants: FakeVariant[], onOnlineStore = true) {
+function shopifyProduct({ id, title, handle, variants, onOnlineStore }: CatalogProduct) {
   const sizes = variants.map((v) => v.size).filter((size): size is string => !!size)
-  const handle = title.toLowerCase().replaceAll(' ', '-')
   return {
     id: `gid://shopify/Product/${id}`,
     title,
@@ -648,15 +646,38 @@ function shopifyProduct(id: number, title: string, variants: FakeVariant[], onOn
   }
 }
 
-// One to buy, one that sells out after the search (the site's cart refuses variant 222),
-// one with sizes to choose, one not on sale, and one the Online Store doesn't sell.
-const shopifyProducts = [
-  shopifyProduct(1, 'E2E Mug', [{ id: 111, onSale: true }]),
-  shopifyProduct(2, 'E2E Cap', [{ id: 222, onSale: true }]),
-  shopifyProduct(3, 'E2E Shirt', [{ id: 331, onSale: false, size: 'S' }, { id: 332, onSale: true, size: 'M' }]),
-  shopifyProduct(4, 'E2E Poster', [{ id: 444, onSale: false }]),
-  shopifyProduct(5, 'E2E Draft', [{ id: 555, onSale: true }], false),
+const shopifyProducts = catalog.map(shopifyProduct)
+
+const shopifyCollections = [
+  { id: 'gid://shopify/Collection/10', title: 'E2E Drinkware', handle: 'e2e-drinkware', image: null, products: ['1'] },
+  { id: 'gid://shopify/Collection/11', title: 'E2E Clothing', handle: 'e2e-clothing', image: null, products: ['2', '3'] },
 ]
+
+/** `title:word*`: a word of the title starts so, for each one asked for. */
+function titleMatches(title: string, search: unknown): boolean {
+  const starts = [...String(search ?? '').matchAll(/title:([^\s*]+)\*/g)].map((m) => m[1].toLowerCase())
+  return starts.every((start) => title.toLowerCase().split(' ').some((word) => word.startsWith(start)))
+}
+
+/** The products a search like `(id:1 OR id:2) AND (collection_id:10)` finds. */
+function shopifyMembers(search: unknown) {
+  const numbers = (field: string) => [...String(search ?? '').matchAll(new RegExp(`\\b${field}:(\\d+)`, 'g'))].map((m) => m[1])
+  const ids = numbers('id')
+  const collections = numbers('collection_id')
+  const inside = shopifyCollections.filter((c) => collections.includes(c.id.split('/').at(-1) ?? '')).flatMap((c) => c.products)
+  return { nodes: inside.filter((id) => !ids.length || ids.includes(id)).map((id) => ({ id: `gid://shopify/Product/${id}` })) }
+}
+
+/** A code as the Admin API gives it: off the whole order, for everyone, once each. */
+function shopifyDiscountNode(code: unknown) {
+  const discount = discounts.find((d) => d.code === String(code).toUpperCase())
+  return discount ? { codeDiscount: {
+    __typename: 'DiscountCodeBasic', status: discount.ended ? 'EXPIRED' : 'ACTIVE', endsAt: null, usageLimit: null, asyncUsageCount: 0,
+    appliesOncePerCustomer: true, customerSelection: { __typename: 'DiscountCustomerAll' },
+    customerGets: { items: { __typename: 'AllDiscountItems' }, value: { __typename: 'DiscountPercentage', percentage: discount.percent / 100 } },
+    minimumRequirement: { greaterThanOrEqualToSubtotal: { amount: String(discount.minimumCents / 100) } },
+  } } : null
+}
 
 // Shops whose items are all on sale again (PUT /__shopify/back-on-sale/:shop)
 const backOnSale = new Set<string>()
@@ -800,8 +821,52 @@ function shopify({ action, body, url }: Call): Answer {
       nodes: ids.map((gid) => shopifyVariantNode(gid, shop)),
     } })
   }
+  if (query.includes('query StoreWindowTitle')) {
+    // The product a shopper's question is about, by the handle their browser named
+    return ok({ data: { productByIdentifier: shopifyProducts.find((p) => p.handle === variables.handle) ?? null } })
+  }
+  if (query.includes('query StoreWindowText')) {
+    // Names the shop, so a test can script the questions written for its own store
+    const product = shopifyProducts.find((p) => p.id === variables.id)
+    return ok({ data: { product: product ? { ...product, description: `${product.title}, sold by ${shopOf(url)}` } : null } })
+  }
+  if (query.includes('query StoreWindowSearch')) {
+    // `title:word* status:active published_status:published`: a word of the title starting so
+    const found = shopifyProducts.filter((p) => p.publishedAt && titleMatches(p.title, variables.search))
+    return ok({ data: { products: { edges: found.map((node) => ({ node })) } } })
+  }
+  // `StoreWindowCollections(` and not `StoreWindowCollectionsById(`
+  if (query.includes('query StoreWindowCollections(')) {
+    return ok({ data: { collections: { nodes: shopifyCollections.filter((c) => titleMatches(c.title, variables.search)) } } })
+  }
+  if (query.includes('query StoreWindowCollectionsById')) {
+    const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
+    return ok({ data: { nodes: ids.map((id) => shopifyCollections.find((c) => c.id === id) ?? null) } })
+  }
+  if (query.includes('query StoreWindowCurrency')) return ok({ data: { shop: { currencyCode: CURRENCY } } })
+  if (query.includes('query StoreWindowCoupon')) return ok({ data: { codeDiscountNodeByCode: shopifyDiscountNode(variables.code) } })
+  if (query.includes('query StoreWindowInCollections')) return ok({ data: { products: shopifyMembers(variables.search) } })
+  if (query.includes('query StoreWindowMembers')) {
+    return ok({ data: {
+      ...(variables.anyNever ? { never: shopifyMembers(variables.never) } : {}),
+      ...(variables.anyMore ? { more: shopifyMembers(variables.more) } : {}),
+    } })
+  }
+  if (query.includes('query StoreWindowOrders')) {
+    // What sold lately: the cap most, then the mug; a cancelled order for shirts doesn't count
+    const order = (id: number, cancelledAt: string | null = null) =>
+      ({ test: false, cancelledAt, lineItems: { nodes: [{ product: { id: `gid://shopify/Product/${id}` } }] } })
+    return ok({ data: { orders: {
+      nodes: [order(1), order(2), order(2), ...[1, 2, 3].map(() => order(3, '2026-01-01T00:00:00Z'))],
+      pageInfo: { hasNextPage: false, endCursor: null },
+    } } })
+  }
+  if (query.includes('query StoreWindowProducts')) {
+    const ids = Array.isArray(variables.ids) ? variables.ids.map(String) : []
+    return ok({ data: { nodes: ids.map((id) => shopifyProducts.find((p) => p.id === id) ?? null) } })
+  }
   if (query.includes('query SearchProducts')) {
-    return ok({ data: { products: { edges: shopifyProducts.map((node) => ({ node })), pageInfo: { hasNextPage: false, endCursor: null } } } })
+    return ok({ data: { products: { edges: shopifyProducts.map((node) => ({ cursor: node.id, node })), pageInfo: { hasNextPage: false, endCursor: null } } } })
   }
   if (query.includes('query GetOrder')) {
     const order = shopifyOrders.get(String(variables.id ?? '').split('/').at(-1) ?? '')

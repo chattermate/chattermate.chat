@@ -45,6 +45,8 @@ class ChatStyle(str, enum.Enum):
     CALM_MINT = "CALM_MINT"
     AURORA = "AURORA"
     SUNRISE = "SUNRISE"
+    # A short, wide window; the colours are the agent's own
+    POSTCARD = "POSTCARD"
 
 
 class WidgetPosition(str, enum.Enum):

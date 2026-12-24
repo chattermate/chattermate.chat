@@ -26,6 +26,8 @@ from app.agents.choice_prompt import choice_instructions
 from app.channels.interactive_limits import TELEGRAM_LIMITS, WEB_LIMITS, WIDGET_FOLLOW_UP_LIMITS
 from app.models.schemas.chat import ChannelChatResponse, ChatResponse
 from app.services.handover_payload import handover_payload
+from app.services.message_about import ABOUT_SESSION_KEY
+from app.services.visitor_page import PAGE_SESSION_KEY
 from app.services.widget_answers import follow_up_limits, offers_follow_ups
 from app.services.widget_reply import (
     FOLLOW_UPS_SESSION_KEY, LANGUAGES_SESSION_KEY, PANEL_SESSION_KEY, choice_limits_for, reply_payload, widget_agent_kwargs,
@@ -164,3 +166,11 @@ class TestAgentKwargs:
         with patch("app.services.widget_reply.decrypt_api_key", return_value="k"):
             kwargs = widget_agent_kwargs(self._session(**{PANEL_SESSION_KEY: True}))
         assert kwargs["turn_events"].languages == []
+
+    def test_the_panels_turn_knows_which_products_the_visitor_is_looking_at(self):
+        session = self._session(**{PANEL_SESSION_KEY: True, PAGE_SESSION_KEY: {"url": "https://shop.example/products/board-1?variant=2"},
+                                   ABOUT_SESSION_KEY: {"kind": "product", "handle": "wax"}})
+        with patch("app.services.widget_reply.decrypt_api_key", return_value="k"):
+            assert widget_agent_kwargs(session)["turn_events"].products_in_view == ["board-1", "wax"]
+            del session[PAGE_SESSION_KEY], session[ABOUT_SESSION_KEY]
+            assert widget_agent_kwargs(session)["turn_events"].products_in_view == []

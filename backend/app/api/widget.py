@@ -195,7 +195,8 @@ def get_widget_html(data: dict, request: Optional[Request] = None) -> str:
                     presence: {script_json(data['presence'])},
                     helpCenterUrl: {script_json(data.get('helpCenterUrl'))},
                     planFeatures: {script_json(data.get('planFeatures'))},
-                    language: {script_json(data.get('language'))}
+                    language: {script_json(data.get('language'))},
+                    layer: {script_json(data.get('layer'))}
                 }};
             </script>
         </head>

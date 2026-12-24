@@ -66,7 +66,7 @@ defineExpose({ follow, scrollToBottom, remember, restore })
         :aria-busy="loadingHistory"
         @scroll.passive="onScroll"
     >
-        <div ref="content" class="cm-thread__content">
+        <div ref="content" class="cm-thread__content" data-cm-content>
             <JourneyPlan v-if="journeyProgress" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
 
             <template v-for="(message, index) in messages" :key="index">

@@ -20,6 +20,7 @@ from app.agents.chat_agent import ChatAgent, ChatResponse, NoTransferGroup
 from app.database import release_connection
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services.message_about import about_attributes
 from app.services.workflow_execution import WorkflowExecutionService
 from app.core.security import decrypt_api_key
 from app.models.schemas.chat import TransferReasonType
@@ -75,6 +76,7 @@ class WorkflowChatService:
             "organization_id": org_id,
             "agent_id": session['agent_id'],
             "customer_id": customer_id,
+            "attributes": about_attributes(session),
         })
         
         # Execute workflow

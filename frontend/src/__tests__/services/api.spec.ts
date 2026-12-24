@@ -482,6 +482,17 @@ describe('api client', () => {
       expect(seen.map((config) => config.headers?.Authorization)).toEqual(['Bearer kept-token', 'Bearer new-token'])
     })
 
+    it('keeps the session token when a call that never carries it is refused', async () => {
+      forgetSessionToken.mockReset()
+      const { api } = await loadEmbeddedApi()
+      const { adapter, seen } = adapterQueue([401])
+
+      await expect(api.get('/help-center/reader/site', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(forgetSessionToken).not.toHaveBeenCalled()
+      expect(seen).toHaveLength(1)
+    })
+
     it('tries only once more: a second 401 goes to the page', async () => {
       const { api } = await loadEmbeddedApi()
       const { adapter, seen } = adapterQueue([401, 401])

@@ -21,7 +21,7 @@ declare module 'virtual:cm-widget-ext' {
 }
 
 declare module 'virtual:cm-loader-ext' {
-    const createLoaderExtension: null | ((win: Window, postToFrame: (message: unknown) => void) =>
+    const createLoaderExtension: null | ((win: Window, postToFrame: (message: unknown) => void, host: import('./types').LoaderExtensionHost) =>
         import('./types').LoaderExtension)
     export default createLoaderExtension
 }
