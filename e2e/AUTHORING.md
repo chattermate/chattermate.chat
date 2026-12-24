@@ -44,7 +44,7 @@ npx playwright test           # reuses the running stack
 
 **Safety:**
 - `stack.sh` only ever manages `chattermate_e2e` and its template `chattermate_e2e_tpl`. It refuses any database name that does not end in `_e2e`.
-- Every checkout on a machine shares those ports and that database, so only one stack runs at a time. `up`, `reset` and `backend` stop before touching the database if a port is held by a process this checkout did not start, and name the port and its folder.
+- Every checkout on a machine shares those ports and that database, so only one stack runs at a time. `up`, `reset` and `backend` stop before touching the database if a port is held by a process this checkout did not start, and name the port and its folder. `npx playwright test` makes the same check (`stack.sh check`) before it reuses a running stack.
 - The backend reads only `e2e/.env.e2e` (through `ENV_FILE`), never `backend/.env`.
 - The OSS edition runs with `NO_ENTERPRISE=1`, and the dashboard is built without `src/modules/enterprise`, so it behaves like a community install even in a checkout that has the submodules.
 

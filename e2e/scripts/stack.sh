@@ -6,6 +6,7 @@
 #   stack.sh up            start everything in the background, wait until healthy
 #   stack.sh down          stop what `up` started
 #   stack.sh reset         fresh database (restarts the backend)
+#   stack.sh check         stop with an error if another checkout holds one of the ports; starts nothing
 #   stack.sh logs [name]   tail backend | frontend | fake-llm logs
 #   stack.sh tick <worker> one pass of a background worker against the stack's DB:
 #                          crm-sync | knowledge | ticket-lifecycle (tests call this
@@ -508,6 +509,13 @@ cmd_up() {
   log "stack ready — dashboard http://127.0.0.1:$FRONTEND_PORT"
 }
 
+# Playwright reuses whatever answers on the ports, so it runs this first and waits for the
+# line on stdout (portCheck in playwright.config.ts).
+cmd_check() {
+  require_own_ports "${SERVICES[@]}"
+  echo "ports ok"
+}
+
 cmd_down() {
   local i
   for ((i = ${#SERVICES[@]} - 1; i >= 0; i--)); do signal_stop "${SERVICES[i]}"; done
@@ -529,6 +537,7 @@ case "${1:-}" in
   up) cmd_up ;;
   down) cmd_down ;;
   reset) cmd_reset ;;
+  check) cmd_check ;;
   logs) tail -n 100 -f "$STATE_DIR/${2:-backend}.log" ;;
   tick) run_tick "${2:-}" ;;
   backend) run_backend ;;
@@ -541,5 +550,5 @@ case "${1:-}" in
   customer-site) run_customer_site ;;
   mail) run_mail ;;
   python) shift; run_python "$@" ;;
-  *) sed -n '2,21p' "$0"; exit 1 ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac
