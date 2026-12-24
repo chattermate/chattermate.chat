@@ -7307,7 +7307,7 @@ export interface components {
          * ChatStyle
          * @enum {string}
          */
-        ChatStyle: "CHATBOT" | "ASK_ANYTHING" | "GLASS" | "TERMINAL" | "PLAYFUL" | "CALM_MINT" | "AURORA" | "SUNRISE";
+        ChatStyle: "CHATBOT" | "ASK_ANYTHING" | "GLASS" | "TERMINAL" | "PLAYFUL" | "CALM_MINT" | "AURORA" | "SUNRISE" | "POSTCARD";
         /** Chip */
         Chip: {
             /** Label */

@@ -9,7 +9,7 @@ import { frameBase } from './loader/frameAddress.js'
 import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
-import { pickLayerWindow } from './loader/layerWindow.js'
+import { openingWindow } from './loader/layerWindow.js'
 import { layerSheetCss } from './loader/layerSheet.js'
 import { actionCardCss } from './loader/actionCardCss.js'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
@@ -120,7 +120,7 @@ import {
     hasOpened: false, // whether the visitor has opened the chat at least once
     panel: { ...DEFAULT_FRAME }, // How the frame asks to be framed (pickPanelLook)
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
-    layerWindow: null, // The size a chat UI layer opens the corner window at (layerWindow.js)
+    layerWindow: null, // The size the Postcard style or a chat UI layer opens the corner window at (layerWindow.js)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
     cardId: 'chattermate-card', // A chat UI layer's card by the launcher (actionCard.js)
     // The loader's words in the widget's language (loaderCopy.js), from its look
@@ -269,7 +269,7 @@ import {
   function applyLook(look) {
     if (isValidHexColor(look.chat_bubble_color)) config.chatBubbleColor = look.chat_bubble_color
     config.panel = pickPanelLook(look.panel)
-    config.layerWindow = pickLayerWindow(look.layer_window)
+    config.layerWindow = openingWindow(look)
     if (typeof look.chat_style === 'string') config.chatStyle = look.chat_style
     // The frame page's early look has words only for a language other than English;
     // the widget's own update always has them

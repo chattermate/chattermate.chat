@@ -99,13 +99,15 @@ ${peekCss(n, layout, frame)}
  */
 function floatingCss(c, layout, frame, size) {
   const opening = layout.layerWindow
+  const minHeight = (opening && opening.minHeight) || PANEL_MIN_CONTENT_HEIGHT
+  const maxHeight = (opening && opening.maxHeight) || PANEL_DEFAULT_HEIGHT
   return `
       ${c} {
         border-radius: ${frame.radius}px;
         box-shadow: ${panelShadow(frame)};
         transform-origin: ${panelOrigin(layout.mode, layout.side)};
         ${size.width ? '' : `width: ${opening ? opening.width : PANEL_DEFAULT_WIDTH}px;`}
-        ${size.height ? '' : `height: clamp(${PANEL_MIN_CONTENT_HEIGHT}px, var(${CONTENT_HEIGHT_VAR}, ${PANEL_DEFAULT_HEIGHT}px), ${PANEL_DEFAULT_HEIGHT}px);`}
+        ${size.height ? '' : `height: clamp(${minHeight}px, var(${CONTENT_HEIGHT_VAR}, ${maxHeight}px), ${maxHeight}px);`}
         max-height: calc(100vh - 132px);
         transform: translateY(16px) scale(.94);
         transition: opacity ${CLOSE_MS}ms ${EASE_IN}, transform ${CLOSE_MS}ms ${EASE_IN}, visibility 0s linear ${CLOSE_MS}ms;

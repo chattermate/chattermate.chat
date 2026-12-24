@@ -742,6 +742,30 @@ export class ChatWidget {
     return this.openingProducts.filter({ hasText: title })
   }
 
+  /** One of the products the Postcard style shows as a stack of photos. */
+  stackedProduct(title: string): Locator {
+    return this.openingProducts.and(this.frame.getByRole('radio', { name: title, exact: true }))
+  }
+
+  /** What is said beside that stack about the product on top. */
+  get selectedStackedProduct(): Locator {
+    return this.frame.locator('.cm-selected')
+  }
+
+  /** Whether all the empty chat shows is in view: nothing past a side, nothing to scroll to. */
+  async openingFits(): Promise<boolean> {
+    return this.frame.locator('.cm-panel__body').evaluate((body) =>
+      body.scrollWidth <= body.clientWidth && body.scrollHeight <= body.clientHeight + 1)
+  }
+
+  /** The open chat's own size on the page, once it has stopped moving. */
+  async windowSize(): Promise<{ width: number; height: number }> {
+    return this.page.locator('#chattermate-container').evaluate((el) => {
+      const { width, height } = (el as HTMLElement).getBoundingClientRect()
+      return { width: Math.round(width), height: Math.round(height) }
+    })
+  }
+
   /** How much of a phone's screen the open chat takes, from the bottom: 1 is all of it. */
   async shareOfScreen(): Promise<number> {
     return this.page.evaluate(() => {

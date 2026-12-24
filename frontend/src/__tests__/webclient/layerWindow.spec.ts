@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 import { describe, expect, it } from 'vitest'
-import { pickLayerWindow } from '@/webclient/loader/layerWindow.js'
+import { openingWindow, pickLayerWindow } from '@/webclient/loader/layerWindow.js'
+import { POSTCARD_STYLE, POSTCARD_WINDOW } from '@/webclient/postcard-style'
 
 /** These values end up in CSS on the customer's page: only plain numbers in range do. */
 describe('the window size a chat UI layer asks for', () => {
@@ -42,5 +43,20 @@ describe('the window size a chat UI layer asks for', () => {
     it.each([null, undefined, 'wide', {}, { width: 420 }, { width: '420', height: '470' }, { width: NaN, height: 470 },
         { width: 420, height: '1px;}body{display:none' }])('%o is the usual window', (input) => {
         expect(pickLayerWindow(input)).toBeNull()
+    })
+})
+
+describe('the window a chat opens in', () => {
+    const asked = { width: 420, height: 470 }
+
+    it('is the Postcard one for that style, whatever a layer asks for', () => {
+        expect(openingWindow({ chat_style: POSTCARD_STYLE })).toEqual(POSTCARD_WINDOW)
+        expect(openingWindow({ chat_style: POSTCARD_STYLE, layer_window: asked })).toEqual(POSTCARD_WINDOW)
+    })
+
+    it('is what the layer asks for in the other styles, else the usual one', () => {
+        expect(openingWindow({ chat_style: 'CHATBOT', layer_window: asked })).toEqual(asked)
+        expect(openingWindow({ chat_style: 'CHATBOT' })).toBeNull()
+        expect(openingWindow({})).toBeNull()
     })
 })

@@ -89,6 +89,14 @@ describe('useContentHeight', () => {
         expect(heights()).toEqual([160 + 12 + 100 + 300])
     })
 
+    it('measures the same while the body moves, when offsets are from the body itself', async () => {
+        const { show, body } = setUp()
+        const opening = element({ top: 0, height: 310 })
+        Object.defineProperty(opening, 'offsetParent', { value: body })
+        await show(opening)
+        expect(heights()).toEqual([470])
+    })
+
     it('never gets smaller in a conversation, and grows with it', async () => {
         const { show, opening } = setUp()
         await show(element({ height: 310 }))

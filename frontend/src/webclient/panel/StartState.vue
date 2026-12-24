@@ -24,6 +24,8 @@ limitations under the License.
  * The inline email card sits above it (PanelWidget), and the two scroll together;
  * while the card asks for an email, the greeting steps aside (two asks at once is
  * one too many) and only the rows stay, a tap on one held until the email is in.
+ * In the Postcard style it is short: no large mark, recent chat or help center (the header has them),
+ * and the suggestions are chips (widget-panel-postcard.css).
  * A chat UI layer may open the chat instead (ui-layer, startScreen): its screen then
  * stands in for the greeting and the suggestions.
  */
@@ -37,11 +39,13 @@ import { agentFace } from './agent-face'
 import { renderMarkdown } from '../markdown'
 import { PANEL_COPY } from '../copy'
 import { layerOpensChat, uiLayer } from '../ui-layer'
+import { isPostcardStyle } from '../postcard-style'
 
 const ctrl = inject(WIDGET_CTX)!
 const { customization, welcomeMessageText, photoUrl, orbStyle, awaitingEmail } = ctrl
 
 const layerScreen = computed(() => (layerOpensChat() ? uiLayer.startScreen : undefined))
+const postcard = computed(() => isPostcardStyle(customization.value.chat_style))
 const face = computed(() => agentFace(customization.value, photoUrl.value))
 const greeting = computed(() => customization.value.welcome_title || PANEL_COPY.welcomeTitle)
 const headline = computed(() => customization.value.welcome_subtitle || PANEL_COPY.welcomeSubtitle)
@@ -50,10 +54,10 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
 </script>
 
 <template>
-    <div class="cm-start" :class="{ 'cm-start--layer': layerScreen }">
+    <div class="cm-start" :class="{ 'cm-start--fitted': layerScreen || postcard }">
         <component :is="layerScreen" v-if="layerScreen" />
         <template v-else-if="!awaitingEmail">
-            <AgentMark class="cm-enter" size="lg" :face="face" :photo-url="photoUrl" :orb-style="orbStyle" />
+            <AgentMark v-if="!postcard" class="cm-enter" size="lg" :face="face" :photo-url="photoUrl" :orb-style="orbStyle" />
             <p class="cm-start__greeting cm-enter" style="--cm-i: 1">{{ greeting }}</p>
             <h2 class="cm-start__headline cm-enter" style="--cm-i: 2">{{ headline }}</h2>
             <!-- .cm-welcome-block .message-bubble: the e2e page object's welcome hook. -->
@@ -61,11 +65,11 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
                 <div class="message-bubble cm-start__body" v-html="bodyHtml"></div>
             </div>
         </template>
-        <div v-if="!layerScreen" class="cm-start__spacer"></div>
+        <div v-if="!layerScreen && !postcard" class="cm-start__spacer"></div>
         <!-- The Recent row (past conversations) joins here with plan 5.x. -->
         <StartSuggestions v-if="!layerScreen" class="cm-enter" style="--cm-i: 4" />
-        <RecentRow class="cm-enter" style="--cm-i: 5" />
-        <HelpCenterRow class="cm-enter" style="--cm-i: 6" />
+        <RecentRow v-if="!postcard" class="cm-enter" style="--cm-i: 5" />
+        <HelpCenterRow v-if="!postcard" class="cm-enter" style="--cm-i: 6" />
     </div>
 </template>
 
@@ -78,8 +82,8 @@ const bodyHtml = computed(() => renderMarkdown(welcomeMessageText.value))
     flex-direction: column;
     padding: 24px 18px 10px;
 }
-/* A layer's screen is only as tall as it is: the window is sized to it (useContentHeight). */
-.cm-start--layer { flex-grow: 0; }
+/* Only as tall as it is: the window is sized to it (useContentHeight). */
+.cm-start--fitted { flex-grow: 0; }
 .cm-start > * { flex-shrink: 0; }
 .cm-start__greeting { margin: 18px 0 0; }
 .cm-start__headline { margin: 4px 0 0; }

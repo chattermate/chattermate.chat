@@ -19,7 +19,8 @@ limitations under the License.
  * The panel's header: the agent's mark, its name and an honest status line, then
  * new chat, expand (when the loader can size the panel up) and minimize. After a
  * takeover the person's name and avatar lead. No team presence: a person only
- * appears once they joined. On a phone the header (with its grabber) can be
+ * appears once they joined. The Postcard style has the help center here too, as its
+ * start state has no room for the row. On a phone the header (with its grabber) can be
  * swiped down to close the panel.
  */
 import { computed, inject } from 'vue'
@@ -28,6 +29,7 @@ import AgentMark from './AgentMark.vue'
 import PersonAvatar from './PersonAvatar.vue'
 import { agentFace } from './agent-face'
 import { PANEL_COPY } from '../copy'
+import { isPostcardStyle } from '../postcard-style'
 import { useSwipeToClose } from '../../composables/useSwipeToClose'
 
 defineProps<{
@@ -56,6 +58,8 @@ const working = computed(() => loading.value && !isHandedOverToHuman.value)
 
 // The status line: "Working on it…" while the AI works, otherwise who answers and how soon.
 const statusText = computed(() => (working.value ? PANEL_COPY.working : presence.value.text))
+
+const helpUrl = computed(() => (isPostcardStyle(ctrl.customization.value.chat_style) ? ctrl.helpCenterUrl.value : null))
 
 // Swipe down to close, where the loader can move the panel (a phone screen).
 const swipe = computed(() => !preview && ctrl.hostCapabilities.value.swipe)
@@ -88,6 +92,17 @@ const { onPointerDown } = useSwipeToClose(swipe)
             </p>
         </div>
         <div class="cm-header__actions">
+            <a
+                v-if="helpUrl"
+                class="cm-icon-button cm-press"
+                :href="helpUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                :title="PANEL_COPY.helpCenter"
+                :aria-label="`${PANEL_COPY.helpCenter} ${PANEL_COPY.opensInNewTab}`"
+            >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 016.5 17H20V3H6.5A2.5 2.5 0 004 5.5v14z"></path><path d="M8 7h8M8 11h6"></path></svg>
+            </a>
             <button
                 v-if="historyAvailable"
                 type="button"

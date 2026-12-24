@@ -26,10 +26,9 @@ import KnowledgeExplorer from '@/components/knowledge/KnowledgeExplorer.vue'
 import AgentNoKnowledgeNotice from './AgentNoKnowledgeNotice.vue'
 import AgentCustomizationView from './AgentCustomizationView.vue'
 import type { LauncherBackdrop, LauncherPreview } from '@/composables/useLauncherSettings'
-import AgentChatPreviewPanel from './AgentChatPreviewPanel.vue'
+import FittedChatPreview from './FittedChatPreview.vue'
 import LauncherPreviewStage from './LauncherPreviewStage.vue'
 import { useElementWidth } from '@/composables/useElementWidth'
-import { chatPreviewScale } from '@/utils/chatPreviewFit'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
 import AgentIntegrationsTab from './AgentIntegrationsTab.vue'
 import AgentWidgetTab from './AgentWidgetTab.vue'
@@ -175,25 +174,9 @@ const LAUNCHER_BACKDROPS: { value: LauncherBackdrop; label: string }[] = [
 ]
 const launcherBackdrop = ref<LauncherBackdrop>('light')
 
-// The chat preview at the window size chosen in Placement, shrunk only when that
-// doesn't fit the room it has. Ask AI designs keep their own palette size.
-const ASK_AI_PREVIEW_STYLES = ['ASK_ANYTHING', 'AURORA']
+// The room the chat preview has beside (or below) the settings
 const previewColumn = ref<HTMLElement | null>(null)
 const previewColumnWidth = useElementWidth(previewColumn)
-const chatPreviewFit = computed(() => {
-    const preview = launcherPreview.value
-    if (!preview || ASK_AI_PREVIEW_STYLES.includes(previewCustomization.value.chat_style as string)) {
-        return { width: undefined, height: undefined, box: {}, inner: {} }
-    }
-    const { windowWidth: width, windowHeight: height } = preview
-    const scale = chatPreviewScale(preview, previewColumnWidth.value)
-    return {
-        width,
-        height,
-        box: { width: `${Math.round(width * scale)}px`, height: `${Math.round(height * scale)}px` },
-        inner: scale < 1 ? { transform: `scale(${scale})`, transformOrigin: 'top left' } : {},
-    }
-})
 
 const previewCustomization = ref<AgentCustomization>({
     id: agentData.value.customization?.id ?? 0,
@@ -1242,18 +1225,15 @@ onMounted(async () => {
                                         :backdrop="launcherBackdrop"
                                         :agent-name="agentData.display_name || agentData.name"
                                     />
-                                    <div v-else class="chat-preview-fit" :style="chatPreviewFit.box">
-                                        <div :style="chatPreviewFit.inner">
-                                            <AgentChatPreviewPanel
-                                                :customization="previewCustomization"
-                                                :agent-name="agentData.display_name || agentData.name"
-                                                :orb-seed="agentData.name"
-                                                :agent-id="agentData.id"
-                                                :window-width="chatPreviewFit.width"
-                                                :window-height="chatPreviewFit.height"
-                                            />
-                                        </div>
-                                    </div>
+                                    <FittedChatPreview
+                                        v-else
+                                        :customization="previewCustomization"
+                                        :agent-name="agentData.display_name || agentData.name"
+                                        :orb-seed="agentData.name"
+                                        :agent-id="agentData.id"
+                                        :preview-window="launcherPreview"
+                                        :room="previewColumnWidth"
+                                    />
                                 </div>
                             </div>
                             </div>
@@ -2941,7 +2921,7 @@ input:checked + .slider:before {
 
 .customization-preview {
     /* The room beside the settings, whatever the preview inside it: the chat
-       preview scales to this column's width (chatPreviewScale) */
+       preview scales to this column's width (FittedChatPreview) */
     flex: 1 1 0;
     min-width: 0;
     display: flex;

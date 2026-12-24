@@ -39,6 +39,7 @@ import PreviewModal from './PreviewModal.vue'
 import HistoryScreen from './history/HistoryScreen.vue'
 import PastConversation from './history/PastConversation.vue'
 import { layerOpensChat, uiLayer } from '../ui-layer'
+import { isPostcardStyle } from '../postcard-style'
 import { usePanelVisibility } from '../../composables/usePanelVisibility'
 import { usePanelActivity, usePanelCascade, usePanelExpand } from '../../composables/usePanelHostMotion'
 import { useContentHeight } from '../../composables/useContentHeight'
@@ -53,6 +54,7 @@ import '../widget-panel-answers.css'
 import '../widget-panel-history.css'
 import '../widget-panel-composer.css'
 import '../widget-panel-start.css'
+import '../widget-panel-postcard.css'
 import '../widget-panel-cards.css'
 import '../widget-panel-screens.css'
 import '../widget-panel-shared.css'
@@ -128,6 +130,8 @@ const overlays = uiLayer.overlays ?? []
 // The chat UI layer opens the chat itself: the email card then waits for the first
 // message, and the window is as tall as what it shows.
 const layerOpens = computed(layerOpensChat)
+const postcard = computed(() => isPostcardStyle(ctrl.customization.value.chat_style))
+const fitsContent = computed(() => layerOpens.value || postcard.value)
 
 // The start state stands in for the conversation while there is nothing at all to
 // show in it, for every chat style (the Ask Anything welcome included). It waits for
@@ -150,12 +154,14 @@ watch(showEmailCard, (shown) => {
 const panelEl = ref<HTMLElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
 const { isSheet, noteFocus } = usePhoneSheet({
-    offered: computed(() => layerOpens.value && hostCapabilities.value.sheet),
+    offered: computed(() => fitsContent.value && hostCapabilities.value.sheet),
     opening: nothingInThread,
     visible: ctrl.hostVisible,
 })
+// The short opening is the point of the Postcard style; there is more to see once there is a conversation
+const canExpand = computed(() => hostCapabilities.value.expand && !(postcard.value && nothingInThread.value && !expanded.value))
 useContentHeight({
-    active: computed(() => layerOpens.value && hostCapabilities.value.contentHeight && (isSheet.value || !hostCapabilities.value.sheet)),
+    active: computed(() => fitsContent.value && hostCapabilities.value.contentHeight && (isSheet.value || !hostCapabilities.value.sheet)),
     paused: expanded,
     opening: nothingInThread,
     panel: panelEl,
@@ -187,10 +193,10 @@ const rootStyle = computed(() => ({
             <StatusBanner />
             <AskAiSurface />
         </template>
-        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing }" @focusin="noteFocus">
+        <div v-else ref="panelEl" class="cm-panel" :class="{ 'cm-cascade': cascading, 'cm-resizing': resizing, 'cm-postcard': postcard }" @focusin="noteFocus">
             <FrontScreen v-if="showBlocked || showWorkflowScreen" :blocked="showBlocked" />
             <template v-else>
-                <PanelHeader :can-expand="hostCapabilities.expand" :expanded="expanded" @expand="toggleExpand" />
+                <PanelHeader :can-expand="canExpand" :expanded="expanded" @expand="toggleExpand" />
                 <StatusBanner />
                 <NewChatConfirm
                     v-if="newChatArmed && canStartNewChat"

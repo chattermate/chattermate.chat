@@ -16,6 +16,7 @@ limitations under the License.
 
 import { PANEL_DEFAULT_HEIGHT, PANEL_MIN_CONTENT_HEIGHT } from './panelMotion.js'
 import { PHONE_SHEET } from './layerSheet.js'
+import { POSTCARD_WINDOW, isPostcardStyle } from '../postcard-style'
 
 // The corner window a chat UI layer opens (reply_ui.window_size): its width, and how
 // tall it is until the panel says how tall its content is. A size the site or the
@@ -36,4 +37,9 @@ export function pickLayerWindow(input) {
   const height = within(input.height, PANEL_MIN_CONTENT_HEIGHT, PANEL_DEFAULT_HEIGHT)
   if (!width || !height) return null
   return input.phone === PHONE_SHEET ? { width, height, phone: PHONE_SHEET } : { width, height }
+}
+
+/** The corner window's size for a look: the Postcard style's own, else what a chat UI layer asks for, else null. */
+export function openingWindow(look) {
+  return isPostcardStyle(look.chat_style) ? POSTCARD_WINDOW : pickLayerWindow(look.layer_window)
 }

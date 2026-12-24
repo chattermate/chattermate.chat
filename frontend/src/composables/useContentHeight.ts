@@ -55,8 +55,10 @@ function naturalHeight(body: HTMLElement): number {
     if (!parts.length) return 0
     const last = parts[parts.length - 1]
     // Offsets, not client rects: the parts' own enter motion scales the latter. From the
-    // body's own top, so the first part's margin counts.
-    const span = last.offsetTop + last.offsetHeight - body.offsetTop
+    // body's own top, so the first part's margin counts. The body is what the offsets are
+    // from while it moves (the opening motion's transform makes it so), else the panel.
+    const bodyTop = last.offsetParent === body ? 0 : body.offsetTop
+    const span = last.offsetTop + last.offsetHeight - bodyTop
     return parts.reduce((height, part) => height + contentOf(part).offsetHeight - part.offsetHeight, span)
 }
 
