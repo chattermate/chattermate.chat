@@ -146,6 +146,19 @@ async def test_send_failure_reported(db, test_agent, test_customer, test_organiz
 
 
 @pytest.mark.asyncio
+async def test_a_refusal_keeps_the_subcode_that_explains_it(db, test_agent, test_customer, test_organization, mock_sio, monkeypatch):
+    session, _ = make_channel_session(db, test_agent, test_customer, test_organization)
+    adapter = _channel_adapter(False)
+    adapter.send_text = AsyncMock(return_value=SendResult(
+        ok=False, error='(#10) refused', error_code=10, error_subcode=2018300))
+    monkeypatch.setattr(message_delivery, "get_adapter", lambda c: adapter)
+
+    result = await deliver_to_customer(db, session, {'message': 'hello'}, source=MessageSource.AI)
+
+    assert result.error_code == '2018300'
+
+
+@pytest.mark.asyncio
 async def test_a_refused_token_marks_the_account_for_reconnection(db, test_agent, test_customer, test_organization, mock_sio, monkeypatch):
     session, account = make_channel_session(db, test_agent, test_customer, test_organization)
     adapter = _channel_adapter(False)
