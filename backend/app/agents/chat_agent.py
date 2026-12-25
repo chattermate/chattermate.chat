@@ -55,8 +55,11 @@ from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
 from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
-from app.agents.lead_ask import LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, place_lead_question
+from app.agents.lead_ask import (
+    LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS, place_lead_question)
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
+from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
+from app.agents.taught_answers_prompt import SEARCH_NOT_NEEDED, taught_answers_prompt
 from app.agents.guardrail_policy import (
     GuardrailContext,
     apply_guardrail_policy,
@@ -72,6 +75,7 @@ from app.tools.jira_toolkit import JiraTools
 from app.tools.shopify_toolkit import ShopifyTools
 from app.utils.response_parser import GENERIC_ERROR_MESSAGE, parse_response_content
 from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
+from app.repositories.taught_answer import TaughtAnswerRepository
 import re
 import asyncio
 import json
@@ -575,6 +579,10 @@ class ChatAgent(ChatAgentMCPMixin):
                 agent_id=str(agent_id) if agent_id else None,
             )
 
+            # Last in this session: a failed read here aborts its transaction,
+            # and anything read after it would fail the whole reply
+            self.taught_answers = self._load_taught_answers(db, agent_id)
+
         self.api_key = api_key
         self.model_name = model_name
         self.model_type = model_type
@@ -709,8 +717,14 @@ class ChatAgent(ChatAgentMCPMixin):
                 # explicit guardrails node the builder adds, not injected here.
                 system_message += guardrail_scope_prompt(self._guardrail_ctx)
             
+            # Only an agent that can hand over offers the team. A workflow step
+            # keeps the old wording: the workflow hands over, to its own team.
+            honest_about_team = settings.AGENT_OFFER_TEAM_ONLY_IF_REACHABLE and not custom_system_prompt
+            can_hand_over = self._can_reach_a_person() if honest_about_team else self.transfer_to_human
+            can_open_ticket = self._can_open_ticket()
+
             # Add concise response instruction for better performance
-            system_message += """
+            accuracy_rules = """
             
 Keep your responses concise and focused. Provide clear, actionable information in 2-4 sentences unless a detailed explanation is specifically requested. Avoid unnecessary elaboration.
 
@@ -724,11 +738,18 @@ Keep your responses concise and focused. Provide clear, actionable information i
 - NEVER make up or guess URLs, domain names, email addresses, phone numbers, prices, plan names, dates, or any other specific detail. Do not "complete" or "correct" a domain or link from memory.
 - Only state a URL, contact detail, price, or fact if it appears in the knowledge base, tool results, or your configuration. Reproduce it exactly as written — do not alter the spelling, domain (e.g. .com vs .club), or path.
 - If you don't have a specific detail from those sources, say you don't have it and offer to connect the visitor with the team, rather than providing a plausible-looking guess."""
-
+            if honest_about_team and not can_hand_over:
+                accuracy_rules = accuracy_rules.replace(
+                    OFFER_THE_TEAM, offer_without_an_answer(can_open_ticket))
+                # Tools that can arrange something with the team, like a booked call
+                has_other_tools = bool(self.mcp_tools or self.extra_toolkits or host_action_functions)
+                accuracy_rules += no_false_promises(
+                    can_open_ticket, self.lead_capture_enabled, has_other_tools)
+            system_message += accuracy_rules
 
             
             # Add transfer instructions if enabled
-            if self.transfer_to_human:
+            if can_hand_over:
                 system_message += """
                 You have the ability to transfer this conversation to a human agent if needed. You should transfer the conversation if:
                 1. You are unable to answer the customer's question or solve their problem
@@ -740,6 +761,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 
                 To transfer to a human, set transfer_to_human to true in your response and provide a transfer_reason and transfer_description.
                 """
+            elif honest_about_team:
+                system_message += handover_off_rule(can_open_ticket, self._lead_pending())
             else:
                 # Scoped to THIS conversation on purpose. Stated as a flat
                 # "transfer is disabled", the model reads it as a fact about the
@@ -863,16 +886,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # before ever asking, so replace them with a gated version that forces the ask
             # first. Once the lead is captured (or capture is off), use the normal rules.
             if lead_pending:
-                system_message += (
-                    "\nEND CHAT (lead-capture pending): You have NOT yet collected this visitor's contact "
-                    "details, so do NOT set end_chat=true yet — not even if the conversation seems to be "
-                    "wrapping up or the visitor says \"thank you\", \"thanks\", \"bye\", or \"that's all\". "
-                    "If the visitor is wrapping up and you have not asked yet, reply by asking for their "
-                    "contact details now (see LEAD CAPTURE above) instead of ending. You may set end_chat=true "
-                    "ONLY after you have recorded their details (request_lead_capture=true) OR they have clearly "
-                    "declined to share them. When you do end, also generate a closing message in the message "
-                    "field, e.g: Thank you for your time. Have a great day!"
-                )
+                system_message += (LEAD_END_CHAT_BY_INSTRUCTIONS if settings.AGENT_LEAD_DEFERS_TO_INSTRUCTIONS
+                                   else LEAD_END_CHAT)
             elif self.agent_data.ask_for_rating:
                 system_message += f"\n{end_chat_with_rating}"
             else:
@@ -1029,6 +1044,15 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 "You are a helpful customer service agent.",
             ]
 
+        # What the business taught this agent. After every other rule it wins over,
+        # workflow steps included, and before what changes with each conversation.
+        taught = taught_answers_prompt(self.taught_answers)
+        if taught:
+            if isinstance(system_message, list):
+                system_message = [*system_message, taught]
+            else:
+                system_message += "\n\n" + taught
+
         # Per-conversation context (e.g. the outbound template that opened this
         # thread). Appended last so it composes with the configured behaviour —
         # custom_system_prompt REPLACES the prompt, which is exactly what this
@@ -1103,6 +1127,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             system_message = (system_message or "") + _GROQ_JSON_INSTRUCTION
             if self.knowledge_tool is not None:
                 system_message += _SEARCH_FIRST_INSTRUCTION
+                if taught:
+                    system_message += SEARCH_NOT_NEEDED
             response_model = None
             structured_outputs = False
         else:
@@ -1170,6 +1196,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
         logger.info(f"json-tool re-ask recovered the turn's actions: {sorted(k for k, v in fields.items() if v)}")
         return _build_chat_response_from_capture({**fields, "message": recovered.message}, self._response_model)
 
+    @staticmethod
+    def _load_taught_answers(db, agent_id) -> list:
+        """The agent's switched-on taught answers. A reply without them beats no reply."""
+        if not agent_id:
+            return []
+        try:
+            return TaughtAnswerRepository(db).enabled_pairs(agent_id)
+        except Exception as e:
+            logger.error(f"Failed to load taught answers: {e}")
+            return []
+
     def _lead_pending(self) -> bool:
         """Lead capture is on and this visitor's lead isn't recorded yet."""
         return bool(getattr(self, 'lead_capture_enabled', False)
@@ -1177,6 +1214,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
     def _can_reach_a_person(self) -> bool:
         return bool(self.agent_data and self.transfer_to_human and getattr(self.agent_data, 'groups', None))
+
+    def _can_open_ticket(self) -> bool:
+        return bool(self.ticketing_enabled or (self.agent_data and self.agent_data.jira_enabled))
 
     def _reask_budget(self) -> float:
         """Seconds the re-ask may take: what is left of the turn's

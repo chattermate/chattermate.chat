@@ -365,6 +365,14 @@ class Settings(BaseSettings):
     #                                      reply that answered, never after "I
     #                                      couldn't find that" (agents/lead_ask.py).
     AGENT_LEAD_ASK_AFTER_ANSWER: bool = os.getenv("AGENT_LEAD_ASK_AFTER_ANSWER", "true").lower() == "true"
+    # AGENT_LEAD_DEFERS_TO_INSTRUCTIONS  -> the business's own instructions on when to
+    #                                      ask for contact details win over lead
+    #                                      capture (agents/lead_ask.py).
+    AGENT_LEAD_DEFERS_TO_INSTRUCTIONS: bool = os.getenv("AGENT_LEAD_DEFERS_TO_INSTRUCTIONS", "true").lower() == "true"
+    # AGENT_OFFER_TEAM_ONLY_IF_REACHABLE -> only an agent that can hand a chat over
+    #                                      offers the team; the others promise no
+    #                                      person (agents/reach_the_team.py).
+    AGENT_OFFER_TEAM_ONLY_IF_REACHABLE: bool = os.getenv("AGENT_OFFER_TEAM_ONLY_IF_REACHABLE", "true").lower() == "true"
     # AGENT_HANDOVER_BUSY_LINE          -> the handover line says the team is busy,
     #                                      has been notified and will be there as
     #                                      soon as possible (transfer_agent.py).
@@ -374,6 +382,13 @@ class Settings(BaseSettings):
     # Kept as the raw string (split by busy_team_line_on): a set-typed field is
     # JSON-decoded from the environment, so "org-a,org-b" would fail at startup.
     AGENT_HANDOVER_BUSY_LINE_ORGS: str = os.getenv("AGENT_HANDOVER_BUSY_LINE_ORGS", "")
+
+    # Train your AI: every switched-on answer is in the prompt of every reply, so
+    # the total is what keeps the cost flat (about 2,000 tokens in English).
+    TAUGHT_QUESTION_MAX_CHARS: int = 300
+    TAUGHT_ANSWER_MAX_CHARS: int = 2000
+    TAUGHT_ANSWERS_MAX: int = 100
+    TAUGHT_ANSWERS_TOTAL_CHARS: int = 8000
 
     # Help center (public FAQ site)
     # How the public help center URL is advertised (live_url):

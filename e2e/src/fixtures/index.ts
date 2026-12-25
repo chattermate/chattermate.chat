@@ -15,6 +15,7 @@ import { attachDiagnostics, startDiagnostics } from './diagnostics'
 import { readOrgState, type OrgState } from '../org-state'
 import { AgentsPage } from '../pages/agents.page'
 import { AgentActionsTab } from '../pages/agent-actions.page'
+import { TrainPage } from '../pages/train.page'
 import { AgentMcpToolsTab } from '../pages/agent-mcp-tools.page'
 import { AgentJourneysTab } from '../pages/agent-journeys.page'
 import { AiConfigPage } from '../pages/ai-config.page'
@@ -141,6 +142,7 @@ interface TestFixtures {
   agentsPage: AgentsPage
   /** The agent editor's Actions tab. */
   actionsTab: AgentActionsTab
+  trainPage: TrainPage
   mcpToolsTab: AgentMcpToolsTab
   /** The agent editor's Journeys tab. */
   journeysTab: AgentJourneysTab
@@ -312,6 +314,7 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
   aiConfigPage: async ({ page }, use) => use(new AiConfigPage(page)),
   agentsPage: async ({ page }, use) => use(new AgentsPage(page)),
   actionsTab: async ({ page }, use) => use(new AgentActionsTab(page)),
+  trainPage: async ({ page }, use) => use(new TrainPage(page)),
   mcpToolsTab: async ({ page }, use) => use(new AgentMcpToolsTab(page)),
   journeysTab: async ({ page }, use) => use(new AgentJourneysTab(page)),
   workflowBuilder: async ({ page }, use) => use(new WorkflowBuilder(page)),

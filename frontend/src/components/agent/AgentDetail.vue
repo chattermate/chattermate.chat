@@ -40,8 +40,12 @@ import AgentWorkflowTab from './AgentWorkflowTab.vue'
 import AgentMCPToolsTab from './AgentMCPToolsTab.vue'
 import AgentLeadCaptureTab from './AgentLeadCaptureTab.vue'
 import AgentActionsTab from './actions/AgentActionsTab.vue'
+import TeachablePreview from './train/TeachablePreview.vue'
+import TrainTab from './train/TrainTab.vue'
 import AgentJourneysTab from './journeys/AgentJourneysTab.vue'
 import UpgradeModal from '@/components/common/UpgradeModal.vue'
+import { permissionChecks } from '@/utils/permissions'
+import { IMPROVE_ANSWER } from '@/utils/teachDraft'
 import AgentEditDialog, { type AgentEdit } from './AgentEditDialog.vue'
 import { FEATURE_GATES, type GateKey } from './featureGates'
 import { useFeatureLock } from '@/composables/useFeatureLock'
@@ -216,6 +220,7 @@ const instructionsText = computed({
     }
 })
 
+const canTeach = permissionChecks.canTeachAgents()
 const iframeUrl = computed(() => {
     if (!widget.value?.id) return ''
     return `${baseUrl.value}/widgets/${widget.value.id}/frame`
@@ -716,7 +721,7 @@ onMounted(async () => {
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && (['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
+    } else if (tab && (['agent', 'preview', 'train', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
         || (tab === 'live-sessions' && hasEnterpriseModule))) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
@@ -923,6 +928,14 @@ onMounted(async () => {
                         >
                             Test & Preview
                         </button>
+                        <!-- Right after testing it: an answer that isn't right is fixed here -->
+                        <button
+                            class="tab-button"
+                            :class="{ 'active': activeTab === 'train' }"
+                            @click="switchTab('train')"
+                        >
+                            Train your AI
+                        </button>
                         <!-- The install code: its own tab right after trying it, so
                              nobody has to hunt for it among the settings -->
                         <button
@@ -1042,6 +1055,9 @@ onMounted(async () => {
                                     <p class="section-description">
                                         This is how your chat widget will appear to users. The preview shows the exact interface they will interact with.
                                     </p>
+                                    <p v-if="canTeach && !agentData.require_token_auth" class="section-description">
+                                        Not the right answer? Click “{{ IMPROVE_ANSWER }}” under it. Your visitors don't see that button.
+                                    </p>
                                 </div>
                                 <div class="preview-wrapper" :style="previewWrapperStyles">
                                     <!-- Token auth required notice -->
@@ -1061,14 +1077,7 @@ onMounted(async () => {
                                         </p>
                                     </div>
                                     <!-- Normal preview iframe -->
-                                    <iframe
-                                        v-else-if="widget?.id"
-                                        :src="iframeUrl"
-                                        class="widget-preview"
-                                        frameborder="0"
-                                        title="Widget Preview"
-                                        allow="clipboard-write *"
-                                    ></iframe>
+                                    <TeachablePreview v-else-if="widget?.id" :agent-id="agentData.id" :frame-url="iframeUrl" />
                                     <div v-else class="loading-preview">
                                         Loading widget preview...
                                     </div>
@@ -1137,6 +1146,11 @@ onMounted(async () => {
                             <AgentMCPToolsTab
                                 :agent-id="agentData.id"
                             />
+                        </div>
+
+                        <!-- Train your AI Tab -->
+                        <div v-if="activeTab === 'train'" class="tab-content">
+                            <TrainTab :agent-id="agentData.id" @test="switchTab('preview')" />
                         </div>
 
                         <!-- Actions Tab -->
@@ -2246,16 +2260,6 @@ input:checked + .slider:before {
     justify-content: center;
 }
 
-.widget-preview {
-    width: 100%;
-    max-width: 384px;
-    height: 560px;
-    border: none;
-    background: none;
-    border-radius: var(--radius-lg);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
-}
-
 .preview-container {
     display: flex;
     flex-direction: row;
@@ -3066,6 +3070,29 @@ input:checked + .slider:before {
 
 /* Past phone width the tabs wrap instead of scrolling: the scrollbar is hidden,
    so tabs past the edge (Widget, Advanced) could not be found with a mouse */
+/* Phones: the description above the preview, which takes the full width */
+@media (max-width: 768px) {
+    .preview-container {
+        flex-direction: column;
+        width: 100%;
+        box-sizing: border-box;
+        align-items: center;
+        gap: var(--space-md);
+        padding: var(--space-md);
+    }
+
+    .preview-header {
+        flex: none;
+        max-width: 100%;
+    }
+
+    .preview-wrapper {
+        /* The inline previewWrapperStyles set 500px for the "Ask anything" style */
+        min-width: 0 !important;
+        padding: 0;
+    }
+}
+
 @media (min-width: 769px) {
     .tabs-navigation.horizontal {
         flex-wrap: wrap;

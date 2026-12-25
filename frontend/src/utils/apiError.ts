@@ -33,6 +33,8 @@ export function apiErrorMessage(error: any, fallback: string): string {
     // Pydantic prefixes a validator's own message with "Value error, "
     if (msg) return msg.replace(/^Value error, /, '')
   }
+  // { code, message }: a refusal the page may act on
+  if (typeof detail?.message === 'string' && detail.message) return detail.message
   if (typeof data?.message === 'string' && data.message) return data.message
   return fallback
 }

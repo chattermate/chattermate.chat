@@ -196,12 +196,15 @@ function draftOf(question: string | null, answer: string | null): FaqDraft | nul
 }
 
 /**
- * The team's latest full answer from \`index\` on: each time they reply (until
- * the customer writes again) is a candidate, and the last one worth publishing
- * wins. A holding reply ("looking into it now") then the real answer gives the
- * real answer.
+ * A help center draft from the conversation: from the handover (\`index\` =
+ * handoverIndex), the team's latest full answer and the question it answers,
+ * the customer's last one before that reply. Null until the team has answered.
+ *
+ * Each time they reply (until the customer writes again) is a candidate, and
+ * the last one worth publishing wins. A holding reply ("looking into it now")
+ * then the real answer gives the real answer.
  */
-function latestTeamDraft(messages: Draftable[], index: number): FaqDraft | null {
+export function knowledgeDraft(messages: Draftable[], index: number): FaqDraft | null {
   let found: FaqDraft | null = null
   for (let at = firstTeamReply(messages, index); at < messages.length;) {
     found = draftOf(questionAt(messages, at), teamAnswerFrom(messages, at)) ?? found
@@ -210,18 +213,4 @@ function latestTeamDraft(messages: Draftable[], index: number): FaqDraft | null 
     at = firstTeamReply(messages, next)
   }
   return found
-}
-
-/**
- * A help center draft from the conversation, or null when it doesn't hold
- * enough to be worth one:
- * - 'team': from the handover (\`index\` = handoverIndex), the team's latest full
- *   answer and the question it answers: the customer's last one before that
- *   reply, asked before the handover or after it. Nothing until the team has
- *   answered.
- * - 'this': for the AI answer at \`index\`, its question and that answer, to correct.
- */
-export function knowledgeDraft(messages: Draftable[], index: number, source: 'team' | 'this'): FaqDraft | null {
-  if (source === 'team') return latestTeamDraft(messages, index)
-  return draftOf(questionAt(messages, index), messages[index]?.message?.trim() ?? null)
 }

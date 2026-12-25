@@ -321,4 +321,12 @@ describe('frame-session', () => {
       expect(session.isHosted()).toBe(false)
     })
   })
+
+  it("offers to improve answers only when the dashboard's preview asks", async () => {
+    expect((await loadFrame({ query: '?teach=1&cm_hop=1' })).previewTeaches()).toBe(true)
+    expect((await loadFrame({ query: '' })).previewTeaches()).toBe(false)
+    // Opened on its own, there is no dashboard to answer
+    Object.defineProperty(window, 'parent', { value: window, configurable: true })
+    expect((await loadFrame({ query: '?teach=1', framed: false })).previewTeaches()).toBe(false)
+  })
 })

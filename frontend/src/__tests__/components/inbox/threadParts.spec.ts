@@ -246,7 +246,7 @@ describe('ThreadMessage', () => {
         customerName: 'Maya Richter',
         agentName: 'Shop assistant',
         currentUserId: 'me',
-        correctionLink: '/faq?question=Hi',
+        improvable: true,
         downloadUrl: (u: string) => u,
         fileSize: () => '1 KB',
         ...props,
@@ -266,13 +266,16 @@ describe('ThreadMessage', () => {
     const wrapper = mountMessage({})
     expect(wrapper.find('.message').classes()).toEqual(expect.arrayContaining(['customer', 'user']))
     expect(wrapper.find('.avatar').text()).toBe('MR')
-    expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Improve this answer')
   })
 
-  it('the AI labelled as such, with a way to correct its answer', () => {
+  it('the AI labelled as such, with a way to improve its answer', async () => {
     const wrapper = mountMessage({ message_type: 'bot' })
     expect(wrapper.find('.ai-who').text()).toBe('Shop assistant · AI')
-    expect(wrapper.findComponent(RouterLinkStub).text()).toBe('Correct this answer')
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Improve this answer')!
+    await button.trigger('click')
+    expect(wrapper.emitted('improve')).toHaveLength(1)
+    expect(mountMessage({ message_type: 'bot' }, { improvable: false }).text()).not.toContain('Improve this answer')
   })
 
   it('a reply from the team: You for yours, their name for a teammate', () => {

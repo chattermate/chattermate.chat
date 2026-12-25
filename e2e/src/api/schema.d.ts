@@ -3728,6 +3728,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/{agent_id}/taught-answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Taught Answers */
+        get: operations["list_taught_answers_api_v1_agent__agent_id__taught_answers_get"];
+        put?: never;
+        /** Teach Answer */
+        post: operations["teach_answer_api_v1_agent__agent_id__taught_answers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/{agent_id}/taught-answers/{answer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Taught Answer */
+        delete: operations["delete_taught_answer_api_v1_agent__agent_id__taught_answers__answer_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Taught Answer */
+        patch: operations["change_taught_answer_api_v1_agent__agent_id__taught_answers__answer_id__patch"];
+        trace?: never;
+    };
     "/api/v1/agent/{agent_id}/actions": {
         parameters: {
             query?: never;
@@ -10714,6 +10750,84 @@ export interface components {
             done_when: components["schemas"]["Condition"][];
             then?: components["schemas"]["Then"];
             nudge?: components["schemas"]["Nudge"] | null;
+        };
+        /** TaughtAnswerCreate */
+        TaughtAnswerCreate: {
+            /** Question */
+            question: string;
+            /** Answer */
+            answer: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /**
+         * TaughtAnswerLimits
+         * @description What the page counts against, so it never repeats these numbers.
+         */
+        TaughtAnswerLimits: {
+            /**
+             * Question Chars
+             * @default 300
+             */
+            question_chars: number;
+            /**
+             * Answer Chars
+             * @default 2000
+             */
+            answer_chars: number;
+            /**
+             * Answers
+             * @default 100
+             */
+            answers: number;
+            /**
+             * Total Chars
+             * @default 8000
+             */
+            total_chars: number;
+        };
+        /** TaughtAnswerList */
+        TaughtAnswerList: {
+            /** Items */
+            items: components["schemas"]["TaughtAnswerOut"][];
+            limits: components["schemas"]["TaughtAnswerLimits"];
+        };
+        /** TaughtAnswerOut */
+        TaughtAnswerOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Question */
+            question: string;
+            /** Answer */
+            answer: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Version */
+            version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Updated By Name */
+            updated_by_name?: string | null;
+        };
+        /** TaughtAnswerUpdate */
+        TaughtAnswerUpdate: {
+            /** Version */
+            version: number;
+            /** Question */
+            question?: string | null;
+            /** Answer */
+            answer?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
         };
         /** TeamAgentStats */
         TeamAgentStats: {
@@ -19160,6 +19274,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeadCaptureConfigResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_taught_answers_api_v1_agent__agent_id__taught_answers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaughtAnswerList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    teach_answer_api_v1_agent__agent_id__taught_answers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaughtAnswerCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaughtAnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_taught_answer_api_v1_agent__agent_id__taught_answers__answer_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                answer_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_taught_answer_api_v1_agent__agent_id__taught_answers__answer_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_id: string;
+                answer_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaughtAnswerUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaughtAnswerOut"];
                 };
             };
             /** @description Validation Error */

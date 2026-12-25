@@ -76,8 +76,9 @@ class TestTransferToHumanPrompt:
         assert "cannot hand this conversation to a human" in prompt
         # It must say what this is NOT, or the model generalises it
         assert "not a fact about the business or its product" in prompt
-        # and leave the customer somewhere to go
-        assert "open a ticket" in prompt
+        # and leave the customer somewhere to go (a ticket only where the agent has
+        # tickets: test_reach_the_team_prompt.py)
+        assert "help them yourself" in prompt
         # Capability questions are answered from the knowledge base, not the switch
         assert "answer from the knowledge base, not from this setting" in prompt
 

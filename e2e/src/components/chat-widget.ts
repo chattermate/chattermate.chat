@@ -979,6 +979,11 @@ export class ChatWidget {
     return this.page.getByLabel('Items in cart')
   }
 
+  /** The buttons under the agent's answers, by name ("Copy answer"). */
+  answerButtons(name: string): Locator {
+    return this.frame.getByRole('button', { name })
+  }
+
   lastAgentMessage(): Locator {
     return this.agentMessages.last()
   }
