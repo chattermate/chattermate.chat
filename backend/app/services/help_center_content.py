@@ -89,7 +89,9 @@ def _to_html(text: str, extra_extensions: Iterable[Extension] = ()) -> str:
     if not _is_tangled(text):
         try:
             return _markdown.markdown(text, extensions=[*_MD_EXTENSIONS, *extra_extensions], output_format="html")
-        except RecursionError:  # nested in a way _nesting doesn't know
+        # Nested in a way _nesting doesn't know, or an abbreviation taken back
+        # that was never given ("*[x]: ''")
+        except (RecursionError, KeyError):
             pass
     typed = escape(text, quote=False).replace("\n", "<br>\n")
     return f"<p>{typed}</p>"

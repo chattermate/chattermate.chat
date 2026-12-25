@@ -123,7 +123,7 @@ def _nested_list(levels: int) -> str:
 @pytest.mark.parametrize("tangle", [
     "[" * 20_000, "![" * 10_000, "[a](" * 5_000, "`" * 20_000,
     "".join("`" * n + "a" for n in range(1, 200)), "- " * 10_000 + "x",
-    ">" * 51 + "x", "> " * 51 + "x", "1. " * 51 + "x", "> - " * 26 + "x", "-     " * 51 + "x",
+    ">" * 51 + "x", "> " * 51 + "x", "1. " * 51 + "x", "> - " * 26 + "x", "*[x]: ''", "-     " * 51 + "x",
     _nested_list(51), "\n".join("\t" * depth + "* x" for depth in range(51)),
 ])
 def test_text_the_parser_would_choke_on_is_shown_as_typed(tangle):

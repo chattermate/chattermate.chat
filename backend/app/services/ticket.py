@@ -907,11 +907,9 @@ class TicketService:
 
     def _scrub_for_customer(self, ticket: Ticket, message: str) -> str:
         """Redact identifiers that aren't the recipient's own before delivery."""
-        from app.services.ticket_privacy import scrub_outbound
+        from app.services.ticket_privacy import own_identifiers, scrub_outbound
 
-        customer = ticket.customer
-        owned = (customer.email, customer.phone) if customer else ()
-        scrubbed = scrub_outbound(message, owned)
+        scrubbed = scrub_outbound(message, own_identifiers(ticket.customer))
         if scrubbed != message:
             logger.warning(
                 f"Third-party identifiers redacted from an outbound message on "
