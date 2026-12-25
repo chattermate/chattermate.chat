@@ -8,6 +8,8 @@ import { createWidget } from '../api/widgets'
 import { ChatWidget } from '../components/chat-widget'
 import { Sidebar } from '../components/sidebar'
 import { PushNotices, putOffFirstAsk } from '../components/push-notices'
+import { UpdatePrompt } from '../components/update-prompt'
+import { AppReleases } from '../support/app-releases'
 import { PushDevice } from '../support/push-device'
 import { FakeExternals } from '../fakes/externals'
 import { FakeLlm, scenarioMarker, type ScriptedAgent } from '../fakes/llm'
@@ -138,6 +140,10 @@ interface TestFixtures {
   pushNotices: PushNotices
   /** This browser's notification permission, prompt answer and (stand-in) FCM. */
   pushDevice: PushDevice
+  /** The "new version available" toast and its progress. */
+  updatePrompt: UpdatePrompt
+  /** Deploys of the dashboard, as this browser sees them. */
+  appReleases: AppReleases
   aiConfigPage: AiConfigPage
   agentsPage: AgentsPage
   /** The agent editor's Actions tab. */
@@ -310,6 +316,13 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     const device = new PushDevice(page)
     await device.install()
     await use(device)
+  },
+  updatePrompt: async ({ page }, use) => use(new UpdatePrompt(page)),
+  appReleases: async ({ page }, use) => {
+    const releases = new AppReleases(page)
+    await releases.start()
+    await use(releases)
+    await releases.stop()
   },
   aiConfigPage: async ({ page }, use) => use(new AiConfigPage(page)),
   agentsPage: async ({ page }, use) => use(new AgentsPage(page)),
