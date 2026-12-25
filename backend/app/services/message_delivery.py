@@ -29,6 +29,7 @@ from app.channels.interactive import (
     DEFAULT_CHOICES_BODY, to_text_fallback, validate_interactive,
 )
 from app.channels.interactive_limits import InteractiveLimits
+from app.channels.send_failures import most_specific_code
 from app.channels.sent_choices import SENT_CHOICES_ATTRIBUTE, encode_sent_choices
 from app.models.channels import ChannelAccount, ChannelConversation
 from app.models.session_to_agent import SessionToAgent
@@ -179,7 +180,7 @@ def _failed(channel: str, session_id: str, result: SendResult) -> DeliveryResult
     logger.error(f"Failed delivering to {channel} session {session_id}: {result.error}")
     return DeliveryResult(ok=False, reason=result.error or 'send_failed',
                           can_template=result.can_template,
-                          error_code=str(result.error_code) if result.error_code is not None else None,
+                          error_code=most_specific_code(result.error_code, result.error_subcode),
                           auth_failed=result.auth_failed)
 
 
