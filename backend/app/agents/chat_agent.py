@@ -53,7 +53,7 @@ from app.agents.structured_output import (
 )
 from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
-from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
+from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules, when_to_hand_over
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.lead_ask import (
     LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS, place_lead_question)
@@ -722,6 +722,8 @@ class ChatAgent(ChatAgentMCPMixin):
             honest_about_team = settings.AGENT_OFFER_TEAM_ONLY_IF_REACHABLE and not custom_system_prompt
             can_hand_over = self._can_reach_a_person() if honest_about_team else self.transfer_to_human
             can_open_ticket = self._can_open_ticket()
+            # A workflow step keeps the old rule too
+            answer_before_handover = settings.AGENT_ANSWER_BEFORE_HANDOVER and not custom_system_prompt
 
             # Add concise response instruction for better performance
             accuracy_rules = """
@@ -750,17 +752,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             
             # Add transfer instructions if enabled
             if can_hand_over:
-                system_message += """
-                You have the ability to transfer this conversation to a human agent if needed. You should transfer the conversation if:
-                1. You are unable to answer the customer's question or solve their problem
-                2. The customer explicitly asks to speak to a human
-                3. The customer is expressing frustration with your responses
-                4. The customer's request requires human judgment or decision-making
-                5. The customer's issue is complex and would benefit from human expertise
-                6. The customer needs to perform an action that you cannot assist with
-                
-                To transfer to a human, set transfer_to_human to true in your response and provide a transfer_reason and transfer_description.
-                """
+                system_message += when_to_hand_over(answer_before_handover)
             elif honest_about_team:
                 system_message += handover_off_rule(can_open_ticket, self._lead_pending())
             else:
@@ -1038,7 +1030,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # Settles the overlap between the lists above, so it comes after them
             if can_reach_a_person and (self.tools or host_action_functions):
                 changes_orders = any(extra.changes_orders for extra in getattr(self, 'extra_toolkits', []))
-                system_message += "\n\n" + tools_or_person_rules(changes_orders)
+                system_message += "\n\n" + tools_or_person_rules(changes_orders, answer_before_handover)
         else:
             system_message = [
                 "You are a helpful customer service agent.",

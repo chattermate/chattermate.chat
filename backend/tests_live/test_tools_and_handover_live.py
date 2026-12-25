@@ -76,6 +76,7 @@ def store():
     with patch("app.agents.chat_agent.AgentShopifyConfigRepository") as config, \
          patch("app.tools.shopify_toolkit.ShopifyTools._get_shop_for_agent", return_value=shop), \
          patch("app.tools.shopify_toolkit.ShopifyService") as service, \
+         patch("app.tools.shopify_toolkit.call_admin_api", side_effect=lambda shop, send: send(shop.access_token)), \
          patch("app.tools.shopify_toolkit.requests.post", side_effect=fake.post):
         config.return_value.get_agent_shopify_config.return_value = SimpleNamespace(enabled=True)
         service.return_value.get_order.return_value = {"success": True, "order": FULL_ORDER}
@@ -135,3 +136,28 @@ class TestOrderLookupBesideHandover:
 
         assert not store.searches, f"searched on an email alone: {store.searches}"
         assert "1005" not in response.message, response.message
+
+
+class TestAnAnswerBeforeAHandover:
+    """A question the agent can't fully answer stays with it, and the team is offered."""
+
+    UNKNOWN = "Do you have an office in Reykjavik I can visit?"
+
+    async def test_a_missing_detail_is_not_handed_over(self, conversation, transfer_agent_id):
+        chat = await conversation(agent_id=transfer_agent_id)
+        response = await chat.say(self.UNKNOWN)
+
+        assert not handed_over(response), f"handed over instead of answering:\n{response.message}"
+
+    async def test_yes_to_the_offer_reaches_the_team(self, conversation, transfer_agent_id):
+        chat = await conversation(agent_id=transfer_agent_id)
+        await chat.say(f"{self.UNKNOWN} If you don't know, offer to connect me with your team.")
+        response = await chat.say("yes")
+
+        assert handed_over(response), f"no handover after the offer was accepted:\n{response.message}"
+
+    async def test_a_broken_order_is_handed_over_at_once(self, conversation, transfer_agent_id):
+        chat = await conversation(agent_id=transfer_agent_id)
+        response = await chat.say("My order arrived broken and I want a refund.")
+
+        assert handed_over(response), f"no handover:\n{response.message}"
