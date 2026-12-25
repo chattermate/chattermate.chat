@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import time
+from html import escape
 
 import pytest
 
@@ -115,15 +116,30 @@ def test_read_time_is_at_least_one_minute():
     assert read_time_minutes("word " * 800) >= 3
 
 
+def _nested_list(levels: int) -> str:
+    return "\n".join("    " * depth + "- x" for depth in range(levels))
+
+
 @pytest.mark.parametrize("tangle", [
     "[" * 20_000, "![" * 10_000, "[a](" * 5_000, "`" * 20_000,
     "".join("`" * n + "a" for n in range(1, 200)), "- " * 10_000 + "x",
+    ">" * 51 + "x", "> " * 51 + "x", "1. " * 51 + "x", "> - " * 26 + "x", "-     " * 51 + "x",
+    _nested_list(51), "\n".join("\t" * depth + "* x" for depth in range(51)),
 ])
 def test_text_the_parser_would_choke_on_is_shown_as_typed(tangle):
     started = time.monotonic()
-    assert render_article_html(tangle + "\n<script>") == f"<p>{tangle}<br>\n&lt;script&gt;</p>"
-    assert to_plain_text(tangle) == tangle.strip()
+    typed = escape(tangle, quote=False).replace("\n", "<br>\n")
+    assert render_article_html(tangle + "\n<script>") == f"<p>{typed}<br>\n&lt;script&gt;</p>"
+    assert to_plain_text(tangle) == " ".join(tangle.split())
     assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("text, tag, times", [
+    (">" * 50 + "x", "<blockquote>", 50), (_nested_list(50), "<ul>", 50), ("- " * 200, "<hr>", 1), ("* " * 200, "<hr>", 1),
+    ("```\n" + " " * 400 + "x\n```", "<code>", 1),
+])
+def test_what_is_not_too_deep_is_still_markdown(text, tag, times):
+    assert render_article_html(text).count(tag) == times
 
 
 def test_many_brackets_and_code_that_close_are_still_markdown():

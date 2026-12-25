@@ -68,6 +68,13 @@ _MAX_BACKTICK_RUN = 20
 _BACKTICK_RUN_RE = re.compile("`{%d}" % (_MAX_BACKTICK_RUN + 1))
 _PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\r?\n")
 _BRACKET_PAIRS = ("[]", "()")
+# Quotes and lists inside one another. The parser goes a call deeper for each, and
+# how many it survives differs between its versions, so it never gets to choose.
+_MAX_NESTING = 50
+_INDENT_PER_LEVEL = 4
+_NESTING_RE = re.compile(r"^([ \t]*)((?:(?:>|(?:[-*+:]|\d+[.)])(?=[ \t]))[ \t]*)+)(.*)$", re.MULTILINE)
+_NESTING_MARK_RE = re.compile(r"[>\-*+:]|\d+")
+_DIVIDER_RE = re.compile(r" {0,3}(?:(?:- {0,2}){3,}|(?:\* {0,2}){3,})")  # "- - -", a line across the page
 
 # Intra-help-center links are stored ROOT-RELATIVE (/a/{slug}, or / for the home)
 # so they survive a move between path mode and a subdomain/custom domain. The
@@ -82,7 +89,7 @@ def _to_html(text: str, extra_extensions: Iterable[Extension] = ()) -> str:
     if not _is_tangled(text):
         try:
             return _markdown.markdown(text, extensions=[*_MD_EXTENSIONS, *extra_extensions], output_format="html")
-        except RecursionError:  # thousands of nested quotes or lists
+        except RecursionError:  # nested in a way _nesting doesn't know
             pass
     typed = escape(text, quote=False).replace("\n", "<br>\n")
     return f"<p>{typed}</p>"
@@ -93,7 +100,15 @@ def _is_tangled(text: str) -> bool:
         paragraph.count(opening) > _MAX_OPEN_BRACKETS
         and _most_open(paragraph, opening, closing) > _MAX_OPEN_BRACKETS
         for paragraph in _PARAGRAPH_END_RE.split(text) for opening, closing in _BRACKET_PAIRS
-    )
+    ) or any(_nesting(line) > _MAX_NESTING for line in _NESTING_RE.finditer(text))
+
+
+def _nesting(line: re.Match) -> int:
+    """How deep the quotes and lists this line starts or continues are."""
+    if _DIVIDER_RE.fullmatch(line.group()):
+        return 0
+    indent, marks, _ = line.groups()
+    return len(indent.expandtabs(_INDENT_PER_LEVEL)) // _INDENT_PER_LEVEL + len(_NESTING_MARK_RE.findall(marks))
 
 
 def _most_open(text: str, opening: str, closing: str) -> int:
