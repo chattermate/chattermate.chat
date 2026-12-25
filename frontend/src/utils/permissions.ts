@@ -68,6 +68,8 @@ export const permissionChecks = {
   // Download conversations as a file: a copy that leaves the product
   canExportChats: () => hasAnyPermission(['export_chats']),
   canManageKnowledge: () => hasAnyPermission(['manage_knowledge']),
+  /** Teach an agent answers: whoever sets it up, or looks after what it knows */
+  canTeachAgents: () => hasAnyPermission(['manage_agents', 'manage_knowledge']),
   canViewKnowledge: () => hasAnyPermission(KNOWLEDGE_PERMISSIONS),
   canViewAnalytics: () => hasAnyPermission(['view_analytics']),
   canViewTickets: () => hasAnyPermission(TICKET_PERMISSIONS),

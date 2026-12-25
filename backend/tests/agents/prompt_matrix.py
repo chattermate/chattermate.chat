@@ -37,6 +37,8 @@ GOLDEN_DIR = Path(__file__).parent / "golden_prompts"
 SWITCHES_OFF = {
     "AGENT_LINKS_DEFER_TO_INSTRUCTIONS": False,
     "AGENT_LEAD_ASK_AFTER_ANSWER": False,
+    "AGENT_LEAD_DEFERS_TO_INSTRUCTIONS": False,
+    "AGENT_OFFER_TEAM_ONLY_IF_REACHABLE": False,
 }
 
 
@@ -74,7 +76,7 @@ CASES = {
 
 
 def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=False,
-                shopify=False, model_type="openai", workflow=False,
+                shopify=False, model_type="openai", workflow=False, mcp_tools=None,
                 instructions=("You are a helpful assistant",)) -> ChatAgent:
     """A ChatAgent with everything external stubbed, to read the prompt it built."""
     agent_data = Mock()
@@ -123,6 +125,7 @@ def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=
             customer_id=CUSTOMER_ID,
             session_id=SESSION_ID,
             custom_system_prompt="You are the billing step of a workflow." if workflow else None,
+            mcp_tools=mcp_tools,
         )
 
 

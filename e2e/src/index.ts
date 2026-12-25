@@ -62,6 +62,7 @@ export { agentSocketOverPolling, agentSocketOverWebSocket, sendOnAgentSocket, si
 export { prepareOrg, type PreparedOrg } from './org-setup'
 export { readOrgState, writeOrgState, storageStatePath, type OrgState } from './org-state'
 export { AgentActionsTab, type ActionForm } from './pages/agent-actions.page'
+export { TrainPage } from './pages/train.page'
 export { AgentCustomizationPage, type CustomizationSection, type LauncherGroup, type LogoFile } from './pages/agent-customization.page'
 export { AgentMcpToolsTab } from './pages/agent-mcp-tools.page'
 export { AgentJourneysTab } from './pages/agent-journeys.page'
