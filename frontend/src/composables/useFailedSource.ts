@@ -18,6 +18,7 @@ import { computed, ref } from 'vue'
 import { knowledgeService } from '@/services/knowledge'
 import { userService } from '@/services/user'
 import { newestFailedWebsite } from '@/composables/useCrawlCheck'
+import { createSharedResource } from '@/utils/sharedResource'
 import type { QueueItem } from '@/types/knowledge'
 
 // Organizations seen to have indexed knowledge: nothing left to report for them until a reload
@@ -35,6 +36,27 @@ const readDismissed = (): number[] => {
   }
 }
 
+const failedSource = createSharedResource<QueueItem | null>(async () => {
+  const orgId = userService.getCurrentUser()?.organization_id
+  // An organization that has learned something does not go back to knowing nothing.
+  if (!orgId || learnedOrgs.has(orgId)) return null
+  try {
+    const indexed = await knowledgeService.getKnowledgeByOrganization(orgId, 1, 1)
+    if ((indexed?.pagination?.total ?? indexed?.knowledge?.length ?? 0) > 0) {
+      learnedOrgs.add(orgId)
+      return null
+    }
+    const queue = await knowledgeService.getOrgQueueItems(orgId)
+    const items = (queue?.queue_items ?? []) as QueueItem[]
+    const crawling = items.some((i) => i.status === 'pending' || i.status === 'processing')
+    return crawling ? null : newestFailedWebsite(items)
+  } catch (err) {
+    // No permission to see knowledge, or the call failed: say nothing.
+    console.error('Failed to check for an unreadable website:', err)
+    return null
+  }
+})
+
 /**
  * The website that failed to read, while the organization has learned nothing.
  *
@@ -44,38 +66,16 @@ const readDismissed = (): number[] => {
  * of them, with the way round it, until a source is indexed or they dismiss it.
  */
 export function useFailedSource() {
-  const failure = ref<QueueItem | null>(null)
+  const failure = failedSource.data
   const dismissedIds = ref<number[]>(readDismissed())
 
   const visible = computed(() => (failure.value && !dismissedIds.value.includes(failure.value.id) ? failure.value : null))
 
-  // Newest call wins: a slow earlier answer must not overwrite a later one.
-  let latest = 0
-
-  const refresh = async () => {
-    const orgId = userService.getCurrentUser()?.organization_id
-    // An organization that has learned something does not go back to knowing nothing.
-    if (!orgId || learnedOrgs.has(orgId)) return
-    const call = ++latest
-    try {
-      const indexed = await knowledgeService.getKnowledgeByOrganization(orgId, 1, 1)
-      if (call !== latest) return
-      if ((indexed?.pagination?.total ?? indexed?.knowledge?.length ?? 0) > 0) {
-        learnedOrgs.add(orgId)
-        failure.value = null
-        return
-      }
-      const queue = await knowledgeService.getOrgQueueItems(orgId)
-      if (call !== latest) return
-      const items = (queue?.queue_items ?? []) as QueueItem[]
-      const crawling = items.some((i) => i.status === 'pending' || i.status === 'processing')
-      failure.value = crawling ? null : newestFailedWebsite(items)
-    } catch (err) {
-      // No permission to see knowledge, or the call failed: say nothing.
-      if (call === latest) failure.value = null
-      console.error('Failed to check for an unreadable website:', err)
-    }
-  }
+  /**
+   * On opening a page. A failure on screen is always checked again, since they
+   * may have just replaced or removed that source; "nothing to report" is reused.
+   */
+  const refreshOnPageOpen = () => (visible.value ? failedSource.refresh() : failedSource.refreshIfStale())
 
   const dismiss = () => {
     if (!failure.value) return
@@ -88,5 +88,5 @@ export function useFailedSource() {
     }
   }
 
-  return { failure: visible, refresh, dismiss }
+  return { failure: visible, refresh: failedSource.refresh, refreshOnPageOpen, dismiss }
 }
