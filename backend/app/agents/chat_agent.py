@@ -72,6 +72,7 @@ from app.utils.guardrail_runtime import BLOCK_REPLY, Surface, check_inbound, che
 from app.services.chat_notifications import WAITING_CHAT_TITLE
 from app.services.handover_team import handover_people, staffed_groups
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
+from app.services.notice_language import in_customer_language
 from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from datetime import datetime
 from app.repositories.jira import JiraRepository
@@ -1901,7 +1902,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             response_content.transfer_description = None
             # A handover may come with no words of its own
             if not response_content.message and getattr(self, 'waiting_for_team', False):
-                response_content.message = QUEUED_FOR_HUMAN_NOTICE
+                response_content.message = in_customer_language(db, session_id, QUEUED_FOR_HUMAN_NOTICE)
 
         # Store AI response with all attributes
         attributes = {

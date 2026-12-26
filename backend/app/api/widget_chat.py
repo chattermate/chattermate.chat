@@ -98,6 +98,7 @@ from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.turn_context import TurnInput, with_turn_context
 from app.services.turn_context import collect as collect_turn_context
 from app.services.reply_limits import refusal_for, refuse_over_reply_limit
+from app.services.notice_language import in_customer_language
 from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
@@ -806,7 +807,7 @@ async def handle_widget_chat(sid, data):
             else:
                 # No team chosen for this agent: the chat is queued and shows in
                 # the inbox as waiting, so say that without asking the model.
-                availability_response = {"message": QUEUED_FOR_HUMAN_NOTICE}
+                availability_response = {"message": in_customer_language(db, session_id, QUEUED_FOR_HUMAN_NOTICE)}
                 # A canned line: no model wrote it, so it doesn't count as a reply
                 queued_notice_source = {"source": MessageSource.SYSTEM.value}
 

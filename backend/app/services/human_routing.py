@@ -28,6 +28,7 @@ from app.services.chat_notifications import WAITING_CHAT_TITLE, waiting_chat_rec
 from app.services.visitor_payload import SYSTEM_NOTICE_KEY
 from app.services.delivery_failures import report_delivery_failure
 from app.services.message_delivery import deliver_to_customer
+from app.services.notice_language import in_customer_language
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
 from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE
 
@@ -57,10 +58,12 @@ async def notify_customer(
     Best-effort: a failed notice must never fail the action that triggered it.
     Skips the widget by default, which renders handover state in its own UI —
     pass channels_only=False for a message the visitor should actually read.
+    One of our own lines goes out in the customer's language where we have it.
     """
     if channels_only and is_widget_channel(getattr(session, 'channel', None)):
         return
     try:
+        message = in_customer_language(db, session.session_id, message)
         stored = ChatRepository(db).create_message({
             'message': message,
             'message_type': 'agent' if user_id else 'bot',
