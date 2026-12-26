@@ -334,7 +334,7 @@ async def widget_connect(sid, environ, auth):
     db = None
     try:
        
-        logger.info(f"Widget client connected: {auth}")
+        logger.info(f"Widget client connecting: {sid}")
         # Authenticate using conversation token from Authorization header
         widget_id, org_id, customer_id, conversation_token = await authenticate_socket_conversation_token(sid, auth)
         
@@ -2098,7 +2098,7 @@ async def handle_form_submission(sid, data):
             
             if validation_errors:
                 error_message = "; ".join(validation_errors)
-                logger.error(f"Form validation failed: {error_message}")
+                logger.error(f"Form validation failed: {len(validation_errors)} field(s)")
                 await sio.emit('error', {
                     'error': error_message,
                     'type': 'validation_error'
@@ -2156,12 +2156,11 @@ async def handle_form_submission(sid, data):
                             existing_customer = customer_repo.get_customer_by_email(submitted_email, org_id)
                             if not existing_customer:
                                 # Update customer email
-                                old_email = customer.email
                                 customer.email = submitted_email
                                 db.commit()
-                                logger.info(f"Updated customer {customer_id} email from {old_email} to {submitted_email}")
+                                logger.info(f"Updated customer {customer_id} email from a form")
                             else:
-                                logger.warning(f"Email {submitted_email} already exists for another customer, skipping update")
+                                logger.warning(f"The email given by customer {customer_id} belongs to another customer, skipping update")
                         except Exception as e:
                             logger.error(f"Failed to update customer email: {str(e)}")
                             db.rollback()

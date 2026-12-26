@@ -78,6 +78,7 @@ from datetime import datetime
 from app.repositories.jira import JiraRepository
 from app.tools.jira_toolkit import JiraTools
 from app.tools.shopify_toolkit import ShopifyTools
+from app.utils.log_safety import error_outline, error_trace, provider_error
 from app.utils.response_parser import GENERIC_ERROR_MESSAGE, parse_response_content
 from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
 from app.repositories.taught_answer import TaughtAnswerRepository
@@ -211,13 +212,13 @@ def _build_chat_response_from_capture(capture: dict,
         # Drop only the fields that failed (e.g. a reason outside the enum), so
         # one bad value doesn't cost the turn its transfer or end_chat.
         bad = {err["loc"][0] for err in e.errors() if err.get("loc")}
-        logger.warning(f"json-tool args failed validation; dropping {sorted(map(str, bad))}: {e}")
+        logger.warning(f"json-tool args failed validation; dropping {sorted(map(str, bad))}: {error_outline(e)}")
         try:
             return model(**{k: v for k, v in cleaned.items() if k not in bad})
         except Exception as e2:
-            logger.error(f"Groq json-tool args failed ChatResponse validation: {e2}; args={cleaned}")
+            logger.error(f"Groq json-tool args failed ChatResponse validation: {error_outline(e2)}; fields={sorted(cleaned)}")
     except Exception as e:
-        logger.error(f"Groq json-tool args failed ChatResponse validation: {e}; args={cleaned}")
+        logger.error(f"Groq json-tool args failed ChatResponse validation: {error_outline(e)}; fields={sorted(cleaned)}")
     return ChatResponse(message=str(cleaned.get("message") or "").strip() or "No response generated")
 
 
@@ -1168,7 +1169,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         draft = _salvage_groq_answer_text(response)
         if is_field_residue(recovered.message, _GROQ_JSON_TOOL_SCHEMA):
             # The model began writing the tool call as text ("transfer_to_human:")
-            logger.warning(f"json-tool path: the reply was only field names ({recovered.message!r}); not shown")
+            logger.warning("json-tool path: the reply was only field names; not shown")
             recovered.message = _EMPTY_TURN_FALLBACK
         visitor_message = last_visitor_message(response)
         if not draft or not visitor_message:
@@ -1342,8 +1343,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return response_content
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Chat agent error: {str(e)}")
+            logger.error(f"Chat agent error: {provider_error(e)}\n{error_trace(e)}")
             error_message = GENERIC_ERROR_MESSAGE
             
             # Create error response without storing
@@ -1981,8 +1981,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
     def _error_turn(self, e: Exception, session_id: str, org_id: str, agent_id: str, customer_id: str) -> ChatResponse:
         """The reply when a turn fails: logged, stored and returned."""
-        traceback.print_exc()
-        logger.error(f"Chat agent error: {str(e)}")
+        logger.error(f"Chat agent error: {provider_error(e)}\n{error_trace(e)}")
         error_message = GENERIC_ERROR_MESSAGE
         
         # Create error response

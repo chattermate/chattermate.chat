@@ -1053,7 +1053,7 @@ class WorkflowExecutionService:
             "checked_text": text_to_check[:100] + "..." if len(text_to_check) > 100 else text_to_check
         }
         
-        logger.info(f"Guardrails node {node.id} - Passed: {passed}, Results: {results}")
+        logger.info(f"Guardrails node {node.id} - Passed: {passed}")
         
         # Find connections - guardrails nodes can have two outputs: "pass" and "fail"
         pass_node_id = None
@@ -1284,7 +1284,6 @@ class WorkflowExecutionService:
         """Update session with new workflow state"""
         try:
             logger.info(f"Updating session {session_id} with next_node_id: {next_node_id}")
-            logger.info(f"Updating session {session_id} with workflow_state: {workflow_state}")
             
             success = self.session_repo.update_workflow_state(session_id, next_node_id, workflow_state)
             if success:

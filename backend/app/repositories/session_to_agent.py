@@ -328,22 +328,19 @@ class SessionToAgentRepository:
                 logger.error(f"Session {session_id} not found for update")
                 return False
             
-            logger.info(f"Updating session {session_id} with data: {data}")
+            logger.info(f"Updating session {session_id} fields: {sorted(data)}")
             
             # Direct assignment instead of setattr for better SQLAlchemy JSON handling
             if 'workflow_state' in data:
                 session.workflow_state = data['workflow_state']
-                logger.info(f"Set workflow_state = {data['workflow_state']}")
                 
             if 'current_node_id' in data:
                 session.current_node_id = data['current_node_id']
-                logger.info(f"Set current_node_id = {data['current_node_id']}")
                 
             # Handle other fields with setattr
             for key, value in data.items():
                 if key not in ['workflow_state', 'current_node_id']:
                     setattr(session, key, value)
-                    logger.info(f"Set {key} = {value}")
             
             # Mark the session as dirty to ensure SQLAlchemy tracks the changes
             self.db.flush()
@@ -351,7 +348,6 @@ class SessionToAgentRepository:
             
             # Verify the update by refreshing from database
             self.db.refresh(session)
-            logger.info(f"Session after update - workflow_state: {session.workflow_state}")
             logger.info(f"Session after update - current_node_id: {session.current_node_id}")
             
             return True
@@ -456,7 +452,6 @@ class SessionToAgentRepository:
             
             logger.info(f"Updating workflow state for session {session_id}")
             logger.info(f"Setting current_node_id to: {current_node_id}")
-            logger.info(f"Setting workflow_state to: {workflow_state}")
             
             # Update fields
             session.current_node_id = current_node_id
@@ -472,7 +467,6 @@ class SessionToAgentRepository:
             
             # Verify the update
             logger.info(f"Verified - current_node_id: {session.current_node_id}")
-            logger.info(f"Verified - workflow_state: {session.workflow_state}")
             
             return True
         except Exception as e:

@@ -219,7 +219,6 @@ class WorkflowChatService:
     async def _handle_form_display(self, workflow_result, session_id: str, sio, namespace: str):
         """Handle form display for form nodes"""
         
-        logger.info(f"Form data detected: {workflow_result.form_data}")
         logger.info("Emitting display_form event")
         
         # Emit form display to client
