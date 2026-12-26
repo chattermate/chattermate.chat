@@ -66,7 +66,6 @@ from app.services.widget_presence import PRESENCE_EVENT, presence_room, widget_p
 from app.services.contact_capture import retain_unstored_email
 from app.services.human_routing import (
     HUMAN_ONLY_ACK,
-    QUEUED_FOR_HUMAN_NOTICE,
     notify_customer,
 )
 from app.services.host_action_runtime import (
@@ -97,7 +96,9 @@ from app.services.message_about import about_attributes, message_for_agent, name
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.turn_context import TurnInput, with_turn_context
 from app.services.turn_context import collect as collect_turn_context
-from app.services.reply_limits import refuse_over_reply_limit
+from app.services.reply_limits import refusal_for, refuse_over_reply_limit
+from app.services.notice_language import in_customer_language
+from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
 from app.services.takeover_notice import takeover_notice
@@ -314,7 +315,7 @@ async def widget_connect(sid, environ, auth):
     db = None
     try:
        
-        logger.info(f"Widget client connected: {auth}")
+        logger.info(f"Widget client connecting: {sid}")
         # Authenticate using conversation token from Authorization header
         widget_id, org_id, customer_id, conversation_token = await authenticate_socket_conversation_token(sid, auth)
         
@@ -655,6 +656,11 @@ async def handle_widget_chat(sid, data):
         plan_allows = (active_session.user_id is not None
                        or plan_allows_ai(db, org_id, session['ai_config'].model_type))
         ai_replies_enabled = agent_uses_ai and plan_allows
+        # Handed over by the AI, nobody on it yet: it answers on meanwhile. Not a
+        # file, which is for the team, nor past the agent's reply limits: those
+        # still reach the team below
+        ai_fills_the_wait = (ai_replies_enabled and ai_answers_while_waiting(active_session)
+                             and not uploaded_files and await refusal_for(session) is None)
 
         # Check if agent uses workflow and no human agent has taken over. A plan
         # without workflows falls through to the normal AI agent below.
@@ -683,7 +689,8 @@ async def handle_widget_chat(sid, data):
             # below), so it asks for the visitor's contact details too (#536), and
             # from the agent that stored it, so it carries the live handover card.
             chat_agent = workflow_chat_service.reply_agent
-        elif ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None: # open and user has not taken over
+        elif ai_fills_the_wait or (ai_replies_enabled and active_session.status == SessionStatus.OPEN
+                                   and active_session.user_id is None):  # open and user has not taken over
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.
             if waiting_on_page(db, session_id):
@@ -695,7 +702,7 @@ async def handle_widget_chat(sid, data):
             # A reply whose action got no answer in time is finished first, so
             # the visitor hears what wasn't done before this one is answered
             await finish_expired_turn(sid, session, db)
-            if await refuse_over_reply_limit(sio, sid, session, session_id):
+            if not ai_fills_the_wait and await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
             # One reply at a time: one the page asked for (an app event) finishes first
             await wait_for_reply(session_id, settings.HOST_EVENT_REPLY_MAX_WAIT_S)
@@ -732,10 +739,12 @@ async def handle_widget_chat(sid, data):
                         message_for_model=message_for_model)
                 finally:
                     await chat_agent.safe_cleanup_mcp_tools()
+            if ai_fills_the_wait:
+                waiting_message = ChatRepository(db).get_message(chat_agent.last_user_message_id)
             if isinstance(response, PausedTurn):
                 # The page runs the action; the reply follows its answer.
                 await start_paused_turn(sid, session, response, host_actions, db)
-                return
+                response = None
         # An Offline agent's queued chat gets the offline message below instead
         elif (plan_allows and active_session.status == SessionStatus.TRANSFERRED
               and active_session.user_id is None and not should_tell_offline(agent, active_session)):
@@ -777,12 +786,9 @@ async def handle_widget_chat(sid, data):
                     session_id=session_id
                 )
             else:
-                # No group queue configured. The availability agent apologises
-                # that it is "unable to transfer the chat", which is untrue
-                # here — the chat is queued and shows in the inbox as waiting.
-                # Only reachable now that a chat can be queued without a group:
-                # human-only agents, and Hand to my team.
-                availability_response = {"message": QUEUED_FOR_HUMAN_NOTICE}
+                # No team chosen for this agent: the chat is queued and shows in
+                # the inbox as waiting, so say that without asking the model.
+                availability_response = {"message": in_customer_language(db, session_id, QUEUED_FOR_HUMAN_NOTICE)}
                 # A canned line: no model wrote it, so it doesn't count as a reply
                 queued_notice_source = {"source": MessageSource.SYSTEM.value}
 
@@ -2073,7 +2079,7 @@ async def handle_form_submission(sid, data):
             
             if validation_errors:
                 error_message = "; ".join(validation_errors)
-                logger.error(f"Form validation failed: {error_message}")
+                logger.error(f"Form validation failed: {len(validation_errors)} field(s)")
                 await sio.emit('error', {
                     'error': error_message,
                     'type': 'validation_error'
@@ -2131,12 +2137,11 @@ async def handle_form_submission(sid, data):
                             existing_customer = customer_repo.get_customer_by_email(submitted_email, org_id)
                             if not existing_customer:
                                 # Update customer email
-                                old_email = customer.email
                                 customer.email = submitted_email
                                 db.commit()
-                                logger.info(f"Updated customer {customer_id} email from {old_email} to {submitted_email}")
+                                logger.info(f"Updated customer {customer_id} email from a form")
                             else:
-                                logger.warning(f"Email {submitted_email} already exists for another customer, skipping update")
+                                logger.warning(f"The email given by customer {customer_id} belongs to another customer, skipping update")
                         except Exception as e:
                             logger.error(f"Failed to update customer email: {str(e)}")
                             db.rollback()

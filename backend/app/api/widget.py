@@ -309,7 +309,7 @@ async def get_widget_data(
     db: Session = Depends(get_db)
 ):
     """Get widget data including agent customization"""
-    logger.info(f"Getting widget data for widget_id {widget_id}, email {email}, has_token {bool(authorization)}")
+    logger.info(f"Getting widget data for widget_id {widget_id}, has_email {bool(email)}, has_token {bool(authorization)}")
     # Binds this visitor to a customer: a stored copy would skip that and leave
     # the widget holding the page's anonymous token.
     response.headers["Cache-Control"] = "no-store"

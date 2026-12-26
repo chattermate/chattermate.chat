@@ -356,7 +356,7 @@ class FileUploadService:
             logger.error(f"Error storing an attachment: {str(e)}", exc_info=True)
             raise ValueError(NOT_STORED)
 
-        logger.info(f"Successfully uploaded file: {filename} -> {file_url}")
+        logger.info(f"Stored an attachment: {content_type}, {len(content)} bytes")
         return {
             'file_url': file_url,
             'signed_url': signed_url,

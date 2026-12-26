@@ -182,5 +182,5 @@ async def send_ticket_email(
         await asyncio.to_thread(send_smtp, cfg, message)
         return True
     except Exception as e:
-        logger.error(f"Ticket email to {to_email} failed: {e}")
+        logger.error(f"Ticket email failed for ticket {ticket_id}: {type(e).__name__} {getattr(e, 'smtp_code', '')}")
         return False

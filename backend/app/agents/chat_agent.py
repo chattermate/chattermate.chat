@@ -53,12 +53,15 @@ from app.agents.structured_output import (
 )
 from app.agents.transfer_agent import get_agent_availability_response
 from app.agents.channel_products import with_product_list
-from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules
+from app.agents.handover_prompt import ticket_criteria, tools_or_person_rules, waiting_for_team_rule, when_to_hand_over
 from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, last_visitor_message
 from app.agents.lead_ask import (
     LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS, place_lead_question)
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
-from app.agents.reach_the_team import OFFER_THE_TEAM, handover_off_rule, no_false_promises, offer_without_an_answer
+from app.agents.lead_given import GIVEN_MESSAGES_READ, given_number_note
+from app.agents.reach_the_team import (
+    OFFER_THE_TEAM, TEAM_WILL_CONFIRM, handover_off_rule, no_false_promises, offer_without_an_answer,
+)
 from app.agents.taught_answers_prompt import SEARCH_NOT_NEEDED, taught_answers_prompt
 from app.agents.guardrail_policy import (
     GuardrailContext,
@@ -67,12 +70,16 @@ from app.agents.guardrail_policy import (
     wrap_operator_block,
 )
 from app.utils.guardrail_runtime import BLOCK_REPLY, Surface, check_inbound, check_output
+from app.services.chat_notifications import WAITING_CHAT_TITLE
+from app.services.handover_team import handover_people, staffed_groups
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
-from app.models.user import User, user_groups
+from app.services.notice_language import in_customer_language
+from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from datetime import datetime
 from app.repositories.jira import JiraRepository
 from app.tools.jira_toolkit import JiraTools
 from app.tools.shopify_toolkit import ShopifyTools
+from app.utils.log_safety import error_outline, error_trace, provider_error
 from app.utils.response_parser import GENERIC_ERROR_MESSAGE, parse_response_content
 from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
 from app.repositories.taught_answer import TaughtAnswerRepository
@@ -206,13 +213,13 @@ def _build_chat_response_from_capture(capture: dict,
         # Drop only the fields that failed (e.g. a reason outside the enum), so
         # one bad value doesn't cost the turn its transfer or end_chat.
         bad = {err["loc"][0] for err in e.errors() if err.get("loc")}
-        logger.warning(f"json-tool args failed validation; dropping {sorted(map(str, bad))}: {e}")
+        logger.warning(f"json-tool args failed validation; dropping {sorted(map(str, bad))}: {error_outline(e)}")
         try:
             return model(**{k: v for k, v in cleaned.items() if k not in bad})
         except Exception as e2:
-            logger.error(f"Groq json-tool args failed ChatResponse validation: {e2}; args={cleaned}")
+            logger.error(f"Groq json-tool args failed ChatResponse validation: {error_outline(e2)}; fields={sorted(cleaned)}")
     except Exception as e:
-        logger.error(f"Groq json-tool args failed ChatResponse validation: {e}; args={cleaned}")
+        logger.error(f"Groq json-tool args failed ChatResponse validation: {error_outline(e)}; fields={sorted(cleaned)}")
     return ChatResponse(message=str(cleaned.get("message") or "").strip() or "No response generated")
 
 
@@ -419,10 +426,6 @@ def enrich_shopify_response(response_content: ChatResponse, session_id: str, fal
     return response_content
 
 
-class NoTransferGroup(ValueError):
-    """A handover with no team to route to: the agent has no groups."""
-
-
 class ChatAgent(ChatAgentMCPMixin):
     def __init__(self, api_key: str, model_name: str = DEFAULT_CHATTERMATE_MODEL, model_type: str = "OPENAI", org_id: str = None, agent_id: str = None, customer_id: str = None, session_id: str = None, custom_system_prompt: str = None, transfer_to_human: bool | None = None, mcp_tools: list = None, source: str = None, channel: str = None, extra_context: str = None, base_url: str = None, choice_limits: Optional[InteractiveLimits] = None, host_action_functions: Optional[list] = None, turn_events: Optional[TurnEvents] = None):
         # NOTE: `source` is a knowledge-base document-name filter (see
@@ -432,6 +435,8 @@ class ChatAgent(ChatAgentMCPMixin):
         self.channel = channel or 'web'
         # Row id of the reply the last get_response stored (see get_response)
         self.last_bot_message_id = None
+        # and the customer message it answered
+        self.last_user_message_id = None
         # The handover card state stored on this turn's reply (handover_payload.py)
         self.last_handover = None
         # What this turn's tools did (reply_ui.py), and what the chat UI layer
@@ -486,6 +491,8 @@ class ChatAgent(ChatAgentMCPMixin):
                 self.agent_data = jira_repo.get_agent_with_jira_config(agent_id)
             else:
                 self.agent_data = None
+            # Its own handover, nobody on it yet: it answers on meanwhile
+            self.waiting_for_team = self._waits_for_team(db, session_id)
             
             # Check if Shopify is enabled for this agent while we have the db session
             shopify_config = None
@@ -722,6 +729,8 @@ class ChatAgent(ChatAgentMCPMixin):
             honest_about_team = settings.AGENT_OFFER_TEAM_ONLY_IF_REACHABLE and not custom_system_prompt
             can_hand_over = self._can_reach_a_person() if honest_about_team else self.transfer_to_human
             can_open_ticket = self._can_open_ticket()
+            # A workflow step keeps the old rule too
+            answer_before_handover = settings.AGENT_ANSWER_BEFORE_HANDOVER and not custom_system_prompt
 
             # Add concise response instruction for better performance
             accuracy_rules = """
@@ -738,7 +747,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
 - NEVER make up or guess URLs, domain names, email addresses, phone numbers, prices, plan names, dates, or any other specific detail. Do not "complete" or "correct" a domain or link from memory.
 - Only state a URL, contact detail, price, or fact if it appears in the knowledge base, tool results, or your configuration. Reproduce it exactly as written — do not alter the spelling, domain (e.g. .com vs .club), or path.
 - If you don't have a specific detail from those sources, say you don't have it and offer to connect the visitor with the team, rather than providing a plausible-looking guess."""
-            if honest_about_team and not can_hand_over:
+            if self.waiting_for_team:
+                accuracy_rules = accuracy_rules.replace(OFFER_THE_TEAM, TEAM_WILL_CONFIRM)
+            elif honest_about_team and not can_hand_over:
                 accuracy_rules = accuracy_rules.replace(
                     OFFER_THE_TEAM, offer_without_an_answer(can_open_ticket))
                 # Tools that can arrange something with the team, like a booked call
@@ -749,18 +760,10 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
             
             # Add transfer instructions if enabled
-            if can_hand_over:
-                system_message += """
-                You have the ability to transfer this conversation to a human agent if needed. You should transfer the conversation if:
-                1. You are unable to answer the customer's question or solve their problem
-                2. The customer explicitly asks to speak to a human
-                3. The customer is expressing frustration with your responses
-                4. The customer's request requires human judgment or decision-making
-                5. The customer's issue is complex and would benefit from human expertise
-                6. The customer needs to perform an action that you cannot assist with
-                
-                To transfer to a human, set transfer_to_human to true in your response and provide a transfer_reason and transfer_description.
-                """
+            if self.waiting_for_team:
+                system_message += waiting_for_team_rule()
+            elif can_hand_over:
+                system_message += when_to_hand_over(answer_before_handover)
             elif honest_about_team:
                 system_message += handover_off_rule(can_open_ticket, self._lead_pending())
             else:
@@ -893,9 +896,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
             else:
                 system_message += f"\n{end_chat_without_rating}"
             
-            # Without a group the handover is dropped at the end of the turn, so a
-            # ticket stays the way to reach the team
+            # Where a handover can't happen, a ticket stays the way to reach the team
             can_reach_a_person = self._can_reach_a_person()
+            team_is_reached = can_reach_a_person or self.waiting_for_team
 
             # Add native ticketing instructions when AI ticketing drives the
             # ticket tools (explicit agent Jira config takes precedence below)
@@ -926,7 +929,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                         "customer declines, create the ticket without them."
                     )
                 when_to_ticket = ticket_criteria(
-                    can_reach_a_person,
+                    team_is_reached,
                     "The issue is a technical problem you cannot resolve from the knowledge base",
                     "The user explicitly asks for a ticket or escalation",
                 )
@@ -950,7 +953,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # Add Jira instructions if Jira is enabled (and native ticketing is not)
             elif self.agent_data and self.agent_data.jira_enabled:
                 when_to_ticket = ticket_criteria(
-                    can_reach_a_person,
+                    team_is_reached,
                     "The issue is complex and requires human intervention",
                     "The user explicitly requests to create a ticket",
                 )
@@ -1038,7 +1041,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             # Settles the overlap between the lists above, so it comes after them
             if can_reach_a_person and (self.tools or host_action_functions):
                 changes_orders = any(extra.changes_orders for extra in getattr(self, 'extra_toolkits', []))
-                system_message += "\n\n" + tools_or_person_rules(changes_orders)
+                system_message += "\n\n" + tools_or_person_rules(changes_orders, answer_before_handover)
         else:
             system_message = [
                 "You are a helpful customer service agent.",
@@ -1135,6 +1138,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             response_model = self._response_model
             structured_outputs = True
 
+        self._base_instructions = system_message or ""
         self.agent = Agent(
            name=self.agent_data.name if self.agent_data else "Default Agent",
            session_id=session_id,
@@ -1167,7 +1171,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         draft = _salvage_groq_answer_text(response)
         if is_field_residue(recovered.message, _GROQ_JSON_TOOL_SCHEMA):
             # The model began writing the tool call as text ("transfer_to_human:")
-            logger.warning(f"json-tool path: the reply was only field names ({recovered.message!r}); not shown")
+            logger.warning("json-tool path: the reply was only field names; not shown")
             recovered.message = _EMPTY_TURN_FALLBACK
         visitor_message = last_visitor_message(response)
         if not draft or not visitor_message:
@@ -1207,13 +1211,31 @@ Keep your responses concise and focused. Provide clear, actionable information i
             logger.error(f"Failed to load taught answers: {e}")
             return []
 
+    def _given_number_note(self, session_id: str) -> str:
+        """Reminds the agent of a phone number this visitor already typed."""
+        try:
+            with SessionLocal() as db:
+                return given_number_note(
+                    ChatRepository(db).get_customer_messages(session_id, latest=GIVEN_MESSAGES_READ))
+        except Exception as e:
+            # Worth one repeated question, not a failed reply
+            logger.error(f"Could not read what the visitor already gave: {error_outline(e)}")
+            return ""
+
     def _lead_pending(self) -> bool:
         """Lead capture is on and this visitor's lead isn't recorded yet."""
         return bool(getattr(self, 'lead_capture_enabled', False)
                     and not getattr(self, 'lead_already_captured', False))
 
+    @staticmethod
+    def _waits_for_team(db, session_id) -> bool:
+        session = SessionToAgentRepository(db).get_session(session_id) if session_id else None
+        return session is not None and ai_answers_while_waiting(session)
+
     def _can_reach_a_person(self) -> bool:
-        return bool(self.agent_data and self.transfer_to_human and getattr(self.agent_data, 'groups', None))
+        """Whether this turn may hand over. Needs no team: without one the chat goes
+        to everyone who can answer it (services/handover_team.py)."""
+        return bool(self.agent_data and self.transfer_to_human and not getattr(self, 'waiting_for_team', False))
 
     def _can_open_ticket(self) -> bool:
         return bool(self.ticketing_enabled or (self.agent_data and self.agent_data.jira_enabled))
@@ -1238,6 +1260,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
         retry. The retry is a fresh turn, so what the failed attempt searched
         must be searchable again."""
         self._turn_started = time.monotonic()
+        if settings.AGENT_LEAD_KNOWS_GIVEN_NUMBER and self._lead_pending():
+            self.agent.instructions = self._base_instructions + self._given_number_note(session_id)
         return await run_with_overflow_recovery(
             self.agent,
             message,
@@ -1334,8 +1358,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return response_content
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Chat agent error: {str(e)}")
+            logger.error(f"Chat agent error: {provider_error(e)}\n{error_trace(e)}")
             error_message = GENERIC_ERROR_MESSAGE
             
             # Create error response without storing
@@ -1404,7 +1427,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             
         return response_content
 
-    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None, handover_message: Optional[str] = None) -> ChatResponse:
+    async def _handle_transfer(self, response_content: ChatResponse, session_id: str, org_id: str, agent_id: str, customer_id: str, db, chat_repo: ChatRepository, transfer_group_id: str = None, handover_message: Optional[str] = None, from_workflow: bool = False) -> ChatResponse:
         """
         Handle transfer to human logic including session updates, notifications, and availability checks.
         
@@ -1418,6 +1441,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             chat_repo: Chat repository instance
             transfer_group_id: Optional specific group ID to transfer to (for workflow transfers)
             handover_message: A workflow handover node's own line, sent instead of a model-written one
+            from_workflow: A workflow step handed over, with or without a team of its own
             
         Returns:
             Updated ChatResponse object
@@ -1435,7 +1459,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
         if transfer_group_id:
             logger.debug(f"Transfer group ID: {transfer_group_id}")
             # Workflow transfer - use provided group ID and transfer details from LLM response
-            group_id = transfer_group_id
+            team_ids = [transfer_group_id]
             # Use transfer reason/description from LLM response if available, otherwise fallback
             if response_content and response_content.transfer_reason:
                 transfer_reason = response_content.transfer_reason.value
@@ -1444,16 +1468,18 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 transfer_reason = TransferReasonType.KNOWLEDGE_GAP.value
                 transfer_description = "Transfer requested by workflow"
             notification_message = "A chat has been transferred to your group via workflow."
-            is_workflow_transfer = True
         else:
-            # Agent transfer - use agent's default group
-            if not (self.agent_data and hasattr(self.agent_data, 'groups') and self.agent_data.groups):
-                raise NoTransferGroup("No groups available for transfer")
-            group_id = self.agent_data.groups[0].id
+            team_ids = [group.id for group in getattr(self.agent_data, 'groups', None) or []]
             transfer_reason = response_content.transfer_reason.value if response_content.transfer_reason else None
             transfer_description = response_content.transfer_description
             notification_message = f"A chat has been transferred to your group. Reason: {transfer_reason or 'Not specified'}"
-            is_workflow_transfer = False
+
+        # The first team with someone in it, or no group: then the chat waits for
+        # everyone who can answer it
+        teams = staffed_groups(db, team_ids)
+        group_id = teams[0].id if teams else None
+        if group_id is None:
+            notification_message = f"{WAITING_CHAT_TITLE}. Reason: {transfer_reason or 'Not specified'}"
         
         # Get chat history
         chat_history = await chat_repo.get_session_history(session_id)
@@ -1466,16 +1492,15 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 "status": "TRANSFERRED",
                 "transfer_reason": transfer_reason,
                 "transfer_description": transfer_description,
-                "group_id": group_id
+                "group_id": group_id,
+                # A workflow's handover is the end of its flow, not a wait to fill
+                "ai_answers_while_waiting": not from_workflow,
             }
         )
-        
-        # Notify the target group's members who haven't muted transfers
-        users = db.query(User).join(user_groups).filter(user_groups.c.group_id == group_id).all()
 
         await notify_chat_event(
             db=db,
-            user_ids=[user.id for user in users],
+            user_ids=[user.id for user in handover_people(db, org_id, [group_id] if group_id else [])],
             event=ChatNotificationEvent.CHAT_TRANSFER,
             title="New Chat Transfer",
             message=notification_message,
@@ -1497,7 +1522,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             model_type=self.model_type,
             base_url=self.base_url,
             session_id=session_id,
-            transfer_group_id=transfer_group_id if is_workflow_transfer else None,
+            transfer_group_id=transfer_group_id,
             fixed_message=handover_message
         )
         
@@ -1517,7 +1542,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
         self.store_handover_reply(
             updated_response, session_id, org_id, agent_id, customer_id, chat_repo,
-            workflow_transfer=is_workflow_transfer, transfer_group_id=transfer_group_id)
+            workflow_transfer=from_workflow, transfer_group_id=transfer_group_id)
         return updated_response
 
     def store_handover_reply(self, updated_response: ChatResponse, session_id: str, org_id: str, agent_id: str,
@@ -1603,7 +1628,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
             db=db,
             chat_repo=chat_repo,
             transfer_group_id=transfer_group_id,
-            handover_message=handover_message
+            handover_message=handover_message,
+            from_workflow=True
         )
 
     def _shows_product_cards(self) -> bool:
@@ -1657,9 +1683,11 @@ Keep your responses concise and focused. Provide clear, actionable information i
         `user_attributes` are stored on the customer's message row (e.g. the
         button a channel customer tapped). `message_for_model` is what the model
         reads when it needs more than the words stored and shown. The stored reply's row id is left
-        on `last_bot_message_id` so a caller can annotate that exact row.
+        on `last_bot_message_id` so a caller can annotate that exact row, and the
+        customer's on `last_user_message_id`.
         """
         self.last_bot_message_id = None
+        self.last_user_message_id = None
         self.last_handover = None
         self.last_ui_extras = {}
         try:
@@ -1690,7 +1718,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 self.agent.session_id = session_id
 
                 # Create user message
-                chat_repo.create_message({
+                self.last_user_message_id = chat_repo.create_message({
                     "message": message,
                     "message_type": "user",
                     "session_id": session_id,
@@ -1698,7 +1726,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
                     "agent_id": agent_id,
                     "customer_id": customer_id,
                     "attributes": {**(user_attributes or {}), **guardrail_verdict.as_attributes()}
-                })
+                }).id
 
                 if guardrail_verdict.block:
                     # Blocked pre-inference: reply with the canned line, store
@@ -1853,12 +1881,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
         self._products_for_surface(response_content)
 
+        # The team still has this chat to answer: the AI doesn't close it
+        if getattr(self, 'waiting_for_team', False):
+            response_content.end_chat = False
+            response_content.request_rating = False
+
         # Handle end chat and rating request
         if response_content.end_chat:
             response_content = await self._handle_end_chat(response_content, session_id, db)
 
         # Handle transfer 
-        if self.agent_data and self.transfer_to_human and response_content.transfer_to_human and hasattr(self.agent_data, 'groups') and self.agent_data.groups:
+        if response_content.transfer_to_human and self._can_reach_a_person():
             response_content = await self._handle_transfer(
                 response_content=response_content,
                 session_id=session_id,
@@ -1873,7 +1906,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
         # Reaching here means no live transfer happened — either transfer is
         # disabled for this agent, the model didn't actually request one, or the
-        # agent has no groups to route to. Clear any stray transfer flag the model
+        # chat is already with the team. Clear any stray transfer flag the model
         # may have set so the widget does not prompt the visitor for contact
         # details or tell them it will connect them to a teammate.
         if response_content.transfer_to_human:
@@ -1882,6 +1915,9 @@ Keep your responses concise and focused. Provide clear, actionable information i
             response_content.transfer_to_human = False
             response_content.transfer_reason = None
             response_content.transfer_description = None
+            # A handover may come with no words of its own
+            if not response_content.message and getattr(self, 'waiting_for_team', False):
+                response_content.message = in_customer_language(db, session_id, QUEUED_FOR_HUMAN_NOTICE)
 
         # Store AI response with all attributes
         attributes = {
@@ -1960,8 +1996,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
 
     def _error_turn(self, e: Exception, session_id: str, org_id: str, agent_id: str, customer_id: str) -> ChatResponse:
         """The reply when a turn fails: logged, stored and returned."""
-        traceback.print_exc()
-        logger.error(f"Chat agent error: {str(e)}")
+        logger.error(f"Chat agent error: {provider_error(e)}\n{error_trace(e)}")
         error_message = GENERIC_ERROR_MESSAGE
         
         # Create error response

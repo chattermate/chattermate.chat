@@ -35,7 +35,8 @@ import { DEFAULT_TICKET_PAGE, type TicketPageState } from '@/types/ticketPage'
 
 const route = useRoute()
 const router = useRouter()
-const ticketId = computed(() => String(route.params.id))
+// Empty once the address moves on, which it does before this page closes
+const ticketId = computed(() => String(route.params.id ?? ''))
 
 const {
   detail, investigation, ticket, activities, hasActiveRun, isLoading, isSavingComment,

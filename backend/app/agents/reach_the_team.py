@@ -23,6 +23,8 @@ never came. What it may offer now follows what this agent can really do
 OFFER_THE_TEAM = "offer to connect the visitor with the team"
 _OFFER_A_TICKET = "offer to open a ticket"
 _OFFER_NOTHING = "give a contact detail for the business if those sources have one"
+# In place of OFFER_THE_TEAM once the chat is in the team's queue
+TEAM_WILL_CONFIRM = "say the team can confirm it when they reply here"
 
 _NO_FALSE_PROMISES = (
     "\n- You cannot pass a message on. NEVER say or imply that you will transfer, forward or refer the visitor, "

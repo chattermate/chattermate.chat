@@ -32,7 +32,7 @@ from app.core.auth import (
 from app.repositories.agent import AgentRepository
 from app.repositories.knowledge import KnowledgeRepository
 from app.repositories.workflow import WorkflowRepository
-from app.models.schemas.agent import AgentUpdate, AgentResponse, AgentCreate, AgentRosterItem, AgentWithCustomizationResponse
+from app.models.schemas.agent import AgentUpdate, AgentResponse, AgentCreate, AgentRosterItem, AgentWithCustomizationResponse, HandoverFallbackResponse
 from sqlalchemy.orm import Session
 from app.models.agent import DEFAULT_HANDOVER_MESSAGE, DEFAULT_OFFLINE_MESSAGE, Agent, AgentCustomization
 from app.models.organization import Organization
@@ -47,6 +47,7 @@ from app.services.agent_quota import check_agent_quota
 from app.services.agent_removal import LastAgentError, delete_agent, removal_impact
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
 from app.services.file_storage import agent_photo_folder
+from app.services.handover_team import unassigned_chat_viewers
 from app.services.knowledge_source_agent import link_waiting_sources
 from app.services.widget_presence import widget_presence
 from pydantic import BaseModel
@@ -308,7 +309,7 @@ async def update_agent(
 
         # Verify organization access
         verify_agent_access(agent, auth_info)
-        logger.info(f"Updating agent {agent_id} with data: {update_data}")
+        logger.info(f"Updating agent {agent_id} fields: {sorted(update_data.model_fields_set)}")
         
         # Check enterprise subscription limits if enterprise module is available
         try:
@@ -488,6 +489,18 @@ async def get_handover_message_default(
     """What a channel customer is told when a teammate joins, when the agent
     has no text of its own. Declared before /{agent_id}, as above."""
     return {"message": DEFAULT_HANDOVER_MESSAGE}
+
+
+@router.get("/handover-fallback", response_model=HandoverFallbackResponse)
+async def get_handover_fallback(
+    auth_info: dict = Depends(
+        require_any_unified_permission("view_agents", "manage_agents")),
+    db: Session = Depends(get_db),
+):
+    """Who gets the chats an agent hands over when it has no group, or nobody is
+    in it. Declared before /{agent_id}, as above."""
+    people = unassigned_chat_viewers(db, auth_info["organization_id"])
+    return HandoverFallbackResponse(names=sorted((person.full_name or person.email for person in people), key=str.casefold))
 
 
 @router.get("/customization-schema")

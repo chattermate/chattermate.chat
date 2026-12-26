@@ -180,7 +180,7 @@ async def authorize_jira(
     
     # Get authorization URL
     auth_url = jira_service.get_authorization_url(state)
-    logger.info(f"Redirecting to Jira authorization URL: {auth_url}")
+    logger.info("Redirecting to Jira for authorization")
     return RedirectResponse(url=auth_url)
 
 @router.get("/callback")
@@ -205,7 +205,7 @@ async def jira_oauth_callback(
     org_id = pop_state("jira", state)
     
     if not org_id:
-        logger.error(f"Invalid or expired state parameter: {state}")
+        logger.error("Invalid or expired state parameter")
         return integrations_redirect("failure", reason="invalid_state")
     
     try:

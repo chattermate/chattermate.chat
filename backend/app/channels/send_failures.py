@@ -52,6 +52,10 @@ TEMPLATES_URL = "https://business.facebook.com/wa/manage/message-templates/"
 # phone number not in allowed list"
 _CODE_IN_TEXT = re.compile(r"^\s*\(#(\d+)\)\s*")
 
+# Where a Page's admin picks which app answers its conversations (a linked
+# Instagram account's too)
+CONVERSATION_ROUTING_URL = "https://www.facebook.com/settings?tab=msgr_conversation_routing"
+
 _OUTSIDE_WINDOW = "outside of allowed window"
 # Meta's token error when whoever connected the Page lost their role on it
 _PAGE_ROLE_LOST = "administrator, editor, or moderator of the page"
@@ -169,6 +173,11 @@ MEDIA_PROBLEM = _advice(
     "Meta couldn't send the attached file.",
     "Check the file type and size are allowed on WhatsApp, then send it again.")
 
+OTHER_APP_HAS_CHAT = _advice(
+    "Another app connected to your Page or Instagram account is handling this chat, so Meta refused the reply.",
+    "Reply from that app, or make ChatterMate the default app under Conversation routing in your Page's settings.",
+    action_label="Open Page settings", action_url=CONVERSATION_ROUTING_URL, help_url="")
+
 MESSENGER_UNAVAILABLE = _advice(
     "This person isn't available on Messenger right now.",
     "They may have blocked the Page or deleted their account. Reach them another way.")
@@ -205,9 +214,29 @@ CODE_ADVICE: Dict[str, FailureAdvice] = {
     "131052": MEDIA_PROBLEM,
     "131053": MEDIA_PROBLEM,
     "551": MESSENGER_UNAVAILABLE,
-    # Messenger/Instagram: "outside of allowed window" (error subcode)
-    "2018278": WINDOW_CLOSED,
 }
+
+# Messenger/Instagram answer several different problems with the same code (10,
+# "permission") and tell them apart by error_subcode. The text comes in the
+# Page's own language, so it can't be matched.
+# https://developers.facebook.com/docs/messenger-platform/error-codes
+SUBCODE_ADVICE: Dict[str, FailureAdvice] = {
+    "2018278": WINDOW_CLOSED,
+    "2018065": WINDOW_CLOSED,
+    "2534022": WINDOW_CLOSED,
+    "2018108": MESSENGER_UNAVAILABLE,
+    "2018300": OTHER_APP_HAS_CHAT,
+    "2534037": OTHER_APP_HAS_CHAT,
+}
+
+
+def most_specific_code(code: Optional[int], subcode: Optional[int]) -> Optional[str]:
+    """The platform's code to keep for a refused send: its subcode when that is
+    the one that says what went wrong, else the code."""
+    if subcode is not None and str(subcode) in SUBCODE_ADVICE:
+        return str(subcode)
+    return str(code) if code is not None else None
+
 
 def code_from(reason: Optional[str], code: Union[str, int, None] = None) -> Optional[str]:
     """The platform code: the one given, else the one in Meta's text."""
@@ -229,6 +258,10 @@ def meta_text(reason: Optional[str]) -> Optional[str]:
     return _CODE_IN_TEXT.sub("", reason).strip() or None
 
 
+def _advice_for_code(code: Optional[str]) -> Optional[FailureAdvice]:
+    return SUBCODE_ADVICE.get(code or "") or CODE_ADVICE.get(code or "")
+
+
 def advice_for_failure(reason: Optional[str], code: Union[str, int, None] = None,
                        *, can_template: bool = False, auth_failed: bool = False) -> FailureAdvice:
     """Plain advice for why a message didn't arrive.
@@ -244,7 +277,7 @@ def advice_for_failure(reason: Optional[str], code: Union[str, int, None] = None
     if code == "10" and _OUTSIDE_WINDOW in (reason or "").lower():
         # Messenger/Instagram send a closed window as a permission error
         return FailureAdvice(**{**asdict(WINDOW_CLOSED), "code": code})
-    advice = PAGE_ROLE_LOST if is_page_role_lost(reason) else CODE_ADVICE.get(code or "")
+    advice = PAGE_ROLE_LOST if is_page_role_lost(reason) else _advice_for_code(code)
     if advice is None and auth_failed:
         advice = ACCESS_LOST
     if advice is None and code in NUMBER_ADVICE:

@@ -23,11 +23,8 @@ import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useFeatureLock } from '@/composables/useFeatureLock'
 import UpgradeModal from '@/components/common/UpgradeModal.vue'
 import LockedNote from '@/components/common/LockedNote.vue'
-
-interface UserGroup {
-  id: string;
-  name: string;
-}
+import TransferGroups from '@/components/agent/TransferGroups.vue'
+import type { UserGroup } from '@/types/user'
 
 const props = defineProps({
   instructions: {
@@ -580,34 +577,13 @@ const handleSave = () => {
           </template>
 
           <!-- Group selection -->
-          <div class="transfer-option transfer-groups">
-            <span class="option-label">Transfer Groups</span>
-            <p v-if="userGroups.length" class="option-hint">Select groups that can handle transferred chats</p>
-
-            <div v-if="!loadingGroups">
-              <div v-if="userGroups.length" class="groups-list">
-                <label v-for="group in userGroups" :key="group.id" class="group-item">
-                  <input
-                    type="checkbox"
-                    :value="group.id"
-                    v-model="localSelectedGroupIds"
-                    :disabled="!isEditing"
-                  >
-                  <span>{{ group.name }}</span>
-                </label>
-              </div>
-              <div v-else class="no-groups-message">
-                <p>No groups available.</p>
-                <router-link to="/human-agents" class="create-group-link">
-                  Create Group <font-awesome-icon icon="fa-solid fa-arrow-right" />
-                </router-link>
-              </div>
-            </div>
-
-            <div v-else class="loading-groups">
-              Loading groups...
-            </div>
-          </div>
+          <TransferGroups
+            v-model="localSelectedGroupIds"
+            class="transfer-option"
+            :groups="userGroups"
+            :loading="loadingGroups"
+            :disabled="!isEditing"
+          />
         </div>
 
         <!-- Ask for Rating -->
@@ -1040,86 +1016,6 @@ input:checked + .slider:before {
 .transfer-option .option-upgrade {
   margin-top: var(--space-xs);
   font-size: var(--text-xs);
-}
-
-.transfer-groups .groups-list,
-.transfer-groups .no-groups-message,
-.transfer-groups .loading-groups {
-  margin-top: var(--space-sm);
-}
-
-.transfer-groups .no-groups-message,
-.transfer-groups .loading-groups {
-  padding: var(--space-md);
-  background: var(--background-alt);
-  border: 1px solid var(--border-color);
-}
-
-.transfer-groups .no-groups-message p {
-  margin: 0;
-}
-
-.transfer-groups .create-group-link {
-  margin-top: var(--space-xs);
-}
-
-.groups-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.group-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  cursor: pointer;
-  padding: var(--space-sm);
-  border-radius: var(--radius-sm);
-  transition: background-color 0.2s;
-}
-
-.group-item:hover {
-  background-color: var(--background-soft);
-}
-
-.group-item input {
-  margin: 0;
-}
-
-.no-groups-message {
-  text-align: center;
-  padding: var(--space-xl);
-  background: var(--background-color);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-}
-
-.create-group-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin-top: var(--space-md);
-  color: var(--primary-color);
-  font-weight: 500;
-  text-decoration: none;
-  transition: opacity var(--transition-fast);
-}
-
-.create-group-link:hover {
-  opacity: 0.8;
-}
-
-.create-group-link svg {
-  font-size: 0.8em;
-}
-
-.loading-groups {
-  text-align: center;
-  padding: var(--space-xl);
-  background: var(--background-color);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
 }
 
 .rating-toggle {

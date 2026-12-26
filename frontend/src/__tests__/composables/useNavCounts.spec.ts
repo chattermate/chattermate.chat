@@ -21,6 +21,8 @@ import { NAV_COUNTS_POLL_MS, useNavCounts } from '@/composables/useNavCounts'
 import { chatService } from '@/services/chat'
 import { ticketService } from '@/services/tickets'
 import emitter from '@/utils/emitter'
+import { SHARED_FRESH_MS } from '@/utils/sharedResource'
+import { notifySignedOut } from '@/utils/sessionEvents'
 
 const access = vi.hoisted(() => ({ paths: new Set(['/conversations', '/tickets']), embedded: false }))
 
@@ -57,6 +59,7 @@ const setHidden = (hidden: boolean) => {
 describe('useNavCounts', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    notifySignedOut() // the counts outlive a page: start each test without any
     access.paths = new Set(['/conversations', '/tickets'])
     access.embedded = false
     vi.mocked(chatService.getInboxCounts).mockReset().mockResolvedValue({ open: 9, waiting_for_human: 3, assigned_to_me: 2 })
@@ -81,6 +84,36 @@ describe('useNavCounts', () => {
     await flushPromises()
 
     expect(api.waitingForHuman.value).toBe(3)
+    expect(api.openTickets.value).toBe(4)
+  })
+
+  it('shows the next page the same counts without asking again, until they are old', async () => {
+    mountCounts().wrapper.unmount()
+    await flushPromises()
+
+    const { wrapper, api } = mountCounts()
+    expect(api.waitingForHuman.value).toBe(3)
+    expect(api.openTickets.value).toBe(4)
+    await flushPromises()
+    expect(chatService.getInboxCounts).toHaveBeenCalledTimes(1)
+    expect(ticketService.getCounts).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+    vi.advanceTimersByTime(SHARED_FRESH_MS)
+    mountCounts()
+    await flushPromises()
+    expect(chatService.getInboxCounts).toHaveBeenCalledTimes(2)
+    expect(ticketService.getCounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks for tickets again on a later page, in case the plan now has them', async () => {
+    vi.mocked(ticketService.getCounts).mockRejectedValueOnce(refusal(403))
+    mountCounts().wrapper.unmount()
+    await flushPromises()
+    vi.advanceTimersByTime(SHARED_FRESH_MS)
+
+    const { api } = mountCounts()
+    await flushPromises()
     expect(api.openTickets.value).toBe(4)
   })
 

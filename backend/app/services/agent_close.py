@@ -36,6 +36,7 @@ from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.services.agent_rooms import emit_to_org_inbox
 from app.services.delivery_failures import report_delivery_failure
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
+from app.services.notice_language import in_customer_language
 from app.utils.uuids import as_uuid
 
 logger = get_logger(__name__)
@@ -91,7 +92,7 @@ def _store_close(db: Session, session_id: UUID, user_id: UUID, request_rating: b
 
         ask_rating = asks_for_rating(session.channel, request_rating)
         message = ChatHistory(
-            message=closing_message(ask_rating),
+            message=in_customer_language(db, session.session_id, closing_message(ask_rating)),
             message_type="system",
             session_id=session.session_id,
             organization_id=session.organization_id,

@@ -179,6 +179,8 @@ class SendResult:
     # The platform's own error code (Graph error.code), for callers that
     # decide between retrying and giving up (a queue of business messages)
     error_code: Optional[int] = None
+    # Graph error.error_subcode: which of the problems sharing that code it was
+    error_subcode: Optional[int] = None
 
 
 @dataclass

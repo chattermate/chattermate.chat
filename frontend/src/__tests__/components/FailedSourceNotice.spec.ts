@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { SHARED_FRESH_MS } from '@/utils/sharedResource'
 
 const getOrgQueueItems = vi.fn()
 const getKnowledgeByOrganization = vi.fn()
@@ -35,6 +36,8 @@ const failed = (over: Record<string, unknown> = {}) => ({
   created_at: '2026-11-11T13:21:07Z',
   ...over,
 })
+// Long enough that the next page looks for itself rather than reuse the last look
+const laterOn = () => vi.setSystemTime(Date.now() + SHARED_FRESH_MS)
 const none = { knowledge: [], pagination: { total: 0 } }
 
 const mountNotice = async () => {
@@ -45,6 +48,7 @@ const mountNotice = async () => {
 
 describe('FailedSourceNotice', () => {
   beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
     vi.clearAllMocks()
     vi.resetModules()
     FailedSourceNotice = (await import('@/components/knowledge/FailedSourceNotice.vue')).default
@@ -53,6 +57,8 @@ describe('FailedSourceNotice', () => {
     getKnowledgeByOrganization.mockResolvedValue(none)
     getOrgQueueItems.mockResolvedValue({ queue_items: [failed()] })
   })
+
+  afterEach(() => vi.useRealTimers())
 
   it('names the site and why it could not be read, when nothing has been learned', async () => {
     const wrapper = await mountNotice()
@@ -123,15 +129,17 @@ describe('FailedSourceNotice', () => {
     expect(again.find('.failed-source').exists()).toBe(false)
 
     getOrgQueueItems.mockResolvedValue({ queue_items: [failed({ id: 12, source: 'https://other.example' })] })
+    laterOn()
     const fresh = await mountNotice()
     expect(fresh.text()).toContain('https://other.example')
   })
 
-  it('looks again on each page, so a crawl that fails later is reported', async () => {
+  it('looks again on a later page, so a crawl that fails meanwhile is reported', async () => {
     getOrgQueueItems.mockResolvedValue({ queue_items: [failed({ status: 'processing' })] })
     expect((await mountNotice()).find('.failed-source').exists()).toBe(false)
 
     getOrgQueueItems.mockResolvedValue({ queue_items: [failed()] })
+    laterOn()
 
     expect((await mountNotice()).find('.failed-source').exists()).toBe(true)
   })

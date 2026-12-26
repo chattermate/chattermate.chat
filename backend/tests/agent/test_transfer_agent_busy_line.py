@@ -121,17 +121,16 @@ class TestBusyTeamLine:
         monkeypatch.setattr(settings, "AGENT_HANDOVER_BUSY_LINE", True)
         monkeypatch.setattr(settings, "AGENT_HANDOVER_BUSY_LINE_ORGS", ORG_ID if org_listed else str(uuid4()))
         agent = SimpleNamespace(groups=[SimpleNamespace(id=str(uuid4()))],
-                                organization=SimpleNamespace(id=ORG_ID, business_hours=None),
+                                organization_id=ORG_ID, organization=SimpleNamespace(id=ORG_ID, business_hours=None),
                                 name="Reception", display_name=None, jira_enabled=False, id=str(uuid4()))
         responder = MagicMock()
         responder.get_transfer_response = AsyncMock(return_value={"message": "ok", "transfer_to_human": True})
 
         with patch('app.agents.transfer_agent.CustomerRepository'), \
-             patch('app.agents.transfer_agent.GroupRepository') as groups, \
+             patch('app.agents.transfer_agent.handover_people', return_value=[]), \
              patch('app.agents.transfer_agent.is_within_business_hours', return_value=True), \
              patch('app.agents.transfer_agent.release_connection'), \
              patch('app.agents.transfer_agent.TransferResponseAgent', return_value=responder) as made:
-            groups.return_value.get_group_with_users.return_value = SimpleNamespace(users=[])
             asyncio.run(get_agent_availability_response(
                 agent, None, [], MagicMock(), "k", "gpt-4", "OPENAI", str(uuid4())))
 

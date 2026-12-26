@@ -206,18 +206,11 @@ class TestToolsOrAPerson:
         assert broad_criterion in self.rules(transfer=False, **kwargs)
         assert "open a ticket and transfer" not in self.rules(transfer=False, **kwargs)
 
-    @pytest.mark.parametrize("kwargs,broad_criterion", [
-        ({"ticketing": True}, "a technical problem you cannot resolve"),
-        ({"jira": True}, "complex and requires human intervention"),
-    ])
-    def test_with_no_group_a_ticket_is_still_the_way_to_the_team(self, kwargs, broad_criterion):
-        """The end of the turn drops a handover that has no group to go to."""
-        assert broad_criterion in self.rules(groups=(), **kwargs)
-
-    def test_no_group_means_no_rules_that_promise_a_person(self):
-        """Without a group the handover is dropped, so "transfer straight away" would
-        leave the customer promised a person who never comes."""
-        assert "before you call any tool" not in self.rules(groups=(), shopify=True, ticketing=True)
+    def test_with_no_group_it_hands_over_all_the_same(self):
+        """The chat then goes to everyone who can answer it."""
+        rules = self.rules(groups=(), shopify=True, ticketing=True)
+        assert "before you call any tool" in rules
+        assert "open a ticket and transfer" in rules
 
     def test_host_actions_alone_still_get_the_rules(self):
         def open_invoice():

@@ -229,7 +229,10 @@ export function useTicketDetail(ticketId: Ref<string>) {
   })
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let isOpen = true
   function scheduleNextPoll() {
+    // The page may have closed while a request was on its way
+    if (!isOpen) return
     pollTimer = setTimeout(async () => {
       await refresh(true)
       scheduleNextPoll()
@@ -241,6 +244,7 @@ export function useTicketDetail(ticketId: Ref<string>) {
     scheduleNextPoll()
   })
   onBeforeUnmount(() => {
+    isOpen = false
     if (pollTimer) clearTimeout(pollTimer)
   })
   watch(ticketId, () => refresh())

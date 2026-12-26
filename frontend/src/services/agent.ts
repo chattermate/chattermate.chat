@@ -200,6 +200,12 @@ export const agentService = {
     return response.data?.message ?? ''
   },
 
+  /** Who gets a handed-over chat when the agent has no group, or nobody is in it. */
+  async getHandoverFallback(): Promise<string[]> {
+    const response = await api.get('/agent/handover-fallback')
+    return response.data?.names ?? []
+  },
+
   async generateInstructions(prompt: string, existingInstructions?: string[]): Promise<string[]> {
     const response = await api.post('/agent/generate-instructions', {
         prompt,

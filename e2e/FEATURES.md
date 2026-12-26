@@ -15,6 +15,8 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Dashboard shell | Settings fold into a group that opens on its own pages and remembers its state; the inbox rail keeps named icons | `specs/shell/shell.spec.ts` | P2 | ✅ |
 | Dashboard shell | Theme switch, online/offline from the header and the account menu, Inbox badge after a handover; back on the dashboard a teammate set offline while away is Online again, but their own Offline sticks across reloads until they go Online | `specs/shell/shell.spec.ts` | P2 | ✅ |
 | Dashboard shell | Notifications off on this device: landing banner (header pages) or inbox strip, drawer line and bell dot for never asked, blocked, iPhone Safari and failed registration; Turn on / Try again clears them; Not now holds the banner back 7 days, the inbox strip stays; Show me how gives per-browser unblock steps | `specs/shell/push-off.spec.ts` | P2 | ✅ |
+| Dashboard shell | Clicking through the menu reuses the badge counts and the bell instead of asking for them on every page | `specs/shell/page-changes.spec.ts` | P2 | ✅ |
+| Dashboard shell | A new release while the dashboard is open: one Reload loads the newest one, even when the tab skipped a release, and waits for a busy service worker instead of bringing the old one back | `specs/shell/update-prompt.spec.ts` | P2 | ✅ |
 | Inbox | A handed-over chat waits in Waiting for a human with the AI's reason and summary; taking it over pauses the AI and moves it to Your inbox | `specs/inbox/inbox.spec.ts` | P1 | ✅ |
 | Inbox | Hand back to AI: the customer is told and the AI answers the next message; the chat moves through the views (yours, AI handling, waiting again via Hand to my team) | `specs/inbox/inbox.spec.ts` | P1 | ✅ |
 | Inbox | A chat open in the inbox that nobody holds (the AI answering, or waiting) shows the customer's messages and the AI's answers as they come, and its row with them | `specs/inbox/inbox.spec.ts` | P1 | ✅ |
@@ -78,6 +80,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Human handover | AI hands over → contact form → agent takes over (the widget shows their own name joining) → two-way messages → the AI stays silent | `specs/handover/handover.spec.ts` | P1 | ✅ |
 | Human handover | Hand to my team asks the visitor for the name and email we lack, and the team sees them | `specs/handover/hand-to-team.spec.ts` | P1 | ✅ |
 | Human handover | After hours, or nobody online: the chat waits in the team's queue with a reply that says so | `specs/handover/after-hours.org.spec.ts`, `nobody-online.spec.ts` | P1 | ✅ |
+| Human handover | While a handover waits the AI goes on answering, the chat stays in the queue, and the AI stops when a teammate takes it; an agent with no team hands over to everyone who can answer, named in its settings | `specs/handover/while-waiting.spec.ts` | P1 | ✅ |
 | Human handover | A visitor's attachment reaches the teammate through a signed link; a teammate's picture shows in the chat; a page named as a picture is refused and the chat goes on | `specs/handover/attachments.spec.ts` | P2 | ✅ |
 | Channels | A teammate's picture reaches a Telegram customer as a picture, and a file Telegram doesn't show as a link that opens | `specs/channels/attachments.spec.ts` | P2 | ✅ |
 | Human handover | An open dashboard keeps its teammate available; one closed without signing out stops getting handovers until they come back | `specs/handover/left-without-signing-out.spec.ts` | P1 | ✅ |
@@ -101,7 +104,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Tickets | A new chat about an issue with an open ticket adds to that ticket and gets its updates; a different issue gets its own; a customer the site signed in is matched from another browser, someone else signed in isn't | `specs/tickets/duplicate-tickets.spec.ts` | P1 | ✅ |
 | Tickets | Asking about a ticket by its number answers the customer it belongs to, and no one else | `specs/tickets/ticket-privacy.spec.ts` | P1 | ✅ |
 | Tickets | Confirmation window runs out → closed → customer rates → CSAT kept, and the ask is in the thread (worker, `@redis`) | `specs/tickets/ai-ticket.spec.ts` | P2 | ✅ |
-| Lead capture | Visitor shares details → appears as a Lead in People with their name and company; the ask for details comes only after a reply that helped, never after "couldn't find it" | `specs/leads/lead-capture.spec.ts` | P1 | ✅ |
+| Lead capture | Visitor shares details → appears as a Lead in People with their name and company; the ask for details comes only after a reply that helped, never after "couldn't find it", never twice in one reply, and not for a number already typed | `specs/leads/lead-capture.spec.ts` | P1 | ✅ |
 | People | Rename, phone, mark customer; international and unique phones; a WhatsApp contact keeps their number | `specs/leads/people.spec.ts` | P2 | ✅ |
 | Team | Admin adds an agent who signs in to the inbox; Agent role sees only Inbox/People/Settings | `specs/team/team.spec.ts` | P1 | ✅ |
 | Team | Groups management UI | — | P1 | ⬜ |

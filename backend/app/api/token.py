@@ -282,9 +282,9 @@ async def generate_widget_token(
         now = datetime.now(timezone.utc)
 
         if not existing_jti:
-            logger.info(f"Generated new widget token for widget_id={body.widget_id}, customer_email={customer_email}, expires_in={ttl}s")
+            logger.info(f"Generated new widget token for widget_id={body.widget_id}, expires_in={ttl}s")
         else:
-            logger.info(f"Reused JTI and refreshed Redis TTL for widget_id={body.widget_id}, customer_email={customer_email}, jti={existing_jti[:8]}...")
+            logger.info(f"Reused JTI and refreshed Redis TTL for widget_id={body.widget_id}")
         
         return GenerateTokenResponse(
             success=True,
