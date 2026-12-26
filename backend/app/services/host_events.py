@@ -282,11 +282,7 @@ def _ai_may_answer(db, session: dict) -> bool:
 
 async def _over_reply_limit(session: dict) -> bool:
     """The agent's reply limits, with no notice: the visitor didn't ask for this one."""
-    refusal = await reply_limits.check(
-        session.get("agent_id", ""), session.get("customer_id", ""),
-        session.get("messages_per_customer_per_minute"), session.get("replies_per_customer_per_day"),
-    )
-    return refusal is not None
+    return await reply_limits.refusal_for(session) is not None
 
 
 async def conversation_busy(session_id: str) -> bool:

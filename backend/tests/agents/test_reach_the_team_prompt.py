@@ -29,7 +29,7 @@ from tests.agents.prompt_matrix import CASES, build_agent, flat_prompt, golden_p
 ABILITY = "ability to transfer this conversation to a human agent"
 NO_PROMISES = "NEVER say or imply that you will transfer"
 # These can hand over, or are a workflow step whose workflow does
-UNCHANGED = [name for name, case in CASES.items() if case.get("groups") or case.get("workflow")]
+UNCHANGED = [name for name, case in CASES.items() if case["transfer"]]
 
 
 @pytest.fixture(autouse=True)
@@ -50,10 +50,8 @@ def test_a_workflow_step_without_handover_keeps_its_prompt(monkeypatch):
     assert prompt == raw_prompt(build_agent(transfer=False, workflow=True))
 
 
-@pytest.mark.parametrize("setup", [dict(transfer=False), dict(transfer=True, groups=[])],
-                         ids=["handover off", "handover on with no team"])
-def test_an_agent_that_cannot_hand_over_never_offers_the_team(setup):
-    prompt = flat_prompt(build_agent(**setup))
+def test_an_agent_that_cannot_hand_over_never_offers_the_team():
+    prompt = flat_prompt(build_agent(transfer=False))
 
     assert OFFER_THE_TEAM not in prompt
     assert ABILITY not in prompt

@@ -16,7 +16,7 @@ limitations under the License.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, String, DateTime, ForeignKey, Enum as SQLEnum, JSON, Float, event
+from sqlalchemy import Boolean, Column, String, DateTime, ForeignKey, Enum as SQLEnum, JSON, Float, event
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 from app.core.encryption import EncryptedText
@@ -79,6 +79,10 @@ class SessionToAgent(Base):
     # The AI stays quiet until then: the team is answering outside ChatterMate
     # (services/ai_pause.py)
     ai_paused_until = Column(DateTime(timezone=True), nullable=True)
+    # The AI handed this chat over itself and answers on until someone takes it
+    # (services/waiting_for_team.py). Off once a person has held it or it stopped
+    # waiting, see the listeners below.
+    ai_answers_while_waiting = Column(Boolean, nullable=False, default=False, server_default='false')
     # Brought in from elsewhere then (a phone's old chats): it didn't happen
     # here, so reports leave it out
     imported_at = Column(DateTime(timezone=True), nullable=True)
@@ -152,6 +156,8 @@ def _stamp_status_change(target, value, oldvalue, _initiator):
     new, old = _as_status(value), _as_status(oldvalue)
     if new is None or new == old:
         return
+    if new != SessionStatus.TRANSFERRED:
+        target.ai_answers_while_waiting = False
     if new == SessionStatus.TRANSFERRED:
         target.handed_over_at = datetime.now(timezone.utc)
     elif new == SessionStatus.CLOSED:
@@ -165,3 +171,11 @@ if not hasattr(UserGroup, 'session_assignments'):
         back_populates="group",
         uselist=True
     ) 
+
+
+@event.listens_for(SessionToAgent.user_id, 'set')
+def _person_took_it(target, value, _oldvalue, _initiator):
+    """Once a person has held the chat, the AI stays out of it, even if they
+    pass it on to a group's queue."""
+    if value is not None:
+        target.ai_answers_while_waiting = False

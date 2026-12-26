@@ -54,6 +54,22 @@ When you cannot fully answer a question:
 """
 
 
+_WAITING_FOR_TEAM = """
+
+You have already handed this conversation to the team. It is in their queue, they are told of every message, and one of them will reply here. Until then, keep helping:
+- Answer what the customer asks, as you normally would. Don't end the chat.
+- Never set transfer_to_human, offer to connect them, or say you are passing this on: that is done.
+- When they need a person to decide or do something, or ask for a person again, say in one short sentence that the team has their request and will reply here. Never promise a time, a refund or anything else only a person can decide.
+- Don't mention the team in answers that don't need them, and don't repeat what you already said about waiting.
+"""
+
+
+def waiting_for_team_rule() -> str:
+    """For an agent whose own handover nobody has picked up yet
+    (services/waiting_for_team.py). In place of when_to_hand_over."""
+    return _WAITING_FOR_TEAM
+
+
 def when_to_hand_over(answer_first: bool) -> str:
     """When an agent that can hand over should. `answer_first`: a question it
     can't fully answer gets what it knows and an offer of the team."""

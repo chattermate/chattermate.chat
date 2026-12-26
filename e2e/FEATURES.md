@@ -80,6 +80,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Human handover | AI hands over → contact form → agent takes over (the widget shows their own name joining) → two-way messages → the AI stays silent | `specs/handover/handover.spec.ts` | P1 | ✅ |
 | Human handover | Hand to my team asks the visitor for the name and email we lack, and the team sees them | `specs/handover/hand-to-team.spec.ts` | P1 | ✅ |
 | Human handover | After hours, or nobody online: the chat waits in the team's queue with a reply that says so | `specs/handover/after-hours.org.spec.ts`, `nobody-online.spec.ts` | P1 | ✅ |
+| Human handover | While a handover waits the AI goes on answering, the chat stays in the queue, and the AI stops when a teammate takes it; an agent with no team hands over to everyone who can answer, named in its settings | `specs/handover/while-waiting.spec.ts` | P1 | ✅ |
 | Human handover | A visitor's attachment reaches the teammate through a signed link; a teammate's picture shows in the chat; a page named as a picture is refused and the chat goes on | `specs/handover/attachments.spec.ts` | P2 | ✅ |
 | Channels | A teammate's picture reaches a Telegram customer as a picture, and a file Telegram doesn't show as a link that opens | `specs/channels/attachments.spec.ts` | P2 | ✅ |
 | Human handover | An open dashboard keeps its teammate available; one closed without signing out stops getting handovers until they come back | `specs/handover/left-without-signing-out.spec.ts` | P1 | ✅ |

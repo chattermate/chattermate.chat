@@ -17,11 +17,11 @@ limitations under the License.
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from sqlalchemy.orm import Session
 
-from app.agents.chat_agent import ChatAgent
+from app.agents.chat_agent import ChatAgent, ChatResponse
 from app.channels import InboundMessage, ChannelInteraction, get_adapter
 from app.channels.app_hooks import HandledBy
 from app.channels.base import InteractiveMessage
@@ -66,6 +66,7 @@ from app.services.message_delivery import DeliveryResult, deliver_to_customer
 from app.services.missed_messages import UNSEEN_BY_AI, missed_context, remember_unsent_reply
 from app.services.reply_ui import MEDIA_KEY
 from app.services.channel_task_limit import channel_task
+from app.services.waiting_for_team import ai_answers_while_waiting, person_has_it_now
 
 logger = get_logger(__name__)
 
@@ -135,6 +136,9 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         plan_allows = ai_config is None or plan_allows_ai(db, org_id, ai_config.model_type, on_channel=True,
                                                             channel=account.channel_type)
         ai_replies_enabled = agent_uses_ai and plan_allows
+        # Handed over by this agent, nobody on it yet: it answers on meanwhile
+        ai_fills_the_wait = (ai_replies_enabled and ai_answers_while_waiting(session_record)
+                             and str(session_record.agent_id) == str(agent_id))
         # Buttons are the agent's choice (off unless turned on), where the
         # channel can show them
         choice_limits = (adapter.choice_limits_for(conversation)
@@ -197,10 +201,10 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             team_paged = await notify_team_chat_waits(db, session_record, announced=False,
                                                      paged_as_new=announced) or team_paged
 
-        # Human is handling (or a transfer is pending, or this agent never uses
-        # AI): store + relay to the agent dashboard, never run the bot.
+        # Human is handling (or a transfer the AI doesn't fill is pending, or this
+        # agent never uses AI): store + relay to the agent dashboard, never run the bot.
         if (session_record.user_id is not None
-                or session_record.status == SessionStatus.TRANSFERRED
+                or (session_record.status == SessionStatus.TRANSFERRED and not ai_fills_the_wait)
                 or not ai_replies_enabled):
             stored = _store_customer_message(db, inbound, session_record, agent_id,
                                              customer_id, org_id, account)
@@ -234,17 +238,24 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
         if adapter is not None:
             await adapter.send_typing(account, conversation)
 
-        response, bot_message_id, media = await _run_chat_agent(
+        turn = await _run_chat_agent(
             db, account, ai_config, inbound,
             org_id=org_id, agent_id=str(agent_id),
             customer_id=customer_id, session_id=session_id,
             conversation=conversation,
             choice_limits=choice_limits,
         )
+        if ai_fills_the_wait and not team_paged:
+            await notify_customer_message(db, session_record,
+                                          ChatRepository(db).get_message(turn.user_message_id))
+        response, bot_message_id, media = turn.response, turn.bot_message_id, turn.media
+        # The team may have taken the chat, or answered from the channel's own
+        # app, while the reply was being written
+        team_answers = ai_pause.is_paused_now(db, session_id) or person_has_it_now(db, session_id)
         if response is None:
             # The agent hard-failed. Still send a reply so a typing indicator /
             # placeholder (Slack, LINE) resolves instead of dangling.
-            if ai_pause.is_paused_now(db, session_id):
+            if team_answers:
                 return
             await _deliver(db, session_record, {
                 'message': "Sorry, I hit an error handling that — please try again.",
@@ -263,8 +274,7 @@ async def process_channel_message(account_id, inbound: InboundMessage) -> None:
             scope=VERIFIED_SCOPE,
         )
 
-        # The team may have answered from the channel's own app meanwhile
-        if ai_pause.is_paused_now(db, session_id):
+        if team_answers:
             _drop_draft(db, conversation, bot_message_id, response.message)
             return
 
@@ -592,15 +602,20 @@ def _store_customer_message(db: Session, inbound: InboundMessage, session_record
     return ChatRepository(db).create_message(message)
 
 
+class AgentTurn(NamedTuple):
+    """What the AI made of one customer message."""
+    response: Optional[ChatResponse] = None  # None: the agent hard-failed
+    bot_message_id: Optional[int] = None  # the stored reply
+    media: Optional[list] = None  # the pictures and videos it shows
+    user_message_id: Optional[int] = None  # the stored customer message
+
+
 async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
                           inbound: InboundMessage, org_id: str, agent_id: str,
                           customer_id: str, session_id: str, conversation=None,
-                          choice_limits: Optional[InteractiveLimits] = None):
+                          choice_limits: Optional[InteractiveLimits] = None) -> AgentTurn:
     """Run the AI agent for one turn. Workflow-enabled agents fall back to the
-    plain agent on external channels (workflow forms are widget-only).
-
-    Returns (response, id of the stored reply row, the pictures and videos it
-    shows); response is None when the agent hard-failed."""
+    plain agent on external channels (workflow forms are widget-only)."""
     # Everything the model call needs, read before the connection is let go:
     # it isn't held through the call, and these rows would reload on access
     channel = account.channel_type
@@ -638,10 +653,11 @@ async def _run_chat_agent(db: Session, account: ChannelAccount, ai_config,
             customer_id=customer_id,
             user_attributes=attributes,
         )
-        return response, chat_agent.last_bot_message_id, chat_agent.last_ui_extras.get(MEDIA_KEY)
+        return AgentTurn(response, chat_agent.last_bot_message_id, chat_agent.last_ui_extras.get(MEDIA_KEY),
+                         chat_agent.last_user_message_id)
     except Exception as e:
         logger.error(f"Chat agent error on {channel} session {session_id}: {e}")
-        return None, None, None
+        return AgentTurn(user_message_id=chat_agent.last_user_message_id)
     finally:
         await chat_agent.safe_cleanup_mcp_tools()
 
