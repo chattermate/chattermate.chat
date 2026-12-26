@@ -40,7 +40,7 @@ const SSO_MESSAGES: Record<string, string> = vi.hoisted(() => ({
 const ssoProviders = vi.hoisted(() => ({ value: [] as { key: string; label: string }[] }))
 const passwordLogin = vi.hoisted(() => ({ value: true }))
 // Company sign-ins by e-mail domain: none unless a test sets one up
-const companySignIns = vi.hoisted(() => ({ value: {} as Record<string, { key: string; label: string; connection: string }> }))
+const companySignIns = vi.hoisted(() => ({ value: {} as Record<string, { key: string; label: string; connection: string; required?: boolean }> }))
 vi.mock('@/services/sso', () => ({
   ssoService: {
     getConfig: vi.fn(async () => ({ providers: ssoProviders.value, passwordLogin: passwordLogin.value })),
@@ -920,6 +920,39 @@ describe('LoginView', () => {
       await wrapper.findAll('button').find((b) => b.text() === 'Use password instead')!.trigger('click')
       expect(wrapper.find('#password').exists()).toBe(true)
       expect(wrapper.find('button[type="submit"]').exists()).toBe(true)
+    })
+
+    it('offers no other provider for its domain, even with the password chosen', async () => {
+      await remountAt('/')
+      await typeAddress('admin@acme.example')
+      expect(wrapper.find('.auth-divider').exists()).toBe(false)
+      await wrapper.findAll('button').find((b) => b.text() === 'Use password instead')!.trigger('click')
+      expect(wrapper.findAll('.sso-btn')).toHaveLength(0)
+      expect(wrapper.find('.auth-divider').exists()).toBe(false)
+
+      // Another domain gets the usual page back
+      await typeAddress('ana@other.example')
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Google'])
+    })
+
+    it('keeps only a quiet admin sign-in when the organization requires its sign-in', async () => {
+      companySignIns.value = { 'acme.example': { ...ACME, required: true } }
+      await remountAt('/')
+      await typeAddress('ana@acme.example')
+      const labels = wrapper.findAll('button').map((b) => b.text())
+      expect(labels).not.toContain('Use password instead')
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Microsoft'])
+
+      await wrapper.findAll('button').find((b) => b.text() === 'Admin sign-in')!.trigger('click')
+      expect(wrapper.find('#password').exists()).toBe(true)
+      expect(wrapper.findAll('.sso-btn')).toHaveLength(0)
+    })
+
+    it('offers no other provider with a remembered sign-in either', async () => {
+      localStorage.setItem('company_sign_in', JSON.stringify({ domain: 'acme.example' }))
+      await remountAt('/')
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Microsoft'])
+      expect(wrapper.find('.auth-divider').exists()).toBe(false)
     })
 
     it('leads with the remembered sign-in on the next visit, if it is still there', async () => {

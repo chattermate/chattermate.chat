@@ -955,11 +955,13 @@ def connection(monkeypatch):
         discovery_url=f"https://login.microsoftonline.com/{TENANT}/v2.0/.well-known/openid-configuration",
         client_id="org-client", client_secret="org-secret", trusts_directory_email=True,
     )
-    state = {"admitted": [], "refuse": None, "domains": []}
+    state = {"admitted": [], "refuse": None, "domains": [], "required": False}
 
     def discover(db_, domain):
         state["domains"].append(domain)
-        return sso_connections.ConnectionOffer(CONNECTION_ID, "microsoft", "Acme") if domain == "acme.example" else None
+        if domain != "acme.example":
+            return None
+        return sso_connections.ConnectionOffer(CONNECTION_ID, "microsoft", "Acme", required=state["required"])
 
     def provider_for(db_, connection_id):
         return provider if connection_id == CONNECTION_ID else None
@@ -1006,8 +1008,16 @@ def test_an_admin_consent_link_comes_back_to_a_notice(client: TestClient, connec
 
 def test_discover_names_the_sign_in_a_domain_uses(client: TestClient, connection):
     response = client.post("/api/v1/sso/discover", json={"domain": "ACME.example"})
-    assert response.json() == {"provider": {"key": "microsoft", "label": "Acme", "connection": CONNECTION_ID}}
+    assert response.json() == {"provider": {
+        "key": "microsoft", "label": "Acme", "connection": CONNECTION_ID, "required": False,
+    }}
     assert connection["domains"] == ["acme.example"]
+
+
+def test_discover_says_when_the_domain_requires_its_sign_in(client: TestClient, connection):
+    connection["required"] = True
+    response = client.post("/api/v1/sso/discover", json={"domain": "acme.example"})
+    assert response.json()["provider"]["required"] is True
 
 
 def test_discover_answers_nothing_for_other_domains(client: TestClient, connection):
