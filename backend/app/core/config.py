@@ -369,6 +369,10 @@ class Settings(BaseSettings):
     #                                      ask for contact details win over lead
     #                                      capture (agents/lead_ask.py).
     AGENT_LEAD_DEFERS_TO_INSTRUCTIONS: bool = os.getenv("AGENT_LEAD_DEFERS_TO_INSTRUCTIONS", "true").lower() == "true"
+    # AGENT_LEAD_KNOWS_GIVEN_NUMBER     -> a lead-capture agent is reminded that
+    #                                      the visitor already typed a number, so it
+    #                                      doesn't ask again (agents/lead_given.py).
+    AGENT_LEAD_KNOWS_GIVEN_NUMBER: bool = os.getenv("AGENT_LEAD_KNOWS_GIVEN_NUMBER", "true").lower() == "true"
     # AGENT_OFFER_TEAM_ONLY_IF_REACHABLE -> only an agent that can hand a chat over
     #                                      offers the team; the others promise no
     #                                      person (agents/reach_the_team.py).

@@ -402,17 +402,19 @@ class ChatRepository:
             logger.error(f"Error updating session sentiment: {str(e)}")
             self.db.rollback()
 
-    def get_customer_messages(self, session_id: str | UUID) -> List[str]:
+    def get_customer_messages(self, session_id: str | UUID, latest: Optional[int] = None) -> List[str]:
         """What the customer wrote in this conversation, oldest first: not what
-        came from a shared thread (app.models.chat_history.THREAD_AUTHOR)."""
+        came from a shared thread (app.models.chat_history.THREAD_AUTHOR).
+        `latest` keeps only that many of the newest."""
         rows = (
             self.db.query(ChatHistory.message)
             .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user",
                     not_from_the_thread())
-            .order_by(ChatHistory.created_at.asc(), ChatHistory.id.asc())
+            .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+            .limit(latest)
             .all()
         )
-        return [row.message for row in rows]
+        return [row.message for row in reversed(rows)]
 
     def get_recent_customer_rows(self, session_id: str | UUID, limit: int) -> List[ChatHistory]:
         """The newest customer-side rows of a conversation, newest first."""
