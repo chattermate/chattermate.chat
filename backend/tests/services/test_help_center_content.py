@@ -14,7 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import random
+import re
+import time
+from html import escape
+
 import pytest
+from bs4 import BeautifulSoup
 
 from app.services.help_center_content import (
     excerpt,
@@ -111,3 +117,64 @@ def test_read_time_is_at_least_one_minute():
     assert read_time_minutes("short") == 1
     assert read_time_label("short") == "1 min read"
     assert read_time_minutes("word " * 800) >= 3
+
+
+_HOSTILE = [
+    "*[", "[", "]", "](", "]: ", "(", ")", "!", "''", '""', "\\", "`", "```\n", "~~~\n", "\n", "\n\n", "\r", "    ", "- ", "1. ", "> ", "# ",
+    "| a |\n", "|---|\n", "**", "_", ":   ", "x", "[^1]", "[^1]: ", "*[x]: ", "{: onclick=x }", "{", "}", "<", ">", "&lt;", "&#106;",
+    "<script>", "</script>", "<img src=x onerror=x>", "<svg onload=x>", "<div markdown=1>", "</div>", "<!--", "-->", "<?", "<![CDATA[",
+    "<a href='javascript:x'>", "javascript:x", "java\tscript:x", "data:text/html,x", "https://ok.example", "\x02", "\x03",
+]
+
+
+def _nested_list(levels: int) -> str:
+    return "\n".join("    " * depth + "- x" for depth in range(levels))
+
+
+@pytest.mark.parametrize("tangle", [
+    "[" * 20_000, "![" * 10_000, "[a](" * 5_000, "`" * 20_000,
+    "".join("`" * n + "a" for n in range(1, 200)), "- " * 10_000 + "x",
+    ">" * 51 + "x", "> " * 51 + "x", "1. " * 51 + "x", "> - " * 26 + "x", "*[x]: ''", '*[x] : ""', "- *[x]:  ''",
+    "> *[x]:\n> ''", "a\n*[x\ny]: ''", "-     " * 51 + "x",
+    _nested_list(51), "\n".join("\t" * depth + "* x" for depth in range(51)),
+    "*\x02[x]: ''",
+])
+def test_text_the_parser_would_choke_on_is_shown_as_typed(tangle):
+    started = time.monotonic()
+    typed = escape(tangle.replace("\x02", ""), quote=False).replace("\n", "<br>\n")
+    assert render_article_html(tangle + "\n<script>") == f"<p>{typed}<br>\n&lt;script&gt;</p>"
+    assert to_plain_text(tangle) == " ".join(tangle.replace("\x02", "").split())
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("tangle", ["*[x]: ''\ny", _nested_list(51)])
+@pytest.mark.parametrize("new_line", ["\r", "\r\n"])
+def test_other_line_endings_are_no_way_around_that(tangle, new_line):
+    assert render_article_html(tangle.replace("\n", new_line)) == render_article_html(tangle)
+    assert "<br>" in render_article_html(tangle)
+
+
+def test_no_mix_of_markup_breaks_the_parser_or_gets_a_script_through():
+    """Runs on whichever version of the parser is installed."""
+    pieces = random.Random(1)
+    for _ in range(1500):
+        text = "".join(pieces.choices(_HOSTILE, k=pieces.randint(2, 25)))
+        page = BeautifulSoup(render_article_html(text), "html.parser")
+        assert not page.find(["script", "svg", "style", "object", "form"]), text
+        for element in page.find_all(True):
+            assert not any(name.startswith("on") for name in element.attrs), text
+            assert not re.match(r"\s*(javascript|data|vbscript):", element.get("href") or element.get("src") or "", re.I), text
+
+
+@pytest.mark.parametrize("text, tag, times", [
+    (">" * 50 + "x", "<blockquote>", 50), (_nested_list(50), "<ul>", 50), ("- " * 200, "<hr>", 1), ("* " * 200, "<hr>", 1),
+    ("```\n" + " " * 400 + "x\n```", "<code>", 1), ("*[x]: Name\n\nx", "<p>x</p>", 1), ("**x**\n\n[x]: ''", "<strong>", 1),
+])
+def test_what_is_not_too_deep_is_still_markdown(text, tag, times):
+    assert render_article_html(text).count(tag) == times
+
+
+def test_many_brackets_and_code_that_close_are_still_markdown():
+    text = "[a](https://example.com) `b` " * 200 + "\n\n[ ] one [ \n\n" * 100
+    html = render_article_html(text)
+    assert html.count("<a ") == html.count("<code>") == 200

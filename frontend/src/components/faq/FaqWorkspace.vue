@@ -15,7 +15,7 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useRoute, useRouter } from 'vue-router'
 import type { FaqImportMode, FaqItem, FaqStatus } from '@/types/faq'
@@ -303,10 +303,26 @@ function startFromQuestion(): void {
   void router.replace({ query: { ...route.query, question: undefined, answer: undefined } })
 }
 
-onMounted(() => {
-  refresh()
+// ?edit=<id> opens that FAQ for editing: a draft made from somewhere else
+async function editFromLink(): Promise<void> {
+  const id = route.query.edit
+  if (typeof id !== 'string') return
+  void router.replace({ query: { ...route.query, edit: undefined } })
+  const faq = faqs.value.find((item) => item.id === id)
+  if (!faq) {
+    toast.error('That article no longer exists')
+    return
+  }
+  startEdit(faq)
+  await nextTick()
+  document.querySelector('.faq-card--editing')?.scrollIntoView({ block: 'center' })
+}
+
+onMounted(async () => {
   startPolling()
   startFromQuestion()
+  await refresh()
+  await editFromLink()
 })
 
 onUnmounted(stopPolling)

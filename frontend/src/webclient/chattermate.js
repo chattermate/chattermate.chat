@@ -409,20 +409,25 @@ import {
     const target = frameWindow()
     if (target && frameOrigin) target.postMessage(message, frameOrigin)
   }
-  // The page's in-app actions and context (ChatterMate.registerActions/setContext).
-  // Only reaches the frame once it has mounted; announced again on every mount.
-  const hostActions = createHostActions(function (message) {
+  // The same, once the widget is listening. Whether it was.
+  function postToWidget(message) {
     if (!widgetMounted) return false
     postToFrame(message)
     return true
-  }, (function () { try { return window.sessionStorage } catch (e) { return null } })())
+  }
+  // The page's in-app actions and context (ChatterMate.registerActions/setContext).
+  // Only reaches the frame once it has mounted; announced again on every mount.
+  const hostActions = createHostActions(postToWidget, (function () { try { return window.sessionStorage } catch (e) { return null } })())
   // The chat UI layer's side on the page ("Add to cart" on a Shopify storefront),
   // when the build has one (scripts/widget-ext.ts). Sent only once the widget is listening.
-  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame, {
+  // It may raise the page's events (ChatterMate.on), open the chat and add methods
+  // to window.ChatterMate too.
+  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToWidget, {
     isOpen: function () { return !!controller && controller.isOpen() },
-    open: function () { if (controller) controller.open() },
+    open: function () { withController(function () { controller.open() }) },
     showCard: function (card) { return !!panelHost && panelHost.showCard(card) },
     hideCard: function () { if (panelHost) panelHost.hideCard() },
+    emit: emitEvent,
   }) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
@@ -2906,4 +2911,5 @@ import {
       if (i !== -1) cbs.splice(i, 1)
     },
   }
+  if (pageExtension && pageExtension.api) Object.assign(window.ChatterMate, pageExtension.api)
 })()

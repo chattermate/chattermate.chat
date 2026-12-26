@@ -61,7 +61,7 @@ export interface Ticket extends TicketListItem {
   original_title?: string | null
   description?: string | null
   severity?: number | null
-  source: 'chat_ai' | 'human_agent' | 'manual' | 'api'
+  source: 'chat_ai' | 'human_agent' | 'manual' | 'api' | 'form'
   intent?: string | null
   triage_confidence?: number | null
   ai_summary?: string | null
@@ -104,6 +104,9 @@ export type TicketActivityType =
   | 'csat_received'
   | 'reopened'
   | 'jira_escalated'
+  | 'details_changed'
+  | 'solution_sent'
+  | 'merged'
 
 export interface TicketActivity {
   id: string

@@ -30,7 +30,7 @@ client (the cropper) or drop it.
 import io
 
 from fastapi import HTTPException
-from PIL import Image
+from PIL import Image, ImageOps
 
 # Refuse absurd pixel counts before decoding — a few-KB file can claim to be
 # tens of thousands of pixels per side and exhaust memory on decode.
@@ -44,6 +44,8 @@ _JPEG = ("image/jpeg", ".jpg")
 _FORMAT_CONTENT_TYPE = {
     "PNG": "image/png",
     "JPEG": "image/jpeg",
+    # How Pillow names the multi-picture JPEGs many phones save
+    "MPO": "image/jpeg",
     "WEBP": "image/webp",
     "GIF": "image/gif",
 }
@@ -103,6 +105,9 @@ def sanitize_image(
             status_code=400,
             detail="Unsupported image type. Use PNG, JPEG or WebP.",
         )
+
+    # The turn a phone notes in the metadata, which is about to be dropped
+    img = ImageOps.exif_transpose(img)
 
     if fit and max(img.size) > fit:
         img.thumbnail((fit, fit), Image.LANCZOS)

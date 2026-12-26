@@ -38,11 +38,13 @@ from app.models.investigation import (
     InvestigationRunType,
     InvestigationTrigger,
 )
+from app.models.schemas.ticket import MAX_TITLE_LENGTH
 from app.models.ticket import ResolutionOutcome, Ticket, TicketStatus
 from app.models.ticket_activity import TicketActivityType, TicketActorType
 from app.repositories.ai_config import AIConfigRepository
 from app.repositories.mcp_tool import MCPToolRepository
 from app.repositories.ticket import InvestigationRepository, TicketRepository
+from app.services import ticket_extensions
 from app.services.ticket import TicketService, embed_ticket_text
 from app.services.ticket_events import emit_ticket_update
 from app.services.ticket_privacy import redact_reference_text
@@ -151,6 +153,20 @@ def _customer_identity_section(ticket: Ticket) -> Optional[str]:
     )
 
 
+class RunCancelled(Exception):
+    """The run was called off while the AI worked on it."""
+
+
+def _stop_if_cancelled(db, run: InvestigationRun, ticket: Ticket) -> None:
+    """Call after waiting for the AI and before changing the ticket: both are
+    read again, as they were loaded before the wait. The ticket stays locked
+    until the next commit, so nobody can call the run off in between."""
+    db.refresh(ticket, with_for_update=True)
+    db.refresh(run, ["status"])  # only this: the run has counts not saved yet
+    if str(run.status) == InvestigationRunStatus.CANCELLED.value:
+        raise RunCancelled()
+
+
 async def process_run(run_id: UUID) -> None:
     """Run one pending investigation run to a terminal state."""
     with SessionLocal() as db:
@@ -170,16 +186,16 @@ async def process_run(run_id: UUID) -> None:
 
         run.status = InvestigationRunStatus.RUNNING
         run.started_at = datetime.now(timezone.utc)
-        previous_status = str(ticket.status)
+        previous_status = run.previous_status = str(ticket.status)
         is_investigation = str(run.run_type) == InvestigationRunType.INVESTIGATION.value
         if is_investigation:
             if previous_status in (
                 TicketStatus.OPEN.value, TicketStatus.TRIAGING.value,
                 TicketStatus.REOPENED.value, TicketStatus.IN_PROGRESS.value,
             ):
-                ticket.status = TicketStatus.INVESTIGATING
+                service.write_status(ticket, TicketStatus.INVESTIGATING)
         elif previous_status == TicketStatus.OPEN.value:
-            ticket.status = TicketStatus.TRIAGING
+            service.write_status(ticket, TicketStatus.TRIAGING)
         db.commit()
         await emit_ticket_update(
             ticket.organization_id, ticket.id, "run",
@@ -213,15 +229,18 @@ async def process_run(run_id: UUID) -> None:
                 await _process_investigation(db, run, service, ticket, agent, previous_status)
             else:
                 await _process_triage(db, run, service, ticket, agent, previous_status)
+        except RunCancelled:
+            db.commit()
+            logger.info(f"Investigation run {run_id} was cancelled while it worked")
         except asyncio.TimeoutError:
-            _fail_run(db, run, ticket, previous_status, "AI run timed out")
+            _fail_run(db, run, service, ticket, previous_status, "AI run timed out")
         except Exception as e:
             logger.error(f"Investigation run {run_id} failed: {e}")
             try:
                 db.rollback()
             except Exception:
                 pass
-            _fail_run(db, run, ticket, previous_status, str(e))
+            _fail_run(db, run, service, ticket, previous_status, str(e))
         finally:
             # Record token usage on every path — success, budget-exceeded,
             # failure or timeout — so partial spend is still metered.
@@ -241,6 +260,7 @@ async def _process_triage(db, run, service: TicketService, ticket: Ticket, agent
         agent.triage(ticket.title, ticket.description, transcript, similar),
         timeout=TRIAGE_WALL_SECONDS,
     )
+    _stop_if_cancelled(db, run, ticket)
 
     if result is not None:
         _apply_triage(service, ticket, result)
@@ -249,10 +269,10 @@ async def _process_triage(db, run, service: TicketService, ticket: Ticket, agent
 
     # Triage done — the ticket goes back to plain open unless a human
     # already moved it.
-    if str(ticket.status) == TicketStatus.TRIAGING.value:
-        ticket.status = previous_status
+    service.release_from_run(ticket, previous_status)
     run.status = InvestigationRunStatus.COMPLETED
     run.finished_at = datetime.now(timezone.utc)
+    db.commit()  # frees the ticket before Jira is called
 
     # Auto-chain: tickets created with auto-investigate on flow straight into
     # a full investigation when the org has connectors configured.
@@ -486,6 +506,8 @@ async def _process_investigation(db, run, service: TicketService, ticket: Ticket
                 hypothesis.conclusion = "Not completed — the run's wall-clock budget was reached."
         db.commit()
 
+    _stop_if_cancelled(db, run, ticket)
+    db.commit()  # frees the ticket while the analysis is written
     run.tool_calls_used = recorder.tool_calls
     # Surface the connector outcome on the run — a run that "completed" with 0
     # of its configured MCP tools (missing npx, bad key, unreachable server)
@@ -512,6 +534,7 @@ async def _process_investigation(db, run, service: TicketService, ticket: Ticket
     rca = await synthesize_and_store_rca(
         db, run, ticket, agent, context_message, hypotheses, recorder, partial
     )
+    _stop_if_cancelled(db, run, ticket)
 
     autonomy_action = await _apply_autonomy(
         service, ticket, run, rca, hypotheses, settings_row, partial
@@ -533,11 +556,7 @@ async def _process_investigation(db, run, service: TicketService, ticket: Ticket
         },
     )
 
-    if str(ticket.status) == TicketStatus.INVESTIGATING.value:
-        restore = previous_status
-        if restore in (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value):
-            restore = TicketStatus.OPEN.value
-        ticket.status = restore
+    service.release_from_run(ticket, previous_status)
     run.status = (
         InvestigationRunStatus.BUDGET_EXCEEDED if partial else InvestigationRunStatus.COMPLETED
     )
@@ -555,11 +574,15 @@ def _apply_triage(service: TicketService, ticket: Ticket, result) -> None:
     from app.models.ticket import TicketPriority
 
     changes = {}
-    if result.title and result.title.strip() and result.title.strip() != ticket.title:
-        if ticket.original_title is None:
-            ticket.original_title = ticket.title
-        ticket.title = result.title.strip()[:500]
-        changes["title"] = ticket.title
+    suggested_title = (result.title or "").strip()[:MAX_TITLE_LENGTH]
+    if suggested_title and suggested_title != ticket.title:
+        if ticket_extensions.extension().keeps_title(service.db, ticket):
+            changes["suggested_title"] = suggested_title
+        else:
+            if ticket.original_title is None:
+                ticket.original_title = ticket.title
+            ticket.title = suggested_title
+            changes["title"] = ticket.title
     # The LLM's priority is untrusted output — anything outside the enum
     # ('Medium', 'P1', ...) would 500 every later read of the ticket.
     priority = (result.priority or "").strip().lower()
@@ -589,13 +612,18 @@ def _apply_triage(service: TicketService, ticket: Ticket, result) -> None:
     service._sync_linked_sessions(ticket)
 
 
-def _fail_run(db, run: InvestigationRun, ticket: Ticket, previous_status: str, error: str) -> None:
+def _fail_run(
+    db, run: InvestigationRun, service: TicketService, ticket: Ticket, previous_status: str, error: str
+) -> None:
+    try:
+        _stop_if_cancelled(db, run, ticket)
+    except RunCancelled:
+        db.commit()
+        return
     run.status = InvestigationRunStatus.FAILED
     run.error = error[:2000]
     run.finished_at = datetime.now(timezone.utc)
-    transient = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)
-    if ticket is not None and str(ticket.status) in transient:
-        ticket.status = previous_status if previous_status not in transient else TicketStatus.OPEN.value
+    service.release_from_run(ticket, previous_status)
     db.commit()
 
 
@@ -670,7 +698,7 @@ def reap_orphaned_runs() -> bool:
     one failure worth retrying."""
     try:
         with SessionLocal() as db:
-            reaped = InvestigationRepository(db).reap_orphaned_runs()
+            reaped = TicketService(db).reap_orphaned_runs()
         if reaped:
             logger.warning(f"Reaped {reaped} orphaned investigation run(s) on startup")
     except ProgrammingError as e:

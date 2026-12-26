@@ -16,14 +16,20 @@ limitations under the License.
 
 <script setup lang="ts">
 /**
- * An unsaved article as its published page renders it: the server turns the
- * Markdown into HTML, so videos, links and what gets stripped are never a guess.
+ * An unsaved text as its reader will see it, an article unless `renderer` says
+ * otherwise: the server turns the Markdown into HTML, so videos, links and what
+ * gets stripped are never a guess.
  */
 import { onBeforeUnmount, ref, watch } from 'vue'
 import ArticleBody from '@/components/helpCenterReader/ArticleBody.vue'
 import { faqService } from '@/services/faq'
 
-const props = defineProps<{ markdown: string }>()
+const props = defineProps<{
+  markdown: string
+  renderer?: (markdown: string, signal: AbortSignal) => Promise<string>
+}>()
+
+const previewArticle = (markdown: string, signal: AbortSignal) => faqService.previewArticle(markdown, signal)
 
 const html = ref('')
 const state = ref<'loading' | 'ready' | 'error'>('loading')
@@ -39,7 +45,7 @@ async function render() {
   const current = (request = new AbortController())
   state.value = 'loading'
   try {
-    const rendered = await faqService.previewArticle(props.markdown, current.signal)
+    const rendered = await (props.renderer ?? previewArticle)(props.markdown, current.signal)
     if (current.signal.aborted) return
     html.value = rendered
     state.value = 'ready'

@@ -256,6 +256,51 @@ describe('useComposer', () => {
         expect(composer.newMessage.value).toBe('')
     })
 
+    describe('sendAside (a message of its own beside a draft)', () => {
+        it('is a quick action when the box is empty', async () => {
+            const composer = setup()
+            await composer.sendAside('Talk to a human')
+            await vi.waitFor(() => expect(composer.afterSend).toHaveBeenCalledOnce())
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+        })
+
+        it('leaves a typed draft and its files in the box', async () => {
+            const file = { content: 'eA==', filename: 'a.png', type: 'image/png', size: 1 }
+            const composer = setup({ attachments: [file] })
+            composer.newMessage.value = 'half a sentence'
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+            expect(composer.afterSend).toHaveBeenCalledOnce()
+            expect(composer.newMessage.value).toBe('half a sentence')
+            expect(composer.uploadedAttachments.value).toEqual([file])
+        })
+
+        it('goes out by itself while a file is still uploading', async () => {
+            const composer = setup()
+            composer.isUploading.value = true
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+            expect(composer.newMessage.value).toBe('')
+        })
+
+        it('sends nothing beside a draft while a reply is coming', async () => {
+            const composer = setup()
+            composer.newMessage.value = 'half a sentence'
+            composer.socket.loading.value = true
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+            expect(composer.newMessage.value).toBe('half a sentence')
+        })
+
+        it('authorizes first when the chat has not started and an email is typed', async () => {
+            const composer = setup({ hasStartedChat: false, email: 'ada@example.com' })
+            composer.newMessage.value = 'draft'
+            await composer.sendAside('Talk to a human')
+            expect(composer.authorize).toHaveBeenCalledOnce()
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', 'ada@example.com', [], {})
+        })
+    })
+
     it('lets the visitor keep typing while a reply is coming in', () => {
         const composer = setup()
         composer.socket.loading.value = true

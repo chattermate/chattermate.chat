@@ -163,8 +163,12 @@ const moduleImports = {
   // words the preview shows in it (nothing in open source: the widget is English)
   widgetLanguageSection: '/src/modules/enterprise/components/agent/WidgetLanguageSection.vue',
   widgetLanguagePacks: '/src/modules/enterprise/utils/widgetLanguagePacks.ts',
+  // The widget header's menu: its section on the customization screen (nothing in open source)
+  headerMenuSection: '/src/modules/enterprise/components/agent/HeaderMenuSection.vue',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
+  // The agent's Ticket form tab: the form visitors report an issue with (nothing in open source)
+  agentTicketForm: '/src/modules/enterprise/components/ticketForm/TicketFormTab.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
   // The agent's Live sessions tab: its button and its panel (nothing in open source)
@@ -176,6 +180,16 @@ const moduleImports = {
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // The ticket page's additions (nothing in open source; see types/ticketPage.ts):
+  // the loader that hands the page its state, and one part per place on the page
+  ticketExtras: '/src/modules/enterprise/components/tickets/TicketExtras.ts',
+  ticketNumbers: '/src/modules/enterprise/components/tickets/TicketNumbers.vue',
+  ticketNotice: '/src/modules/enterprise/components/tickets/TicketMergedNotice.vue',
+  ticketMerge: '/src/modules/enterprise/components/tickets/TicketMerge.vue',
+  ticketDescription: '/src/modules/enterprise/components/tickets/TicketFormattedText.vue',
+  ticketSolution: '/src/modules/enterprise/components/tickets/TicketSolution.vue',
+  ticketAnswer: '/src/modules/enterprise/components/tickets/TicketAnswer.vue',
+  ticketSideCards: '/src/modules/enterprise/components/tickets/TicketSideCards.vue',
   // Signing the team in with the organization's own directory, on the
   // organization settings page (nothing in open source)
   companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',

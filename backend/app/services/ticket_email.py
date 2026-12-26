@@ -24,7 +24,7 @@ import asyncio
 import re
 import secrets
 from email.message import EmailMessage
-from typing import List, Optional
+from typing import List, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -35,6 +35,7 @@ from app.core.logger import get_logger
 from app.models.channels import ChannelAccount
 from app.models.ticket import TICKET_NUMBER_PREFIX
 from app.repositories.channels.accounts import ChannelAccountRepository
+from app.services.ticket_files import LEFT_OUT_OF_EMAIL, LoadedFile, attach_to_email, fit_email
 
 logger = get_logger(__name__)
 
@@ -155,8 +156,9 @@ async def send_ticket_email(
     body: str,
     ticket_id=None,
     in_reply_to: Optional[str] = None,
+    files: Sequence[LoadedFile] = (),
 ) -> bool:
-    """Send a plain-text ticket notification email. Returns False (and logs)
+    """Send a plain-text ticket notification email, with these files. Returns False (and logs)
     on failure — ticket mutations must never fail because SMTP hiccuped.
 
     With a ticket_id the mail carries ticket-scoped threading headers, so the
@@ -174,7 +176,9 @@ async def send_ticket_email(
                 message[header] = value
         else:
             message["Message-ID"] = sender_message_id(cfg)
-        message.set_content(body)
+        attached = fit_email(files)
+        message.set_content(body if len(attached) == len(files) else f"{body}\n\n{LEFT_OUT_OF_EMAIL}")
+        attach_to_email(message, attached)
         await asyncio.to_thread(send_smtp, cfg, message)
         return True
     except Exception as e:

@@ -46,6 +46,9 @@ class TicketActivityType(_ValueStrEnum):
     CSAT_RECEIVED = "csat_received"
     REOPENED = "reopened"
     JIRA_ESCALATED = "jira_escalated"
+    DETAILS_CHANGED = "details_changed"
+    SOLUTION_SENT = "solution_sent"
+    MERGED = "merged"
 
 
 class TicketActorType(_ValueStrEnum):

@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import and_, func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.logger import get_logger
@@ -42,6 +43,7 @@ from app.models.session_to_agent import SessionToAgent
 from app.models.ticket_activity import TicketActivity
 from app.models.ticket_settings import OrganizationTicketSettings
 from app.repositories.session_to_agent import visitors_other_chats
+from app.services import ticket_extensions
 
 logger = get_logger(__name__)
 
@@ -115,14 +117,20 @@ class TicketRepository:
             .first()
         )
 
+    def in_session(self, session_id: UUID) -> List[Ticket]:
+        """The tickets linked to a chat session, newest first."""
+        return self._in_session(session_id).all()
+
     def get_by_session(self, session_id: UUID) -> Optional[Ticket]:
-        """The native ticket linked to a chat session (at most one)."""
+        """The newest ticket linked to a chat session."""
+        return self._in_session(session_id).first()
+
+    def _in_session(self, session_id: UUID):
         return (
             self.db.query(Ticket)
             .join(TicketSession, TicketSession.ticket_id == Ticket.id)
             .filter(TicketSession.session_id == session_id)
-            .order_by(Ticket.created_at.desc())
-            .first()
+            .order_by(Ticket.created_at.desc(), Ticket.ticket_number.desc())
         )
 
     def numbered_in_session(self, session_id: UUID, ticket_number: int) -> Optional[Ticket]:
@@ -272,6 +280,9 @@ class TicketRepository:
             digits = search.strip().upper().removeprefix("TKT-")
             if digits.isdigit():
                 filters.append(Ticket.ticket_number == int(digits))
+            extra = ticket_extensions.extension().matches_search(organization_id, search.strip())
+            if extra is not None:
+                filters.append(extra)
             query = query.filter(or_(*filters))
 
         total = query.count()
@@ -442,11 +453,17 @@ class TicketSettingsRepository:
 
     def get_or_create(self, organization_id: UUID) -> OrganizationTicketSettings:
         settings = self.get(organization_id)
-        if settings is None:
-            settings = OrganizationTicketSettings(organization_id=organization_id)
-            self.db.add(settings)
-            self.db.commit()
-            self.db.refresh(settings)
+        if settings is not None:
+            return settings
+        settings = OrganizationTicketSettings(organization_id=organization_id)
+        try:
+            with self.db.begin_nested():
+                self.db.add(settings)
+        except IntegrityError:
+            # Another request made them at the same moment
+            return self.get(organization_id)
+        self.db.commit()
+        self.db.refresh(settings)
         return settings
 
 
@@ -569,26 +586,16 @@ class InvestigationRepository:
         )
         return (current or 0) + 1
 
-    def reap_orphaned_runs(self) -> int:
-        """Fail 'running' rows left behind by a dead worker (startup pass), and
-        un-stick their tickets. Without the ticket reset a crash mid-run leaves
-        the ticket in triaging/investigating with no active run — its ai_state
-        would read 'investigating' forever (nothing else recovers it)."""
-        orphaned = (
+    def fail_running(self, error: str) -> List[InvestigationRun]:
+        """Fail every 'running' row, for a worker that starts and so knows
+        nothing is. Returns them; the caller commits."""
+        running = (
             self.db.query(InvestigationRun)
             .filter(InvestigationRun.status == InvestigationRunStatus.RUNNING)
             .all()
         )
-        transient = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)
-        for run in orphaned:
+        for run in running:
             run.status = InvestigationRunStatus.FAILED
-            run.error = "Worker restarted while run was in progress"
+            run.error = error
             run.finished_at = datetime.now(timezone.utc)
-            # NB: self is InvestigationRepository — query the Ticket directly,
-            # not self.get_by_id (that resolves run ids).
-            ticket = self.db.query(Ticket).filter(Ticket.id == run.ticket_id).first()
-            if ticket is not None and str(ticket.status) in transient:
-                ticket.status = TicketStatus.OPEN.value
-        if orphaned:
-            self.db.commit()
-        return len(orphaned)
+        return running

@@ -15,19 +15,24 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { formatDistanceToNow } from 'date-fns'
 import type { TicketActivity } from '@/types/ticket'
 import { ticketInitials } from './ticketMeta'
 
-defineProps<{
+const props = defineProps<{
   activities: TicketActivity[]
   canComment: boolean
   isSaving: boolean
   /** Delivery path to the customer exists — shows the "Send to customer" toggle. */
   canMessageCustomer?: boolean
+  /** Who reads those comments instead of the customer (page.recipient) */
+  recipient?: string | null
 }>()
 const emit = defineEmits<{ (e: 'comment', body: string, isInternal: boolean): void }>()
+
+// The customer, unless someone else passes it on to them
+const reader = computed(() => props.recipient || (props.canMessageCustomer ? 'customer' : null))
 
 const draft = ref('')
 const customerVisible = ref(false)
@@ -73,10 +78,10 @@ function avatarText(activity: TicketActivity): string {
             <span class="author">{{ actorName(activity) }}</span>
             <span v-if="activity.actor_type === 'ai'" class="ai-tag">AI</span>
             <span
-              v-if="activity.activity_type === 'comment' && !activity.is_internal"
+              v-if="activity.activity_type === 'comment' && !activity.is_internal && activity.actor_type !== 'customer'"
               class="visible-tag"
             >
-              sent to customer
+              sent to {{ recipient || 'customer' }}
             </span>
             <span
               v-if="activity.activity_type === 'customer_replied'
@@ -97,14 +102,14 @@ function avatarText(activity: TicketActivity): string {
       <textarea
         v-model="draft"
         class="composer-input"
-        :placeholder="customerVisible ? 'Reply to the customer…' : 'Add an internal comment…'"
+        :placeholder="customerVisible ? `Reply to ${recipient || 'the customer'}…` : 'Add an internal comment…'"
         @keydown.meta.enter="submit"
         @keydown.ctrl.enter="submit"
       ></textarea>
       <div class="composer-actions">
-        <label v-if="canMessageCustomer" class="visibility-toggle">
+        <label v-if="reader" class="visibility-toggle">
           <input v-model="customerVisible" type="checkbox" />
-          Send to customer
+          Send to {{ reader }}
         </label>
         <span v-else class="no-customer-note">Internal note — no customer linked</span>
         <button class="post-btn" :disabled="!draft.trim() || isSaving" @click="submit">
@@ -179,6 +184,7 @@ function avatarText(activity: TicketActivity): string {
 }
 .item-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 3px;
@@ -243,6 +249,7 @@ function avatarText(activity: TicketActivity): string {
   align-items: center;
   justify-content: space-between;
   margin-top: 9px;
+  gap: 12px;
 }
 .visibility-toggle {
   display: flex;

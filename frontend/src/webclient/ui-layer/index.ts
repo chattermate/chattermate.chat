@@ -23,6 +23,7 @@ limitations under the License.
 
 import installed from 'virtual:cm-widget-ext'
 import type { MessageAbout, WidgetUiLayer, WidgetUiLayerHost } from './types'
+import type { AgentCustomization } from '../../types/agent'
 import type { WidgetMessage } from '../../types/widget'
 import { registerLayerLanguage } from '../widget-language'
 
@@ -49,6 +50,10 @@ export function setupLayer(host: WidgetUiLayerHost): void {
         console.error('Chat UI layer failed to start', error)
     }
 }
+
+/** Whether the layer has something open that only the chat panel can show. */
+export const layerNeedsPanel = (customization: Partial<AgentCustomization>): boolean =>
+    uiLayer.needsPanel?.(customization) === true
 
 /** Whether the layer opens the empty chat itself. A failing layer leaves the panel's own start state. */
 export function layerOpensChat(): boolean {

@@ -53,6 +53,7 @@ from app.models.rating import Rating
 from app.models.session_to_agent import SessionToAgent
 from app.models.ticket import Ticket, TicketSession
 from app.models.ticket_activity import TicketActivity
+from app.services import ticket_extensions
 from app.utils.phone import normalize_phone
 
 logger = get_logger(__name__)
@@ -227,6 +228,10 @@ def orphaned_customer_ids(db: Session, customer_ids: Iterable[UUID]) -> List[UUI
 def _erase_tickets(db: Session, customer_ids: List[UUID]) -> ErasureResult:
     result = ErasureResult()
     tickets = select(Ticket.id).where(Ticket.customer_id.in_(customer_ids))
+    ticket_ids = list(db.scalars(tickets))
+    if not ticket_ids:
+        return result
+    result.attachment_urls.extend(ticket_extensions.extension().erase(db, ticket_ids))
     for model in TICKET_CHILDREN:
         result.add(model.__tablename__, _delete(db, model, model.ticket_id.in_(tickets)))
     # A ticket of someone else's that was folded into one of these keeps its

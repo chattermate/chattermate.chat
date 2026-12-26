@@ -79,6 +79,14 @@ export const FEATURE_GATES = {
     description: 'Show quick actions only on the pages they fit, such as your product or cart pages.',
     bullets: ['Quick actions for a page path', 'Product, cart and order pages', 'Questions from that page’s help articles'],
   },
+  'header-menu': {
+    feature: 'header_menu',
+    newFlag: true,
+    name: 'Header menu',
+    title: 'Unlock the Header Menu',
+    description: 'Add your own options to the chat header, like talking to a person or opening your help center.',
+    bullets: ['Up to six options', 'Send a message, open a link or tell your page'],
+  },
   'follow-ups': {
     feature: 'follow_ups',
     newFlag: true,
@@ -191,6 +199,22 @@ export const FEATURE_GATES = {
     title: 'Unlock AI Help Articles',
     description: 'AI help articles from conversations are on the Growth plan and up, with the help center.',
     bullets: ['Turns a team answer into a general FAQ', 'Leaves out the customer\'s details'],
+  },
+  'ticket-sync': {
+    feature: 'ticket_sync',
+    newFlag: true,
+    name: 'Ticket solutions',
+    title: 'Unlock Ticket Solutions',
+    description: 'Answer a ticket with images and send it to the customer’s own system. On the Pro plan and up.',
+    bullets: ['Solutions with screenshots', 'Merge duplicates', 'Turn a solution into a help article'],
+  },
+  'ticket-form': {
+    feature: 'ticket_sync',
+    newFlag: true,
+    name: 'Ticket form',
+    title: 'Unlock the Ticket Form',
+    description: 'Add a form to the chat that turns a visitor’s report into a ticket, with screenshots. On the Pro plan and up.',
+    bullets: ['Your own fields', 'Up to three screenshots', 'Opens from the chat or your own button'],
   },
   'widget-language': {
     feature: 'widget_language',

@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import type { Component } from 'vue'
+import type { AgentCustomization } from '../../types/agent'
 import type { WidgetMessage } from '../../types/widget'
 import type { WidgetLanguageHook } from '../widget-language'
 
@@ -55,8 +56,12 @@ export interface WidgetUiLayer {
     composerStart?: Component
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
+    /** Drawn in the header before the minimize button, in the live widget and the preview. */
+    headerParts?: Component[]
     /** Drawn over the whole panel (sheets, dialogs). */
     overlays?: Component[]
+    /** Whether an overlay is open that the Ask AI palette has no room for: the chat panel shows instead. */
+    needsPanel?(customization: Partial<AgentCustomization>): boolean
     /** The history screen's way to find the visitor's chats from other browsers. */
     historyOthers?: Component
     /** A message from the embedding page the layer handles. Whether it was handled. */
@@ -79,13 +84,29 @@ export interface WidgetUiLayerHost {
     pageData: Readonly<Record<string, unknown>>
     on: (event: string, listener: (...args: any[]) => void) => void
     emit: (event: string, data?: unknown) => void
-    /** Send a message as the visitor (and show it), as a tapped reply does. */
+    /** Send a message as the visitor (and show it), as a tapped reply does. A draft in the box stays. */
     sendAsVisitor: (text: string) => void
+    /** Ask the visitor whether to end this chat, as the header's New chat does. */
+    requestNewChat: () => void
     /** Say something in the chat that was said on the page: it joins the conversation once
      * the visitor answers, as a message from the page does (ChatterMate.prompt). */
     showPageMessage: (text: string) => void
     /** Read the visitor's conversation list again (the history screen). */
     refreshHistory: () => void
+    /** Who the layer's own requests to the API come from. */
+    visitor: WidgetVisitor
+    /** The server put something in this conversation: go to it when another one is on screen. */
+    showConversation: (sessionId: string) => Promise<void>
+}
+
+export interface WidgetVisitor {
+    widgetId: () => string
+    /** The conversation token, once the visitor has one (an email may be asked first). */
+    token: () => string | null
+    /** The embedding page told us who they are. */
+    identified: () => boolean
+    /** Ask for a working token after the API refused this one. Whether there is one. */
+    renew: () => Promise<boolean>
 }
 
 /** What the build's layer module exports: a layer, or null when the build has none. */
@@ -96,6 +117,8 @@ export type WidgetUiLayerModule = WidgetUiLayer | null
  * once per loader; told when the widget frame is ready and handed the frame's messages.
  */
 export interface LoaderExtension {
+    /** Methods it adds to `window.ChatterMate`, callable before the widget is ready. */
+    api?: Record<string, (...args: any[]) => void>
     /** The widget frame is listening: say what the page offers. */
     announce(): void
     /** The visitor opened or closed the chat. */
@@ -120,8 +143,10 @@ export interface ActionCard {
 /** What the loader gives its extension on the page. */
 export interface LoaderExtensionHost {
     isOpen(): boolean
-    /** Open the chat. */
+    /** Open the chat, once it is ready when it isn't yet. */
     open(): void
+    /** Raise one of the page's events (ChatterMate.on). */
+    emit(name: string, payload?: unknown): void
     /** False when it can't be shown: the chat is open, a reply waits to be read, or there is no launcher. */
     showCard(card: ActionCard): boolean
     hideCard(): void

@@ -189,6 +189,22 @@ export function useComposer({
         sendMessage()
     }
 
+    // Send text of its own (the chat UI layer's, say) and leave what the visitor
+    // typed or attached in the box. With nothing in the box it is a quick action,
+    // held for the email the same way; beside a draft it goes out by itself, and
+    // only when it could go now (no reply in flight, no email still to give).
+    const sendAside = async (text: string) => {
+        const hasDraft = !!newMessage.value.trim() || uploadedAttachments.value.length > 0 || isUploading.value
+        if (!hasDraft) {
+            sendQuickAction(text)
+            return
+        }
+        if (!isMessageInputEnabled.value || heldForEmail.value || holdForEmail.value) return
+        if (!hasStartedChat.value && emailInput.value) await authorize()
+        await socket.sendMessage(text, emailInput.value, [], beforeSend())
+        afterSend()
+    }
+
     // Empties the box and drops staged files (a new chat starts clean).
     const clearComposer = () => {
         newMessage.value = ''
@@ -214,6 +230,7 @@ export function useComposer({
         placeholderText,
         sendMessage,
         sendQuickAction,
+        sendAside,
         handleKeyPress,
         clearComposer,
     }

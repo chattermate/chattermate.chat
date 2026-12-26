@@ -15,6 +15,7 @@ limitations under the License.
 */
 
 import api from './api'
+import { apiErrorMessage } from '@/utils/apiError'
 import type {
   DbConnector,
   DbConnectorPayload,
@@ -35,7 +36,7 @@ import type {
 } from '@/types/ticket'
 
 function errorMessage(error: any, fallback: string): Error {
-  return new Error(error.response?.data?.detail || fallback)
+  return new Error(apiErrorMessage(error, fallback))
 }
 
 export const ticketService = {
@@ -204,13 +205,14 @@ export const ticketService = {
     }
   },
 
-  async getTicketBySession(sessionId: string): Promise<Ticket | null> {
+  /** Every ticket raised in a conversation, newest first. */
+  async getTicketsInSession(sessionId: string): Promise<Ticket[]> {
     try {
-      const response = await api.get(`/tickets/by-session/${sessionId}`)
-      return response.data || null
+      const response = await api.get<Ticket[]>(`/tickets/in-session/${sessionId}`)
+      return response.data
     } catch {
-      // 403 (plan gate) or transient errors — the inbox card just hides.
-      return null
+      // 403 (plan gate) or transient errors — the inbox cards just hide.
+      return []
     }
   },
 
