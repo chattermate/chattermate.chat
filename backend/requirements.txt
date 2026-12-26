@@ -96,6 +96,9 @@ groq
 # Embeddings run on fastembed (ONNX); no torch/transformers stack is installed.
 fastembed==0.7.3
 
+# Which language a customer writes in (a 4 MB model, run here)
+py3langid==0.4.0
+
 # Shopify API
 ShopifyAPI
 

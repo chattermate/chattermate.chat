@@ -23,6 +23,7 @@ import MessageList from '@/webclient/panel/MessageList.vue'
 import { fakeController, mountWithController, type FakeController } from './panelFakeController'
 import * as frameSession from '@/webclient/frame-session'
 import * as hostBridge from '@/webclient/host-bridge'
+import { applyWidgetLanguage } from '@/webclient/widget-language'
 import type { WidgetMessage } from '@/types/widget'
 
 /**
@@ -87,6 +88,22 @@ describe("improving an answer in the dashboard's preview", () => {
         wrapper!.unmount()
         mountExchange(true, '')
         expect(improveButton()).toBeUndefined()
+    })
+})
+
+describe('the direction an answer reads in', () => {
+    afterEach(() => applyWidgetLanguage(null))
+    const direction = () => wrapper!.find('.cm-answer__body').attributes('dir')
+
+    it('follows its own text in an English widget', () => {
+        mountAnswer(answer({ message: 'شكرًا على رسالتك.' }))
+        expect(direction()).toBe('auto')
+    })
+
+    it("stays right to left in an Arabic widget, whatever the answer opens with", () => {
+        applyWidgetLanguage({ code: 'ar', locale: 'ar', dir: 'rtl', copy: {} })
+        mountAnswer(answer({ message: 'ChatterMate هو مساعد.' }))
+        expect(direction()).toBeUndefined()
     })
 })
 

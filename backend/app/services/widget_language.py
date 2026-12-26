@@ -18,8 +18,8 @@ customization_metadata.language: a language code, or "auto" for the visitor's
 browser language. English is built into the widget; the words for any other come
 as a pack with the widget's start-up data (frontend webclient/widget-language.ts),
 from an installed provider. Without one, or when it has no pack for the choice,
-the widget is English. The server's own texts stay English: the team reads the
-same conversation, and the widget shows them in its language.
+the widget is English. The server's own English texts are shown in the
+widget's language; one already sent in the customer's (notice_language.py) stays as it is.
 """
 
 from typing import Any, Callable, Optional
