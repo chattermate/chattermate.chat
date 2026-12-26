@@ -373,6 +373,10 @@ class Settings(BaseSettings):
     #                                      offers the team; the others promise no
     #                                      person (agents/reach_the_team.py).
     AGENT_OFFER_TEAM_ONLY_IF_REACHABLE: bool = os.getenv("AGENT_OFFER_TEAM_ONLY_IF_REACHABLE", "true").lower() == "true"
+    # AGENT_ANSWER_BEFORE_HANDOVER      -> a question the agent can't fully answer
+    #                                      gets what it knows and an offer of the
+    #                                      team, not a handover (agents/handover_prompt.py).
+    AGENT_ANSWER_BEFORE_HANDOVER: bool = os.getenv("AGENT_ANSWER_BEFORE_HANDOVER", "true").lower() == "true"
     # AGENT_HANDOVER_BUSY_LINE          -> the handover line says the team is busy,
     #                                      has been notified and will be there as
     #                                      soon as possible (transfer_agent.py).
