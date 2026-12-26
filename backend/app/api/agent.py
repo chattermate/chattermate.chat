@@ -309,7 +309,7 @@ async def update_agent(
 
         # Verify organization access
         verify_agent_access(agent, auth_info)
-        logger.info(f"Updating agent {agent_id} with data: {update_data}")
+        logger.info(f"Updating agent {agent_id} fields: {sorted(update_data.model_fields_set)}")
         
         # Check enterprise subscription limits if enterprise module is available
         try:
