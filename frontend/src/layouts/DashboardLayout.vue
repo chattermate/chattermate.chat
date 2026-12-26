@@ -33,7 +33,8 @@ import { userService } from '@/services/user'
 import type { User } from '@/types/user'
 import { useNotifications } from '@/composables/useNotifications'
 import { usePushStatus } from '@/composables/usePushStatus'
-import { notificationService } from '@/services/notification'
+import { useUnreadCount } from '@/composables/useUnreadCount'
+import { useCurrentPlanRefresh } from '@/composables/useCurrentPlanRefresh'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { AGENT_STATUS_KEY, useAgentStatus } from '@/composables/useAgentStatus'
 import { usePresenceHeartbeat } from '@/composables/usePresenceHeartbeat'
@@ -60,7 +61,7 @@ const showNotifications = ref(false)
 const showMoreSheet = ref(false)
 const currentUser = ref<User | null>(userService.getCurrentUser())
 const userRole = userService.getUserRole()
-const unreadCount = ref(0)
+const { unreadCount, refresh: refreshUnreadCount } = useUnreadCount()
 const { logout } = useAuth()
 const { mode: themeMode, toggle: toggleTheme } = useTheme()
 const agentStatus = useAgentStatus(currentUser)
@@ -81,7 +82,8 @@ useDocumentTitle(waitingForHuman)
 const pageTitle = computed(() => routePageTitle(route))
 const pageSection = computed(() => sectionFor(route.path))
 
-const { hasEnterpriseModule, subscriptionStore, initializeSubscriptionStore, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+useCurrentPlanRefresh()
 // Promo strip / usage nudge / post-signup popup (enterprise only; empty in OSS)
 const PromoSurfaces = enterpriseComponent(moduleImports.promoSurfaces)
 // "Finish setup" bar until the org's agent is live (enterprise only; empty in OSS)
@@ -127,13 +129,10 @@ watch(
 // A one-click Meta login that ends while the person is on another page, or the app was away
 useSignupWatcher(dashboardSignupWatch)
 
-const fetchUnreadCount = async () => {
-    try {
-        unreadCount.value = await notificationService.getUnreadCount()
-    } catch (err) {
-        console.error('Error fetching unread count:', err)
-    }
-}
+// The drawer loads its list as it opens: the bell should agree with it
+watch(showNotifications, (open) => {
+    if (open) void refreshUnreadCount()
+})
 
 // React to breakpoint changes (was a manual resize listener)
 watch(isMobile, (mobile) => {
@@ -145,18 +144,8 @@ watch(isMobile, (mobile) => {
 })
 
 onMounted(() => {
-    fetchUnreadCount()
     void agentStatus.comeOnlineOnReturn()
     heartbeat.start()
-
-    // Plan state for the enterprise surfaces (sidebar plan card, promos)
-    if (hasEnterpriseModule) {
-        initializeSubscriptionStore()
-            .then(() => subscriptionStore.value.fetchCurrentPlan())
-            .catch((err: Error) => {
-                console.error('Error loading the current plan:', err)
-            })
-    }
 })
 
 const toggleSidebar = () => {
@@ -260,7 +249,7 @@ const openNotificationsFromSheet = () => {
         <!-- Notification drawer (fixed) — outside the header so the More sheet
              can open it on pages that hide the header (e.g. Inbox) -->
         <NotificationList :is-open="showNotifications" @close="showNotifications = false"
-            @notification-read="fetchUnreadCount" />
+            @notification-read="refreshUnreadCount" />
 
         <EnablePushPrompt @enable="enableNotifications" />
 

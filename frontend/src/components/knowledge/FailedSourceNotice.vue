@@ -21,10 +21,10 @@ import { useFailedSource } from '@/composables/useFailedSource'
 import { permissionChecks } from '@/utils/permissions'
 
 const router = useRouter()
-const { failure, refresh, dismiss } = useFailedSource()
-// Every page mounts its own layout, so each one looks afresh: a crawl may have failed since.
+const { failure, refreshOnPageOpen, dismiss } = useFailedSource()
+// Every page mounts its own layout, so each one looks again: a crawl may have failed since.
 onMounted(() => {
-  if (permissionChecks.canManageKnowledge()) refresh()
+  if (permissionChecks.canManageKnowledge()) void refreshOnPageOpen()
 })
 
 const addSource = () => router.push({ name: 'knowledge' })
