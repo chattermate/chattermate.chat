@@ -66,8 +66,11 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _MAX_OPEN_BRACKETS = 50
 _MAX_BACKTICK_RUN = 20
 _BACKTICK_RUN_RE = re.compile("`{%d}" % (_MAX_BACKTICK_RUN + 1))
-_PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\r?\n")
+_PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\n")
 _BRACKET_PAIRS = ("[]", "()")
+# What the parser drops, and what it reads as a new line, before it starts
+_DROPPED_RE = re.compile("[\x02\x03]")
+_NEW_LINE_RE = re.compile(r"\r\n?")
 # Quotes and lists inside one another. The parser goes a call deeper for each, and
 # how many it survives differs between its versions, so it never gets to choose.
 _MAX_NESTING = 50
@@ -75,6 +78,10 @@ _INDENT_PER_LEVEL = 4
 _NESTING_RE = re.compile(r"^([ \t]*)((?:(?:>|(?:[-*+:]|\d+[.)])(?=[ \t]))[ \t]*)+)(.*)$", re.MULTILINE)
 _NESTING_MARK_RE = re.compile(r"[>\-*+:]|\d+")
 _DIVIDER_RE = re.compile(r" {0,3}(?:(?:- {0,2}){3,}|(?:\* {0,2}){3,})")  # "- - -", a line across the page
+# An abbreviation taken back: "*[x]: ''". When it was never given, one version of
+# the parser fails and another swallows the line.
+_TAKEN_BACK_RE = re.compile(
+    r"""\*\[(?:(?!\*\[|\n[ \t]*\n)[^\\])*\][ ]?:[\s>]*(?:''|"")[ \t]*$""", re.MULTILINE)
 
 # Intra-help-center links are stored ROOT-RELATIVE (/a/{slug}, or / for the home)
 # so they survive a move between path mode and a subdomain/custom domain. The
@@ -86,19 +93,18 @@ _INTERNAL_HREF_RE = re.compile(r'(href=")(/a/[^"]*|/)(")')
 def _to_html(text: str, extra_extensions: Iterable[Extension] = ()) -> str:
     """Markdown -> HTML, not yet sanitized. Text the parser can't handle in
     reasonable time or depth comes out as it was typed."""
+    text = _NEW_LINE_RE.sub("\n", _DROPPED_RE.sub("", text))
     if not _is_tangled(text):
         try:
             return _markdown.markdown(text, extensions=[*_MD_EXTENSIONS, *extra_extensions], output_format="html")
-        # Nested in a way _nesting doesn't know, or an abbreviation taken back
-        # that was never given ("*[x]: ''")
-        except (RecursionError, KeyError):
+        except RecursionError:  # nested in a way _nesting doesn't know
             pass
     typed = escape(text, quote=False).replace("\n", "<br>\n")
     return f"<p>{typed}</p>"
 
 
 def _is_tangled(text: str) -> bool:
-    return bool(_BACKTICK_RUN_RE.search(text)) or any(
+    return bool(_BACKTICK_RUN_RE.search(text) or _TAKEN_BACK_RE.search(text)) or any(
         paragraph.count(opening) > _MAX_OPEN_BRACKETS
         and _most_open(paragraph, opening, closing) > _MAX_OPEN_BRACKETS
         for paragraph in _PARAGRAPH_END_RE.split(text) for opening, closing in _BRACKET_PAIRS
