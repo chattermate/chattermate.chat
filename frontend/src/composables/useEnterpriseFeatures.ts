@@ -179,6 +179,9 @@ const moduleImports = {
   // Signing the team in with the organization's own directory, on the
   // organization settings page (nothing in open source)
   companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',
+  // More cards on Settings → Integrations (none in open source): a component that
+  // emits them (`update`, IntegrationCard[]) and renders the dialogs they open
+  integrationCards: '/src/modules/enterprise/components/teamviewer/TeamViewerIntegration.vue',
   // Which emails the user gets, on their settings page (nothing in open source)
   userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
   // Counts a dashboard visit that came from one of our emails (nothing in open source)
