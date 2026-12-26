@@ -28,13 +28,12 @@ UNABLE_TO_ANSWER = "You are unable to answer the customer's question"
 NOT_A_REASON = "it is not a reason to transfer"
 OWN_RULE = "If the business's own instructions say to transfer when you don't know, transfer in this reply."
 ACCEPTS_THE_OFFER = "did you offer the team in your last message and they accept"
-CAN_HAND_OVER = [name for name, case in CASES.items() if case["transfer"] and case.get("groups") and not case.get("workflow")]
+CAN_HAND_OVER = [name for name, case in CASES.items() if case["transfer"] and not case.get("workflow")]
 
 
 @pytest.fixture(autouse=True)
 def only_these_switches(monkeypatch):
     switch_off_all(monkeypatch)
-    # With this one an agent with no team counts as unable to hand over
     monkeypatch.setattr(settings, "AGENT_OFFER_TEAM_ONLY_IF_REACHABLE", True)
     monkeypatch.setattr(settings, "AGENT_ANSWER_BEFORE_HANDOVER", True)
 
@@ -73,13 +72,11 @@ def test_an_agent_with_tools_gets_that_check():
     assert ACCEPTS_THE_OFFER in flat_prompt(build_agent(transfer=True, groups=["support"], ticketing=True))
 
 
-@pytest.mark.parametrize("setup", [dict(transfer=False), dict(transfer=True, groups=[])],
-                         ids=["handover off", "handover on with no team"])
-def test_an_agent_that_cannot_hand_over_is_untouched(setup, monkeypatch):
-    prompt = raw_prompt(build_agent(**setup))
+def test_an_agent_that_cannot_hand_over_is_untouched(monkeypatch):
+    prompt = raw_prompt(build_agent(transfer=False))
     monkeypatch.setattr(settings, "AGENT_ANSWER_BEFORE_HANDOVER", False)
 
-    assert prompt == raw_prompt(build_agent(**setup))
+    assert prompt == raw_prompt(build_agent(transfer=False))
 
 
 def test_a_workflow_step_keeps_its_prompt():

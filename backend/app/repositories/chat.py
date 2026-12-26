@@ -94,6 +94,9 @@ class ChatRepository:
             ChatHistory.message_type == 'user'
         ).first() is not None
 
+    def get_message(self, message_id: Optional[int]) -> Optional[ChatHistory]:
+        return self.db.get(ChatHistory, message_id) if message_id is not None else None
+
     def message_before(self, session_id: UUID | str, message_id: int,
                        message_types: Iterable[str]) -> Optional[ChatHistory]:
         """The latest message of one of `message_types` stored before

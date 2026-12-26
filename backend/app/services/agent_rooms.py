@@ -23,7 +23,7 @@ from app.core.auth import has_any_permission
 from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.repositories.user import UserRepository
-from app.services.chat_notifications import UNASSIGNED_CHAT_VIEWERS
+from app.services.handover_team import UNASSIGNED_CHAT_VIEWERS
 from app.services.widget_presence import PRESENCE_EVENT, presence_room, widget_presence
 
 logger = get_logger(__name__)

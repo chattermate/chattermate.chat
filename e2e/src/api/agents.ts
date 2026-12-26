@@ -11,7 +11,7 @@ export interface NewAgent {
   instructions: string[]
   agentType?: 'customer_support' | 'sales' | 'tech_support' | 'general' | 'custom'
   transferToHuman?: boolean
-  /** Handover only happens if the agent has at least one group with an online member. */
+  /** The teams its chats are handed to; without one they wait for everyone who can answer them. */
   groupIds?: string[]
   /** The widget asks for a star rating when the agent ends the chat. */
   askForRating?: boolean

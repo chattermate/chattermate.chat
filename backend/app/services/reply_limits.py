@@ -88,17 +88,23 @@ async def check(
     return None
 
 
-async def refuse_over_reply_limit(sio, sid: str, session: dict, session_id: str) -> bool:
-    """Answer a message over the agent's limits without the model. True when refused.
-
-    Too fast shows as a passing notice; the day's limit as a reply that stays in
-    the chat. Neither is stored: the message they answer wasn't either."""
-    refusal = await check(
+async def refusal_for(session: dict) -> Optional[Refusal]:
+    """Count a message in this widget session against its agent's limits. Tells
+    the visitor nothing: refuse_over_reply_limit does."""
+    return await check(
         session.get("agent_id", ""),
         session.get("customer_id", ""),
         session.get("messages_per_customer_per_minute"),
         session.get("replies_per_customer_per_day"),
     )
+
+
+async def refuse_over_reply_limit(sio, sid: str, session: dict, session_id: str) -> bool:
+    """Answer a message over the agent's limits without the model. True when refused.
+
+    Too fast shows as a passing notice; the day's limit as a reply that stays in
+    the chat. Neither is stored: the message they answer wasn't either."""
+    refusal = await refusal_for(session)
     if refusal is None:
         return False
     logger.info(f"Reply limit ({refusal.value}) for customer {session.get('customer_id')} on agent {session.get('agent_id')}")

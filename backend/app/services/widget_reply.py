@@ -28,6 +28,7 @@ from app.core.security import decrypt_api_key
 from app.core.socketio import sio
 from app.models.agent_action import AgentAction
 from app.repositories.agent import AgentRepository
+from app.repositories.chat import ChatRepository
 from app.repositories.customer import CustomerRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import customer_memory
@@ -38,6 +39,7 @@ from app.services.host_prompt import host_prompt_context
 from app.services.message_about import ABOUT_SESSION_KEY, about_context, products_in_view
 from app.services.visitor_page import PAGE_SESSION_KEY, page_context
 from app.services.lead_capture import record_lead_from_response
+from app.services.waiting_for_team import person_has_it_now
 
 logger = get_logger(__name__)
 
@@ -232,15 +234,59 @@ async def ask_queued_visitor_for_contact(db, session_record) -> None:
     }, db)
 
 
+def _drop_reply(db, session_id: str, chat_agent: Optional[ChatAgent]) -> None:
+    """The visitor never sees it, so the inbox and the plan's count don't either."""
+    logger.info(f"Dropping the AI's reply in session {session_id}: a person took the chat meanwhile")
+    message_id = getattr(chat_agent, 'last_bot_message_id', None)
+    if message_id is not None:
+        ChatRepository(db).delete_message(message_id)
+
+
+async def _record_lead(sid: str, session: dict, response: ChatResponse, db) -> None:
+    """Lead capture: the agent collected the details conversationally and set
+    request_lead_capture (like transfer_to_human). Persist the structured
+    lead_data + AI summary — no form. record_lead_capture enforces valid-email +
+    consent and captures once."""
+    if not getattr(response, 'request_lead_capture', False):
+        return
+    customer_id = session['customer_id']
+    lead = record_lead_from_response(
+        db, response,
+        organization_id=session['org_id'],
+        agent_id=session['agent_id'],
+        customer_id=customer_id,
+        session_id=session['session_id'],
+        page_url=session.get('page_url'),
+        scope=session.get('conversation_scope'),
+    )
+    # If the capture merged this anonymous visitor into an existing customer
+    # (email already known), repoint the live socket session so the rest of this
+    # conversation writes to the merged customer. Isolated so a session-store
+    # failure can't stop what follows the reply.
+    if lead is not None and str(lead.customer_id) != str(customer_id):
+        try:
+            session['customer_id'] = str(lead.customer_id)
+            await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
+            logger.info(f"Lead capture merged customer {customer_id} -> {lead.customer_id}")
+        except Exception as merge_err:
+            logger.error(f"Failed to repoint socket session after merge: {merge_err}")
+
+
 async def deliver_ai_reply(sid: str, session: dict, response: Optional[ChatResponse], db,
                            chat_agent: Optional[ChatAgent] = None) -> None:
     """Send the AI's reply to the conversation, then act on what it asked for:
     the hand-off contact form, a captured lead, or ending the chat. `chat_agent`
-    is the agent that wrote it, for the stored row's id and the step receipt."""
+    is the agent that wrote it, for the stored row's id and the step receipt.
+
+    Not sent when a person took the chat while it was being written: they are
+    answering now."""
     if response is None or not response.message:
         return
     session_id = session['session_id']
-    customer_id = session['customer_id']
+    if person_has_it_now(db, session_id):
+        _drop_reply(db, session_id, chat_agent)
+        await _record_lead(sid, session, response, db)
+        return
     await sio.emit('chat_response', reply_payload(response, session_id, chat_agent, choice_limits_for(session)),
                    room=session_id, namespace=WIDGET_NAMESPACE)
 
@@ -250,34 +296,11 @@ async def deliver_ai_reply(sid: str, session: dict, response: Optional[ChatRespo
     if response.transfer_to_human or getattr(response, 'request_contact', False):
         await send_handoff_contact_form(session, db)
 
-    # Lead capture: the agent collected the details conversationally and set
-    # request_lead_capture (like transfer_to_human). Persist the structured
-    # lead_data + AI summary — no form. Skipped on transfer/handoff (the branch
-    # above takes precedence), but NOT on end_chat: the model naturally captures
-    # and signs off in the same turn, and this runs before the close block below.
-    # record_lead_capture enforces valid-email + consent and captures once.
-    elif getattr(response, 'request_lead_capture', False):
-        lc_resp = record_lead_from_response(
-            db, response,
-            organization_id=session['org_id'],
-            agent_id=session['agent_id'],
-            customer_id=customer_id,
-            session_id=session_id,
-            page_url=session.get('page_url'),
-            scope=session.get('conversation_scope'),
-        )
-        # If the capture merged this anonymous visitor into an existing
-        # customer (email already known), repoint the live socket session
-        # so the rest of this conversation writes to the merged customer.
-        # Isolated so a session-store failure can't skip the end_chat
-        # close block below.
-        if lc_resp is not None and str(lc_resp.customer_id) != str(customer_id):
-            try:
-                session['customer_id'] = str(lc_resp.customer_id)
-                await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
-                logger.info(f"Lead capture merged customer {customer_id} -> {lc_resp.customer_id}")
-            except Exception as merge_err:
-                logger.error(f"Failed to repoint socket session after merge: {merge_err}")
+    # Skipped on transfer/handoff (the branch above takes precedence), but NOT on
+    # end_chat: the model naturally captures and signs off in the same turn, and
+    # this runs before the close block below.
+    else:
+        await _record_lead(sid, session, response, db)
 
     if response.end_chat:
         try:

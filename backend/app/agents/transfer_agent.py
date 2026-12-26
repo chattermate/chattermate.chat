@@ -23,8 +23,8 @@ from app.utils.agno_utils import create_model
 from app.repositories.customer import CustomerRepository
 from app.core.logger import get_logger
 from app.utils.business_hours import DEFAULT_BUSINESS_HOURS, is_within_business_hours
-from app.repositories.group import GroupRepository
 from app.services.agent_presence import is_available
+from app.services.handover_team import handover_people
 from app.tools.jira_toolkit import JiraTools
 from app.models.schemas.chat import ChatResponse
 from app.utils.response_parser import parse_response_content, strip_prose_fence
@@ -247,33 +247,14 @@ async def get_agent_availability_response(
     now. `fixed_message` (a workflow handover node's own text) is sent as it is,
     with no model call; otherwise the model words the line."""
     customer_repo = CustomerRepository(db)
-    group_repo = GroupRepository(db)
 
-    # Check if we have a specific transfer group ID (for workflow transfers)
+    # The workflow node's team or the agent's own ones; without one, whoever can
+    # answer (handover_people)
     if transfer_group_id:
-        # For workflow transfers, use the specific group
-        try:
-            db_group = group_repo.get_group_with_users(transfer_group_id)
-            if not db_group:
-                return {
-                    "message": "I apologize, but I'm unable to transfer the chat at this time.",
-                    "transfer_to_human": False
-                }
-            agent_groups = [db_group]
-        except Exception as e:
-            logger.error(f"Error getting transfer group {transfer_group_id}: {str(e)}")
-            return {
-                "message": "I apologize, but I'm unable to transfer the chat at this time.",
-                "transfer_to_human": False
-            }
+        group_ids = [transfer_group_id]
     else:
-        # Check if agent has groups (normal transfer)
-        agent_groups = agent.get("groups") if isinstance(agent, dict) else agent.groups
-        if not agent or not agent_groups:
-            return {
-                "message": "I apologize, but I'm unable to transfer the chat at this time.",
-                "transfer_to_human": False
-            }
+        agent_groups = (agent.get("groups") if isinstance(agent, dict) else getattr(agent, "groups", None)) or []
+        group_ids = [group.id for group in agent_groups]
 
     # Get customer email if customer_id provided. Treat the auto-generated anonymous
     # placeholder (…@noemail.com) as "no email" so the bot never promises to follow up
@@ -286,14 +267,9 @@ async def get_agent_availability_response(
 
     # Get available users with proper session handling. Online alone is not
     # enough: someone who closed the tab without signing out is still "online".
-    available_users = []
-    for group in agent_groups:
-        # Reload group with users relationship
-        db_group = group_repo.get_group_with_users(group.id)
-        if db_group:
-            for user in db_group.users:
-                if user.is_active and is_available(user):
-                    available_users.append(user)
+    organization_id = agent.get("organization_id") if isinstance(agent, dict) else getattr(agent, "organization_id", None)
+    available_users = [user for user in handover_people(db, organization_id, group_ids)
+                       if is_available(user)]
 
     # Get organization's business hours
     org = agent.get("organization") if isinstance(agent, dict) else getattr(agent, 'organization', None)

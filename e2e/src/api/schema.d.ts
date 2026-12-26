@@ -3471,6 +3471,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/handover-fallback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Handover Fallback
+         * @description Who gets the chats an agent hands over when it has no group, or nobody is
+         *     in it. Declared before /{agent_id}, as above.
+         */
+        get: operations["get_handover_fallback_api_v1_agent_handover_fallback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/customization-schema": {
         parameters: {
             query?: never;
@@ -8589,6 +8610,14 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HandoverFallbackResponse
+         * @description The people who get a handed-over chat when no group of the agent's can.
+         */
+        HandoverFallbackResponse: {
+            /** Names */
+            names: string[];
         };
         /** HeaderLink */
         HeaderLink: {
@@ -18809,6 +18838,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_handover_fallback_api_v1_agent_handover_fallback_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandoverFallbackResponse"];
                 };
             };
         };
