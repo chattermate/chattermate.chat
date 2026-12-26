@@ -104,7 +104,7 @@ One row per user journey. Every feature PR adds or updates its row and the spec 
 | Tickets | A new chat about an issue with an open ticket adds to that ticket and gets its updates; a different issue gets its own; a customer the site signed in is matched from another browser, someone else signed in isn't | `specs/tickets/duplicate-tickets.spec.ts` | P1 | ✅ |
 | Tickets | Asking about a ticket by its number answers the customer it belongs to, and no one else | `specs/tickets/ticket-privacy.spec.ts` | P1 | ✅ |
 | Tickets | Confirmation window runs out → closed → customer rates → CSAT kept, and the ask is in the thread (worker, `@redis`) | `specs/tickets/ai-ticket.spec.ts` | P2 | ✅ |
-| Lead capture | Visitor shares details → appears as a Lead in People with their name and company; the ask for details comes only after a reply that helped, never after "couldn't find it" | `specs/leads/lead-capture.spec.ts` | P1 | ✅ |
+| Lead capture | Visitor shares details → appears as a Lead in People with their name and company; the ask for details comes only after a reply that helped, never after "couldn't find it", never twice in one reply, and not for a number already typed | `specs/leads/lead-capture.spec.ts` | P1 | ✅ |
 | People | Rename, phone, mark customer; international and unique phones; a WhatsApp contact keeps their number | `specs/leads/people.spec.ts` | P2 | ✅ |
 | Team | Admin adds an agent who signs in to the inbox; Agent role sees only Inbox/People/Settings | `specs/team/team.spec.ts` | P1 | ✅ |
 | Team | Groups management UI | — | P1 | ⬜ |

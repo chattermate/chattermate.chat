@@ -58,6 +58,7 @@ from app.agents.json_tool_repair import ask_for_json_tool, is_field_residue, las
 from app.agents.lead_ask import (
     LEAD_ASK_INTRO, LEAD_ASK_OPTIONAL_TIMING, LEAD_END_CHAT, LEAD_END_CHAT_BY_INSTRUCTIONS, place_lead_question)
 from app.agents.lead_fields import LEAD_EXTRA_INSTRUCTION, describe_lead_field, has_custom_fields
+from app.agents.lead_given import GIVEN_MESSAGES_READ, given_number_note
 from app.agents.reach_the_team import (
     OFFER_THE_TEAM, TEAM_WILL_CONFIRM, handover_off_rule, no_false_promises, offer_without_an_answer,
 )
@@ -1137,6 +1138,7 @@ Keep your responses concise and focused. Provide clear, actionable information i
             response_model = self._response_model
             structured_outputs = True
 
+        self._base_instructions = system_message or ""
         self.agent = Agent(
            name=self.agent_data.name if self.agent_data else "Default Agent",
            session_id=session_id,
@@ -1209,6 +1211,17 @@ Keep your responses concise and focused. Provide clear, actionable information i
             logger.error(f"Failed to load taught answers: {e}")
             return []
 
+    def _given_number_note(self, session_id: str) -> str:
+        """Reminds the agent of a phone number this visitor already typed."""
+        try:
+            with SessionLocal() as db:
+                return given_number_note(
+                    ChatRepository(db).get_customer_messages(session_id, latest=GIVEN_MESSAGES_READ))
+        except Exception as e:
+            # Worth one repeated question, not a failed reply
+            logger.error(f"Could not read what the visitor already gave: {error_outline(e)}")
+            return ""
+
     def _lead_pending(self) -> bool:
         """Lead capture is on and this visitor's lead isn't recorded yet."""
         return bool(getattr(self, 'lead_capture_enabled', False)
@@ -1247,6 +1260,8 @@ Keep your responses concise and focused. Provide clear, actionable information i
         retry. The retry is a fresh turn, so what the failed attempt searched
         must be searchable again."""
         self._turn_started = time.monotonic()
+        if settings.AGENT_LEAD_KNOWS_GIVEN_NUMBER and self._lead_pending():
+            self.agent.instructions = self._base_instructions + self._given_number_note(session_id)
         return await run_with_overflow_recovery(
             self.agent,
             message,

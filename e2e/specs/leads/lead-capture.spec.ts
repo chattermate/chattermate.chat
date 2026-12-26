@@ -1,5 +1,8 @@
 import { test, expect, AI_REPLY, bookDemoWithTime, capturedDetail, DEMO_TIME, TEAM_SIZE } from '@e2e'
 
+/** Opens the reminder an agent gets once the visitor has typed a number (backend lead_given.py). */
+const GIVEN_NUMBER_NOTE = 'THE VISITOR HAS TYPED A LONG NUMBER'
+
 interface People { items: Array<{ id: string; email: string | null }> }
 interface Person { name: string | null; email: string | null; lead_stage: string; captured_attributes: Record<string, unknown> }
 
@@ -65,5 +68,24 @@ test.describe('lead capture', () => {
     await widget.send('How much are classic fries?')
     await expect(widget.lastAgentMessage()).toContainText(answer, AI_REPLY)
     await expect(widget.lastAgentMessage()).toContainText("What's the best email to reach you?")
+  })
+
+  test('a visitor is not asked twice in one reply, nor for a number they already typed @leads', async ({ agent, widget, llm }) => {
+    const answer = 'Facials are 45 €.'
+    const ask = 'Would you like to share your number so our team can book it for you?'
+    const booked = 'Noted, Friday at 3 pm. The team will confirm.'
+    await llm.script(agent, (s) => s
+      .when(/friday/i).reply(booked)
+      .otherwise().replyAndAskForDetails(`${answer} ${ask}`, 'Would you like to share your number so our team can book a time?'))
+
+    await widget.embed()
+    await widget.open()
+    await widget.send('How much is a facial?')
+    await expect(widget.lastAgentMessage()).toHaveText(`${answer} ${ask}`, AI_REPLY)
+    expect(JSON.stringify(await llm.requests(agent))).not.toContain(GIVEN_NUMBER_NOTE)
+
+    await widget.send('friday 3 pm sam 99990123')
+    await expect(widget.lastAgentMessage()).toHaveText(booked, AI_REPLY)
+    expect(JSON.stringify(await llm.requests(agent))).toContain(GIVEN_NUMBER_NOTE)
   })
 })

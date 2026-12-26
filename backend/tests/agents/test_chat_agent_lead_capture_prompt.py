@@ -16,7 +16,7 @@ limitations under the License.
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -252,3 +252,53 @@ class TestLeadQuestionOnTheTurn:
 
         assert reply.message == miss
         assert reply.lead_question is None
+
+
+MARKER = "THE VISITOR HAS TYPED A LONG NUMBER"
+
+
+class TestANumberAlreadyTyped:
+    """"2 pm mana luis 99990123" was answered with "what's your WhatsApp number?"."""
+
+    @staticmethod
+    def instructions_after_a_turn(agent, messages=None, error=None):
+        repo = MagicMock()
+        repo.return_value.get_customer_messages.return_value = messages
+        repo.return_value.get_customer_messages.side_effect = error
+        with patch('app.agents.chat_agent.ChatRepository', repo), \
+             patch('app.agents.chat_agent.SessionLocal', MagicMock()), \
+             patch('app.agents.chat_agent.run_with_overflow_recovery', AsyncMock(return_value="ok")):
+            assert asyncio.run(agent._arun("hi", agent.session_id)) == "ok"
+        return agent.agent.instructions, repo.return_value.get_customer_messages
+
+    def test_the_agent_is_reminded(self):
+        instructions, _ = self.instructions_after_a_turn(build_agent(), ["2 pm mana luis 99990123"])
+
+        assert MARKER in instructions
+
+    def test_the_note_does_not_pile_up_or_outlive_its_turn(self):
+        agent = build_agent()
+        before = agent.agent.instructions
+        self.instructions_after_a_turn(agent, ["99990123"])
+        twice, _ = self.instructions_after_a_turn(agent, ["99990123"])
+
+        assert twice.count(MARKER) == 1
+        assert self.instructions_after_a_turn(agent, ["hello"])[0] == before
+
+    def test_a_failed_read_does_not_cost_the_reply(self):
+        agent = build_agent()
+        before = agent.agent.instructions
+
+        assert self.instructions_after_a_turn(agent, error=RuntimeError("db down"))[0] == before
+
+    @pytest.mark.parametrize("off", ["captured", "switch"])
+    def test_nothing_is_read_when_no_lead_is_pending_or_it_is_off(self, off, monkeypatch):
+        agent = build_agent()
+        if off == "captured":
+            agent.lead_already_captured = True
+        else:
+            monkeypatch.setattr(settings, "AGENT_LEAD_KNOWS_GIVEN_NUMBER", False)
+        instructions, read = self.instructions_after_a_turn(agent, ["99990123"])
+
+        assert MARKER not in instructions
+        read.assert_not_called()

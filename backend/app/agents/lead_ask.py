@@ -23,9 +23,20 @@ answered (could_not_answer); the code adds the ask to the reply only on a turn
 that answered and isn't handing the visitor on.
 """
 
+import re
+from difflib import SequenceMatcher
+
 from app.core.logger import get_logger
 
 logger = get_logger(__name__)
+
+# How alike the reply's own ending and the lead question must be to count as the
+# same question. Pairs customers were sent scored 0.77 and up, different
+# questions under 0.5. Short ones ("What's your team size?" / "What's your
+# name?") are alike whatever they ask, so those must match word for word.
+SAME_QUESTION_RATIO = 0.75
+_MIN_CHARS_TO_COMPARE = 25
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?…。！？؟])\s+|\n+")
 
 # Replaces the old "a great time is right after you have answered" opener.
 LEAD_ASK_INTRO = (
@@ -92,6 +103,30 @@ def ask_blocked_reason(response) -> str | None:
     return None
 
 
+def _comparable(text: str) -> str:
+    """Only the words, so case, spacing and punctuation don't count."""
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def ends_with_same_question(message: str, question: str) -> bool:
+    """Whether the reply already closes with this question, however it is worded.
+
+    Models sometimes write the ask in the reply as well as in lead_question. The
+    last stretch as long as the question is compared too, for languages written
+    without sentence marks (Thai).
+    """
+    if question in message:
+        return True
+    wanted = _comparable(question)
+    if not message or not wanted:
+        return False
+    endings = [_comparable(_SENTENCE_BREAK.split(message)[-1]), _comparable(message[-len(question):])]
+    if len(wanted) < _MIN_CHARS_TO_COMPARE:
+        return wanted in endings
+    return any(SequenceMatcher(None, ending, wanted, autojunk=False).ratio() >= SAME_QUESTION_RATIO
+               for ending in endings)
+
+
 def place_lead_question(response, lead_pending: bool) -> None:
     """Add the agent's lead question to the end of its reply, or drop it.
 
@@ -111,6 +146,7 @@ def place_lead_question(response, lead_pending: bool) -> None:
         logger.info(f"Dropping lead question on a turn that is {reason}")
         return
     message = (response.message or "").rstrip()
-    if question in message:
+    if ends_with_same_question(message, question):
+        logger.debug("Dropping lead question: the reply already asks it")
         return
     response.message = f"{message}\n\n{question}" if message else question
