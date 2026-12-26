@@ -26,13 +26,13 @@ import KnowledgeExplorer from '@/components/knowledge/KnowledgeExplorer.vue'
 import AgentNoKnowledgeNotice from './AgentNoKnowledgeNotice.vue'
 import AgentCustomizationView from './AgentCustomizationView.vue'
 import type { LauncherBackdrop, LauncherPreview } from '@/composables/useLauncherSettings'
-import AgentChatPreviewPanel from './AgentChatPreviewPanel.vue'
+import FittedChatPreview from './FittedChatPreview.vue'
 import LauncherPreviewStage from './LauncherPreviewStage.vue'
 import { useElementWidth } from '@/composables/useElementWidth'
-import { chatPreviewScale } from '@/utils/chatPreviewFit'
 import { DEFAULT_LAUNCHER_COLOR } from '@/webclient/launcher-style'
 import AgentIntegrationsTab from './AgentIntegrationsTab.vue'
 import AgentWidgetTab from './AgentWidgetTab.vue'
+import AgentPlacementNotice from './AgentPlacementNotice.vue'
 
 import AgentAdvancedTab from './AgentAdvancedTab.vue'
 import AgentInstructionsTab from './AgentInstructionsTab.vue'
@@ -40,8 +40,12 @@ import AgentWorkflowTab from './AgentWorkflowTab.vue'
 import AgentMCPToolsTab from './AgentMCPToolsTab.vue'
 import AgentLeadCaptureTab from './AgentLeadCaptureTab.vue'
 import AgentActionsTab from './actions/AgentActionsTab.vue'
+import TeachablePreview from './train/TeachablePreview.vue'
+import TrainTab from './train/TrainTab.vue'
 import AgentJourneysTab from './journeys/AgentJourneysTab.vue'
 import UpgradeModal from '@/components/common/UpgradeModal.vue'
+import { permissionChecks } from '@/utils/permissions'
+import { IMPROVE_ANSWER } from '@/utils/teachDraft'
 import AgentEditDialog, { type AgentEdit } from './AgentEditDialog.vue'
 import { FEATURE_GATES, type GateKey } from './featureGates'
 import { useFeatureLock } from '@/composables/useFeatureLock'
@@ -60,6 +64,9 @@ const props = defineProps<{
 
 const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const PromoGateNotice = enterpriseComponent(moduleImports.promoGateNotice)
+// The Live sessions tab (enterprise; nothing in open source)
+const AgentLiveSessionsTab = enterpriseComponent(moduleImports.agentLiveSessionsTab)
+const AgentLiveSessionsPanel = enterpriseComponent(moduleImports.agentLiveSessionsPanel)
 const agentData = ref({ ...props.agent })
 
 // Avatar picker (preset avatars + upload)
@@ -172,25 +179,9 @@ const LAUNCHER_BACKDROPS: { value: LauncherBackdrop; label: string }[] = [
 ]
 const launcherBackdrop = ref<LauncherBackdrop>('light')
 
-// The chat preview at the window size chosen in Placement, shrunk only when that
-// doesn't fit the room it has. Ask AI designs keep their own palette size.
-const ASK_AI_PREVIEW_STYLES = ['ASK_ANYTHING', 'AURORA']
+// The room the chat preview has beside (or below) the settings
 const previewColumn = ref<HTMLElement | null>(null)
 const previewColumnWidth = useElementWidth(previewColumn)
-const chatPreviewFit = computed(() => {
-    const preview = launcherPreview.value
-    if (!preview || ASK_AI_PREVIEW_STYLES.includes(previewCustomization.value.chat_style as string)) {
-        return { width: undefined, height: undefined, box: {}, inner: {} }
-    }
-    const { windowWidth: width, windowHeight: height } = preview
-    const scale = chatPreviewScale(preview, previewColumnWidth.value)
-    return {
-        width,
-        height,
-        box: { width: `${Math.round(width * scale)}px`, height: `${Math.round(height * scale)}px` },
-        inner: scale < 1 ? { transform: `scale(${scale})`, transformOrigin: 'top left' } : {},
-    }
-})
 
 const previewCustomization = ref<AgentCustomization>({
     id: agentData.value.customization?.id ?? 0,
@@ -229,6 +220,7 @@ const instructionsText = computed({
     }
 })
 
+const canTeach = permissionChecks.canTeachAgents()
 const iframeUrl = computed(() => {
     if (!widget.value?.id) return ''
     return `${baseUrl.value}/widgets/${widget.value.id}/frame`
@@ -311,6 +303,7 @@ const {
   fetchAgentJiraConfig,
   handleProjectChange,
   handleIssueTypeChange,
+  shopifyConnected,
   shopifyIntegrationEnabled,
   checkShopifyStatus,
   fetchAgentShopifyConfig,
@@ -318,6 +311,10 @@ const {
   saveShopifyConfig,
   shopifyShopDomain
 } = useAgentDetail(agentData, emit)
+
+// The Shopify store this agent answers in, '' when none
+const servedShop = computed(() =>
+    shopifyConnected.value && shopifyIntegrationEnabled.value ? shopifyShopDomain.value : '')
 
 const { cleanup } = useAgentChat(agentData.value.id)
 
@@ -724,7 +721,8 @@ onMounted(async () => {
         switchTab('agent')
         upgradeModalType.value = lockedTabs[tab]
         showUpgradeModal.value = true
-    } else if (tab && ['agent', 'preview', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)) {
+    } else if (tab && (['agent', 'preview', 'train', 'knowledge', 'integrations', 'lead-capture', 'mcp-tools', 'actions', 'journeys', 'widget', 'advanced', 'workflow-builder', 'customization'].includes(tab)
+        || (tab === 'live-sessions' && hasEnterpriseModule))) {
         activeTab.value = tab
     } else if (agentData.value.use_workflow === true) {
         // Show workflow builder tab by default when using workflow
@@ -930,6 +928,14 @@ onMounted(async () => {
                         >
                             Test & Preview
                         </button>
+                        <!-- Right after testing it: an answer that isn't right is fixed here -->
+                        <button
+                            class="tab-button"
+                            :class="{ 'active': activeTab === 'train' }"
+                            @click="switchTab('train')"
+                        >
+                            Train your AI
+                        </button>
                         <!-- The install code: its own tab right after trying it, so
                              nobody has to hunt for it among the settings -->
                         <button
@@ -987,6 +993,12 @@ onMounted(async () => {
                             Journeys
                             <font-awesome-icon v-if="hasEnterpriseModule && isJourneysLocked" icon="fa-solid fa-lock" class="lock-icon-small" />
                         </button>
+                        <AgentLiveSessionsTab
+                            v-if="hasEnterpriseModule"
+                            :agent-id="agentData.id"
+                            :active="activeTab === 'live-sessions'"
+                            @select="switchTab('live-sessions')"
+                        />
                         <button 
                             class="tab-button" 
                             :class="{ 'active': activeTab === 'advanced', 'locked': isAdvancedLocked }"
@@ -1043,6 +1055,9 @@ onMounted(async () => {
                                     <p class="section-description">
                                         This is how your chat widget will appear to users. The preview shows the exact interface they will interact with.
                                     </p>
+                                    <p v-if="canTeach && !agentData.require_token_auth" class="section-description">
+                                        Not the right answer? Click “{{ IMPROVE_ANSWER }}” under it. Your visitors don't see that button.
+                                    </p>
                                 </div>
                                 <div class="preview-wrapper" :style="previewWrapperStyles">
                                     <!-- Token auth required notice -->
@@ -1062,14 +1077,7 @@ onMounted(async () => {
                                         </p>
                                     </div>
                                     <!-- Normal preview iframe -->
-                                    <iframe
-                                        v-else-if="widget?.id"
-                                        :src="iframeUrl"
-                                        class="widget-preview"
-                                        frameborder="0"
-                                        title="Widget Preview"
-                                        allow="clipboard-write *"
-                                    ></iframe>
+                                    <TeachablePreview v-else-if="widget?.id" :agent-id="agentData.id" :frame-url="iframeUrl" />
                                     <div v-else class="loading-preview">
                                         Loading widget preview...
                                     </div>
@@ -1140,6 +1148,11 @@ onMounted(async () => {
                             />
                         </div>
 
+                        <!-- Train your AI Tab -->
+                        <div v-if="activeTab === 'train'" class="tab-content">
+                            <TrainTab :agent-id="agentData.id" @test="switchTab('preview')" />
+                        </div>
+
                         <!-- Actions Tab -->
                         <div v-if="activeTab === 'actions'" class="tab-content">
                             <AgentActionsTab :agent-id="agentData.id" />
@@ -1148,6 +1161,11 @@ onMounted(async () => {
                         <!-- Journeys Tab -->
                         <div v-if="activeTab === 'journeys' && !isJourneysLocked" class="tab-content">
                             <AgentJourneysTab :agent-id="agentData.id" />
+                        </div>
+
+                        <!-- Live sessions Tab -->
+                        <div v-if="activeTab === 'live-sessions' && hasEnterpriseModule" class="tab-content">
+                            <AgentLiveSessionsPanel :agent-id="agentData.id" />
                         </div>
 
                         <!-- Go live (install code) Tab -->
@@ -1182,11 +1200,10 @@ onMounted(async () => {
 
                         <!-- Customization Tab -->
                         <div v-if="activeTab === 'customization'" class="tab-content">
-                            <p class="go-live-hint">
-                                Changes here show on your site once the chat is installed.
-                                <button type="button" class="go-live-hint__link" @click="switchTab('widget')">Get the install code</button>
-                            </p>
                             <div class="customization-tab-frame">
+                            <div class="customization-install">
+                                <AgentPlacementNotice :shop-domain="servedShop" @open-install="switchTab('widget')" />
+                            </div>
                             <div class="customization-tab-layout">
                                 <div class="customization-panel">
                                     <AgentCustomizationView
@@ -1227,18 +1244,15 @@ onMounted(async () => {
                                         :backdrop="launcherBackdrop"
                                         :agent-name="agentData.display_name || agentData.name"
                                     />
-                                    <div v-else class="chat-preview-fit" :style="chatPreviewFit.box">
-                                        <div :style="chatPreviewFit.inner">
-                                            <AgentChatPreviewPanel
-                                                :customization="previewCustomization"
-                                                :agent-name="agentData.display_name || agentData.name"
-                                                :orb-seed="agentData.name"
-                                                :agent-id="agentData.id"
-                                                :window-width="chatPreviewFit.width"
-                                                :window-height="chatPreviewFit.height"
-                                            />
-                                        </div>
-                                    </div>
+                                    <FittedChatPreview
+                                        v-else
+                                        :customization="previewCustomization"
+                                        :agent-name="agentData.display_name || agentData.name"
+                                        :orb-seed="agentData.name"
+                                        :agent-id="agentData.id"
+                                        :preview-window="launcherPreview"
+                                        :room="previewColumnWidth"
+                                    />
                                 </div>
                             </div>
                             </div>
@@ -1814,26 +1828,6 @@ onMounted(async () => {
     filter: brightness(1.05);
 }
 
-.go-live-hint {
-    margin: 0 0 var(--space-md);
-    font-size: 13.5px;
-    color: var(--muted);
-}
-
-.go-live-hint__link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent-ink);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.go-live-hint__link:hover {
-    text-decoration: underline;
-}
-
 .mode-toggle {
     display: inline-flex;
     gap: 6px;
@@ -2264,16 +2258,6 @@ input:checked + .slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
-}
-
-.widget-preview {
-    width: 100%;
-    max-width: 384px;
-    height: 560px;
-    border: none;
-    background: none;
-    border-radius: var(--radius-lg);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
 }
 
 .preview-container {
@@ -2841,16 +2825,28 @@ input:checked + .slider:before {
 
 .customization-tab-frame {
     container: customization-tab / inline-size;
+    /* The settings and the notice over them share one width and inset */
+    --customization-width: 1040px;
+    --customization-inset: var(--space-lg);
+}
+
+.customization-install {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: var(--customization-width);
+    margin: 0 auto;
+    /* The settings' cards sit a form's padding inside their column */
+    padding: 0 calc(var(--customization-inset) + var(--space-md));
 }
 
 .customization-tab-layout {
     display: flex;
     align-items: flex-start;
     gap: var(--space-xl);
-    padding: var(--space-lg);
+    padding: var(--customization-inset);
     /* Group the options + preview and center them rather than letting the
        preview column stretch across ultrawide screens. */
-    max-width: 1040px;
+    max-width: var(--customization-width);
     margin: 0 auto;
     justify-content: center;
 }
@@ -2926,7 +2922,7 @@ input:checked + .slider:before {
 
 .customization-preview {
     /* The room beside the settings, whatever the preview inside it: the chat
-       preview scales to this column's width (chatPreviewScale) */
+       preview scales to this column's width (FittedChatPreview) */
     flex: 1 1 0;
     min-width: 0;
     display: flex;
@@ -3011,8 +3007,11 @@ input:checked + .slider:before {
         font-size: 13.5px;
     }
 
+    .customization-tab-frame {
+        --customization-inset: var(--space-sm);
+    }
+
     .customization-tab-layout {
-        padding: var(--space-sm);
         gap: var(--space-md);
     }
     
@@ -3071,6 +3070,29 @@ input:checked + .slider:before {
 
 /* Past phone width the tabs wrap instead of scrolling: the scrollbar is hidden,
    so tabs past the edge (Widget, Advanced) could not be found with a mouse */
+/* Phones: the description above the preview, which takes the full width */
+@media (max-width: 768px) {
+    .preview-container {
+        flex-direction: column;
+        width: 100%;
+        box-sizing: border-box;
+        align-items: center;
+        gap: var(--space-md);
+        padding: var(--space-md);
+    }
+
+    .preview-header {
+        flex: none;
+        max-width: 100%;
+    }
+
+    .preview-wrapper {
+        /* The inline previewWrapperStyles set 500px for the "Ask anything" style */
+        min-width: 0 !important;
+        padding: 0;
+    }
+}
+
 @media (min-width: 769px) {
     .tabs-navigation.horizontal {
         flex-wrap: wrap;

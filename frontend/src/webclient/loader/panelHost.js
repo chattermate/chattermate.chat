@@ -14,26 +14,39 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { createActionCard } from './actionCard.js'
 import { createPeek } from './peekNudge.js'
 import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
+import { CONTENT_HEIGHT_VAR } from './panelMotion.js'
 
 // What the loader does for the panel besides its stylesheet (panelMotion.js): the
 // classes its rules are scoped to, what it tells the frame it can do, the panel's
-// own messages, and the peek nudge.
+// own messages, the peek nudge and a UI layer's card.
 //
 // `host` = { doc, config, button, container, isOpen, open, close, post, canAnnounce,
-// canExpand, isPhone? }: the loader's own elements and state, read at call time.
+// canExpand, canFitContent?, isPhone?, opensAsSheet? }: the loader's own elements and state, read at call time.
+
 // A swipe down past this closes the panel (as does a flick); less springs it back.
 export const DRAG_CLOSE_PX = 120
 const DRAG_CLOSE_MS = 240
 const DRAG_SPRING_MS = 280
+
+// How long a frame that is ready has to say how tall its opening is (settle).
+const SETTLE_MS = 800
 
 export function createPanelHost(host) {
   const { doc, config, button, container } = host
   let gone = false
   // The last capabilities the frame was told, so a resize only re-announces a change.
   let announced = null
-  const peek = createPeek(doc, { id: config.peekId, copy: function () { return config.copy || ENGLISH_LOADER_COPY }, onOpen: function () { if (!host.isOpen()) host.open() } })
+  const copy = function () { return config.copy || ENGLISH_LOADER_COPY }
+  const peek = createPeek(doc, { id: config.peekId, copy: copy, onOpen: function () { if (!host.isOpen()) host.open() } })
+  const card = createActionCard(doc, {
+    id: config.cardId, launcher: button, copy: copy,
+    ours: function (node) { return container.contains(node) || node.id === config.peekId || node.id === config.backdropId },
+  })
+  // An unread reply is waiting in the peek: a card doesn't take its place
+  let peekIsReply = false
 
   /** The classes the panel's rules are scoped to. */
   function sync() {
@@ -42,7 +55,9 @@ export function createPanelHost(host) {
     container.classList.add('cm-v2')
     container.classList.toggle('cm-expanded', config.panelExpanded)
     // No peek over a hidden launcher.
-    if (!config.launcher) peek.hide()
+    if (config.launcher) return
+    peek.hide()
+    card.hide()
   }
 
   function capabilities() {
@@ -50,7 +65,9 @@ export function createPanelHost(host) {
     const supports = !!css && typeof css.supports === 'function'
     const backdrop = supports && (css.supports('backdrop-filter', 'blur(1px)') || css.supports('-webkit-backdrop-filter', 'blur(1px)'))
     const swipe = !!(host.isPhone && host.isPhone())
-    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe }
+    const contentHeight = !!(host.canFitContent && host.canFitContent())
+    const sheet = swipe && !!(host.opensAsSheet && host.opensAsSheet())
+    return { type: 'HOST_CAPABILITIES', v: 1, expand: !!host.canExpand(), backdrop: !!backdrop, navigate: true, swipe: swipe, contentHeight: contentHeight, sheet: sheet }
   }
 
   /**
@@ -74,23 +91,41 @@ export function createPanelHost(host) {
 
   /**
    * Tell the frame what this loader can do for it: the expand size (a floating
-   * window off phones only), a frosted backdrop behind Glass, and on a phone a
-   * swipe down to close. `onlyIfChanged`
-   * for a resize or surface switch; a mounting frame is always told.
+   * window off phones only), a window as tall as the panel's content (the
+   * same, unless its height is set), a frosted backdrop behind Glass, and on a phone a
+   * swipe down to close, and an opening that is a sheet (layerSheet.js). `onlyIfChanged` for a resize or surface switch; a mounting
+   * frame is always told.
    */
   function announce(onlyIfChanged) {
     if (gone || !host.canAnnounce()) return
     const next = capabilities()
-    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe
+    const key = next.expand + ':' + next.backdrop + ':' + next.navigate + ':' + next.swipe + ':' + next.contentHeight + ':' + next.sheet
     if (onlyIfChanged && key === announced) return
     announced = key
     host.post(next)
   }
 
+  const hasPlace = function () { return !gone && !host.isOpen() && !!config.launcher }
+
   /** Show `text` in the peek, if there is somewhere for it to point. True if shown. */
   function show(from, text) {
-    if (gone || host.isOpen() || !config.launcher || typeof text !== 'string' || !text) return false
+    if (!hasPlace() || typeof text !== 'string' || !text) return false
+    card.hide()
+    peekIsReply = false
     peek.show({ from: typeof from === 'string' ? from : '', text: text })
+    return true
+  }
+
+  /** The agent's own opening line, which waits for nothing better to say. True if shown. */
+  function greet(text) {
+    return !card.isShown() && show('', text)
+  }
+
+  /** Show a UI layer's card (actionCard.js) by the launcher. False while the chat is open,
+   * a reply waits to be read, or there is no launcher to put it by. */
+  function showCard(asked) {
+    if (!hasPlace() || (peekIsReply && peek.isShown()) || !card.show(asked)) return false
+    peek.hide()
     return true
   }
 
@@ -130,10 +165,37 @@ export function createPanelHost(host) {
     settleTimer = setTimeout(clearDrag, DRAG_SPRING_MS + 40)
   }
 
+  /** Size the window to the panel's content; anything but a height is the usual size again.
+   * The stylesheet clamps it, and a set height, the bigger size and phones (unless the
+   * chat opens as a sheet there) outrank it. */
+  function fitContent(height) {
+    const fitted = typeof height === 'number' && isFinite(height) && height > 0
+    if (fitted) container.style.setProperty(CONTENT_HEIGHT_VAR, Math.round(height) + 'px')
+    else container.style.removeProperty(CONTENT_HEIGHT_VAR)
+    container.classList.toggle('cm-fitted', fitted)
+    settled()
+  }
+
+  let settlingTimer = null
+
+  function settled() {
+    clearTimeout(settlingTimer)
+    container.classList.remove('cm-settling')
+  }
+
+  /** The frame is ready: keep the size it was starting at until it says how tall it is,
+   * so the window doesn't jump to its usual size and back. */
+  function settle() {
+    settled()
+    if (container.classList.contains('cm-fitted')) return
+    container.classList.add('cm-settling')
+    settlingTimer = setTimeout(settled, SETTLE_MS)
+  }
+
   /**
-   * What only the panel says: its bigger size, an unread reply for the peek, that
-   * it is working while hidden, and a swipe down to close. True when handled. `closingUp`: the
-   * outgoing visitor's frame, whose replies must not reach the next visitor's peek.
+   * What only the panel says: its bigger size, how tall its content is, an unread reply
+   * for the peek, that it is working while hidden, and a swipe down to close. True when
+   * handled. `closingUp`: the outgoing visitor's frame, whose replies must not reach the next visitor's peek.
    */
   function handleMessage(data, closingUp) {
     if (data.type === 'WIDGET_EXPAND') {
@@ -141,8 +203,12 @@ export function createPanelHost(host) {
       sync()
       return true
     }
+    if (data.type === 'WIDGET_CONTENT_HEIGHT') {
+      fitContent(data.height)
+      return true
+    }
     if (data.type === 'UNREAD_PREVIEW') {
-      if (!closingUp) show(data.agentName, data.text)
+      if (!closingUp && show(data.agentName, data.text)) peekIsReply = true
       return true
     }
     if (data.type === 'NAVIGATE') {
@@ -183,10 +249,11 @@ export function createPanelHost(host) {
 
   /** The panel opened or closed. */
   function toggled(open) {
-    if (open) clearDrag()
-    if (open) peek.hide()
-    if (open) lockPage()
-    else unlockPage()
+    if (!open) return unlockPage()
+    clearDrag()
+    peek.hide()
+    card.hide()
+    lockPage()
   }
 
   /** Esc on the page closes the panel only while focus is the widget's, or nobody's. */
@@ -202,19 +269,23 @@ export function createPanelHost(host) {
     // A frame swapped under an open panel keeps the page held still
     if (!host.isOpen()) unlockPage()
     peek.hide()
+    card.hide()
     button.classList.remove('cm-busy')
     config.panelExpanded = false
     announced = null
+    fitContent(null)
     clearDrag()
     sync()
   }
 
   function destroy() {
     clearDrag()
+    settled()
     unlockPage()
     gone = true
     peek.destroy()
+    card.destroy()
   }
 
-  return { sync, announce, show, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
+  return { sync, settle, announce, show, greet, showCard, hideCard: card.hide, handleMessage, toggled, ownsEscape, reset, destroy, navigate }
 }

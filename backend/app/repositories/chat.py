@@ -94,6 +94,9 @@ class ChatRepository:
             ChatHistory.message_type == 'user'
         ).first() is not None
 
+    def get_message(self, message_id: Optional[int]) -> Optional[ChatHistory]:
+        return self.db.get(ChatHistory, message_id) if message_id is not None else None
+
     def message_before(self, session_id: UUID | str, message_id: int,
                        message_types: Iterable[str]) -> Optional[ChatHistory]:
         """The latest message of one of `message_types` stored before
@@ -399,17 +402,19 @@ class ChatRepository:
             logger.error(f"Error updating session sentiment: {str(e)}")
             self.db.rollback()
 
-    def get_customer_messages(self, session_id: str | UUID) -> List[str]:
+    def get_customer_messages(self, session_id: str | UUID, latest: Optional[int] = None) -> List[str]:
         """What the customer wrote in this conversation, oldest first: not what
-        came from a shared thread (app.models.chat_history.THREAD_AUTHOR)."""
+        came from a shared thread (app.models.chat_history.THREAD_AUTHOR).
+        `latest` keeps only that many of the newest."""
         rows = (
             self.db.query(ChatHistory.message)
             .filter(ChatHistory.session_id == UUID(str(session_id)), ChatHistory.message_type == "user",
                     not_from_the_thread())
-            .order_by(ChatHistory.created_at.asc(), ChatHistory.id.asc())
+            .order_by(ChatHistory.created_at.desc(), ChatHistory.id.desc())
+            .limit(latest)
             .all()
         )
-        return [row.message for row in rows]
+        return [row.message for row in reversed(rows)]
 
     def get_recent_customer_rows(self, session_id: str | UUID, limit: int) -> List[ChatHistory]:
         """The newest customer-side rows of a conversation, newest first."""
@@ -928,6 +933,7 @@ class ChatRepository:
         """Get detailed chat information for a session"""
         # Here, not at the top: the service delivers through this repository
         from app.services.message_edits import edit_window_minutes
+        from app.services.visitor_attachments import added_file_kinds
 
         if isinstance(session_id, str):
             session_id = UUID(session_id)
@@ -945,6 +951,8 @@ class ChatRepository:
                 Agent.name.label('agent_name'),
                 Agent.display_name.label('agent_display_name'),
                 Agent.answers_with_ai.label('agent_ai_replies_enabled'),
+                # Ungrouped: a json column, like Customer.meta_data below
+                Agent.allowed_attachment_types.label('agent_file_types'),
                 SessionToAgent.status.label('status'),
                 SessionToAgent.channel.label('channel'),
                 SessionToAgent.group_id.label('group_id'),
@@ -1070,6 +1078,9 @@ class ChatRepository:
             'imported_at': result.imported_at,
             # Minutes a person's sent reply stays editable here; None: never
             'message_edit_minutes': edit_window_minutes(result.channel),
+            # What a reply here may carry beyond the core's own file types
+            'file_kinds': [kind.for_clients()
+                           for kind in added_file_kinds(self.db, org_id, result.agent_file_types)],
             # The team's notes: never in `messages`, which is what the customer saw
             'notes': ConversationNoteRepository(self.db).for_session(result.session_id),
             'created_at': result.created_at,

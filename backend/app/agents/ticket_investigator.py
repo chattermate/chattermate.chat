@@ -38,6 +38,7 @@ from app.models.schemas.investigation import (
     TriageResult,
 )
 from app.utils.agno_utils import create_model
+from app.utils.log_safety import provider_error
 
 logger = get_logger(__name__)
 
@@ -312,7 +313,7 @@ class TicketInvestigatorAgent:
             )
             return None
         except Exception as e:
-            logger.error(f"{name} LLM call failed: {e}")
+            logger.error(f"{name} LLM call failed: {provider_error(e)}")
             self._note_provider_error(e)
             return None
 
@@ -330,7 +331,7 @@ class TicketInvestigatorAgent:
             if isinstance(content, str):
                 return response_model.model_validate(first_json_object(content))
         except (ValidationError, ValueError, TypeError) as e:
-            logger.error(f"{name} output unparseable: {e}")
+            logger.error(f"{name} output unparseable: {provider_error(e)}")
         return None
 
     @staticmethod

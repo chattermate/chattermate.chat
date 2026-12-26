@@ -96,7 +96,8 @@ class WorkflowExecutionService:
         agent_id: str = None,
         customer_id: str = None,
         is_initial_execution: bool = False,
-        source: str = None
+        source: str = None,
+        message_for_model: Optional[str] = None
     ) -> WorkflowExecutionResult:
         """
         Execute workflow for a chat session
@@ -104,6 +105,7 @@ class WorkflowExecutionService:
         Args:
             session_id: Session ID
             user_message: User's message
+            message_for_model: What an AI node reads instead, when it needs more than that
             workflow_id: Workflow to execute
             current_node_id: Current node (None to start from beginning)
             workflow_state: Current workflow state
@@ -198,7 +200,8 @@ class WorkflowExecutionService:
                     agent_id,
                     customer_id,
                     session_id,
-                    source
+                    source,
+                    message_for_model
                 )
                 
                 collected_before = len(intermediate_messages)
@@ -256,7 +259,7 @@ class WorkflowExecutionService:
                     break
                 
                 # Clear user message after first iteration (subsequent nodes shouldn't use the original user message)
-                user_message = None
+                user_message = message_for_model = None
             
             if not final_result:
                 return WorkflowExecutionResult(
@@ -455,7 +458,8 @@ class WorkflowExecutionService:
         agent_id: str,
         customer_id: str,
         session_id: str,
-        source: str = None
+        source: str = None,
+        message_for_model: Optional[str] = None
     ) -> WorkflowExecutionResult:
         """Execute a specific node based on its type"""
         
@@ -468,7 +472,8 @@ class WorkflowExecutionService:
             elif node.node_type == NodeType.LLM:
                 return await self._execute_llm_node(
                     node, workflow, workflow_state, user_message, api_key, model_name, 
-                    model_type, base_url, org_id, agent_id, customer_id, session_id, source
+                    model_type, base_url, org_id, agent_id, customer_id, session_id, source,
+                    message_for_model
                 )
             
             elif node.node_type == NodeType.CONDITION:
@@ -545,7 +550,8 @@ class WorkflowExecutionService:
         agent_id: str,
         customer_id: str,
         session_id: str,
-        source: str = None
+        source: str = None,
+        message_for_model: Optional[str] = None
     ) -> WorkflowExecutionResult:
         """Execute an LLM node"""
         try:
@@ -611,7 +617,7 @@ class WorkflowExecutionService:
                 ask_for_rating_config = config.get("ask_for_rating", True)  # Default to True
             
             # Handle empty or null user message by creating structured context
-            processed_user_message = user_message
+            processed_user_message = message_for_model or user_message
             if not user_message or user_message.strip() == "":
                 processed_user_message = await self._build_context_message(session_id, workflow_state)
             
@@ -1047,7 +1053,7 @@ class WorkflowExecutionService:
             "checked_text": text_to_check[:100] + "..." if len(text_to_check) > 100 else text_to_check
         }
         
-        logger.info(f"Guardrails node {node.id} - Passed: {passed}, Results: {results}")
+        logger.info(f"Guardrails node {node.id} - Passed: {passed}")
         
         # Find connections - guardrails nodes can have two outputs: "pass" and "fail"
         pass_node_id = None
@@ -1278,7 +1284,6 @@ class WorkflowExecutionService:
         """Update session with new workflow state"""
         try:
             logger.info(f"Updating session {session_id} with next_node_id: {next_node_id}")
-            logger.info(f"Updating session {session_id} with workflow_state: {workflow_state}")
             
             success = self.session_repo.update_workflow_state(session_id, next_node_id, workflow_state)
             if success:

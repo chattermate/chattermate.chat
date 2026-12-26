@@ -23,7 +23,8 @@ import { useWidgetSocket } from './useWidgetSocket'
 import { useHostPrompt } from './useHostPrompt'
 import { useTypewriter } from './useTypewriter'
 import { useAnswerFeedback } from './useAnswerFeedback'
-import { setupLayer } from '../webclient/ui-layer'
+import { layerMessageAbout, layerOpensChat, setupLayer } from '../webclient/ui-layer'
+import { isAskAiStyle } from '../webclient/ask-ai-style'
 import { useConversationHistory } from './useConversationHistory'
 import { usePageSuggestions } from './usePageSuggestions'
 import { useUnreadBadge } from './useUnreadBadge'
@@ -67,7 +68,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
 
     // Aurora is the new dark ask-me-anything design (shares the ASK_ANYTHING flow).
     const isAuroraStyle = computed(() => customization.value.chat_style === 'AURORA')
-    const isAskAnythingStyle = computed(() => customization.value.chat_style === 'ASK_ANYTHING' || isAuroraStyle.value)
+    const isAskAnythingStyle = computed(() => isAskAiStyle(customization.value.chat_style))
 
     const socket = useWidgetSocket({ panel: true })
     const { messages, loading, errorMessage, showError, loadingHistory, hasStartedChat, connectionStatus, humanAgent } = socket
@@ -90,16 +91,19 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
             return !newChat.newChatError.value
         },
     })
-    // "Suggested for this page", asked while the start state can show.
+    // "Suggested for this page", asked while the start state can show them (not when
+    // a chat UI layer opens the chat with something of its own).
     const { pageSuggestions } = usePageSuggestions({
         on: socket.on, emit: socket.emit,
-        active: computed(() => connectionStatus.value === 'connected' && messages.value.length === 0),
+        active: computed(() => connectionStatus.value === 'connected' && messages.value.length === 0 && !layerOpensChat()),
     })
 
     // The chat UI layer's own socket traffic (ui-layer/index.ts)
     setupLayer({
+        pageData: window.__INITIAL_DATA__?.layer ?? {},
         on: socket.on, emit: socket.emit,
         sendAsVisitor: (text) => composer.sendQuickAction(text),
+        showPageMessage: (message) => hostPrompt.showHostPrompt({ message, chips: [], open: false, source: 'host' }),
         refreshHistory: () => conversationHistory.refreshConversations(),
     })
 
@@ -148,7 +152,11 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
     auth.startTokenLifecycle()
 
     const styles = useWidgetStyles(customization)
-    const files = useWidgetFiles(auth.token)
+    const files = useWidgetFiles({
+        widgetId: () => widgetId.value,
+        sessionId: () => socket.currentSessionId.value,
+        token: () => auth.token.value,
+    })
 
     // The panel asks for the email inline, beside a usable composer: until the
     // server took the email and the conversation started, every send waits. A
@@ -171,8 +179,14 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         hasConversationToken: auth.hasConversationToken,
         isAskAnythingStyle,
         uploadedAttachments: files.uploadedAttachments,
+        isUploading: files.isUploading,
+        clearFiles: files.clearFiles,
         authorize: () => auth.checkAuthorization(),
-        beforeSend: hostPrompt.takeAnsweredPrompt,
+        beforeSend: () => ({
+            ...hostPrompt.takeAnsweredPrompt(),
+            // A person who has taken over reads the conversation, not what the layer had picked
+            ...(presentation.isHandedOverToHuman.value ? {} : layerMessageAbout()),
+        }),
         afterSend: () => view.afterSend(),
         isWorkflowAgent,
         holdForEmail: awaitingEmail,

@@ -8,6 +8,8 @@ import { createWidget } from '../api/widgets'
 import { ChatWidget } from '../components/chat-widget'
 import { Sidebar } from '../components/sidebar'
 import { PushNotices, putOffFirstAsk } from '../components/push-notices'
+import { UpdatePrompt } from '../components/update-prompt'
+import { AppReleases } from '../support/app-releases'
 import { PushDevice } from '../support/push-device'
 import { FakeExternals } from '../fakes/externals'
 import { FakeLlm, scenarioMarker, type ScriptedAgent } from '../fakes/llm'
@@ -15,6 +17,7 @@ import { attachDiagnostics, startDiagnostics } from './diagnostics'
 import { readOrgState, type OrgState } from '../org-state'
 import { AgentsPage } from '../pages/agents.page'
 import { AgentActionsTab } from '../pages/agent-actions.page'
+import { TrainPage } from '../pages/train.page'
 import { AgentMcpToolsTab } from '../pages/agent-mcp-tools.page'
 import { AgentJourneysTab } from '../pages/agent-journeys.page'
 import { AiConfigPage } from '../pages/ai-config.page'
@@ -137,10 +140,15 @@ interface TestFixtures {
   pushNotices: PushNotices
   /** This browser's notification permission, prompt answer and (stand-in) FCM. */
   pushDevice: PushDevice
+  /** The "new version available" toast and its progress. */
+  updatePrompt: UpdatePrompt
+  /** Deploys of the dashboard, as this browser sees them. */
+  appReleases: AppReleases
   aiConfigPage: AiConfigPage
   agentsPage: AgentsPage
   /** The agent editor's Actions tab. */
   actionsTab: AgentActionsTab
+  trainPage: TrainPage
   mcpToolsTab: AgentMcpToolsTab
   /** The agent editor's Journeys tab. */
   journeysTab: AgentJourneysTab
@@ -253,8 +261,9 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     await use(await makeAgent(agentSettings, groupIds))
   }, { box: true }],
 
-  customerPage: [async ({ browser }, use, testInfo) => {
-    const context = await newContext(browser, testInfo)
+  // The visitor's browser is the spec's own: test.use(ON_A_PHONE) is their phone
+  customerPage: [async ({ browser, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch }, use, testInfo) => {
+    const context = await newContext(browser, testInfo, { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch })
     await use(await context.newPage())
     await context.close()
   }, { box: true }],
@@ -308,9 +317,17 @@ export const test = base.extend<TestFixtures & Options, WorkerFixtures>({
     await device.install()
     await use(device)
   },
+  updatePrompt: async ({ page }, use) => use(new UpdatePrompt(page)),
+  appReleases: async ({ page }, use) => {
+    const releases = new AppReleases(page)
+    await releases.start()
+    await use(releases)
+    await releases.stop()
+  },
   aiConfigPage: async ({ page }, use) => use(new AiConfigPage(page)),
   agentsPage: async ({ page }, use) => use(new AgentsPage(page)),
   actionsTab: async ({ page }, use) => use(new AgentActionsTab(page)),
+  trainPage: async ({ page }, use) => use(new TrainPage(page)),
   mcpToolsTab: async ({ page }, use) => use(new AgentMcpToolsTab(page)),
   journeysTab: async ({ page }, use) => use(new AgentJourneysTab(page)),
   workflowBuilder: async ({ page }, use) => use(new WorkflowBuilder(page)),

@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import logging
 from urllib.parse import urlparse
 
 import socketio
@@ -73,13 +74,22 @@ class SocketOriginPolicy:
 
 socket_origins = SocketOriginPolicy(get_cors_origins())
 
+
+def _socket_logger(name: str) -> logging.Logger:
+    """A logger for the socket libraries: warnings and errors only, whatever LOG_LEVEL
+    says. At INFO they write every packet, so chat messages and visitors' tokens."""
+    library_logger = get_logger(name)
+    library_logger.setLevel(max(library_logger.level, logging.WARNING))
+    return library_logger
+
+
 # Initialize Socket.IO server with basic config. engine.io answers every
 # allowed origin with credentials allowed; the cookie-authenticated /agent
 # namespace refuses other sites itself (auth_utils.cookie_socket_allowed).
 sio: AsyncServer = socketio.AsyncServer(
     async_mode='asgi',
-    logger=True,
-    engineio_logger=True,
+    logger=_socket_logger("socketio.server"),
+    engineio_logger=_socket_logger("engineio.server"),
     async_handlers=True,
     ping_timeout=60,
     ping_interval=25,
@@ -122,9 +132,7 @@ def configure_socketio(cors_origins=None):
         redis_url = settings.REDIS_URL
         if needs_elasticache_tls(redis_url):
             redis_url = "rediss://" + redis_url[8:]
-            logger.info(f"Using TLS for Redis connection: {redis_url}")
-        
-        logger.info(f"Redis URL: {redis_url}")
+            logger.info("Using TLS for the Redis connection")
         
         try:
             # The server routes every emit through sio.manager, which it set

@@ -18,7 +18,8 @@ import enum
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import ClassVar, List, Optional
+from types import MappingProxyType
+from typing import ClassVar, List, Mapping, Optional
 
 from app.channels.interactive_limits import InteractiveLimits
 from app.models.channels import ChannelAccount, ChannelConversation
@@ -125,6 +126,15 @@ class InteractiveMessage:
     display_text: Optional[str] = None
 
 
+@dataclass
+class OutboundMedia:
+    """A picture, video or document to deliver. `url` is an address the
+    platform can fetch it from right now."""
+    url: str
+    content_type: str
+    filename: str
+
+
 class DeliveryState(str, enum.Enum):
     SENT = "sent"
     DELIVERED = "delivered"
@@ -169,6 +179,8 @@ class SendResult:
     # The platform's own error code (Graph error.code), for callers that
     # decide between retrying and giving up (a queue of business messages)
     error_code: Optional[int] = None
+    # Graph error.error_subcode: which of the problems sharing that code it was
+    error_subcode: Optional[int] = None
 
 
 @dataclass
@@ -209,6 +221,9 @@ class ChannelAdapter(ABC):
     reports_delivery_status: ClassVar[bool] = False
     # The platform's cap on one text message, when it has one
     max_text_length: ClassVar[Optional[int]] = None
+    # What send_media takes, by content type, with the most bytes the platform
+    # accepts. Anything else goes to the customer as a link.
+    media_limits: ClassVar[Mapping[str, int]] = MappingProxyType({})
     # Whether a sent message can be changed on the platform (edit_text), so
     # its id is worth recording and the inbox offers Edit
     supports_edit: ClassVar[bool] = False
@@ -251,9 +266,10 @@ class ChannelAdapter(ABC):
         """Deliver a text reply to the customer."""
 
     async def send_media(self, account: ChannelAccount, conversation: ChannelConversation,
-                         url: str, content_type: str) -> SendResult:
-        """Deliver a media attachment. Default: unsupported."""
-        return SendResult(ok=False, error=f"{self.channel_type} does not support media yet")
+                         media: OutboundMedia) -> SendResult:
+        """Deliver a file the channel shows itself. Default: unsupported —
+        callers check media_limits and send a link instead."""
+        return SendResult(ok=False, error=f"{self.channel_type} does not support media")
 
     async def send_interactive(self, account: ChannelAccount, conversation: ChannelConversation,
                                message: InteractiveMessage) -> SendResult:

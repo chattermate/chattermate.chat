@@ -63,6 +63,7 @@ const downPressed = computed(() => props.feedback === 'down')
                 <svg width="15" height="15" viewBox="0 0 24 24" :fill="downPressed ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 13V4h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3zm0 0l-4 8a2.5 2.5 0 0 1-2.5-2.5V15H5.3a2 2 0 0 1-2-2.3l1.2-7A2 2 0 0 1 6.5 4H17"></path></svg>
             </button>
         </template>
+        <slot />
     </div>
 </template>
 

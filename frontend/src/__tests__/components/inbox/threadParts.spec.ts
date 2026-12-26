@@ -246,9 +246,7 @@ describe('ThreadMessage', () => {
         customerName: 'Maya Richter',
         agentName: 'Shop assistant',
         currentUserId: 'me',
-        correctionLink: '/faq?question=Hi',
-        isImage: () => false,
-        imageUrl: (u: string) => u,
+        improvable: true,
         downloadUrl: (u: string) => u,
         fileSize: () => '1 KB',
         ...props,
@@ -256,17 +254,28 @@ describe('ThreadMessage', () => {
       global: { stubs: { RouterLink: RouterLinkStub, 'font-awesome-icon': true } },
     })
 
+  it('names the product the visitor picked before asking, and nothing for the store in general', () => {
+    const tag = (about?: object) => mountMessage({ attributes: about ? { about } : {} }).find('.message-tag')
+    expect(tag({ kind: 'product', handle: 'linen-shirt', title: 'Linen shirt' }).text()).toContain('Linen shirt')
+    expect(tag({ kind: 'product', handle: 'linen-shirt' }).text()).toBe('About linen-shirt')
+    expect(tag({ kind: 'store' }).exists()).toBe(false)
+    expect(tag().exists()).toBe(false)
+  })
+
   it('the customer on the left with their initials', () => {
     const wrapper = mountMessage({})
     expect(wrapper.find('.message').classes()).toEqual(expect.arrayContaining(['customer', 'user']))
     expect(wrapper.find('.avatar').text()).toBe('MR')
-    expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Improve this answer')
   })
 
-  it('the AI labelled as such, with a way to correct its answer', () => {
+  it('the AI labelled as such, with a way to improve its answer', async () => {
     const wrapper = mountMessage({ message_type: 'bot' })
     expect(wrapper.find('.ai-who').text()).toBe('Shop assistant · AI')
-    expect(wrapper.findComponent(RouterLinkStub).text()).toBe('Correct this answer')
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Improve this answer')!
+    await button.trigger('click')
+    expect(wrapper.emitted('improve')).toHaveLength(1)
+    expect(mountMessage({ message_type: 'bot' }, { improvable: false }).text()).not.toContain('Improve this answer')
   })
 
   it('a reply from the team: You for yours, their name for a teammate', () => {
@@ -375,6 +384,7 @@ describe('ThreadMessage', () => {
     expect(note.text()).toContain('More than 24 hours have passed. Send a template.')
     expect(note.findAll('a')).toHaveLength(0)
   })
+
   describe('editing your reply', () => {
     const mine = { message_type: 'agent', user_id: 'me', id: 5, message: 'Your refund is on its way' }
 

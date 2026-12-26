@@ -18,24 +18,18 @@ customization_metadata.language: a language code, or "auto" for the visitor's
 browser language. English is built into the widget; the words for any other come
 as a pack with the widget's start-up data (frontend webclient/widget-language.ts),
 from an installed provider. Without one, or when it has no pack for the choice,
-the widget is English. The server's own texts stay English: the team reads the
-same conversation, and the widget shows them in its language.
+the widget is English. The server's own English texts are shown in the
+widget's language; one already sent in the customer's (notice_language.py) stays as it is.
 """
 
-import re
 from typing import Any, Callable, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.logger import get_logger
+from app.services.widget_language_choice import chosen_language
 
 logger = get_logger(__name__)
-
-LANGUAGE_KEY = 'language'
-ENGLISH = 'en'
-AUTO = 'auto'
-# "auto", or a language with an optional region or script ("fr", "pt-BR", "zh-CN")
-_CHOICE = re.compile(r'^(auto|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$')
 
 LanguagePack = Callable[[Session, Any, str, Optional[str]], Optional[dict]]
 
@@ -43,23 +37,6 @@ try:
     from app.enterprise.services.widget_language import language_pack as _installed_pack
 except ImportError:
     _installed_pack = None
-
-
-def validate_choice(value: Any) -> Optional[str]:
-    """The stored choice as written, or ValueError. None or "" clears it (English)."""
-    if value is None or value == '':
-        return None
-    if not isinstance(value, str) or not _CHOICE.match(value):
-        raise ValueError("language must be 'auto' or a language code such as 'fr' or 'pt-BR'")
-    return value
-
-
-def chosen_language(metadata: Optional[dict]) -> Optional[str]:
-    """The agent's choice, when it asks for anything but English."""
-    value = (metadata or {}).get(LANGUAGE_KEY)
-    if not isinstance(value, str) or not _CHOICE.match(value) or value == ENGLISH:
-        return None
-    return value
 
 
 def visitor_pack(db: Session, agent: Any, accept_language: Optional[str] = None,

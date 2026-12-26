@@ -68,6 +68,8 @@ TARGETS = (
     # Team notes: written encrypted from the first row; listed so the guard test
     # holds and a re-run is a no-op.
     ("conversation_notes", "id", ("body",), TEXT),
+    # The same for the answers a business teaches its agent
+    ("taught_answers", "id", ("question", "answer"), TEXT),
     # Integration tokens. Alembic revision integration_secrets_001 encrypts these
     # on deploy; listed so a re-run catches any row written by an older process
     # during the rollout. mcp_tools.env_vars / headers are encrypted by that

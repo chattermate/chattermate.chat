@@ -25,10 +25,14 @@ limitations under the License.
 
 export const PANEL_DEFAULT_WIDTH = 400
 export const PANEL_DEFAULT_HEIGHT = 672
+// A window sized to the panel's content (panelHost, WIDGET_CONTENT_HEIGHT) stays between
+// this and the default height
+export const PANEL_MIN_CONTENT_HEIGHT = 400
+export const CONTENT_HEIGHT_VAR = '--cm-content-height'
 export const PANEL_EXPANDED_WIDTH = 600
 export const PANEL_EXPANDED_HEIGHT = 700
 
-const EASE_OUT = 'cubic-bezier(.16,1,.3,1)'
+export const EASE_OUT = 'cubic-bezier(.16,1,.3,1)'
 const EASE_IN = 'cubic-bezier(.4,0,1,1)'
 const SPRING = 'cubic-bezier(.34,1.56,.64,1)'
 const OPEN_MS = 460
@@ -53,7 +57,7 @@ export function panelOrigin(mode, side) {
 /**
  * The v2 stylesheet. `ids` = { button, container, peek }; `layout` = { mode, side,
  * floating (not a drawer, not the Ask AI palette), sizeIsExplicit, dotsScale,
- * peekBottom, sideOffset, zIndex }.
+ * peekBottom, sideOffset, zIndex, layerWindow (layerWindow.js) }.
  */
 export function panelCss(ids, layout, frame) {
   const b = `#${ids.button}.cm-v2`
@@ -94,13 +98,16 @@ ${peekCss(n, layout, frame)}
  * more specific (#id.cm-v2), so the panel fades rather than snaps.
  */
 function floatingCss(c, layout, frame, size) {
+  const opening = layout.layerWindow
+  const minHeight = (opening && opening.minHeight) || PANEL_MIN_CONTENT_HEIGHT
+  const maxHeight = (opening && opening.maxHeight) || PANEL_DEFAULT_HEIGHT
   return `
       ${c} {
         border-radius: ${frame.radius}px;
         box-shadow: ${panelShadow(frame)};
         transform-origin: ${panelOrigin(layout.mode, layout.side)};
-        ${size.width ? '' : `width: ${PANEL_DEFAULT_WIDTH}px;`}
-        ${size.height ? '' : `height: ${PANEL_DEFAULT_HEIGHT}px;`}
+        ${size.width ? '' : `width: ${opening ? opening.width : PANEL_DEFAULT_WIDTH}px;`}
+        ${size.height ? '' : `height: clamp(${minHeight}px, var(${CONTENT_HEIGHT_VAR}, ${maxHeight}px), ${maxHeight}px);`}
         max-height: calc(100vh - 132px);
         transform: translateY(16px) scale(.94);
         transition: opacity ${CLOSE_MS}ms ${EASE_IN}, transform ${CLOSE_MS}ms ${EASE_IN}, visibility 0s linear ${CLOSE_MS}ms;
@@ -109,6 +116,9 @@ function floatingCss(c, layout, frame, size) {
         transform: none;
         transition: opacity ${OPEN_MS}ms ${EASE_OUT}, transform ${OPEN_MS}ms ${EASE_OUT};
       }
+      ${opening && !size.height ? `
+      /* Starting, or not yet told how tall it is: as tall as the chat a UI layer is about to show. */
+      ${c}.cm-starting, ${c}.cm-settling { height: var(${CONTENT_HEIGHT_VAR}, ${opening.height}px); }` : ''}
       /* Expanded from the panel's header: bigger, still inside the window. */
       ${c}.cm-expanded {
         width: min(${PANEL_EXPANDED_WIDTH}px, calc(100vw - 48px));

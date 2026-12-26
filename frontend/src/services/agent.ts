@@ -44,6 +44,12 @@ export const agentService = {
     return response.data
   },
 
+  /** The channels each agent is connected to besides the website chat, by agent id. */
+  async getAgentChannels(): Promise<Record<string, string[]>> {
+    const response = await api.get('/agent/channels')
+    return response.data
+  },
+
   async getOrganizationAgents(): Promise<Agent[]> {
     const endpoint = agentEndpoint('/agent/list')
     const response = await api.get(endpoint)
@@ -192,6 +198,12 @@ export const agentService = {
   async getHandoverMessageDefault(): Promise<string> {
     const response = await api.get('/agent/handover-message-default')
     return response.data?.message ?? ''
+  },
+
+  /** Who gets a handed-over chat when the agent has no group, or nobody is in it. */
+  async getHandoverFallback(): Promise<string[]> {
+    const response = await api.get('/agent/handover-fallback')
+    return response.data?.names ?? []
   },
 
   async generateInstructions(prompt: string, existingInstructions?: string[]): Promise<string[]> {

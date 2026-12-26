@@ -97,6 +97,17 @@ function onClick(event: MouseEvent) {
   border: 1px solid var(--o08);
 }
 
+.article-body :deep(iframe),
+.article-body :deep(video) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 8px;
+  border: 1px solid var(--o08);
+  border-radius: 10px;
+  background: var(--o05);
+}
+
 .article-body :deep(code) {
   font-family: var(--font-mono);
   font-size: 0.9em;

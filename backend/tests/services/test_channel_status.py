@@ -31,7 +31,7 @@ from app.repositories.channels import ChannelAccountRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services import agent_rooms, channel_status
-from app.services.channel_status import process_status_event, record_sent, replaceable_by
+from app.services.channel_status import process_status_event, record_file_sent, record_sent, replaceable_by
 from app import database
 from tests.socket_db import serve_session_off_loop, session_slots_taken
 
@@ -63,6 +63,12 @@ class _FakeRedis:
 
     def pipeline(self):
         return _FakePipeline(self.store)
+
+    def set(self, key, value, ex):
+        self.store[key] = str(value).encode()
+
+    def get(self, key):
+        return self.store.get(key)
 
 
 @pytest.fixture
@@ -378,3 +384,51 @@ async def test_extensions_hear_a_receipt_without_it_holding_a_session_slot(
         await process_status_event(account.id, _event(DeliveryState.READ))
 
     assert slot_free_while_listening == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_file_turned_down_later_is_reported_though_the_text_was_read(db, account, test_organization,
+                                                                             use_test_db, mock_sio, redis):
+    message = _message(db, test_organization.id, "wamid.TEXT")
+    await record_file_sent(db, message.id, account.id, "wamid.FILE")
+
+    await process_status_event(account.id, _event(DeliveryState.READ, message_id="wamid.TEXT"))
+    await process_status_event(account.id, _event(DeliveryState.FAILED, message_id="wamid.FILE", error="Bad codec"))
+    # Nothing that follows hides it
+    await process_status_event(account.id, _event(DeliveryState.READ, message_id="wamid.TEXT"))
+
+    db.refresh(message)
+    assert (message.channel_status, message.external_message_id) == ("failed", "wamid.TEXT")
+    assert message.attributes["delivery_status"] == "Bad codec"
+
+
+@pytest.mark.asyncio
+async def test_a_files_other_receipts_say_nothing_about_the_message(db, account, test_organization,
+                                                                    use_test_db, mock_sio, redis):
+    message = _message(db, test_organization.id, "wamid.TEXT")
+    await record_file_sent(db, message.id, account.id, "wamid.FILE")
+    await process_status_event(account.id, _event(DeliveryState.READ, message_id="wamid.FILE"))
+    db.refresh(message)
+    assert message.channel_status is None
+
+
+@pytest.mark.asyncio
+async def test_a_files_failure_that_came_first_waits_for_it(db, account, test_organization,
+                                                            use_test_db, mock_sio, redis):
+    message = _message(db, test_organization.id, "wamid.TEXT")
+    await process_status_event(account.id, _event(DeliveryState.FAILED, message_id="wamid.FILE", error="Bad codec"))
+    await record_file_sent(db, message.id, account.id, "wamid.FILE")
+    db.refresh(message)
+    assert message.channel_status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_files_receipt_never_touches_another_organizations_message(db, account, use_test_db, mock_sio, redis):
+    other_org = Organization(name="Other", domain="other.example")
+    db.add(other_org)
+    db.commit()
+    foreign = _message(db, other_org.id)
+    redis.set(channel_status._sent_file_key(account.id, "wamid.FILE"), foreign.id, ex=1)
+    await process_status_event(account.id, _event(DeliveryState.FAILED, message_id="wamid.FILE"))
+    db.refresh(foreign)
+    assert foreign.channel_status is None

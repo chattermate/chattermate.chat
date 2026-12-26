@@ -210,6 +210,11 @@ const ENGLISH_PANEL_COPY = {
     fileChosen: 'File "{name}" is already selected',
     imageTooLarge: 'File "{name}" is too large. Maximum size for images is {mb}MB',
     documentTooLarge: 'File "{name}" is too large. Maximum size for documents is {mb}MB',
+    fileTooLarge: 'File "{name}" is too large. Maximum size is {mb}MB',
+    fileNotAllowed: 'File "{name}" can\'t be sent. This type of file isn\'t supported',
+    fileNotUploaded: 'File "{name}" could not be uploaded. Please try again',
+    /** A large file being uploaded: its progress bar's name. */
+    uploadingFile: 'Uploading {name}',
     fileUnits: ['Bytes', 'KB', 'MB', 'GB'],
     /** Connection and sign-in failures the widget states itself. */
     connectFailed: 'Unable to connect. Please try again later.',

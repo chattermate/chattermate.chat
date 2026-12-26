@@ -15,34 +15,46 @@ limitations under the License.
 */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { fakeRegistration, fakeWorker } from './fakeServiceWorker'
 
 const mocks = vi.hoisted(() => {
-  const toast = vi.fn(() => 'toast-id') as ReturnType<typeof vi.fn> & { dismiss: unknown }
+  const toast = vi.fn(() => 'toast-id') as ReturnType<typeof vi.fn> & {
+    dismiss: unknown
+    loading: unknown
+  }
   toast.dismiss = vi.fn()
+  toast.loading = vi.fn(() => 'progress-id')
   return { toast, registerSW: vi.fn() }
 })
 
 vi.mock('vue-sonner', () => ({ toast: mocks.toast }))
 vi.mock('virtual:pwa-register', () => ({ registerSW: mocks.registerSW }))
 
-type RegisterOptions = { immediate?: boolean; onNeedRefresh?: () => void }
+type RegisterOptions = {
+  immediate?: boolean
+  onNeedRefresh?: () => void
+  onNeedReload?: () => void
+}
+
+const STALLED_MS = 60000
 
 const reload = vi.fn()
+let waiting: ReturnType<typeof fakeWorker>
+let registerOptions: RegisterOptions
 
 /** Let every pending lazy import of vue-sonner finish. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
 
 /** Show the update prompt and return the action the Reload button runs. */
 async function clickableUpdateAction(updateSW: () => Promise<void>) {
-  let options: RegisterOptions = {}
   mocks.registerSW.mockImplementation((opts: RegisterOptions) => {
-    options = opts
+    registerOptions = opts
     return updateSW
   })
 
   const { setupPWA } = await import('@/pwa/register')
   setupPWA()
-  options.onNeedRefresh?.()
+  registerOptions.onNeedRefresh?.()
 
   // promptForUpdate imports vue-sonner lazily — let that microtask settle.
   await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled())
@@ -56,9 +68,11 @@ describe('PWA update prompt', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.resetModules()
+    waiting = fakeWorker('installed')
 
     Object.defineProperty(navigator, 'serviceWorker', {
       value: {
+        getRegistration: vi.fn().mockResolvedValue(fakeRegistration({ waiting })),
         getRegistrations: vi.fn().mockResolvedValue([]),
         ready: new Promise(() => {}),
         addEventListener: vi.fn(),
@@ -78,35 +92,70 @@ describe('PWA update prompt', () => {
   })
 
   it('does not reload while the new worker is still activating', async () => {
-    // Regression: registerSW's updateSW ignores its reloadPage argument and
-    // only posts SKIP_WAITING without awaiting activation, so it resolves
-    // within a tick. Reloading on that resolution beat the handshake — the
-    // document came back on the OLD worker with the new one still waiting, and
-    // the prompt reappeared on every load. The reload must be left to
-    // registerSW's own `controlling` listener.
-    const updateSW = vi.fn().mockResolvedValue(undefined)
-    const onClick = await clickableUpdateAction(updateSW)
-
-    onClick()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(updateSW).toHaveBeenCalled()
-    expect(reload).not.toHaveBeenCalled()
-  })
-
-  it('forces a reload if the worker never takes control', async () => {
+    // Regression: updateSW only posts SKIP_WAITING and resolves within a tick,
+    // and the takeover can take longer than any timer allows for. A reload
+    // before it is answered by the OLD worker: the old build comes back.
     const updateSW = vi.fn().mockResolvedValue(undefined)
     const onClick = await clickableUpdateAction(updateSW)
 
     vi.useFakeTimers()
     onClick()
-
-    vi.advanceTimersByTime(3999)
+    await vi.advanceTimersByTimeAsync(STALLED_MS * 2)
+    expect(updateSW).toHaveBeenCalled()
     expect(reload).not.toHaveBeenCalled()
 
-    vi.advanceTimersByTime(1)
+    waiting.become('activated')
+    await vi.advanceTimersByTimeAsync(0)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads once when both takeover signals arrive', async () => {
+    const onClick = await clickableUpdateAction(vi.fn().mockResolvedValue(undefined))
+
+    vi.useFakeTimers()
+    onClick()
+    await vi.advanceTimersByTimeAsync(0)
+    registerOptions.onNeedReload?.()
+    waiting.become('activated')
+    await vi.advanceTimersByTimeAsync(STALLED_MS)
+
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers another try when the worker never takes over', async () => {
+    const updateSW = vi.fn().mockResolvedValue(undefined)
+    const onClick = await clickableUpdateAction(updateSW)
+
+    vi.useFakeTimers()
+    onClick()
+    await vi.advanceTimersByTimeAsync(STALLED_MS - 1)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('progress-id')
+    expect(mocks.toast).toHaveBeenCalledTimes(2)
+
+    const { action } = mocks.toast.mock.calls[1][1] as { action: { onClick: () => void } }
+    action.onClick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(updateSW).toHaveBeenCalledTimes(2)
+    expect(reload).not.toHaveBeenCalled()
+
+    waiting.become('activated')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers another try when the update cannot be applied at all', async () => {
+    const onClick = await clickableUpdateAction(vi.fn().mockResolvedValue(undefined))
+    vi.mocked(navigator.serviceWorker.getRegistration).mockRejectedValue(new Error('denied'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    onClick()
+
+    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(2))
+    expect(reload).not.toHaveBeenCalled()
+    error.mockRestore()
   })
 
   it('shows one prompt however many new workers are announced', async () => {
@@ -185,18 +234,6 @@ describe('PWA update prompt', () => {
 })
 
 describe('getSWRegistration', () => {
-  const worker = (state: string) => {
-    const listeners: Array<() => void> = []
-    return {
-      state,
-      addEventListener: (_: string, fn: () => void) => listeners.push(fn),
-      become(next: string) {
-        this.state = next
-        listeners.forEach((fn) => fn())
-      },
-    }
-  }
-
   const useServiceWorker = (registration: unknown) => {
     Object.defineProperty(navigator, 'serviceWorker', {
       value: {
@@ -218,7 +255,7 @@ describe('getSWRegistration', () => {
   })
 
   it('waits out a slow first install instead of giving up at the timeout', async () => {
-    const installing = worker('installing')
+    const installing = fakeWorker('installing')
     const registration = { installing, waiting: null }
     useServiceWorker(registration)
     const { getSWRegistration } = await import('@/pwa/register')
@@ -234,7 +271,7 @@ describe('getSWRegistration', () => {
   })
 
   it('gives up when the installing worker is thrown away', async () => {
-    const installing = worker('installing')
+    const installing = fakeWorker('installing')
     useServiceWorker({ installing, waiting: null })
     const { getSWRegistration } = await import('@/pwa/register')
 
