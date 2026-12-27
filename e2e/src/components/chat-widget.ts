@@ -634,6 +634,11 @@ export class ChatWidget {
     })
   }
 
+  /** Inside the widget frame, for page objects of parts this class doesn't know. */
+  get content(): FrameLocator {
+    return this.frame
+  }
+
   /** The card a store's chat puts by the launcher, on the site's page. */
   get launcherCard(): Locator {
     return this.page.locator('#chattermate-card')

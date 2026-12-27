@@ -102,7 +102,9 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
     setupLayer({
         pageData: window.__INITIAL_DATA__?.layer ?? {},
         on: socket.on, emit: socket.emit,
-        sendAsVisitor: (text) => composer.sendQuickAction(text),
+        sessionId: () => socket.currentSessionId.value || null,
+        sendAsVisitor: (text) => { void composer.sendAside(text) },
+        requestNewChat: () => { if (!newChat.newChatArmed.value) newChat.requestNewChat() },
         showPageMessage: (message) => hostPrompt.showHostPrompt({ message, chips: [], open: false, source: 'host' }),
         refreshHistory: () => conversationHistory.refreshConversations(),
     })

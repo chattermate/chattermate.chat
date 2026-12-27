@@ -323,7 +323,7 @@ const launcherPreviewProps = computed<LauncherPreview>(() => launcherPreview(
 watch(launcherPreviewProps, (preview) => emit('launcher-preview', preview), { immediate: true })
 
 // ---- Sections: one open at a time, each closed one summed up in a line ----
-type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'behaviour' | 'language'
+type SectionId = 'design' | 'launcher' | 'placement' | 'messages' | 'menu' | 'behaviour' | 'language'
 // Only the launcher shows on the launcher preview; everything else, window size
 // included, shows on the chat.
 const LAUNCHER_PREVIEW_SECTIONS: SectionId[] = ['launcher']
@@ -360,7 +360,10 @@ const widgetLanguage = computed<string | null>({
     },
 })
 
-const sectionSummaries = computed<Record<Exclude<SectionId, 'language'>, string>>(() => {
+// The widget header's menu (a section that edits customization_metadata); nothing in open source
+const HeaderMenuSection = enterpriseComponent(moduleImports.headerMenuSection)
+
+const sectionSummaries = computed<Record<Exclude<SectionId, 'language' | 'menu'>, string>>(() => {
     const c = customization.value
     const style = chatStyleOptions.find((option) => option.value === c.chat_style)?.label ?? c.chat_style ?? ''
     const font = (c.font_family ?? '').split(',')[0]
@@ -1148,6 +1151,9 @@ const loadDefaultQuickActions = () => {
 
 
             </CustomizationSection>
+
+            <HeaderMenuSection v-model="customization.customization_metadata" :open="openSection === 'menu'"
+                @toggle="toggleSection('menu')" @upgrade="handleUpgrade" />
 
             <CustomizationSection id="behaviour" title="Behaviour" :summary="sectionSummaries.behaviour"
                 :open="openSection === 'behaviour'" @toggle="toggleSection('behaviour')">

@@ -55,6 +55,8 @@ export interface WidgetUiLayer {
     composerStart?: Component
     /** Drawn above the message box while the composer shows. */
     composerTop?: Component[]
+    /** Drawn in the header before the minimize button, in the live widget and the preview. */
+    headerParts?: Component[]
     /** Drawn over the whole panel (sheets, dialogs). */
     overlays?: Component[]
     /** The history screen's way to find the visitor's chats from other browsers. */
@@ -79,8 +81,12 @@ export interface WidgetUiLayerHost {
     pageData: Readonly<Record<string, unknown>>
     on: (event: string, listener: (...args: any[]) => void) => void
     emit: (event: string, data?: unknown) => void
-    /** Send a message as the visitor (and show it), as a tapped reply does. */
+    /** Send a message as the visitor (and show it), as a tapped reply does. A draft in the box stays. */
     sendAsVisitor: (text: string) => void
+    /** The conversation the visitor is in; null between two, and before the first. */
+    sessionId: () => string | null
+    /** Ask the visitor whether to end this chat, as the header's New chat does. */
+    requestNewChat: () => void
     /** Say something in the chat that was said on the page: it joins the conversation once
      * the visitor answers, as a message from the page does (ChatterMate.prompt). */
     showPageMessage: (text: string) => void
@@ -125,4 +131,6 @@ export interface LoaderExtensionHost {
     /** False when it can't be shown: the chat is open, a reply waits to be read, or there is no launcher. */
     showCard(card: ActionCard): boolean
     hideCard(): void
+    /** Raise an event for the page's ChatterMate.on() listeners. */
+    emitEvent(name: string, payload?: unknown): void
 }

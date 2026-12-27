@@ -423,6 +423,7 @@ import {
     open: function () { if (controller) controller.open() },
     showCard: function (card) { return !!panelHost && panelHost.showCard(card) },
     hideCard: function () { if (panelHost) panelHost.hideCard() },
+    emitEvent: emitEvent,
   }) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
