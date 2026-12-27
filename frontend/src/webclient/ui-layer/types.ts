@@ -86,6 +86,8 @@ export interface WidgetUiLayerHost {
     emit: (event: string, data?: unknown) => void
     /** Send a message as the visitor (and show it), as a tapped reply does. A draft in the box stays. */
     sendAsVisitor: (text: string) => void
+    /** The conversation the visitor is in; null between two, and before the first. */
+    sessionId: () => string | null
     /** Ask the visitor whether to end this chat, as the header's New chat does. */
     requestNewChat: () => void
     /** Say something in the chat that was said on the page: it joins the conversation once
@@ -145,9 +147,9 @@ export interface LoaderExtensionHost {
     isOpen(): boolean
     /** Open the chat, once it is ready when it isn't yet. */
     open(): void
-    /** Raise one of the page's events (ChatterMate.on). */
-    emit(name: string, payload?: unknown): void
     /** False when it can't be shown: the chat is open, a reply waits to be read, or there is no launcher. */
     showCard(card: ActionCard): boolean
     hideCard(): void
+    /** Raise an event for the page's ChatterMate.on() listeners. */
+    emitEvent(name: string, payload?: unknown): void
 }
