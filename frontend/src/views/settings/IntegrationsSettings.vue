@@ -58,6 +58,7 @@ import hubspotLogo from '@/assets/hubspot-logo.svg'
 import pipedriveLogo from '@/assets/pipedrive-logo.svg'
 import wordpressLogo from '@/assets/wordpress-logo.svg'
 import { WORDPRESS_PLUGIN_URL } from '@/config/docs'
+import type { IntegrationCard } from '@/types/integrations'
 
 // Define interface for Shopify shop
 interface ShopifyShop {
@@ -186,7 +187,9 @@ const openAccountDialog = (channelId: string, account: ChannelAccount | null) =>
 // "Manage" on a connected card: open the right modal for the connected account
 const manageIntegration = (integration: IntegrationCard) => {
   const id = integration.id
-  if (isAccountListChannel(id)) {
+  if (integration.manageAction) {
+    integration.manageAction()
+  } else if (isAccountListChannel(id)) {
     // Several accounts: the list says which one to manage, and adds another.
     // The limit is read again: the plan may have changed since the page loaded.
     fetchChannelLimits()
@@ -353,8 +356,12 @@ const connectJira = () => {
 }
 
 // Show disconnect confirmation
-const showDisconnectConfirmation = (integrationId: string) => {
-  disconnectingIntegration.value = integrationId
+const showDisconnectConfirmation = (integration: IntegrationCard) => {
+  if (integration.confirmsDisconnect) {
+    integration.disconnectAction?.()
+    return
+  }
+  disconnectingIntegration.value = integration.id
   showDisconnectConfirm.value = true
 }
 
@@ -443,33 +450,8 @@ const handleDisconnectShopify = () => {
   }
 }
 
-// Define interface for IntegrationCard
-interface IntegrationCard {
-  id: string;
-  name: string;
-  description: string;
-  logo: string;
-  connected: boolean;
-  isLoading?: boolean;
-  siteUrl?: string;
-  shopDomain?: string;
-  teamName?: string;
-  comingSoon?: boolean;
-  category?: string;
-  color?: string;
-  /** Inline warning under the description (expired connection, sync failures). */
-  warning?: string;
-  /** A connected account no AI agent answers; the card offers to assign one. */
-  agentWarning?: string;
-  connectAction?: () => void;
-  disconnectAction?: () => void;
-  /** An extra action on the connected card, alongside Manage/Disconnect. */
-  extraActionLabel?: string;
-  extraAction?: () => void;
-  /** Set up outside the app (e.g. a plugin): the card links here and shows no connection state. */
-  externalUrl?: string;
-  externalLabel?: string;
-}
+// More cards for this screen (MoreIntegrations below)
+const moreCards = ref<IntegrationCard[]>([])
 
 // List of available integrations
 const availableIntegrations = computed<IntegrationCard[]>(() => [
@@ -624,6 +606,7 @@ const availableIntegrations = computed<IntegrationCard[]>(() => [
       disconnectAction: () => handleDisconnectCrm(provider)
     }
   }),
+  ...moreCards.value,
   // Native AI ticketing (built-in) — the card links to its settings page.
   {
     id: 'ai-ticketing',
@@ -667,6 +650,8 @@ const intEmpty = computed(() => filteredIntegrations.value.length === 0)
 // Plan notice for connected channels the plan no longer covers (nothing in open source)
 const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 const ChannelsPausedNotice = enterpriseComponent(moduleImports.channelsPausedNotice)
+// Hands over its cards and renders their dialogs (nothing in open source)
+const MoreIntegrations = enterpriseComponent(moduleImports.integrationCards)
 const connectedChannelNames = computed(() =>
   availableIntegrations.value.filter(card => card.category === 'MESSAGING' && card.connected).map(card => card.name))
 
@@ -890,7 +875,7 @@ onMounted(async () => {
             >
               {{ integration.extraActionLabel }}
             </button>
-            <button class="int-btn int-btn-disconnect" @click="showDisconnectConfirmation(integration.id)">
+            <button class="int-btn int-btn-disconnect" @click="showDisconnectConfirmation(integration)">
               Disconnect
             </button>
           </div>
@@ -1128,6 +1113,8 @@ onMounted(async () => {
     :accounts="accountsFor('whatsapp')"
     @close="showTemplateManager = false"
   />
+
+  <MoreIntegrations @update="moreCards = $event" />
 
   <!-- Credential Connect Modal (Email / SMS / LINE) -->
   <ChannelConnectModal
