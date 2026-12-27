@@ -33,7 +33,7 @@ from app.models.agent import Agent, AgentType
 from app.models.chat_history import ChatHistory
 from app.models.schemas.chat import ChatResponse
 from app.models.schemas.jira import AgentWithJiraConfig
-from app.utils.guardrail_runtime import BLOCK_REPLY, LEAK_REPLY
+from app.utils.guardrail_runtime import BLOCK_REPLY, LEAK_REPLY, Surface
 
 
 class MockAgentStorage(Storage):
@@ -222,6 +222,14 @@ class TestPromptComposition:
 
 
 class TestInboundEnforcement:
+    @pytest.mark.parametrize("channel, surface", [
+        ("web", Surface.WIDGET), ("shopify", Surface.WIDGET), ("whatsapp", Surface.CHANNEL)])
+    def test_events_name_the_surface_the_chat_came_from(
+        self, test_organization_id, test_agent, mock_db_session, channel, surface
+    ):
+        chat_agent = build_chat_agent(test_organization_id, test_agent, channel=channel)
+        assert chat_agent._guardrail_surface == surface
+
     @pytest.mark.asyncio
     async def test_template_marker_blocks_before_inference(
         self, test_organization_id, test_agent, mock_db_session, no_event_db

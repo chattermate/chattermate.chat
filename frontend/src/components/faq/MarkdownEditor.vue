@@ -15,10 +15,15 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import { marked } from 'marked'
+import { nextTick, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { faqService } from '@/services/faq'
+import ArticlePreview from './ArticlePreview.vue'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
+
+const { hasEnterpriseModule, moduleImports, enterpriseComponent } = useEnterpriseFeatures()
+// More to put in an article (nothing in open source)
+const InsertTools = enterpriseComponent(moduleImports.articleInsertTools)
 
 const props = withDefaults(
   defineProps<{ modelValue: string; placeholder?: string }>(),
@@ -30,28 +35,6 @@ const textarea = ref<HTMLTextAreaElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const mode = ref<'write' | 'preview'>('write')
 const uploading = ref(false)
-
-// Preview renders in a sandboxed iframe (no allow-scripts): it safely shows
-// images/links from the author's Markdown without executing anything, and
-// sidesteps the app-wide DOMPurify hook that strips <img> elsewhere.
-const previewDoc = computed(() => {
-  const body = props.modelValue.trim()
-    ? (marked.parse(props.modelValue, { breaks: true, async: false }) as string)
-    : '<p style="color:#9aa0ad">Nothing to preview yet.</p>'
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    body{font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.7;color:#2a303e;margin:14px;}
-    h1,h2,h3,h4{font-weight:700;line-height:1.3;margin:20px 0 10px;color:#1a1b25;}
-    h1{font-size:20px}h2{font-size:17px}h3{font-size:15px}
-    a{color:#4338ca;font-weight:600}
-    img{max-width:100%;height:auto;border-radius:10px;border:1px solid #ececf2;margin:6px 0}
-    ul,ol{padding-left:22px}li{margin:4px 0}
-    blockquote{margin:6px 0;padding:10px 14px;background:#f4f2fd;border-left:3px solid #6d5bd0;border-radius:8px}
-    code{font-family:ui-monospace,monospace;background:#f1f2f6;border-radius:4px;padding:1px 5px}
-    pre{background:#f1f2f6;border-radius:10px;padding:12px;overflow-x:auto}
-    pre code{background:none;padding:0}
-    table{border-collapse:collapse;width:100%}th,td{border:1px solid #ececf2;padding:6px 9px}
-  </style></head><body>${body}</body></html>`
-})
 
 /** Replace the current selection (or insert at caret), then restore focus/caret. */
 function replaceSelection(transform: (selected: string) => { text: string; caretOffset?: number }) {
@@ -92,6 +75,11 @@ function insertLink() {
   })
 }
 
+/** On its own lines, so a player never lands in the middle of a sentence. */
+function insertBlock(markdown: string) {
+  replaceSelection(() => ({ text: `\n\n${markdown}\n\n` }))
+}
+
 async function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -126,6 +114,7 @@ async function onFile(event: Event) {
           <svg v-if="!uploading" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
           <span v-else class="md-spin"></span>
         </button>
+        <InsertTools v-if="hasEnterpriseModule" button-class="md-btn" @insert="insertBlock" />
         <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onFile" />
       </div>
       <div class="md-modes">
@@ -144,7 +133,7 @@ async function onFile(event: Event) {
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     ></textarea>
 
-    <iframe v-show="mode === 'preview'" class="md-preview" :srcdoc="previewDoc" sandbox="" title="Answer preview"></iframe>
+    <ArticlePreview v-if="mode === 'preview'" :markdown="modelValue" />
   </div>
 </template>
 
@@ -160,7 +149,9 @@ async function onFile(event: Event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  /* Write and Preview drop to a second row on a phone */
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--o08);
   background: var(--o03);
@@ -172,7 +163,8 @@ async function onFile(event: Event) {
   gap: 4px;
 }
 
-.md-btn {
+/* :deep reaches the button an installed module adds */
+.md-toolbar :deep(.md-btn) {
   min-width: 30px;
   height: 30px;
   padding: 0 7px;
@@ -188,22 +180,23 @@ async function onFile(event: Event) {
   cursor: pointer;
 }
 
-.md-btn:hover {
+.md-toolbar :deep(.md-btn:hover) {
   background: var(--o08);
   color: var(--text2);
 }
 
-.md-btn:disabled {
+.md-toolbar :deep(.md-btn:disabled) {
   opacity: 0.6;
   cursor: default;
 }
 
-.md-btn--bold {
+.md-toolbar .md-btn--bold {
   font-weight: 700;
 }
 
 .md-modes {
   display: flex;
+  margin-left: auto;
   gap: 2px;
   background: var(--o05);
   border-radius: 8px;
@@ -241,14 +234,6 @@ async function onFile(event: Event) {
   outline: none;
   resize: vertical;
   box-sizing: border-box;
-}
-
-.md-preview {
-  width: 100%;
-  height: 240px;
-  border: none;
-  background: #fff;
-  display: block;
 }
 
 .md-spin {

@@ -28,6 +28,7 @@ from typing import Any, Mapping, Optional, Union
 
 from app.channels.constants import MessageSource
 from app.services import reply_ui
+from app.services.message_about import ABOUT_ATTRIBUTE
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ VISITOR_ATTRIBUTE_KEYS = frozenset({
     'quick_replies',
     'handover',
     'visitor_feedback',
+    # The product (or the store) the visitor's own message is about
+    ABOUT_ATTRIBUTE,
 })
 
 GENERIC_ERROR = "Something went wrong. Please try again."

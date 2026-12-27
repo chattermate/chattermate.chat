@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
+from markdown.extensions.tables import TableExtension
 
 from app.api.help_center_public import public_app
 from app.services.help_center_ask import ASK_AI_PAUSED
@@ -729,3 +730,41 @@ def test_path_dispatch_slug_url_redirects_with_the_base_path(
 
 def test_powered_by_is_shown_on_every_plan(client, help_center):
     assert 'class="hc-powered"' in client.get("/", headers={"host": HOST}).text
+
+
+# ---------- what a page may frame ----------
+
+class _Embeds:
+    """An article's embeds, as an installed extension gives them (rich_media.py)."""
+    markdown_extension = TableExtension()  # any extension will do
+
+    def __init__(self, frame_origins):
+        self.frame_origins = frame_origins
+
+    def finish(self, html):
+        return html + "<b>embedded</b>"
+
+
+@pytest.mark.parametrize("embeds, framed", [(None, set()), (_Embeds(("https://player.example",)), {"https://player.example"})])
+def test_a_page_may_frame_only_the_widget_and_its_articles_embeds(
+    client, db, test_organization, help_center, monkeypatch, embeds, framed
+):
+    monkeypatch.setattr(settings, "WIDGET_FRAME_URL", "https://widget.example.com")
+    monkeypatch.setattr(settings, "BACKEND_URL", "https://api.example.com/")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://app.example.com")
+    monkeypatch.setattr("app.api.help_center_public.article_embeds", lambda db, organization_id: embeds)
+    _publish_faq(db, test_organization.id, slug="pairing",
+                 answer="Watch:\n\n<iframe src='https://evil.example'></iframe>")
+    response = client.get("/a/pairing", headers={"host": HOST})
+    assert response.status_code == 200
+    assert "evil.example" not in response.text
+    assert ("<b>embedded</b>" in response.text) == bool(framed)
+    policy = response.headers["Content-Security-Policy"]
+    frame_src = next(d for d in policy.split("; ") if d.startswith("frame-src")).split()[1:]
+    ours = {"'self'", "https://api.example.com", "https://app.example.com", "https://widget.example.com"}
+    assert set(frame_src) == ours | framed
+    assert "object-src 'none'" in policy
+
+
+def test_every_html_page_carries_the_policy(client, db, test_organization, help_center):
+    assert "frame-src" in client.get("/", headers={"host": HOST}).headers["Content-Security-Policy"]

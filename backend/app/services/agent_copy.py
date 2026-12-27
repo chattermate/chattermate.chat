@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 Duplicating an agent: a new agent with the same settings, look, knowledge,
-team groups, MCP tools, lead capture and Jira/Shopify settings, under a free
+team groups, MCP tools, lead capture, taught answers and Jira/Shopify settings, under a free
 "(copy)" name.
 
 Left out on purpose, because each belongs to one agent at a time or to the
@@ -35,6 +35,7 @@ from app.models.knowledge_to_agent import KnowledgeToAgent
 from app.models.lead_capture import LeadCaptureConfig
 from app.models.mcp_tool import MCPToolToAgent
 from app.models.shopify.agent_shopify_config import AgentShopifyConfig
+from app.models.taught_answer import TaughtAnswer
 from app.repositories.agent import AgentRepository
 
 NAME_MAX = Agent.__table__.c.name.type.length or 100
@@ -47,7 +48,7 @@ _AGENT_SKIP = {"id", "name", "is_default", "active_workflow_id", "use_workflow",
 # Columns every copied per-agent row gets fresh
 _ROW_SKIP = {"id", "agent_id", "created_at", "updated_at"}
 # The per-agent rows a copy takes over, keyed by the agent's UUID
-_COPIED_MODELS = (AgentCustomization, LeadCaptureConfig, KnowledgeToAgent, MCPToolToAgent)
+_COPIED_MODELS = (AgentCustomization, LeadCaptureConfig, KnowledgeToAgent, MCPToolToAgent, TaughtAnswer)
 # Integration settings that keep the agent's id as text (no foreign key)
 _COPIED_TEXT_KEYED = (AgentJiraConfig, AgentShopifyConfig)
 

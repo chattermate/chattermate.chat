@@ -18,8 +18,9 @@ stored messages they belong to.
 """
 
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import List, Set
+from typing import List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -45,11 +46,24 @@ logger = get_logger(__name__)
 PENDING_KEY = "channel_status_pending:{account_id}:{message_id}"
 PENDING_TTL_SECONDS = 600
 
+# A reply's files go out as platform messages of their own, after its text. The
+# row keeps the text's id; these lead a receipt for a file to the same row.
+SENT_FILE_KEY = "channel_sent_file:{account_id}:{message_id}"
+SENT_FILE_TTL_SECONDS = 24 * 60 * 60
+
 # Receipts can arrive out of order and more than once, so a status only
 # replaces one it outranks. FAILED replaces sent/delivered but never READ:
 # a message the customer read was delivered, whatever arrives after.
 # Keyed by the stored value (chat_history.channel_status).
 _RANK = {DeliveryState.SENT.value: 0, DeliveryState.DELIVERED.value: 1, DeliveryState.READ.value: 2}
+
+
+@dataclass(frozen=True)
+class _Sent:
+    """The stored message a platform id belongs to."""
+    message: ChatHistory
+    # The id is one of its files', not its text's
+    is_file: bool = False
 
 
 def replaceable_by(new: DeliveryState) -> Set[str]:
@@ -85,21 +99,18 @@ async def process_status_event(account_id: UUID, event: StatusEvent) -> None:
         # Announced before matching: extensions count every receipt, including
         # ones for messages ChatterMate never stored.
         await emit_channel_event(announcement)
-        chat_repo = ChatRepository(db)
-        message = chat_repo.get_by_external_message_id(
-            organization_id, event.external_message_id)
-        if message is None:
+        sent = _find_sent(db, account_id, organization_id, event.external_message_id)
+        if sent is None:
             _park(account_id, event)
             # record_sent may have stored the id and drained the queue between
             # the lookup and the park; look again so the receipt isn't stranded.
-            message = chat_repo.get_by_external_message_id(
-                organization_id, event.external_message_id)
-            if message is None:
+            sent = _find_sent(db, account_id, organization_id, event.external_message_id)
+            if sent is None:
                 return
             for parked in _take_parked(account_id, event.external_message_id):
-                await _apply(db, message, parked)
+                await _apply(db, sent, parked)
             return
-        await _apply(db, message, event)
+        await _apply(db, sent, event)
     except Exception as e:
         logger.error(f"Error processing channel status event: {e}", exc_info=True)
     finally:
@@ -114,14 +125,63 @@ async def record_sent(db: Session, message_id: int, account_id: UUID,
     if message is None:
         return
     for event in _take_parked(account_id, external_message_id):
-        await _apply(db, message, event)
+        await _apply(db, _Sent(message), event)
 
 
-async def _apply(db: Session, message: ChatHistory, event: StatusEvent) -> None:
+async def record_file_sent(db: Session, message_id: int, account_id: UUID,
+                           external_message_id: str) -> None:
+    """The same for a file of that message, so one the platform turns down
+    later is reported on it."""
+    redis = get_redis()
+    if redis is None:
+        return
+    redis.set(_sent_file_key(account_id, external_message_id), message_id, ex=SENT_FILE_TTL_SECONDS)
+    message = db.get(ChatHistory, message_id)
+    if message is None:
+        return
+    for event in _take_parked(account_id, external_message_id):
+        await _apply(db, _Sent(message, is_file=True), event)
+
+
+def _find_sent(db: Session, account_id: UUID, organization_id: UUID,
+               external_message_id: str) -> Optional[_Sent]:
+    message = ChatRepository(db).get_by_external_message_id(organization_id, external_message_id)
+    if message is not None:
+        return _Sent(message)
+    message_id = _message_of_file(account_id, external_message_id)
+    if message_id is None:
+        return None
+    message = db.query(ChatHistory).filter(
+        ChatHistory.id == message_id, ChatHistory.organization_id == organization_id).first()
+    return _Sent(message, is_file=True) if message is not None else None
+
+
+def _message_of_file(account_id: UUID, external_message_id: str) -> Optional[int]:
+    redis = get_redis()
+    if redis is None:
+        return None
+    try:
+        message_id = redis.get(_sent_file_key(account_id, external_message_id))
+    except Exception as e:
+        logger.warning(f"Could not look up a sent file: {e}")
+        return None
+    return int(message_id) if message_id is not None else None
+
+
+def _sent_file_key(account_id: UUID, external_message_id: str) -> str:
+    return SENT_FILE_KEY.format(account_id=account_id, message_id=external_message_id)
+
+
+async def _apply(db: Session, sent: _Sent, event: StatusEvent) -> None:
+    message = sent.message
+    # The text's receipts speak for the message, except that a file never
+    # arrived: that counts even once the text was read
+    if sent.is_file and event.status != DeliveryState.FAILED:
+        return
+    replaceable = set(_RANK) if sent.is_file else replaceable_by(event.status)
     chat_repo = ChatRepository(db)
     advanced = chat_repo.advance_channel_status(
-        message.id, event.status.value, event.timestamp or datetime.now(timezone.utc),
-        replaceable_by(event.status))
+        message.id, event.status.value, event.timestamp or datetime.now(timezone.utc), replaceable)
     if not advanced:
         return
     db.refresh(message)

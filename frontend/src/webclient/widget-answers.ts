@@ -24,13 +24,24 @@ import type { AgentCustomization } from '../types/agent'
 
 export const ANSWERS_KEY = 'answers'
 export const FOLLOW_UPS_KEY = 'follow_ups'
+export const ANSWER_MEDIA_KEY = 'media'
+
+type Customization = Partial<AgentCustomization> | null | undefined
+type Metadata = Record<string, any> | null | undefined
+
+const optionOn = (customization: Customization, key: string): boolean =>
+    customization?.customization_metadata?.[ANSWERS_KEY]?.[key] === true
+
+/** The metadata with an answer option turned on or off, every other key kept. */
+function withOption(metadata: Metadata, key: string, on: boolean): Record<string, any> {
+    const current = metadata || {}
+    return { ...current, [ANSWERS_KEY]: { ...(current[ANSWERS_KEY] || {}), [key]: on } }
+}
 
 /** Whether the agent suggests follow-up questions under its answers. */
-export const followUpsOn = (customization: Partial<AgentCustomization> | null | undefined): boolean =>
-    customization?.customization_metadata?.[ANSWERS_KEY]?.[FOLLOW_UPS_KEY] === true
+export const followUpsOn = (customization: Customization): boolean => optionOn(customization, FOLLOW_UPS_KEY)
+export const withFollowUpsSetting = (metadata: Metadata, on: boolean) => withOption(metadata, FOLLOW_UPS_KEY, on)
 
-/** The metadata with follow-ups turned on or off, every other key kept. */
-export function withFollowUpsSetting(metadata: Record<string, any> | null | undefined, on: boolean): Record<string, any> {
-    const current = metadata || {}
-    return { ...current, [ANSWERS_KEY]: { ...(current[ANSWERS_KEY] || {}), [FOLLOW_UPS_KEY]: on } }
-}
+/** Whether an answer shows images and videos from the page it was written from. */
+export const answerMediaOn = (customization: Customization): boolean => optionOn(customization, ANSWER_MEDIA_KEY)
+export const withAnswerMediaSetting = (metadata: Metadata, on: boolean) => withOption(metadata, ANSWER_MEDIA_KEY, on)

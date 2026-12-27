@@ -36,6 +36,8 @@ LOOP_OVERFLOW = 5  # Opened past that only for the event loop, which never waits
 engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
+    # Errors are logged, and would carry the values: names, emails, message text
+    hide_parameters=True,
     # Never makes the event loop wait for a connection (see LoopSafeQueuePool)
     poolclass=LoopSafeQueuePool,
     pool_size=POOL_SIZE,

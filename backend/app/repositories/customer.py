@@ -198,7 +198,7 @@ class CustomerRepository:
             self.db.rollback()
             return None
         self.db.refresh(customer)
-        logger.info(f"Identified new customer {customer.id} ({email})")
+        logger.info(f"Identified new customer {customer.id}")
         return customer
 
     def update_meta_data(
@@ -239,7 +239,7 @@ class CustomerRepository:
         existing = self.get_customer_by_phone(phone, customer.organization_id)
         if existing and existing.id != customer.id:
             logger.warning(
-                f"Phone {phone} already belongs to customer {existing.id} in org "
+                f"Phone already belongs to customer {existing.id} in org "
                 f"{customer.organization_id}; not setting it on {customer.id}"
             )
             return False
@@ -315,7 +315,7 @@ class CustomerRepository:
                 if by_email is not None and by_email.id != by_phone.id:
                     logger.warning(
                         f"Identity conflict in org {organization_id}: phone matches "
-                        f"customer {by_phone.id} but email {email} matches "
+                        f"customer {by_phone.id} but email matches "
                         f"{by_email.id}; using the phone match and leaving both "
                         f"records for manual review"
                     )
@@ -463,7 +463,7 @@ class CustomerRepository:
                     existing = self.get_customer_by_email(email, customer.organization_id)
                     if existing and existing.id != customer.id:
                         logger.warning(
-                            f"Email {email} already belongs to another customer in org "
+                            f"Email already belongs to another customer in org "
                             f"{customer.organization_id}; skipping email update for {customer_id}"
                         )
                     else:
@@ -480,7 +480,7 @@ class CustomerRepository:
                 normalized = normalize_phone(phone)
                 if not normalized:
                     logger.warning(
-                        f"Captured phone {phone!r} for customer {customer_id} is not a "
+                        f"Captured phone for customer {customer_id} is not a "
                         f"resolvable E.164 number; skipping"
                     )
                 elif self.set_phone_if_absent(customer, normalized):

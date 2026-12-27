@@ -15,6 +15,8 @@ limitations under the License.
 */
 
 import { registerSW } from 'virtual:pwa-register'
+import { activateNewestWorker } from './applyUpdate'
+import { activates, within } from './workerState'
 
 // Never register inside the Shopify admin iframe or on /shopify/* routes —
 // the embedded app has its own lifecycle and must not install an app shell.
@@ -27,12 +29,13 @@ export const isShopifyEmbedded = (): boolean => {
 }
 
 /**
- * How long to wait for the new worker to take control before forcing a reload.
- * Activation is normally well under a second; this only covers a worker that
- * fails to activate or a browser that withholds controllerchange, so the user
- * is never stranded on the old build.
+ * How long an update may take before the user is offered another try: longer
+ * than applyUpdate waits for a newer worker to install, so only a worker that
+ * fails to activate, or one held back by a long request, gets here.
  */
-const UPDATE_TAKEOVER_TIMEOUT_MS = 4000
+const UPDATE_STALLED_MS = 60000
+
+type SkipWaiting = (reloadPage?: boolean) => Promise<void>
 
 /**
  * Whether an update prompt is up. registerSW calls onNeedRefresh for every new
@@ -44,12 +47,59 @@ const UPDATE_TAKEOVER_TIMEOUT_MS = 4000
  */
 let updatePrompt: 'none' | 'showing' | 'reloading' = 'none'
 
+let reloadStarted = false
+
+/**
+ * Two signals report the takeover (registerSW's `controlling` listener and the
+ * worker's own state); a second reload would restart the first.
+ */
+function reloadPage() {
+  if (reloadStarted) return
+  reloadStarted = true
+  window.location.reload()
+}
+
+/**
+ * Switch to the newest build, then reload. The page is never reloaded on a
+ * timer: until the new worker has taken over, a reload only brings the old
+ * build back. A stalled update offers another try instead, and still reloads
+ * the page if it completes in the meantime.
+ */
+async function applyUpdate(skipWaiting: SkipWaiting) {
+  updatePrompt = 'reloading'
+  const { toast } = await import('vue-sonner')
+  const progressId = toast.loading('Updating ChatterMate', {
+    description: 'The page reloads by itself when the update is ready.',
+  })
+
+  const offerRetry = () => {
+    toast.dismiss(progressId)
+    toast('The update is taking longer than usual', {
+      description: 'The page reloads by itself when the update is ready.',
+      duration: Number.POSITIVE_INFINITY,
+      action: { label: 'Try again', onClick: () => void applyUpdate(skipWaiting) },
+    })
+  }
+  const stalled = window.setTimeout(offerRetry, UPDATE_STALLED_MS)
+
+  try {
+    const registration = await navigator.serviceWorker.getRegistration()
+    if (registration) await activateNewestWorker(registration, skipWaiting)
+    reloadPage()
+  } catch (err) {
+    console.error('Failed to apply the update:', err)
+    offerRetry()
+  } finally {
+    window.clearTimeout(stalled)
+  }
+}
+
 /**
  * Offer the new build rather than forcing it: an agent mid-reply should not
  * have the page reloaded under them. vue-sonner is imported lazily so the
  * registration path stays off the startup critical path.
  */
-async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) {
+async function promptForUpdate(skipWaiting: SkipWaiting) {
   // Claimed before the lazy import, so calls that land while it loads don't
   // each open their own toast
   if (updatePrompt !== 'none') return
@@ -67,18 +117,12 @@ async function promptForUpdate(reload: (reloadPage?: boolean) => Promise<void>) 
         onClick: () => {
           // Do NOT reload here. registerSW's updateSW ignores its reloadPage
           // argument and only posts SKIP_WAITING, without awaiting activation
-          // — it resolves within a tick. The page refresh is done by the
-          // `controlling` listener registerSW arms just before it calls us.
-          //
-          // Reloading here raced that handshake and always won: the document
-          // came back under the OLD worker with the new one still in `waiting`,
-          // so the next load re-dispatched `waiting` and the prompt returned.
-          // That is why the toast reappeared on every release and no amount of
-          // clicking Reload cleared it.
-          updatePrompt = 'reloading'
+          // — it resolves within a tick. Reloading on that raced the handshake
+          // and always won: the document came back under the OLD worker with
+          // the new one still in `waiting`, so the next load re-dispatched
+          // `waiting` and the prompt returned.
+          void applyUpdate(skipWaiting)
           toast.dismiss(id)
-          void reload()
-          window.setTimeout(() => window.location.reload(), UPDATE_TAKEOVER_TIMEOUT_MS)
         },
       },
     })
@@ -114,6 +158,9 @@ export function setupPWA() {
     onNeedRefresh() {
       promptForUpdate(updateSW)
     },
+    // Called by registerSW's `controlling` listener, armed just before
+    // onNeedRefresh: also covers an update applied from another tab
+    onNeedReload: reloadPage,
   })
 }
 
@@ -129,10 +176,7 @@ const SW_READY_TIMEOUT_MS = 8000
 
 export async function getSWRegistration(): Promise<ServiceWorkerRegistration | undefined> {
   if (!('serviceWorker' in navigator) || isShopifyEmbedded()) return undefined
-  const ready = await Promise.race([
-    navigator.serviceWorker.ready,
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), SW_READY_TIMEOUT_MS)),
-  ])
+  const ready = await within(navigator.serviceWorker.ready, SW_READY_TIMEOUT_MS)
   if (ready) return ready
 
   // A slow first install is still a worker on its way: wait it out, so push
@@ -143,14 +187,3 @@ export async function getSWRegistration(): Promise<ServiceWorkerRegistration | u
   if (!pending || !worker) return undefined
   return (await activates(worker)) ? pending : undefined
 }
-
-// Resolves true once the worker activates, false if it is thrown away
-const activates = (worker: ServiceWorker): Promise<boolean> =>
-  new Promise((resolve) => {
-    const check = () => {
-      if (worker.state === 'activated') resolve(true)
-      else if (worker.state === 'redundant') resolve(false)
-    }
-    worker.addEventListener('statechange', check)
-    check()
-  })

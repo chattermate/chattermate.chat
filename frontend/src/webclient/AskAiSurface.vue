@@ -23,6 +23,7 @@ import AskAiPanel from './AskAiPanel.vue'
 import JourneyPlan from './JourneyPlan.vue'
 import ActionReceiptLine from './ActionReceiptLine.vue'
 import ActionConfirmCard from './ActionConfirmCard.vue'
+import ImproveAnswer from './panel/messages/answer/ImproveAnswer.vue'
 import { WIDGET_CTX, WIDGET_PREVIEW } from './panel/controller'
 import { PANEL_COPY } from './copy'
 
@@ -83,6 +84,7 @@ const pickReply = (index: number) => {
             <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
         </template>
         <template #afterTurn="{ index }">
+            <ImproveAnswer v-if="!ctrl.isStreaming(index)" class="askai-improve" :messages="messages" :index="index" />
             <!-- What the turn above set off, threaded under it. -->
             <div v-if="ctrl.receiptsAfter(index + 1).length" class="askai-receipts">
                 <ActionReceiptLine
@@ -107,6 +109,7 @@ const pickReply = (index: number) => {
     padding: 0;
     background: none;
 }
+.askai-improve { display: block; margin: 4px 0 18px -8px; }
 .askai-receipts {
     display: flex;
     flex-direction: column;

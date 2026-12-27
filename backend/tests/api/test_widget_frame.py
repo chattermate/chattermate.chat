@@ -422,6 +422,22 @@ class TestBootstrap:
         assert customization["quick_actions"] == ["Track my order"]
         assert customization["chat_initiation_messages"] == ["Need a hand?"]
 
+    def test_the_chat_ui_layers_data_goes_with_both_pages(self, client, test_widget, monkeypatch):
+        monkeypatch.setattr(widget_bootstrap.reply_ui, "page_data", lambda db, agent: {"note": "</script>"})
+        assert bootstrap(client, test_widget).json()["layer"] == {"note": "</script>"}
+        page = client.get(f"/api/v1/widgets/{test_widget.id}/data").text
+        # Escaped for a script block: a merchant's own words cannot close the tag
+        assert "layer: {" in page and '"</script>"' not in page
+
+    def test_the_layers_window_size_reaches_the_frame_and_the_loader(self, client, test_widget, monkeypatch):
+        size = {"width": 420, "height": 470}
+        monkeypatch.setattr(widget_bootstrap.reply_ui, "window_size", lambda db, agent: size)
+        assert bootstrap(client, test_widget).json()["layerWindow"] == size
+        # The loader draws its outline before the frame has started
+        look = re.search(r"window\.parent\.postMessage\((\{.*\}), '\*'\)",
+                         client.get(frame_url(test_widget) + "?host=1").text).group(1)
+        assert json.loads(look)["data"]["layer_window"] == size
+
     def test_no_help_center_by_default(self, client, test_widget):
         assert bootstrap(client, test_widget).json()["helpCenterUrl"] is None
 
@@ -440,9 +456,11 @@ class TestBootstrap:
         data = response.json()
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
-            "customer", "workflow", "allowAttachments", "presence",
-            "helpCenterUrl", "planFeatures", "language", "widgetData",
+            "customer", "workflow", "allowAttachments", "fileKinds", "presence",
+            "helpCenterUrl", "planFeatures", "language", "layer", "layerWindow", "widgetData",
         }
+        # No chat UI layer in this build, so nothing to start it with
+        assert data["layer"] is None and data["layerWindow"] is None
         # English unless an installed language provider has a pack for the agent's choice
         assert data["language"] is None
         # Community install: every widget feature is on
@@ -460,6 +478,7 @@ class TestBootstrap:
         assert f'agentName: "{data["agentName"]}"' in page
         assert f'workflow: {str(data["workflow"]).lower()}' in page
         assert f'allowAttachments: {str(data["allowAttachments"]).lower()}' in page
+        assert f"fileKinds: {json.dumps(data["fileKinds"])}" in page
         assert "helpCenterUrl: null" in page
 
     def test_an_identified_visitor_keeps_their_identity(self, client, test_widget, identified_token):

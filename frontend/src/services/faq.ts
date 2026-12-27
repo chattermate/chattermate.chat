@@ -65,6 +65,16 @@ export const faqService = {
     }
   },
 
+  /** An unsaved answer as the published page would render it. */
+  async previewArticle(answer: string, signal?: AbortSignal): Promise<string> {
+    try {
+      const response = await api.post('/help-center/preview', { answer }, { signal })
+      return response.data.html
+    } catch (error: any) {
+      throw errorMessage(error, 'Failed to load the preview')
+    }
+  },
+
   async createFaq(
     payload: {
       question: string

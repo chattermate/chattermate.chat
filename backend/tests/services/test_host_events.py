@@ -236,8 +236,10 @@ def _turn_env(session, may_answer=True, over_limit=False):
          patch.object(host_events, "widget_agent_kwargs", return_value={}) as kwargs, \
          patch.object(host_events, "create_widget_agent", AsyncMock(return_value=agent)), \
          patch.object(host_events, "deliver_ai_reply", AsyncMock()) as deliver, \
-         patch.object(host_events, "finish_expired_turn", AsyncMock(return_value=False)) as finish:
+         patch.object(host_events, "finish_expired_turn", AsyncMock(return_value=False)) as finish, \
+         patch.object(host_events, "collect_turn_context", AsyncMock(return_value=None)) as context:
         agent.finish_expired_turn = finish
+        agent.collect_turn_context = context
         yield agent, deliver, typing, kwargs
 
 
@@ -257,6 +259,18 @@ async def test_the_turn_runs_the_agent_on_the_fenced_event_and_sends_its_reply()
     deliver.assert_awaited_once()
     # A reply left waiting on an unanswered action is finished before this one
     assert agent.finish_expired_turn.await_args.args[0] == "sid"
+
+
+@pytest.mark.asyncio
+async def test_an_extension_adds_what_it_knows_to_the_event_turn():
+    with _turn_env(dict(SESSION)) as (agent, deliver, typing, kwargs), \
+            patch.object(host_events, "create_widget_agent", AsyncMock(return_value=agent)) as create:
+        agent.collect_turn_context.return_value = "The customer's screen now shows a green tick."
+        await host_events.answer_app_events("sid", {"customer_screen_changed": None})
+    turn = agent.collect_turn_context.await_args.args[0]
+    assert turn.app_events == ("customer_screen_changed",) and turn.session_id == "s1"
+    assert turn.message == agent.answer_app_event.call_args.args[0]
+    assert "green tick" in create.await_args.args[0]["extra_context"]
 
 
 @pytest.mark.asyncio

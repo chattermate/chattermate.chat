@@ -374,7 +374,7 @@ async def test_the_connection_is_released_before_the_transfer_model_call(
     group_repo.get_group_with_users.return_value = test_user_group
 
     with patch('app.agents.transfer_agent.CustomerRepository'), \
-         patch('app.agents.transfer_agent.GroupRepository', return_value=group_repo), \
+         patch('app.services.handover_team.GroupRepository', return_value=group_repo), \
          patch('app.agents.transfer_agent.TransferResponseAgent', return_value=mock_transfer_agent):
         await get_agent_availability_response(
             agent=test_agent, customer_id="customer123", chat_history=test_chat_history, db=mock_db,
@@ -409,7 +409,7 @@ async def test_get_agent_availability_response(test_agent, test_user_group, test
     )
     
     with patch('app.agents.transfer_agent.CustomerRepository', return_value=mock_customer_repo), \
-         patch('app.agents.transfer_agent.GroupRepository', return_value=mock_group_repo), \
+         patch('app.services.handover_team.GroupRepository', return_value=mock_group_repo), \
          patch('app.agents.transfer_agent.TransferResponseAgent', return_value=mock_transfer_agent) as transfer_cls, \
          patch('app.utils.business_hours.datetime') as mock_datetime:
         
@@ -437,21 +437,23 @@ async def test_get_agent_availability_response(test_agent, test_user_group, test
         # The agent it was handed names the transfer agent; no second lookup.
         assert transfer_cls.call_args.kwargs["agent_name"] == "Test Display Name"
         
-        # Test with no agent groups
+        # With no team, whoever can answer unassigned chats counts
         test_agent.groups = []
-        response = await get_agent_availability_response(
-            agent=test_agent,
-            customer_id="customer123",
-            chat_history=test_chat_history,
-            db=mock_db,
-            api_key="test_key",
-            model_name="gpt-4",
-            model_type="OPENAI",
-            session_id="test_session_id"
-        )
-        
-        assert "unable to transfer" in response["message"]
-        assert response["transfer_to_human"] is False
+        with patch('app.services.handover_team.UserRepository') as users:
+            users.return_value.get_users_with_any_permission.return_value = [test_user]
+            response = await get_agent_availability_response(
+                agent=test_agent,
+                customer_id="customer123",
+                chat_history=test_chat_history,
+                db=mock_db,
+                api_key="test_key",
+                model_name="gpt-4",
+                model_type="OPENAI",
+                session_id="test_session_id"
+            )
+
+        assert response["transfer_to_human"] is True
+        assert mock_transfer_agent.get_transfer_response.await_args.kwargs["available_agents"] == 1
 
 @pytest.mark.asyncio
 async def test_business_hours_calculation(test_agent, test_organization):
@@ -480,30 +482,11 @@ async def test_business_hours_calculation(test_agent, test_organization):
     )
 
     with patch('app.agents.transfer_agent.CustomerRepository', return_value=mock_customer_repo), \
-         patch('app.agents.transfer_agent.GroupRepository', return_value=mock_group_repo), \
+         patch('app.services.handover_team.GroupRepository', return_value=mock_group_repo), \
          patch('app.agents.transfer_agent.TransferResponseAgent', return_value=mock_transfer_agent):
 
-        # Test case: The agent has no groups, so it should return the default message
-        response = await get_agent_availability_response(
-            agent=test_agent,
-            customer_id="customer123",
-            chat_history=[],
-            db=mock_db,
-            api_key="test_key",
-            model_name="gpt-4",
-            model_type="OPENAI",
-            session_id="test_session_id"
-        )
-
-        # Verify the response matches the expected default for agents with no groups
-        assert response == {
-            "message": "I apologize, but I'm unable to transfer the chat at this time.",
-            "transfer_to_human": False
-        }
-        
-        # Now add a group with users to test the full flow
         mock_group = MagicMock()
-        mock_group.id = "group-id"
+        mock_group.id = uuid4()
         test_agent.groups = [mock_group]
         
         # Mock the group repository to return a group with online users
@@ -515,7 +498,6 @@ async def test_business_hours_calculation(test_agent, test_organization):
         mock_db_group.users = [mock_user]
         mock_group_repo.get_group_with_users.return_value = mock_db_group
         
-        # Test again with a group that has an online user
         response = await get_agent_availability_response(
             agent=test_agent,
             customer_id="customer123",
@@ -563,7 +545,7 @@ async def test_timezone_handling(test_agent):
 
     # Add a group with users to test the full flow
     mock_group = MagicMock()
-    mock_group.id = "group-id"
+    mock_group.id = uuid4()
     test_agent.groups = [mock_group]
     
     # Mock the group repository to return a group with online users
@@ -575,7 +557,7 @@ async def test_timezone_handling(test_agent):
     mock_db_group.users = [mock_user]
     
     with patch('app.agents.transfer_agent.CustomerRepository', return_value=mock_customer_repo), \
-         patch('app.agents.transfer_agent.GroupRepository', return_value=mock_group_repo), \
+         patch('app.services.handover_team.GroupRepository', return_value=mock_group_repo), \
          patch('app.agents.transfer_agent.TransferResponseAgent', return_value=mock_transfer_agent), \
          patch('app.utils.business_hours.pytz', autospec=True) as mock_pytz:
         
@@ -629,7 +611,7 @@ async def _ask_for_a_human(agent, user_group, chat_history):
     group_repo = MagicMock()
     group_repo.get_group_with_users.return_value = user_group
     with patch('app.agents.transfer_agent.CustomerRepository', return_value=MagicMock()), \
-         patch('app.agents.transfer_agent.GroupRepository', return_value=group_repo), \
+         patch('app.services.handover_team.GroupRepository', return_value=group_repo), \
          patch('app.agents.transfer_agent.is_within_business_hours', return_value=True):
         return await get_agent_availability_response(
             agent=agent,

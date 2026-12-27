@@ -229,8 +229,9 @@ class TestWorkflowExecutionService:
         assert committed_first == [True]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("message_for_model", [None, "[Product picked: handle mug]\nI want to check my order status"])
     async def test_execute_llm_node_with_normal_message(
-        self, workflow_service, sample_workflow_node, sample_workflow
+        self, workflow_service, sample_workflow_node, sample_workflow, message_for_model
     ):
         """Test LLM node execution with normal user message (should not use context building)"""
         
@@ -265,9 +266,13 @@ class TestWorkflowExecutionService:
                     org_id="test-org",
                     agent_id="test-agent",
                     customer_id="test-customer",
-                    session_id="test-session"
+                    session_id="test-session",
+                    message_for_model=message_for_model
                 )
                 
+                # The message itself, or all the AI is to read of it
+                read = mock_chat_agent._get_llm_response_only.await_args.kwargs["message"]
+                assert read == (message_for_model or user_message)
                 # Verify that original message was used
                 assert result.success is True
                 assert result.message == mock_response.message

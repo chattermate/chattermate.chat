@@ -15,6 +15,7 @@ limitations under the License.
 """
 
 import pytest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
@@ -1979,6 +1980,16 @@ def test_handover_message_default_is_served(client):
     response = client.get("/api/agents/handover-message-default")
     assert response.status_code == 200
     assert response.json() == {"message": DEFAULT_HANDOVER_MESSAGE}
+
+
+def test_handover_fallback_names_whoever_can_answer(client, test_user):
+    with patch("app.api.agent.unassigned_chat_viewers", return_value=[
+        SimpleNamespace(full_name="Zoe", email="z@example.com"), SimpleNamespace(full_name=None, email="a@example.com"),
+    ]) as people:
+        response = client.get("/api/agents/handover-fallback")
+    assert response.status_code == 200
+    assert response.json() == {"names": ["a@example.com", "Zoe"]}
+    assert str(people.call_args.args[1]) == str(test_user.organization_id)
 
 
 def test_offline_message_default_is_served(client):

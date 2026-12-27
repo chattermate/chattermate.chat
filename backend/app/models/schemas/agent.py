@@ -227,3 +227,8 @@ class AgentResponse(BaseModel):
 class AgentWithCustomizationResponse(AgentResponse):
     customization: Optional[CustomizationResponse] = None
     groups: List[UserGroupResponse] = []
+
+
+class HandoverFallbackResponse(BaseModel):
+    """The people who get a handed-over chat when no group of the agent's can."""
+    names: List[str]

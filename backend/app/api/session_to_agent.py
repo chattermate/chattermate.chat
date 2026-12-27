@@ -17,11 +17,12 @@ limitations under the License.
 from typing import Optional
 from uuid import UUID
 
+from app.repositories.agent import AgentRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.user import UserRepository
 from app.core.socketio import sio
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, File, Response, UploadFile, status
 from sqlalchemy.orm import Session
 from app.core.logger import get_logger
 from app.models.user import User
@@ -38,11 +39,14 @@ from app.services.message_edits import EditRefused, edit_sent_reply
 from app.services.chat_access import can_see_session, may_change_hands
 from app.services.chat_notifications import notify_chat_assigned
 from app.services.handover_notice import tell_customer_teammate_joined
+from app.services.held_uploads import Uploader, UploadRefused, drop_held_upload, hold_upload
 from app.services.human_routing import notify_customer, route_session_to_human
+from app.services.visitor_attachments import attachment_types
 from app.services.widget_reply import ask_queued_visitor_for_contact
 from app.models.schemas.chat import (AgentReplyCreate, AgentReplyResult, ChatClose, ChatDetailResponse, Message,
                                      MessageEdit, TransferReasonType)
 
+from app.models.schemas.held_upload import HeldUpload
 
 logger = get_logger(__name__)
 
@@ -379,6 +383,37 @@ async def send_reply(
         raise HTTPException(status_code=500, detail="Failed to send the reply")
     return AgentReplyResult(message=await _stored_reply(reply.message),
                             delivery_error=reply.delivery_error, can_template=reply.can_template)
+
+
+@router.post("/{session_id}/files", response_model=HeldUpload, status_code=status.HTTP_201_CREATED)
+async def upload_reply_file(
+    session_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Upload a file for your next reply in this chat. Images and documents can
+    travel in the reply itself; a large one can not."""
+    session = await _load_manageable_session(db, session_id, current_user)
+    agent = AgentRepository(db).get_agent(session.agent_id) if session.agent_id else None
+    try:
+        return await hold_upload(db, Uploader(session.organization_id, user_id=current_user.id),
+                                 file, attachment_types(db, session.organization_id, agent))
+    except UploadRefused as refused:
+        raise HTTPException(status_code=422, detail=str(refused))
+
+
+@router.delete("/{session_id}/files/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_reply_file(
+    session_id: str,
+    upload_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Take back a file that wasn't sent."""
+    session = await _load_manageable_session(db, session_id, current_user)
+    await drop_held_upload(db, Uploader(session.organization_id, user_id=current_user.id), upload_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/{session_id}/messages/{message_id}", response_model=Message)

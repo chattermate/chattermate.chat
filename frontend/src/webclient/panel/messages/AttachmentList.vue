@@ -15,12 +15,13 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-// Files on a message: images as thumbnails that open the preview (and can be
-// downloaded), anything else as a download link with its size. Links open in a
-// new tab; the preview is the panel's PreviewModal.
-import { inject } from 'vue'
+// Files on a message: images as thumbnails that open the preview, whatever the chat
+// UI layer shows in place, and every file as a download link with its size. Links
+// open in a new tab; the preview is the panel's PreviewModal.
+import { inject, ref } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import { PANEL_COPY } from '../../copy'
+import { uiLayer } from '../../ui-layer'
 import type { WidgetMessage } from '../../../types/widget'
 
 type Attachment = NonNullable<WidgetMessage['attachments']>[number]
@@ -28,6 +29,11 @@ type Attachment = NonNullable<WidgetMessage['attachments']>[number]
 defineProps<{ attachments: Attachment[] }>()
 
 const ctrl = inject(WIDGET_CTX)!
+
+// An image that doesn't load leaves its link
+const broken = ref(new Set<number>())
+
+const playerFor = (type: string) => uiLayer.attachmentPlayer?.(type)
 
 const preview = (attachment: Attachment) => ctrl.openPreview({
     url: attachment.file_url,
@@ -38,17 +44,23 @@ const preview = (attachment: Attachment) => ctrl.openPreview({
 </script>
 
 <template>
-    <ul class="cm-attachments">
+    <ul class="cm-attachments" data-media>
         <li v-for="attachment in attachments" :key="attachment.id" class="cm-attachments__item">
             <button
-                v-if="ctrl.isImageAttachment(attachment.content_type)"
+                v-if="ctrl.isImage(attachment.content_type) && !broken.has(attachment.id)"
                 type="button"
                 class="cm-attachments__thumb"
                 :aria-label="PANEL_COPY.previewImage(attachment.filename)"
                 @click="preview(attachment)"
             >
-                <img :src="ctrl.getDownloadUrl(attachment.file_url)" alt="" loading="lazy">
+                <img :src="ctrl.getDownloadUrl(attachment.file_url)" alt="" loading="lazy" @error="broken.add(attachment.id)">
             </button>
+            <component
+                :is="playerFor(attachment.content_type)"
+                v-else-if="playerFor(attachment.content_type)"
+                :src="ctrl.getDownloadUrl(attachment.file_url)"
+                :label="attachment.filename"
+            />
             <a
                 class="cm-attachments__link"
                 :href="ctrl.getDownloadUrl(attachment.file_url)"

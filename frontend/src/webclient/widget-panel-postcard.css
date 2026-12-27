@@ -1,0 +1,66 @@
+/**
+ * The Postcard chat style (ui 2, postcard-style.ts): a short, wide panel. The header
+ * runs into the opening, whose suggestions are chips. Rules and the other parts: see
+ * widget-panel.css.
+ */
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-header {
+    border-bottom: 0;
+}
+/* On a phone it keeps its usual height: the grabber is above the name there */
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-header:not(.is-swipeable) {
+    height: 56px;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-panel__bottom {
+    padding: 8px 14px 10px;
+}
+/* One line: this panel is wide enough for both */
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-footer {
+    flex-flow: row wrap;
+    justify-content: center;
+    column-gap: 14px;
+    font-size: 11px;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-start {
+    padding: 12px 20px 8px;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-start__greeting {
+    margin: 0;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-start__headline {
+    font-size: 23px;
+    line-height: 28px;
+}
+
+/* ===== Suggestions as chips ===== */
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestions-block {
+    margin-top: 16px;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestions__item + .cm-suggestions__item {
+    border-top: 0;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestion {
+    min-height: 34px;
+    padding: 6px 13px;
+    border: 1px solid var(--cm-line);
+    border-radius: 99px;
+    background: var(--cm-tint);
+    font-size: 13.5px;
+    font-weight: 500;
+}
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestion__icon,
+.chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestion__chevron {
+    display: none;
+}
+@media (pointer: coarse) {
+    .chat-container.cm-surface.cm-ui-2 .cm-postcard .cm-suggestion {
+        min-height: 44px;
+    }
+}

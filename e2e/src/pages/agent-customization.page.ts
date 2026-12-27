@@ -134,6 +134,11 @@ export class AgentCustomizationPage {
     return this.section('Language').getByLabel('Widget language', { exact: true })
   }
 
+  /** The upgrade card in place of a Behaviour switch the plan doesn't have. */
+  lockedSwitch(gate: string): Locator {
+    return this.section('Behaviour').getByTestId(`${gate}-locked`)
+  }
+
   /** Language → the upgrade card shown in place of the picker on a plan without it. */
   get languageUpgrade(): Locator {
     return this.section('Language').getByRole('button', { name: 'Upgrade for Widget language' })

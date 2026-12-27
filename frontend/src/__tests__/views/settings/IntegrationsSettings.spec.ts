@@ -33,8 +33,12 @@ vi.mock('@/layouts/DashboardLayout.vue', () => ({
 }))
 vi.mock('@/composables/useEnterpriseFeatures', () => ({
   useEnterpriseFeatures: () => ({
-    enterpriseComponent: () => defineComponent({ render: () => h('div') }),
-    moduleImports: {},
+    enterpriseComponent: (path?: string) => defineComponent({
+      name: path ?? 'EnterpriseStub',
+      emits: ['update'],
+      render: () => h('div'),
+    }),
+    moduleImports: { integrationCards: 'IntegrationCards' },
   }),
 }))
 vi.mock('@/services/jira', () => ({
@@ -387,5 +391,41 @@ describe('IntegrationsSettings: accounts no agent answers', () => {
   it('shows no warning once every account has an agent', async () => {
     const wrapper = await mountWith([page('1', 'ag1')])
     expect(wrapper.find('[data-testid="no-agent-messenger"]').exists()).toBe(false)
+  })
+})
+
+describe('IntegrationsSettings: cards added by a component of the page', () => {
+  const addCard = async (fields = {}) => {
+    const wrapper = await mountView()
+    const actions = { connectAction: vi.fn(), manageAction: vi.fn(), disconnectAction: vi.fn() }
+    const card = {
+      id: 'added', name: 'Added', description: 'An added card', logo: '/added.svg', category: 'REMOTE SUPPORT',
+      connected: true, confirmsDisconnect: true, ...actions, ...fields,
+    }
+    wrapper.findComponent({ name: 'IntegrationCards' }).vm.$emit('update', [card])
+    await flushPromises()
+    return { wrapper, card: cardNamed(wrapper, 'Added')!, actions }
+  }
+
+  it('lists, counts and finds them like the others', async () => {
+    const { wrapper, card } = await addCard()
+    expect(card.find('.status-badge.connected').exists()).toBe(true)
+    await wrapper.find('input').setValue('remote support')
+    expect(wrapper.findAll('.integration-name').map(n => n.text())).toEqual(['Added'])
+  })
+
+  it('leaves Manage and the disconnect confirmation to them', async () => {
+    const { wrapper, card, actions } = await addCard()
+    await card.find('.int-btn-manage').trigger('click')
+    await card.find('.int-btn-disconnect').trigger('click')
+    expect(actions.manageAction).toHaveBeenCalledOnce()
+    expect(actions.disconnectAction).toHaveBeenCalledOnce()
+    expect(wrapper.find('.disconnect-modal').exists()).toBe(false)
+  })
+
+  it('offers Connect while one is not connected', async () => {
+    const { card, actions } = await addCard({ connected: false })
+    await card.find('.int-btn-connect').trigger('click')
+    expect(actions.connectAction).toHaveBeenCalledOnce()
   })
 })

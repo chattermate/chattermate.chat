@@ -55,6 +55,12 @@ describe('articleHtmlToText', () => {
     expect(articleHtmlToText(html)).toBe('Done\n\nPlan | Price\nPro | $10')
   })
 
+  it('sends a video as its link', () => {
+    const html = '<p><span class="hc-embed"><iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"></iframe>'
+      + '<a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Pairing – Watch on YouTube</a></span></p>'
+    expect(articleHtmlToText(html)).toBe('Pairing – Watch on YouTube (https://www.youtube.com/watch?v=dQw4w9WgXcQ)')
+  })
+
   it('never lets markup or script through, only text', () => {
     const html = '<p>Hi<script>alert(1)</script><img src=x onerror="alert(2)"></p><style>p{}</style>&lt;b&gt;'
     expect(articleHtmlToText(html)).toBe('Hi\n\n<b>')

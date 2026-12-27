@@ -19,6 +19,7 @@ import re
 from typing import Any, Dict, Optional, Type, Union
 from app.core.logger import get_logger
 from app.models.schemas.chat import ChatResponse
+from app.utils.log_safety import error_outline
 
 logger = get_logger(__name__)
 
@@ -79,10 +80,9 @@ def parse_response_content(response: Any, model: Type[ChatResponse] = ChatRespon
             # If content is a string, attempt to extract and parse JSON
             elif isinstance(response.content, str):
                 try:
-                    logger.info(f"Response content is string: {response.content}")
                     response_content = extract_json_from_text(response.content, model)
                 except Exception as e:
-                    logger.error(f"Failed to parse response content: {e}")
+                    logger.error(f"Failed to parse response content: {error_outline(e)}")
                     response_content = create_basic_chat_response(response.content)
             # Use content directly if not dict or string
             else:
@@ -97,13 +97,13 @@ def parse_response_content(response: Any, model: Type[ChatResponse] = ChatRespon
                 try:
                     response_content = extract_json_from_text(response, model)
                 except Exception as e:
-                    logger.error(f"Failed to parse response: {e}")
+                    logger.error(f"Failed to parse response: {error_outline(e)}")
                     response_content = create_basic_chat_response(response)
             # Use response directly if not dict or string
             else:
                 response_content = response
     except Exception as e:
-        logger.error(f"Error in parse_response_content: {e}")
+        logger.error(f"Error in parse_response_content: {error_outline(e)}")
         return create_basic_chat_response(str(response) if response else "Error processing response")
     
     # If we still don't have a proper response_content, create a basic one
@@ -222,7 +222,7 @@ def extract_json_from_text(text: str, model: Type[ChatResponse] = ChatResponse) 
         try:
             return model(**content_dict)
         except Exception as e:
-            logger.error(f"Failed to create ChatResponse from dictionary: {e}")
+            logger.error(f"Failed to create ChatResponse from dictionary: {error_outline(e)}")
             # In case of error, use the content dict's message or the original text
             message = content_dict.get('message', cleaned_text)
             return create_basic_chat_response(message)
@@ -241,7 +241,7 @@ def salvage_broken_json(text: str) -> ChatResponse:
                 return create_basic_chat_response(message)
         except json.JSONDecodeError:
             pass
-    logger.warning(f"Unparseable structured reply, answering with the generic error: {text[:200]}")
+    logger.warning(f"Unparseable structured reply, answering with the generic error ({len(text)} characters)")
     return create_basic_chat_response(GENERIC_ERROR_MESSAGE)
 
 

@@ -100,6 +100,7 @@ class LineAdapter(ChannelAdapter):
     (free: not counted toward the monthly quota), otherwise as a push."""
 
     channel_type: ClassVar[str] = ChannelType.LINE.value
+    max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
 
     async def verify_webhook(self, headers: dict, raw_body: bytes, account: Optional[ChannelAccount]) -> bool:
         """X-Line-Signature: base64(HMAC-SHA256(channel_secret, body))."""

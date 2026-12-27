@@ -30,6 +30,7 @@ import SourceChips from './answer/SourceChips.vue'
 import LinkCard from './answer/LinkCard.vue'
 import AnswerActions from './answer/AnswerActions.vue'
 import FollowUpChips from './answer/FollowUpChips.vue'
+import ImproveAnswer from './answer/ImproveAnswer.vue'
 import { agentFace } from '../agent-face'
 import { renderMarkdown } from '../../markdown'
 import { decorateAnswerLinks, type AnswerSource } from '../../answer-links'
@@ -95,7 +96,9 @@ const answerText = () => body.value?.text() ?? ''
             :can-rate="canRate"
             :text="answerText"
             @feedback="value => ctrl.sendFeedback(message, value)"
-        />
+        >
+            <ImproveAnswer :messages="messages" :index="index" />
+        </AnswerActions>
         <FollowUpChips
             v-if="followUps.length"
             :choices="followUps"

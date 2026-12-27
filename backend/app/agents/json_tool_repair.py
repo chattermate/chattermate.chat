@@ -33,6 +33,7 @@ from typing import Callable, Optional
 
 from app.agents.structured_output import build_groq_json_tool, lenient_json_load
 from app.core.logger import get_logger
+from app.utils.log_safety import provider_error
 
 logger = get_logger(__name__)
 
@@ -164,7 +165,7 @@ async def ask_for_json_tool(
     try:
         run = await asyncio.wait_for(agent.arun(repair_prompt(visitor_message, draft_reply)), timeout=timeout)
     except Exception as e:  # a failed re-ask must never fail the turn
-        logger.warning(f"json-tool re-ask failed: {e!r}")
+        logger.warning(f"json-tool re-ask failed: {type(e).__name__}: {provider_error(e)}")
         return None
 
     fields = dict(capture) or _fields_from_text(getattr(run, "content", None) or "")

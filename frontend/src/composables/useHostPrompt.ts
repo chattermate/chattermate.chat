@@ -182,6 +182,7 @@ export function useHostPrompt({
 
     return {
         hostPrompt,
+        showHostPrompt,
         receipts,
         receiptsAfter,
         pendingConfirm,

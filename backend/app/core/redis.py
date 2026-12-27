@@ -33,7 +33,7 @@ def init_redis():
     redis_url = settings.REDIS_URL
     if redis_url and redis_url.startswith("redis://") and ".cache.amazonaws.com" in redis_url:
         redis_url = "rediss://" + redis_url[8:]
-        logger.info(f"Using TLS for Redis connection: {redis_url}")
+        logger.info("Using TLS for the Redis connection")
 
     try:
         redis_client = redis.from_url(

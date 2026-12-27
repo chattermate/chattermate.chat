@@ -106,6 +106,8 @@ watch(() => props.open, async (open) => {
 
 .section-title {
   flex: none;
+  /* The heading's: the app's reset gives every element a normal weight */
+  font-weight: inherit;
 }
 
 .section-summary {

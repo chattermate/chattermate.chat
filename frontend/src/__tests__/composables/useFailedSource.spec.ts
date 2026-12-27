@@ -79,4 +79,18 @@ describe('useFailedSource', () => {
     await reloaded.refresh()
     expect(reloaded.failure.value).toBeNull()
   })
+
+  it('reuses "nothing to report" on the next page, but checks a failure on screen again', async () => {
+    getOrgQueueItems.mockResolvedValue({ queue_items: [processing] })
+    await useFailedSource().refreshOnPageOpen()
+    await useFailedSource().refreshOnPageOpen()
+    expect(getOrgQueueItems).toHaveBeenCalledTimes(1)
+
+    getOrgQueueItems.mockResolvedValue({ queue_items: [failed] })
+    await useFailedSource().refresh()
+    getOrgQueueItems.mockResolvedValue({ queue_items: [] }) // they removed it on the Knowledge page
+    const nextPage = useFailedSource()
+    await nextPage.refreshOnPageOpen()
+    expect(nextPage.failure.value).toBeNull()
+  })
 })

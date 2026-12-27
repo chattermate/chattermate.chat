@@ -67,6 +67,15 @@ describe('useHostPrompt', () => {
         expect(host.shownPrompt.value?.message).toBe('Pick a plan')
     })
 
+    it("shows a message a chat UI layer has for the page, and keeps it with the answer", () => {
+        const host = setup()
+        host.showHostPrompt({ message: 'Does it run large? No.', chips: [], open: false, source: 'host' })
+        expect(host.shownPrompt.value?.message).toBe('Does it run large? No.')
+        host.takeAnsweredPrompt()
+        expect(host.messages.value.map(m => m.message)).toEqual(['Does it run large? No.'])
+        expect(host.shownPrompt.value).toBeNull()
+    })
+
     it('hides the message while a reply is still typing out', () => {
         const host = setup()
         host.hostPrompt.value = prompt('Need help?', 'host')
