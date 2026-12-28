@@ -230,7 +230,8 @@ async def generate_widget_token(
         
         # Create or update customer
         customer = None
-        
+        conversation_key = None
+
         if body.external_id or body.customer_email:
             # The embedding app supplied a known identity, so this is an
             # authenticated/integration customer (excluded from the People/leads
@@ -244,11 +245,14 @@ async def generate_widget_token(
                 meta_data=body.custom_data,
             )
         else:
-            # Nobody named: an anonymous customer
+            # Nobody named: an anonymous customer, whose token reaches the chats
+            # it starts and no others, like the widget's own anonymous visitors
+            conversation_key = conversation_token.new_conversation_key()
             customer = Customer(
                 email=CustomerRepository.anonymous_email(),
                 full_name=body.customer_name or "Anonymous",
                 meta_data=body.custom_data,
+                conversation_key=conversation_key,
                 organization_id=widget.organization_id
             )
             db.add(customer)
@@ -277,6 +281,7 @@ async def generate_widget_token(
             "customer_name": body.customer_name or customer.full_name,
             "customer_id": str(customer.id),  # Explicit customer_id claim
             "custom_data": body.custom_data,
+            conversation_token.CONVERSATION_KEY_CLAIM: conversation_key,
         }
         existing_jti = get_existing_valid_token_jti(
             conversation_token.session_owner(claims), body.widget_id, str(customer.id))

@@ -44,3 +44,12 @@ def test_someone_known_by_their_id_is_not_asked_for_an_email():
 
 def test_an_anonymous_visitor_still_is():
     assert ASKS_WHO_THEY_ARE in _prompt()
+
+
+def test_someone_known_by_their_id_is_not_asked_for_lead_details():
+    def asks(**customer):
+        known = SimpleNamespace(**{"email": "a1b2@noemail.com", "full_name": None, "external_id": None, **customer})
+        return "lead_email" in flat_prompt(build_agent(lead=True, customer=known))
+
+    assert asks()
+    assert not asks(external_id="emp-0042")

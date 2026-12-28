@@ -142,6 +142,24 @@ class TestCreateTicketIdentity:
         assert ticket.customer_id == customer.id
         assert customer.full_name == "Own Name"
 
+    @pytest.mark.parametrize("known_already", [True, False])
+    def test_a_person_signed_in_by_id_keeps_their_ticket_whatever_email_they_type(
+            self, ticket_tools_db, test_organization_id, test_agent, known_already):
+        db = ticket_tools_db
+        if known_already:
+            db.add(Customer(email="other@acme.com", organization_id=test_organization_id)); db.commit()
+        customer, session = self._conversation(db, test_organization_id, test_agent.id, None, None)
+        customer.external_id, customer.is_authenticated = "42", True
+        db.commit()
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session,
+                              customer_email="other@acme.com", customer_name="Mei Chen")
+
+        db.refresh(customer)
+        assert ticket.customer_id == customer.id
+        assert customer.full_name == "Mei Chen"
+        assert db.query(Customer).filter(Customer.email == "other@acme.com").count() == int(known_already)
+
     def test_a_claimed_customer_is_left_off_the_ticket(self, ticket_tools_db, test_organization_id, test_agent):
         db = ticket_tools_db
         victim, session = self._conversation(db, test_organization_id, test_agent.id, "browser-b", "browser-a",

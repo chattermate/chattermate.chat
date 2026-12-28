@@ -40,6 +40,7 @@ from app.repositories.journey import (
 from app.services.agent_ownership import get_owned_agent
 from app.services.journey_access import check_journeys_access
 from app.services.journey_templates import get_template, list_templates
+from app.utils.csv_cells import safe_cell
 
 router = APIRouter()
 people_router = APIRouter()
@@ -48,6 +49,8 @@ logger = get_logger(__name__)
 VIEW = require_any_permission("view_agents", "manage_agents")
 MANAGE = require_permissions("manage_agents")
 FUNNEL_DAYS_MAX = 365
+# external_id last, so a sheet that reads the columns by position still works
+STUCK_USERS_COLUMNS = ("name", "email", "reached_at", "last_seen_at", "external_id")
 
 
 class FromTemplate(BaseModel):
@@ -188,9 +191,9 @@ async def stuck_users(agent_id: UUID, journey_id: UUID, step_id: str, format: st
     if format == "json":
         return users
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=["name", "email", "reached_at", "last_seen_at", "external_id"], extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(users)
+    writer = csv.writer(out)
+    writer.writerow(STUCK_USERS_COLUMNS)
+    writer.writerows([safe_cell(user[column]) for column in STUCK_USERS_COLUMNS] for user in users)
     return Response(content=out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="{journey.key}-{step_id}.csv"'})
 

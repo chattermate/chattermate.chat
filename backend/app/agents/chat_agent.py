@@ -1228,9 +1228,11 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return ""
 
     def _lead_pending(self) -> bool:
-        """Lead capture is on and this visitor's lead isn't recorded yet."""
+        """Lead capture is on and this visitor's lead isn't recorded yet. Someone
+        the business signed in by its own id is a customer, never a lead."""
         return bool(getattr(self, 'lead_capture_enabled', False)
-                    and not getattr(self, 'lead_already_captured', False))
+                    and not getattr(self, 'lead_already_captured', False)
+                    and not getattr(self, 'known_customer_external_id', None))
 
     @staticmethod
     def _waits_for_team(db, session_id) -> bool:

@@ -16,6 +16,7 @@ limitations under the License.
 
 """POST /generate-token for people the business knows by its own id."""
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -24,7 +25,9 @@ from fastapi.testclient import TestClient
 from app.api import token as token_api
 from app.database import get_db
 from app.models.customer import Customer
+from app.repositories.customer import CustomerRepository
 from app.services import conversation_token
+from app.services.widget_identity import can_act_as, may_stand_for
 
 app = FastAPI()
 app.include_router(token_api.router, prefix="/api/v1")
@@ -114,6 +117,32 @@ def test_nobody_named_is_someone_new_each_time(generate, db):
 
     assert first["customer_id"] != second["customer_id"]
     assert db.query(Customer).filter(Customer.is_authenticated.is_(True)).count() == 0
+
+
+def test_a_token_naming_nobody_never_reaches_someone_signed_in_later(generate, db):
+    """The visitor may type any address, so it only ever stands for their own chats."""
+    claims = _claims(generate())
+    scope = conversation_token.conversation_scope(claims)
+    visitor = db.get(Customer, UUID(claims["customer_id"]))
+    assert can_act_as(db, visitor, scope)
+    CustomerRepository(db).update_contact(visitor.id, email="mei@example.com")
+
+    signed_in = _claims(generate(external_id="42", customer_email="mei@example.com"))
+
+    assert signed_in["customer_id"] == claims["customer_id"]
+    assert not conversation_token.is_verified_scope(scope)
+    assert not may_stand_for(visitor, scope)
+    assert may_stand_for(visitor, conversation_token.conversation_scope(signed_in))
+
+
+def test_a_renewed_token_naming_nobody_keeps_its_chats(generate):
+    claims = _claims(generate())
+
+    renewed, _, _ = conversation_token.rotate(claims)
+
+    payload = conversation_token.jwt.decode(
+        renewed, conversation_token.CONVERSATION_SECRET_KEY, algorithms=[conversation_token.ALGORITHM])
+    assert conversation_token.conversation_scope(payload) == conversation_token.conversation_scope(claims)
 
 
 @pytest.mark.parametrize("external_id", ["", " ", " 42", "42 ", "4\n2", "x" * 256, True, 4.2, ["42"], {"id": "42"}])

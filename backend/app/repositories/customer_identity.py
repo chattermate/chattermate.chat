@@ -98,6 +98,8 @@ def _find(repo, organization_id, email, external_id) -> Optional[Customer]:
         if customer is not None:
             return customer
     customer = _by_email(repo, organization_id, email) if email else None
+    if customer is not None and customer.merged_into_customer_id:
+        customer = repo.resolve_merged(customer.id)
     if customer is not None and external_id and customer.external_id:
         logger.info(f"Customer {customer.id} has another external id; signing in someone else")
         return None

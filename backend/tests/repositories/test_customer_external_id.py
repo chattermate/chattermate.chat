@@ -133,6 +133,19 @@ def test_by_email_alone_still_finds_someone_with_an_id(identify):
     assert again.external_id == "42"
 
 
+def test_the_id_goes_to_the_person_a_merged_customer_became(db, repo, identify, test_organization):
+    survivor = identify(email="mei@work.example")
+    merged = repo.create_customer("mei@home.example", test_organization.id)
+    merged.merged_into_customer_id = survivor.id
+    db.commit()
+
+    customer = identify(external_id="42", email="mei@home.example")
+
+    assert customer.id == survivor.id
+    assert (customer.external_id, customer.email) == ("42", "mei@work.example")
+    assert merged.external_id is None
+
+
 def test_two_requests_at_once_make_one_person(repo, identify):
     winner = identify(external_id="42")
     lookup, calls = repo.get_customer_by_external_id, []

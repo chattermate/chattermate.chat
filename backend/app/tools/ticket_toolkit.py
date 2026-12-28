@@ -178,6 +178,10 @@ class TicketTools(Toolkit):
                     # the investigator's DB correlation — carry a real email +
                     # name instead of the …@noemail.com placeholder.
                     self._capture_customer_identity(db, conversation, email, name)
+                    if customer.external_id:
+                        # Signed in by the business's own id: the ticket is
+                        # theirs, whoever has the address they typed.
+                        email = None
                 else:
                     # A visitor who only typed a customer's email is not them:
                     # the ticket carries no customer, so the investigator has no
