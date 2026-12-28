@@ -160,6 +160,27 @@ class TestCreateTicketIdentity:
         assert customer.full_name == "Mei Chen"
         assert db.query(Customer).filter(Customer.email == "other@acme.com").count() == int(known_already)
 
+    def test_an_email_that_is_someone_elses_does_not_move_the_ticket(
+            self, ticket_tools_db, test_organization_id, test_agent):
+        db = ticket_tools_db
+        other = Customer(email="other@acme.com", organization_id=test_organization_id)
+        db.add(other); db.commit()
+        visitor, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="other@acme.com")
+
+        assert ticket.customer_id == visitor.id
+
+    def test_an_email_nobody_has_becomes_the_visitors_own(self, ticket_tools_db, test_organization_id, test_agent):
+        db = ticket_tools_db
+        visitor, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="mine@acme.com")
+
+        db.refresh(visitor)
+        assert ticket.customer_id == visitor.id
+        assert visitor.email == "mine@acme.com"
+
     def test_a_claimed_customer_is_left_off_the_ticket(self, ticket_tools_db, test_organization_id, test_agent):
         db = ticket_tools_db
         victim, session = self._conversation(db, test_organization_id, test_agent.id, "browser-b", "browser-a",

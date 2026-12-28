@@ -178,15 +178,6 @@ class TicketTools(Toolkit):
                     # the investigator's DB correlation — carry a real email +
                     # name instead of the …@noemail.com placeholder.
                     self._capture_customer_identity(db, conversation, email, name)
-                    if customer.external_id:
-                        # Signed in by the business's own id: the ticket is
-                        # theirs, whoever has the address they typed.
-                        email = None
-                else:
-                    # A visitor who only typed a customer's email is not them:
-                    # the ticket carries no customer, so the investigator has no
-                    # one's records to look up or quote back into this chat.
-                    email = name = None
                 in_chat = service.repo.in_session(session_uuid)
                 existing = (_find_by_number(in_chat, same_issue_as) if _may_be_about_another(in_chat)
                             else next(iter(in_chat), None))
@@ -247,8 +238,10 @@ class TicketTools(Toolkit):
                     source=TicketSource.CHAT_AI,
                     session_id=session_uuid,
                     agent_id=UUID(str(self.agent_id)),
-                    customer_email=email,
-                    customer_name=name,
+                    # The person chatting, or no one. Never whoever has an email
+                    # they typed: that isn't proof of being them, and the
+                    # investigator would look up that customer's records and
+                    # quote them back into this chat.
                     link_session_customer=trusted,
                 )
                 db.commit()
