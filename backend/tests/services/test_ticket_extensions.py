@@ -53,6 +53,7 @@ class Recorder(TicketExtension):
         self.replies = []
         self.reopened = 0
         self.locked_title = False
+        self.locked_priority = False
         self.reason = None
         self.may_notify = True
         self.also = []
@@ -63,6 +64,9 @@ class Recorder(TicketExtension):
 
     def keeps_title(self, db, ticket):
         return self.locked_title
+
+    def keeps_priority(self, db, ticket):
+        return self.locked_priority
 
     def matches_search(self, organization_id, term):
         return Ticket.intent == term
@@ -154,7 +158,7 @@ class TestChanges:
         assert [c[0] for c in extension.changes] == ["investigating", "in_progress"]
 
 
-class TestTriageTitle:
+class TestTriage:
     @staticmethod
     def _triage(service, ticket):
         result = type("Triage", (), dict(
@@ -179,6 +183,20 @@ class TestTriageTitle:
         activity = self._triage(service, ticket)
         assert (ticket.title, ticket.original_title) == ("Print module fails", "Printer stops")
         assert "suggested_title" not in activity.activity_metadata["changes"]
+
+    def test_a_kept_priority_becomes_a_suggestion(self, db, service, extension, test_organization):
+        extension.locked_priority = True
+        ticket = make_ticket(service, test_organization, priority="low")
+        changes = self._triage(service, ticket).activity_metadata["changes"]
+        assert ticket.priority == "low"
+        assert changes["suggested_priority"] == "high" and "priority" not in changes
+        assert ticket.title == "Print module fails"
+
+    def test_without_an_extension_the_priority_is_set(self, db, service, test_organization):
+        ticket = make_ticket(service, test_organization, priority="low")
+        changes = self._triage(service, ticket).activity_metadata["changes"]
+        assert ticket.priority == "high"
+        assert changes["priority"] == {"from": "low", "to": "high"} and "suggested_priority" not in changes
 
 
 class TestCustomerMessages:
