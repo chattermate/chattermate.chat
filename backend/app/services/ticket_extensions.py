@@ -48,6 +48,10 @@ class TicketExtension:
         """Whether AI triage must leave this ticket's title as it is."""
         return False
 
+    def keeps_priority(self, db: Session, ticket: Ticket) -> bool:
+        """Whether AI triage must leave this ticket's priority as it is."""
+        return False
+
     def matches_search(self, organization_id: UUID, term: str) -> Optional[ColumnElement]:
         """An extra condition on Ticket for the list's search box."""
         return None

@@ -587,8 +587,11 @@ def _apply_triage(service: TicketService, ticket: Ticket, result) -> None:
     # ('Medium', 'P1', ...) would 500 every later read of the ticket.
     priority = (result.priority or "").strip().lower()
     if priority in {p.value for p in TicketPriority} and str(ticket.priority) != priority:
-        changes["priority"] = {"from": str(ticket.priority), "to": priority}
-        ticket.priority = priority
+        if ticket_extensions.extension().keeps_priority(service.db, ticket):
+            changes["suggested_priority"] = priority
+        else:
+            changes["priority"] = {"from": str(ticket.priority), "to": priority}
+            ticket.priority = priority
     if result.severity is not None and ticket.severity is None:
         ticket.severity = result.severity
         changes["severity"] = result.severity
