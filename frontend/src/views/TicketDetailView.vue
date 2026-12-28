@@ -21,7 +21,7 @@ import { toast } from 'vue-sonner'
 import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { useTicketDetail } from '@/composables/useTicketDetail'
-import { SELECTABLE_STATUSES, statusMeta, PRIORITIES, priorityMeta } from '@/components/tickets/ticketMeta'
+import { SELECTABLE_STATUSES, statusMeta, PRIORITIES, priorityMeta, unconfirmedEmail } from '@/components/tickets/ticketMeta'
 import TicketStatusBadge from '@/components/tickets/TicketStatusBadge.vue'
 import TicketAiStateChip from '@/components/tickets/TicketAiStateChip.vue'
 import TicketActivityFeed from '@/components/tickets/TicketActivityFeed.vue'
@@ -408,6 +408,7 @@ async function submitResolve() {
         :ticket="ticket"
         :linked-session-ids="detail?.linked_session_ids || []"
         :can-manage="canManage"
+        :unconfirmed-email="unconfirmedEmail(ticket, activities)"
         @assign="setAssignee"
         @set-customer="setCustomer"
       >

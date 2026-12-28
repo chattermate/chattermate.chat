@@ -26,6 +26,8 @@ const props = defineProps<{
   ticket: Ticket
   linkedSessionIds: string[]
   canManage: boolean
+  /** An email given in the chat that may not be this customer's (unconfirmedEmail) */
+  unconfirmedEmail?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -41,10 +43,14 @@ const isEditingCustomer = ref(false)
 const customerEmailDraft = ref('')
 const customerNameDraft = ref('')
 
-function startCustomerEdit() {
-  customerEmailDraft.value = props.ticket.customer?.email || ''
-  customerNameDraft.value = props.ticket.customer?.full_name || ''
+function editCustomer(email = '', name = '') {
+  customerEmailDraft.value = email
+  customerNameDraft.value = name
   isEditingCustomer.value = true
+}
+
+function startCustomerEdit() {
+  editCustomer(props.ticket.customer?.email || '', props.ticket.customer?.full_name || '')
 }
 
 function saveCustomer() {
@@ -185,6 +191,14 @@ function pickAssignee(userId: string | null) {
       </div>
       <div v-else class="no-customer">
         No customer linked — notifications can't be sent for this ticket.
+      </div>
+      <!-- Linking leaves the name empty: this one's isn't theirs -->
+      <div v-if="unconfirmedEmail && !isEditingCustomer" class="unconfirmed-email" role="note">
+        <div class="assignee-sub">Email given in chat, not confirmed</div>
+        <div class="unconfirmed-row">
+          <span class="unconfirmed-address">{{ unconfirmedEmail }}</span>
+          <button v-if="canManage" class="change-btn" @click="editCustomer(unconfirmedEmail)">Link</button>
+        </div>
       </div>
     </div>
 
@@ -378,6 +392,24 @@ function pickAssignee(userId: string | null) {
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.unconfirmed-email {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--o08);
+}
+.unconfirmed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+.unconfirmed-address {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
 }
 /* An ID can be 255 characters without a space */
 .customer-row .assignee-name,

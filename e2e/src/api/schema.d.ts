@@ -11125,7 +11125,7 @@ export interface components {
          * TicketActivityType
          * @enum {string}
          */
-        TicketActivityType: "comment" | "status_change" | "assignment" | "priority_change" | "ai_triage" | "ai_investigation_started" | "ai_investigation_completed" | "ai_resolution_proposed" | "ai_resolution_approved" | "ai_resolution_rejected" | "customer_notified" | "customer_replied" | "customer_linked" | "csat_requested" | "csat_received" | "reopened" | "jira_escalated" | "details_changed" | "solution_sent" | "merged";
+        TicketActivityType: "comment" | "status_change" | "assignment" | "priority_change" | "ai_triage" | "ai_investigation_started" | "ai_investigation_completed" | "ai_resolution_proposed" | "ai_resolution_approved" | "ai_resolution_rejected" | "customer_notified" | "customer_replied" | "customer_linked" | "customer_email_given" | "csat_requested" | "csat_received" | "reopened" | "jira_escalated" | "details_changed" | "solution_sent" | "merged";
         /**
          * TicketActorType
          * @enum {string}

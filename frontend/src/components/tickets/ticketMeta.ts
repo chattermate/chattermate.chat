@@ -17,7 +17,9 @@ Shared display metadata for ticket statuses / priorities / AI states.
 Colors come from the design tokens so both themes work.
 */
 
-import type { HypothesisStatus, TicketAiState, TicketPriority, TicketStatus } from '@/types/ticket'
+import type {
+  HypothesisStatus, Ticket, TicketActivity, TicketAiState, TicketPriority, TicketStatus,
+} from '@/types/ticket'
 
 export interface ChipMeta {
   label: string
@@ -95,6 +97,16 @@ export function ticketInitials(name?: string | null): string {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join('')
+}
+
+/** The email last given in the chat, while it is neither the customer's own nor
+ *  settled by the team linking a customer since. */
+export function unconfirmedEmail(ticket: Ticket, activities: TicketActivity[]): string | null {
+  const latest = activities
+    .filter(({ activity_type: type }) => type === 'customer_email_given' || type === 'customer_linked')
+    .pop()
+  const email = latest?.activity_type === 'customer_email_given' ? latest.activity_metadata?.email : null
+  return email && email !== ticket.customer?.email?.toLowerCase() ? email : null
 }
 
 export function formatSlaCountdown(slaDueAt?: string | null, resolvedAt?: string | null): ChipMeta {

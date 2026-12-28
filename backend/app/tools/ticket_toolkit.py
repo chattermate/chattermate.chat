@@ -188,6 +188,7 @@ class TicketTools(Toolkit):
                         actor_type=TicketActorType.AI,
                         body=f"Additional details from the conversation:\n{description}",
                     )
+                    service.note_given_email(existing, email)
                     db.commit()
                     self._show_ticket(existing.display_number, str(existing.status))
                     return json.dumps({
@@ -205,6 +206,7 @@ class TicketTools(Toolkit):
                 same = _find_by_number(other_chats, same_issue_as)
                 if same is not None:
                     service.continue_in_session(same, conversation, description)
+                    service.note_given_email(same, email)
                     db.commit()
                     self._show_ticket(same.display_number, str(same.status))
                     return json.dumps({
@@ -244,6 +246,7 @@ class TicketTools(Toolkit):
                     # quote them back into this chat.
                     link_session_customer=trusted,
                 )
+                service.note_given_email(ticket, email)
                 db.commit()
                 db.refresh(ticket)
                 ticket_number = ticket.display_number

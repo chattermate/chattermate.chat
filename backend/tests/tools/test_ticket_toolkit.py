@@ -31,7 +31,10 @@ import pytest
 from app.models.customer import Customer
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.models.ticket import Ticket
+from app.models.ticket_activity import TicketActivityType
+from app.repositories.ticket import TicketActivityRepository
 from app.services.reply_ui import TICKET_EVENT, TurnEvents
+from app.services.ticket import TicketService
 from app.tools.ticket_toolkit import TicketTools, _clean_email, _clean_name
 
 
@@ -112,10 +115,8 @@ def ticket_tools_db(db):
         yield db
 
 
-class TestCreateTicketIdentity:
-    """A ticket only carries the identity of a customer the conversation belongs to:
-    a visitor bound to a customer by an email they typed must not hand the
-    investigator that customer's records."""
+class _ChatTicket:
+    """A conversation, and the ticket the AI opens from it."""
 
     def _conversation(self, db, org_id, agent_id, session_key, customer_key, email=None, name=None):
         customer = Customer(email=email or f"{uuid4().hex}@noemail.com", full_name=name,
@@ -131,6 +132,12 @@ class TestCreateTicketIdentity:
         TicketTools(str(agent_id), str(org_id), str(session.session_id)).create_ticket(
             summary="Login fails", description="Every attempt errors.", **identity)
         return db.query(Ticket).filter(Ticket.organization_id == org_id).order_by(Ticket.created_at.desc()).first()
+
+
+class TestCreateTicketIdentity(_ChatTicket):
+    """A ticket only carries the identity of a customer the conversation belongs to:
+    a visitor bound to a customer by an email they typed must not hand the
+    investigator that customer's records."""
 
     def test_the_customers_own_conversation_names_them(self, ticket_tools_db, test_organization_id, test_agent):
         db = ticket_tools_db
@@ -203,6 +210,89 @@ class TestCreateTicketIdentity:
 
         assert ticket.customer_id is None
 
+
+class TestUnconfirmedEmail(_ChatTicket):
+    """An email that isn't the ticket's customer's own is noted for the team, who
+    can link that customer once they know it is them."""
+
+    def _notes(self, db, ticket) -> list:
+        return [activity for activity in TicketActivityRepository(db).list_for_ticket(ticket.id)
+                if activity.activity_type == TicketActivityType.CUSTOMER_EMAIL_GIVEN.value]
+
+    def _emails(self, db, ticket) -> list:
+        return [note.activity_metadata["email"] for note in self._notes(db, ticket)]
+
+    @pytest.fixture
+    def someone_else(self, ticket_tools_db, test_organization_id):
+        other = Customer(email="other@acme.com", organization_id=test_organization_id)
+        ticket_tools_db.add(other); ticket_tools_db.commit()
+        return other
+
+    # The visitor's own chat, and one that may not speak for its customer
+    @pytest.mark.parametrize("customer_key", ["browser-a", "browser-b"])
+    def test_someone_elses_email_is_noted_for_the_team_only(
+            self, ticket_tools_db, test_organization_id, test_agent, someone_else, customer_key):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", customer_key)
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="Other@Acme.com")
+
+        [note] = self._notes(db, ticket)
+        assert note.activity_metadata == {"email": "other@acme.com"}
+        assert "other@acme.com" in note.body and note.is_internal
+
+    def test_the_note_comes_after_the_ticket_was_created(
+            self, ticket_tools_db, test_organization_id, test_agent, someone_else):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="other@acme.com")
+
+        # Saved together, yet each with its own time: the feed is ordered by it
+        times = [activity.created_at for activity in TicketActivityRepository(db).list_for_ticket(ticket.id)]
+        assert len(times) == len(set(times)) == 2
+        assert self._notes(db, ticket)[0].created_at == max(times)
+
+    def test_their_own_email_is_not_noted(self, ticket_tools_db, test_organization_id, test_agent):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="mine@acme.com")
+
+        assert self._notes(db, ticket) == []
+
+    def test_no_email_or_junk_is_not_noted(self, ticket_tools_db, test_organization_id, test_agent):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="not-an-email")
+
+        assert self._notes(db, ticket) == []
+
+    def test_an_email_given_later_is_noted_once_on_the_open_ticket(
+            self, ticket_tools_db, test_organization_id, test_agent, someone_else):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+        ticket = self._create(db, test_organization_id, test_agent.id, session)
+        assert self._notes(db, ticket) == []
+
+        for _ in range(2):
+            self._create(db, test_organization_id, test_agent.id, session, customer_email="other@acme.com")
+
+        assert self._emails(db, ticket) == ["other@acme.com"]
+
+    def test_nothing_more_to_note_once_the_team_links_them(
+            self, ticket_tools_db, test_organization_id, test_agent, someone_else):
+        db = ticket_tools_db
+        _, session = self._conversation(db, test_organization_id, test_agent.id, "browser-a", "browser-a")
+        ticket = self._create(db, test_organization_id, test_agent.id, session, customer_email="other@acme.com")
+        TicketService(db).set_customer(ticket, "other@acme.com")
+        db.commit()
+
+        self._create(db, test_organization_id, test_agent.id, session, customer_email="other@acme.com")
+
+        assert ticket.customer_id == someone_else.id
+        assert self._emails(db, ticket) == ["other@acme.com"]
 
 
 class TestTicketCards:

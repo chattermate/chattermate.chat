@@ -100,6 +100,7 @@ export type TicketActivityType =
   | 'customer_notified'
   | 'customer_replied'
   | 'customer_linked'
+  | 'customer_email_given'
   | 'csat_requested'
   | 'csat_received'
   | 'reopened'

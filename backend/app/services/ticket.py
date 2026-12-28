@@ -893,6 +893,24 @@ class TicketService:
         )
         return ticket
 
+    def note_given_email(self, ticket: Ticket, email: Optional[str]) -> None:
+        """Tell the team about an email typed in the chat that isn't the
+        ticket's customer's own. It may be someone else's, so it is only noted:
+        the team links that customer (set_customer) once they know it is them."""
+        if not email or (ticket.customer and (ticket.customer.email or "").lower() == email.lower()):
+            return
+        given = [activity.activity_metadata["email"] for activity in self.activity_repo.list_for_ticket(ticket.id)
+                 if activity.activity_type == TicketActivityType.CUSTOMER_EMAIL_GIVEN.value]
+        if given and given[-1] == email:
+            return
+        self._add_activity(
+            ticket,
+            TicketActivityType.CUSTOMER_EMAIL_GIVEN,
+            actor_type=TicketActorType.AI,
+            body=f"Email given in chat, not confirmed: {email}",
+            metadata={"email": email},
+        )
+
     def can_notify_customer(self, ticket: Ticket) -> bool:
         """Whether any outbound path to the customer exists: a linked
         conversation, or a customer with an email for direct sending."""
