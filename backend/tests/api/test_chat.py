@@ -796,6 +796,12 @@ class TestRenameCustomer:
         db.refresh(test_customer)
         assert test_customer.full_name == "Somchai Prasert"
 
+    def test_never_answers_with_a_made_up_email(self, client, db, test_chat_session, test_customer):
+        test_customer.email, test_customer.external_id = "a1b2@noemail.com", "emp-0042"
+        db.commit()
+        body = client.patch(f"/api/chats/{test_chat_session.session_id}/customer", json={"full_name": "Mei"}).json()
+        assert (body["email"], body["external_id"]) == (None, "emp-0042")
+
     @pytest.mark.parametrize("name", ["", "   ", "x" * 256])
     def test_refuses_a_blank_or_overlong_name(self, client, db, test_chat_session, test_customer, name):
         response = client.patch(f"/api/chats/{test_chat_session.session_id}/customer",

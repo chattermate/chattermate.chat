@@ -25,6 +25,7 @@ from app.models.customer import Customer
 from app.models.rating import Rating
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.models.chat_history import ChatHistory
+from app.repositories.customer import CustomerRepository
 from app.repositories.inbox_views import answered_from_phone
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, and_, or_, desc, distinct, case
@@ -411,6 +412,7 @@ async def get_customer_analytics(
         customer_query = db.query(
             Customer.id,
             Customer.email,
+            Customer.external_id,
             Customer.full_name,
             func.count(func.distinct(SessionToAgent.session_id)).label('total_chats'),
             func.max(SessionToAgent.assigned_at).label('last_interaction'),
@@ -446,7 +448,8 @@ async def get_customer_analytics(
         for customer in customers:
             result.append({
                 "id": str(customer.id),
-                "email": customer.email,
+                "email": CustomerRepository.display_email(customer.email),
+                "external_id": customer.external_id,
                 "full_name": customer.full_name,
                 "total_chats": customer.total_chats,
                 "last_interaction": customer.last_interaction.isoformat() if customer.last_interaction else None,

@@ -268,6 +268,7 @@ class TestSearch:
             "priya": person(email="priya@shop.example", full_name="Priya Raman", phone="+44 7700 900123",
                             meta_data={"order_id": "10432"}),
             "sam": person(email="sam_100%@example.com", full_name="Sam Lee"),
+            "lee": person(email="a1b2@noemail.com", external_id="emp-0042"),
         }
 
     @pytest.mark.parametrize("term, who", [
@@ -276,8 +277,9 @@ class TestSearch:
         ("900123", "priya"),
         ("sam_100%", "sam"),
         ("10432", "priya"),
+        ("emp-0042", "lee"),
     ])
-    def test_finds_a_customer_by_name_email_phone_or_order(self, db, test_organization_id, people, term, who):
+    def test_finds_a_customer_by_name_email_phone_order_or_id(self, db, test_organization_id, people, term, who):
         rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search=term)
 
         assert _ids(rows) == {str(people[who].session_id)}
@@ -292,6 +294,15 @@ class TestSearch:
         rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search="priya")
 
         assert rows[0]["customer"]["phone"] == "+44 7700 900123"
+
+    @pytest.mark.asyncio
+    async def test_returns_the_external_id(self, db, test_organization_id, people):
+        chat = people["lee"]
+        rows = ChatRepository(db).get_recent_chats(organization_id=test_organization_id, search="emp-0042")
+        detail = await ChatRepository(db).get_chat_detail(chat.session_id, test_organization_id)
+
+        assert rows[0]["customer"]["external_id"] == "emp-0042"
+        assert detail["customer"]["external_id"] == "emp-0042"
 
 
 class TestMessageSearch:

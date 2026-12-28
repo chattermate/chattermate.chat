@@ -8,17 +8,23 @@ export async function createWidgetApp(api: ApiClient, name: string): Promise<{ a
   return { apiKey: app.api_key }
 }
 
+/** A signed-in visitor as the customer's server names them: by its own id, their email, or both. */
+export interface SignedInVisitor { externalId?: string; email?: string; name?: string }
+
 /** What the customer's server does for a signed-in visitor before rendering the widget. */
 export async function issueConversationToken(
   api: ApiClient,
   apiKey: string,
   widgetId: string,
-  customer: { email: string; name: string },
+  customer: SignedInVisitor,
   /** How long the token lives; the backend's minimum is 60 seconds. */
   ttlSeconds?: number,
 ): Promise<string> {
   const body = await api.withToken(apiKey).post<{ data: { token: string } }>('/generate-token', {
-    data: { widget_id: widgetId, customer_email: customer.email, customer_name: customer.name, ttl_seconds: ttlSeconds },
+    data: {
+      widget_id: widgetId, external_id: customer.externalId, customer_email: customer.email,
+      customer_name: customer.name, ttl_seconds: ttlSeconds,
+    },
   })
   return body.data.token
 }

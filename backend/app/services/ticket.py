@@ -893,6 +893,24 @@ class TicketService:
         )
         return ticket
 
+    def note_given_email(self, ticket: Ticket, email: Optional[str]) -> None:
+        """Tell the team about an email typed in the chat that isn't the
+        ticket's customer's own. It may be someone else's, so it is only noted:
+        the team links that customer (set_customer) once they know it is them."""
+        if not email or (ticket.customer and (ticket.customer.email or "").lower() == email.lower()):
+            return
+        given = [activity.activity_metadata["email"] for activity in self.activity_repo.list_for_ticket(ticket.id)
+                 if activity.activity_type == TicketActivityType.CUSTOMER_EMAIL_GIVEN.value]
+        if given and given[-1] == email:
+            return
+        self._add_activity(
+            ticket,
+            TicketActivityType.CUSTOMER_EMAIL_GIVEN,
+            actor_type=TicketActorType.AI,
+            body=f"Email given in chat, not confirmed: {email}",
+            metadata={"email": email},
+        )
+
     def can_notify_customer(self, ticket: Ticket) -> bool:
         """Whether any outbound path to the customer exists: a linked
         conversation, or a customer with an email for direct sending."""
@@ -900,7 +918,7 @@ class TicketService:
             return False
         if self.repo.get_session_ids(ticket.id):
             return True
-        return bool(ticket.customer and ticket.customer.email)
+        return self._deliverable_email(ticket) is not None
 
     def _may_notify(self, ticket: Ticket) -> bool:
         return ticket_extensions.extension().notifies_customer(self.db, ticket)
@@ -1018,9 +1036,9 @@ class TicketService:
 
     def _deliverable_email(self, ticket: Ticket) -> Optional[str]:
         """The customer's real, mailable address, or None for anonymous /
-        placeholder records: …@noemail.com widget visitors, …@<channel>.channel
-        identity keys, and generate-token …@<org>.local anonymous stand-ins —
-        none of which can receive mail."""
+        placeholder records: …@noemail.com stand-ins, …@<channel>.channel
+        identity keys, and the …@<org>.local stand-ins generate-token used to
+        make — none of which can receive mail."""
         from app.repositories.customer import CustomerRepository
         email = ticket.customer.email if ticket.customer else None
         if not email or CustomerRepository.is_placeholder_email(email) or email.endswith(".local"):

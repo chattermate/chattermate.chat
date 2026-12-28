@@ -394,6 +394,7 @@ const response = await fetch('${widgetUrl.value}/api/v1/generate-token', {
   },
   body: JSON.stringify({
     widget_id: '${widget.value.id}',
+    external_id: '12345',  // Your own ID for this user
     customer_email: 'user@example.com',  // Optional
     ttl_seconds: 3600  // Token validity (1 hour)
   })

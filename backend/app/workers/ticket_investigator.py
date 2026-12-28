@@ -139,6 +139,8 @@ def _customer_identity_section(ticket: Ticket) -> Optional[str]:
         bits.append(f"email: {email}")
     if customer.phone:
         bits.append(f"phone: {customer.phone}")
+    if customer.external_id:
+        bits.append(f"id in the business's own system: {customer.external_id}")
     if isinstance(customer.meta_data, dict) and customer.meta_data:
         # Integrator-supplied identity fields (account id, external ids, etc.).
         import json as _json

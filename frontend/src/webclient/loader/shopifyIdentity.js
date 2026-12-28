@@ -61,7 +61,7 @@ export function signedInCustomer(win) {
 // token names no one
 function namesSomeone(token) {
   const claims = claimsOf(token)
-  return !!(claims && (claims.customer_email || claims.email))
+  return !!(claims && (claims.external_id || claims.customer_email || claims.email))
 }
 
 function storefrontData(token) {

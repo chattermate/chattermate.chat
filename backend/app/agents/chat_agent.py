@@ -533,6 +533,7 @@ class ChatAgent(ChatAgentMCPMixin):
             # doesn't ask an identified customer to repeat their email/name.
             self.known_customer_email = None
             self.known_customer_name = None
+            self.known_customer_external_id = None
             if customer_id:
                 try:
                     from app.repositories.customer import CustomerRepository
@@ -540,6 +541,7 @@ class ChatAgent(ChatAgentMCPMixin):
                     if cust and trusts_identity_in_session(db, cust, session_id):
                         if not CustomerRepository.is_placeholder_email(cust.email):
                             self.known_customer_email = cust.email
+                        self.known_customer_external_id = cust.external_id
                         if (cust.full_name or "").strip():
                             self.known_customer_name = cust.full_name.strip()
                 except Exception as e:
@@ -906,12 +908,15 @@ Keep your responses concise and focused. Provide clear, actionable information i
                 # For an already-identified customer, hand the agent their known
                 # email/name so it passes them straight to create_ticket instead
                 # of asking the customer to repeat details we already have.
-                if self.known_customer_email or self.known_customer_name:
+                if self.known_customer_email or self.known_customer_name or self.known_customer_external_id:
                     known_bits = []
                     if self.known_customer_name:
                         known_bits.append(f'name "{self.known_customer_name}"')
                     if self.known_customer_email:
                         known_bits.append(f'account email "{self.known_customer_email}"')
+                    if self.known_customer_external_id:
+                        known_bits.append(f'account ID "{self.known_customer_external_id}" (not an email: the '
+                                          'ticket already has it)')
                     identity_instruction = (
                         "This customer is already identified — " + ", ".join(known_bits) + ". "
                         "Pass these directly as customer_name and customer_email when calling "
@@ -1223,9 +1228,11 @@ Keep your responses concise and focused. Provide clear, actionable information i
             return ""
 
     def _lead_pending(self) -> bool:
-        """Lead capture is on and this visitor's lead isn't recorded yet."""
+        """Lead capture is on and this visitor's lead isn't recorded yet. Someone
+        the business signed in by its own id is a customer, never a lead."""
         return bool(getattr(self, 'lead_capture_enabled', False)
-                    and not getattr(self, 'lead_already_captured', False))
+                    and not getattr(self, 'lead_already_captured', False)
+                    and not getattr(self, 'known_customer_external_id', None))
 
     @staticmethod
     def _waits_for_team(db, session_id) -> bool:

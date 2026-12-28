@@ -57,6 +57,7 @@ def build_agent(known_email: str = None, known_name: str = None, trusted: bool =
     customer = Mock()
     customer.email = known_email
     customer.full_name = known_name
+    customer.external_id = None
 
     storage = Mock()
     storage.get_session_state.return_value = {"status": "active"}

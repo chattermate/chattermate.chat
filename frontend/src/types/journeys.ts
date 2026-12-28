@@ -110,6 +110,7 @@ export interface StuckUser {
   customer_id: string
   name: string | null
   email: string | null
+  external_id: string | null
   reached_at: string | null
   last_seen_at: string
 }

@@ -32,6 +32,23 @@ export class TicketsPage {
     return this.page.locator('.activity-feed')
   }
 
+  /** Who the open ticket is for. CSS: the card has no role or name. */
+  get customer(): Locator {
+    return this.page.locator('.customer-row')
+  }
+
+  /** The email typed in the chat that may be someone else's. */
+  get unconfirmedEmail(): Locator {
+    return this.page.getByRole('note').filter({ hasText: 'not confirmed' })
+  }
+
+  async linkUnconfirmedEmail(): Promise<void> {
+    await step('Link the customer with the email given in the chat', async () => {
+      await this.unconfirmedEmail.getByRole('button', { name: 'Link' }).click()
+      await this.page.getByRole('button', { name: 'Save', exact: true }).click()
+    })
+  }
+
   /** Comments on the open ticket: a note to the team, or sent to `sendTo`. */
   async comment(body: string, { sendTo }: { sendTo?: string } = {}): Promise<void> {
     await step(`Comment on the ticket${sendTo ? `, to ${sendTo}` : ''}`, async () => {
