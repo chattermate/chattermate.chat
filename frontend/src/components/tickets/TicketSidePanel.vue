@@ -128,6 +128,9 @@ function pickAssignee(userId: string | null) {
       </div>
     </div>
 
+    <!-- An extension's cards about the ticket -->
+    <slot />
+
     <div class="panel-card">
       <div class="card-label-row">
         <div class="card-label">Customer</div>

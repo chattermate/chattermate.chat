@@ -39,12 +39,10 @@ from app.core.auth_utils import (
 from app.database import close_session, release_connection, session_off_loop
 from app.repositories.ai_config import AIConfigRepository
 from app.repositories.widget import WidgetRepository
-from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
 from app.core.security import decrypt_api_key, verify_conversation_token
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.customer import CustomerRepository
-import uuid
 from app.services.socket_rate_limit import socket_rate_limit
 from app.services.widget_event_limit import CHAT_LOAD_EVENTS, WORKFLOW_LOAD_EVENTS, allow_widget_event
 from app.utils.keyed_lock import KeyedLock
@@ -79,6 +77,7 @@ from app.services import customer_memory, email_proof
 from app.services.visitor_language import preferred_languages
 from app.services.widget_answers import offers_follow_ups
 from app.services import widget_plan
+from app.services.widget_conversation import start_conversation
 from app.services.widget_reply import (
     FOLLOW_UPS_SESSION_KEY,
     LANGUAGES_SESSION_KEY,
@@ -245,24 +244,6 @@ def _own_session(session_repo: SessionToAgentRepository, session: dict, active_o
         session.get('conversation_scope'), active_only=active_only)
 
 
-def _start_conversation(db, agent_id, customer_id, org_id, scope) -> str:
-    """Open a new widget conversation and return its id. The channel is stamped
-    now, the way the messaging channels do: an agent wired to a Shopify store is
-    serving that storefront, and the inbox labels the conversation accordingly.
-    Still a widget surface — see WIDGET_CHANNELS."""
-    session_id = str(uuid.uuid4())
-    shopify_config = AgentShopifyConfigRepository(db).get_agent_shopify_config(str(agent_id))
-    SessionToAgentRepository(db).create_session(
-        session_id=session_id,
-        agent_id=agent_id,
-        customer_id=customer_id,
-        organization_id=org_id,
-        channel='shopify' if shopify_config and shopify_config.enabled else 'web',
-        conversation_key=conversation_token_service.session_key_for_scope(scope)
-    )
-    return session_id
-
-
 async def _announce_conversation(sid: str, session: dict, created: bool) -> None:
     """Tell the widget which conversation this socket is in, so end_chat and
     uploads use it. `authenticated` lets the widget tell the host page whether
@@ -319,7 +300,7 @@ async def _restart_deleted_conversation(sid: str, session: dict, db) -> bool:
         return False
 
     deleted_id = session['session_id']
-    session['session_id'] = _start_conversation(
+    session['session_id'] = start_conversation(
         db, session['agent_id'], session['customer_id'], session['org_id'], session.get('conversation_scope'))
     await sio.leave_room(sid, deleted_id, namespace='/widget')
     await sio.enter_room(sid, session['session_id'], namespace='/widget')
@@ -394,7 +375,7 @@ async def widget_connect(sid, environ, auth):
             session_id = str(active_session.session_id)
             logger.debug(f"Active session: {session_id}")
         else:
-            session_id = _start_conversation(db, widget.agent_id, customer_id, org_id, scope)
+            session_id = start_conversation(db, widget.agent_id, customer_id, org_id, scope)
             logger.debug(f"New session: {session_id}")
 
         # Join the room using session_id

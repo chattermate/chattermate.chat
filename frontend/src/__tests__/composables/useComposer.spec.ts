@@ -275,6 +275,14 @@ describe('useComposer', () => {
             expect(composer.uploadedAttachments.value).toEqual([file])
         })
 
+        it('goes out by itself while a file is still uploading', async () => {
+            const composer = setup()
+            composer.isUploading.value = true
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+            expect(composer.newMessage.value).toBe('')
+        })
+
         it('sends nothing beside a draft while a reply is coming', async () => {
             const composer = setup()
             composer.newMessage.value = 'half a sentence'

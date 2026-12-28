@@ -80,6 +80,7 @@ class TicketSource(_ValueStrEnum):
     HUMAN_AGENT = "human_agent"
     MANUAL = "manual"
     API = "api"
+    FORM = "form"
 
 
 class ResolutionOutcome(_ValueStrEnum):
@@ -96,6 +97,20 @@ class ResolutionOutcome(_ValueStrEnum):
 # open rather than silently escaping open-ticket queries and dedup checks.
 TERMINAL_TICKET_STATUSES = {TicketStatus.RESOLVED, TicketStatus.CLOSED}
 OPEN_TICKET_STATUSES = [s.value for s in TicketStatus if s not in TERMINAL_TICKET_STATUSES]
+
+# A ticket the team has already settled. It can be reopened, but nothing may
+# push it forward — notably no new AI run, which would otherwise churn a closed
+# ticket and re-notify the customer. Mirrored by isReopenable in
+# TicketDetailView.vue, which disables the Investigate button on these.
+SETTLED_STATUSES = (
+    TicketStatus.RESOLVED.value,
+    TicketStatus.CLOSED.value,
+    TicketStatus.RESOLVED_PENDING_CONFIRMATION.value,
+)
+
+# Statuses an AI run holds a ticket in while it works; the ticket goes back to
+# where it was when the run ends.
+AI_RUN_STATUSES = (TicketStatus.TRIAGING.value, TicketStatus.INVESTIGATING.value)
 
 # Legal status transitions, enforced centrally in TicketService.transition_status.
 TICKET_STATUS_TRANSITIONS = {
@@ -136,7 +151,7 @@ TICKET_STATUS_TRANSITIONS = {
 class Ticket(Base):
     """A native support ticket — the aggregate root of the AI-first ticketing
     feature. Decoupled from chat sessions: a ticket may aggregate 0..n linked
-    sessions via TicketSession; a session spawns at most one native ticket.
+    sessions via TicketSession, and a session may have raised several tickets.
 
     Status/priority/source/outcome columns are plain strings (values from the
     str enums above, mirroring faq_generation_jobs) so new values never need an

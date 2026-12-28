@@ -24,9 +24,10 @@ be the control on that, so these are deterministic, applied at the boundary.
 """
 
 import re
-from typing import Iterable, Optional, Set
+from typing import Iterable, Optional, Set, Tuple
 
 from app.core.logger import get_logger
+from app.models.customer import Customer
 from app.utils.guardrails import GuardrailAction, PIIDetector
 
 logger = get_logger(__name__)
@@ -61,6 +62,11 @@ def _owner_keys(identifiers: Iterable[Optional[str]]) -> Set[str]:
         if len(digits) >= 7:
             keys.add(digits)
     return keys
+
+
+def own_identifiers(customer: Optional[Customer]) -> Tuple[Optional[str], ...]:
+    """What may be told to this customer because it is theirs."""
+    return (customer.email, customer.phone) if customer else ()
 
 
 def scrub_outbound(text: Optional[str], owner_identifiers: Iterable[Optional[str]] = ()) -> Optional[str]:

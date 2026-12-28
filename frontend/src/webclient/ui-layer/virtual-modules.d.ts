@@ -21,7 +21,9 @@ declare module 'virtual:cm-widget-ext' {
 }
 
 declare module 'virtual:cm-loader-ext' {
-    const createLoaderExtension: null | ((win: Window, postToFrame: (message: unknown) => void, host: import('./types').LoaderExtensionHost) =>
-        import('./types').LoaderExtension)
+    const createLoaderExtension: null | ((win: Window,
+        /** Whether the widget was listening; when it wasn't, announce() is the time to say it again. */
+        postToFrame: (message: unknown) => boolean,
+        host: import('./types').LoaderExtensionHost) => import('./types').LoaderExtension)
     export default createLoaderExtension
 }

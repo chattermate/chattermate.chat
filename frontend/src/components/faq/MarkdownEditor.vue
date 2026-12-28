@@ -22,12 +22,28 @@ import ArticlePreview from './ArticlePreview.vue'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 
 const { hasEnterpriseModule, moduleImports, enterpriseComponent } = useEnterpriseFeatures()
-// More to put in an article (nothing in open source)
+// More to put in an article, and only there (nothing in open source)
 const InsertTools = enterpriseComponent(moduleImports.articleInsertTools)
 
 const props = withDefaults(
-  defineProps<{ modelValue: string; placeholder?: string }>(),
-  { placeholder: 'Answer — Markdown supported (headings, **bold**, lists, links, images)' },
+  defineProps<{
+    modelValue: string
+    placeholder?: string
+    /** Names the text box for screen readers */
+    label?: string
+    maxlength?: number
+    /** Stores a chosen image and returns the address to write in the text. */
+    upload?: (file: File) => Promise<string>
+    /** Turns the text into HTML for the preview, when it isn't a help center article. */
+    renderer?: (markdown: string, signal: AbortSignal) => Promise<string>
+  }>(),
+  {
+    placeholder: 'Answer — Markdown supported (headings, **bold**, lists, links, images)',
+    label: undefined,
+    maxlength: undefined,
+    upload: (file: File) => faqService.uploadImage(file),
+    renderer: undefined,
+  },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -80,14 +96,24 @@ function insertBlock(markdown: string) {
   replaceSelection(() => ({ text: `\n\n${markdown}\n\n` }))
 }
 
-async function onFile(event: Event) {
+function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) void insertImage(file)
+}
+
+function onPaste(event: ClipboardEvent) {
+  const file = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
+  if (!file || uploading.value) return
+  event.preventDefault()
+  void insertImage(file)
+}
+
+async function insertImage(file: File) {
   uploading.value = true
   try {
-    const url = await faqService.uploadImage(file)
+    const url = await props.upload(file)
     const alt = file.name.replace(/\.[^.]+$/, '')
     replaceSelection(() => ({ text: `\n![${alt}](${url})\n` }))
   } catch (error: any) {
@@ -114,7 +140,7 @@ async function onFile(event: Event) {
           <svg v-if="!uploading" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
           <span v-else class="md-spin"></span>
         </button>
-        <InsertTools v-if="hasEnterpriseModule" button-class="md-btn" @insert="insertBlock" />
+        <InsertTools v-if="hasEnterpriseModule && !renderer" button-class="md-btn" @insert="insertBlock" />
         <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden @change="onFile" />
       </div>
       <div class="md-modes">
@@ -129,11 +155,14 @@ async function onFile(event: Event) {
       class="md-textarea"
       rows="8"
       :placeholder="placeholder"
+      :aria-label="label"
+      :maxlength="maxlength"
       :value="modelValue"
+      @paste="onPaste"
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     ></textarea>
 
-    <ArticlePreview v-if="mode === 'preview'" :markdown="modelValue" />
+    <ArticlePreview v-if="mode === 'preview'" :markdown="modelValue" :renderer="renderer" />
   </div>
 </template>
 
@@ -148,9 +177,8 @@ async function onFile(event: Event) {
 .md-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  /* Write and Preview drop to a second row on a phone */
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 6px 10px;
   padding: 6px 8px;
   border-bottom: 1px solid var(--o08);

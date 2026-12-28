@@ -29,6 +29,9 @@ logger = get_logger(__name__)
 
 
 class MetadataKey(Protocol):
+    # Set on a key saved through its own endpoint, by its own screen
+    # (saved_apart): a save of the whole customization leaves it as it is.
+
     def validate(self, value: Any) -> Any:
         """The value to store, or ValueError; None drops the key."""
 
@@ -53,6 +56,18 @@ def validate_metadata(metadata: Dict, keys: Optional[Mapping[str, MetadataKey]] 
         else:
             metadata[key] = value
     return metadata
+
+
+def keep_saved_apart(stored: Optional[Dict], incoming: Optional[Dict],
+                     keys: Optional[Mapping[str, MetadataKey]] = None) -> Optional[Dict]:
+    """The metadata to store with each key that has its own endpoint as it was:
+    the page that saves the rest may hold an old copy of it."""
+    apart = [key for key, owner in (_installed if keys is None else keys).items()
+             if getattr(owner, "saved_apart", False)]
+    if not any(key in (stored or {}) or key in (incoming or {}) for key in apart):
+        return incoming
+    kept = {key: stored[key] for key in apart if key in (stored or {})}
+    return {**{key: value for key, value in (incoming or {}).items() if key not in apart}, **kept}
 
 
 def for_visitors(db: Session, agent: Any, metadata: Dict,

@@ -74,7 +74,8 @@ aiofiles
 
 # help-center article rendering: FAQ answers are authored/stored as Markdown and
 # rendered to sanitized HTML on the public page (markdown -> nh3 allowlist clean).
-markdown
+# Pinned: versions draw odd text differently, and 3.10 takes many seconds on some.
+markdown==3.11.5
 nh3
 # help-center article import: crawled help pages are converted HTML -> Markdown
 # (subclassed converter re-hosts images and absolutizes links inline).

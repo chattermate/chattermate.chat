@@ -19,25 +19,29 @@ limitations under the License.
  * A workflow form's fields, shared by the form in the chat (FormCard) and the
  * full-screen form: every field type the classic widget renders (text, email,
  * phone, number, textarea, select, checkbox, radio). Values, errors and validation
- * are the controller's (useWorkflowScreens, forms/validation.ts); this only draws
- * them, with labels, required marks and errors tied to their fields.
+ * are the controller's (useWorkflowScreens, forms/validation.ts), or the ones a
+ * form with its own answers hands in; this only draws them, with labels, required
+ * marks and errors tied to their fields.
  */
-import { inject, nextTick, ref } from 'vue'
+import { computed, inject, nextTick, ref } from 'vue'
 import { WIDGET_CTX } from '../controller'
 import { fieldOptions } from '../../forms/options'
 import { PANEL_COPY } from '../../copy'
 import { serverText } from '../../widget-language'
-import type { WorkflowField } from '../../../composables/useWorkflowScreens'
+import type { FormAnswers, WorkflowField } from '../../../composables/useWorkflowScreens'
 
 const props = defineProps<{
     fields: WorkflowField[]
     /** Prefixes the field ids, so two forms never share one. */
     idPrefix: string
     disabled?: boolean
+    /** A form that keeps its own answers; the workflow's otherwise. */
+    answers?: FormAnswers
 }>()
 
 const ctrl = inject(WIDGET_CTX)!
-const { formData, formErrors } = ctrl
+const formData = computed(() => props.answers?.values ?? ctrl.formData.value)
+const formErrors = computed(() => props.answers?.errors ?? ctrl.formErrors.value)
 
 const root = ref<HTMLElement | null>(null)
 // Read out after a refused submit (focus alone says nothing when it is already there).
@@ -47,7 +51,8 @@ const idOf = (field: WorkflowField) => `${props.idPrefix}-${field.name}`
 const errorIdOf = (field: WorkflowField) => `${idOf(field)}-error`
 const describedBy = (field: WorkflowField) => (formErrors.value[field.name] ? errorIdOf(field) : undefined)
 const valueOf = (event: Event) => (event.target as HTMLInputElement).value
-const change = (field: WorkflowField, value: unknown) => ctrl.handleFieldChange(field.name, value)
+const change = (field: WorkflowField, value: unknown) =>
+    (props.answers ? props.answers.change(field.name, value) : ctrl.handleFieldChange(field.name, value))
 
 /** After a refused submit: say what to fix, and take the visitor to the first field. */
 const reportInvalid = async () => {

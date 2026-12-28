@@ -77,6 +77,26 @@ class TestOnSave:
                 CustomizationCreate(customization_metadata={"menu": "a"})
 
 
+class _Apart(_Menu):
+    saved_apart = True
+
+
+class TestAKeyWithItsOwnEndpoint:
+    KEYS = {"form": _Apart(), "menu": _Menu()}
+
+    def _keep(self, stored, incoming):
+        return customization_keys.keep_saved_apart(stored, incoming, self.KEYS)
+
+    def test_a_save_of_the_rest_leaves_it_as_it_is(self):
+        assert self._keep({"form": 1, "menu": 1}, {"form": 0, "menu": 2}) == {"form": 1, "menu": 2}
+        assert self._keep({"form": 1}, None) == {"form": 1}
+        assert self._keep({}, {"form": 0, "menu": 2}) == {"menu": 2}
+
+    def test_nothing_else_is_touched(self):
+        assert self._keep({"menu": 1}, {"other": 2}) == {"other": 2}
+        assert self._keep(None, None) is None
+
+
 class TestForVisitors:
     def test_served_as_the_extension_says(self):
         stored = {"menu": ["a"], "other": 1}

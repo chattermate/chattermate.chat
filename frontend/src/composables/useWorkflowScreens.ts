@@ -26,6 +26,14 @@ export type WorkflowField = FormFieldRule & {
     options?: string[] | string
 }
 
+/** A form's answers where the workflow doesn't keep them (FormFields). */
+export interface FormAnswers {
+    values: Record<string, unknown>
+    /** What is wrong, by field name */
+    errors: Record<string, string>
+    change: (name: string, value: unknown) => void
+}
+
 export interface WorkflowForm {
     fields?: WorkflowField[]
     form_full_screen?: boolean
@@ -66,7 +74,8 @@ export interface WorkflowScreensOptions {
 
 const isOpenForm = (msg: WorkflowMessage) => msg.message_type === 'form' && !msg.isSubmitted
 
-const errorsFor = (fields: WorkflowField[], data: Record<string, any>) => {
+/** What is wrong with a form's answers, by field name; empty when nothing is. */
+export const errorsFor = (fields: WorkflowField[], data: Record<string, any>) => {
     const errors: Record<string, string> = {}
     for (const field of fields) {
         const error = validateFormField(field, data[field.name])

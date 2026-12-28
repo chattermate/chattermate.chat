@@ -1112,6 +1112,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tickets/in-session/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tickets In Session
+         * @description Every ticket raised in a conversation, newest first.
+         */
+        get: operations["list_tickets_in_session_api_v1_tickets_in_session__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tickets/draft-from-session/{session_id}": {
         parameters: {
             query?: never;
@@ -6309,7 +6329,7 @@ export interface paths {
         };
         /**
          * Serve Signed Local File
-         * @description Serve a local-storage attachment through a link from sign_local_key.
+         * @description Serve a private local upload through a link from sign_local_key.
          *
          *     The signature is the authorization, as with an S3 presigned URL, because
          *     the widget loads attachments with plain <img>/<a> tags.
@@ -11096,7 +11116,7 @@ export interface components {
          * TicketActivityType
          * @enum {string}
          */
-        TicketActivityType: "comment" | "status_change" | "assignment" | "priority_change" | "ai_triage" | "ai_investigation_started" | "ai_investigation_completed" | "ai_resolution_proposed" | "ai_resolution_approved" | "ai_resolution_rejected" | "customer_notified" | "customer_replied" | "customer_linked" | "csat_requested" | "csat_received" | "reopened" | "jira_escalated";
+        TicketActivityType: "comment" | "status_change" | "assignment" | "priority_change" | "ai_triage" | "ai_investigation_started" | "ai_investigation_completed" | "ai_resolution_proposed" | "ai_resolution_approved" | "ai_resolution_rejected" | "customer_notified" | "customer_replied" | "customer_linked" | "csat_requested" | "csat_received" | "reopened" | "jira_escalated" | "details_changed" | "solution_sent" | "merged";
         /**
          * TicketActorType
          * @enum {string}
@@ -11396,7 +11416,7 @@ export interface components {
          * TicketSource
          * @enum {string}
          */
-        TicketSource: "chat_ai" | "human_agent" | "manual" | "api";
+        TicketSource: "chat_ai" | "human_agent" | "manual" | "api" | "form";
         /** TicketStats */
         TicketStats: {
             /** Open */
@@ -14264,6 +14284,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketOut"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_tickets_in_session_api_v1_tickets_in_session__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: {
+                access_token?: string | null;
+            };
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketOut"][];
                 };
             };
             /** @description Validation Error */

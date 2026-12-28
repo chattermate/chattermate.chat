@@ -86,6 +86,18 @@ function onClick(event: MouseEvent) {
   margin: 0 0 1em;
 }
 
+/* The dashboard's reset takes these away */
+.article-body :deep(ul),
+.article-body :deep(ol) {
+  padding-left: 1.5em;
+}
+
+.article-body :deep(strong),
+.article-body :deep(b) {
+  color: var(--text);
+  font-weight: var(--font-weight-semibold);
+}
+
 .article-body :deep(a) {
   color: var(--c-teal);
 }

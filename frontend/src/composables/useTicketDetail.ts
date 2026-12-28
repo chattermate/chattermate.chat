@@ -37,6 +37,8 @@ export function useTicketDetail(ticketId: Ref<string>) {
   const investigation = ref<InvestigationDetail | null>(null)
   const isLoading = ref(true)
   const error = ref<string | null>(null)
+  /** Counts the changes others made to the ticket on screen: extensions of the page load again with it */
+  const revision = ref(0)
   const isSavingComment = ref(false)
   // Covers both customer-summary actions: they write the same field, and
   // sending twice delivers the message to the customer twice.
@@ -117,15 +119,21 @@ export function useTicketDetail(ticketId: Ref<string>) {
     }
   }
 
-  async function resolve(payload: { outcome?: string; resolution_summary?: string; customer_message?: string }) {
-    if (!detail.value) return
+  /** Whether it was resolved: a failure keeps what was typed on screen. */
+  async function resolve(payload: {
+    outcome?: string; resolution_summary?: string; customer_message?: string
+  }): Promise<boolean> {
+    if (!detail.value) return false
     try {
       await ticketService.resolveTicket(detail.value.ticket.id, payload)
-      await refresh(true)
-      toast.success('Ticket resolved — customer notified')
     } catch (e: any) {
       toast.error(e?.message || 'Failed to resolve the ticket')
+      return false
     }
+    revision.value += 1
+    await refresh(true)
+    toast.success(detail.value.can_notify_customer ? 'Ticket resolved, customer notified' : 'Ticket resolved')
+    return true
   }
 
   async function reopen(reason?: string) {
@@ -215,7 +223,9 @@ export function useTicketDetail(ticketId: Ref<string>) {
   }
 
   useTicketSocket((event) => {
-    if (event.ticket_id === ticketId.value) refresh(true)
+    if (event.ticket_id !== ticketId.value) return
+    revision.value += 1
+    refresh(true)
   })
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null
@@ -249,6 +259,7 @@ export function useTicketDetail(ticketId: Ref<string>) {
     isSavingComment,
     isRcaBusy,
     error,
+    revision,
     refresh,
     setStatus,
     setPriority,

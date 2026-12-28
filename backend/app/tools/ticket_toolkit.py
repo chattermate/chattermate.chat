@@ -25,7 +25,7 @@ from app.services.reply_ui import TICKET_EVENT, TurnEvents
 from app.core.logger import get_logger
 from app.database import SessionLocal
 from app.models.session_to_agent import SessionToAgent
-from app.models.ticket import TICKET_NUMBER_PREFIX, Ticket, TicketPriority, TicketSource
+from app.models.ticket import OPEN_TICKET_STATUSES, TICKET_NUMBER_PREFIX, Ticket, TicketPriority, TicketSource
 from app.repositories.customer import CustomerRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.services.ticket_matching import find_own_ticket, unresolved_tickets_from_other_chats
@@ -82,12 +82,23 @@ def _describe(tickets: List[Ticket]) -> List[dict]:
     } for t in tickets]
 
 
+def _may_be_about_another(in_chat: List[Ticket]) -> bool:
+    """Whether what the customer says now may not be about the chat's own ticket."""
+    return len(in_chat) > 1 or any(str(t.source) == TicketSource.FORM.value for t in in_chat)
+
+
+def _still_open(tickets: List[Ticket]) -> List[Ticket]:
+    return [t for t in tickets if str(t.status) in OPEN_TICKET_STATUSES]
+
+
 class TicketTools(Toolkit):
     """Native ticket tools for the customer-facing chat agent — the AI-first
-    replacement for JiraTools. One native ticket per session: a second
+    replacement for JiraTools. In a session with one ticket, a second
     create_ticket call appends the new details as an activity instead of
-    opening a duplicate. In a new session, a customer with unresolved tickets
-    gets another only once the AI says the issue is a different one.
+    opening a duplicate. A session with several or with one the visitor sent as
+    a form (it may be about something else), and a new session of a customer
+    with unresolved tickets, get another only once the AI says the issue is a
+    different one.
     """
 
     def __init__(self, agent_id: str, org_id: str, session_id: str):
@@ -134,7 +145,7 @@ class TicketTools(Toolkit):
                 they gave it. Used to correlate them in the support systems.
             customer_name (str, optional): The customer's registered name.
             same_issue_as (str, optional): Only when check_existing_ticket lists
-                the customer's open_tickets: the ticket number (like "TKT-123")
+                open_tickets: the ticket number (like "TKT-123")
                 of the one about this same issue, even if worded differently or
                 an update to it, so the details are added there. "new" if this
                 is a different issue.
@@ -172,7 +183,9 @@ class TicketTools(Toolkit):
                     # the ticket carries no customer, so the investigator has no
                     # one's records to look up or quote back into this chat.
                     email = name = None
-                existing = service.repo.get_by_session(session_uuid)
+                in_chat = service.repo.in_session(session_uuid)
+                existing = (_find_by_number(in_chat, same_issue_as) if _may_be_about_another(in_chat)
+                            else next(iter(in_chat), None))
                 if existing is not None:
                     service._add_activity(
                         existing,
@@ -193,8 +206,8 @@ class TicketTools(Toolkit):
                         ),
                     })
 
-                open_tickets = unresolved_tickets_from_other_chats(db, conversation)
-                same = _find_by_number(open_tickets, same_issue_as)
+                other_chats = unresolved_tickets_from_other_chats(db, conversation)
+                same = _find_by_number(other_chats, same_issue_as)
                 if same is not None:
                     service.continue_in_session(same, conversation, description)
                     db.commit()
@@ -209,13 +222,14 @@ class TicketTools(Toolkit):
                             f"{same.display_number}."
                         ),
                     })
+                open_tickets = _still_open(in_chat) + other_chats
                 if open_tickets and self._must_ask_which_ticket(same_issue_as):
                     return json.dumps({
                         "success": False,
                         "open_tickets": _describe(open_tickets),
                         "message": (
                             "No ticket created yet: this customer already has unresolved "
-                            "tickets from earlier conversations. Call create_ticket again "
+                            "tickets. Call create_ticket again "
                             "with same_issue_as set to the number of the one about this same "
                             f'issue, or to "{NEW_ISSUE}" if this is a different issue.'
                         ),
@@ -292,7 +306,8 @@ class TicketTools(Toolkit):
     def get_ticket_status(self, ticket_number: Optional[str] = None) -> str:
         """
         Get the current status of one of this customer's tickets. Without a
-        ticket number, returns the status of this conversation's ticket.
+        ticket number, returns the status of this conversation's ticket, or of
+        each when it has several.
 
         Args:
             ticket_number (str, optional): Ticket number like "TKT-123".
@@ -305,16 +320,20 @@ class TicketTools(Toolkit):
 
             with SessionLocal() as db:
                 session_uuid = UUID(str(self.session_id))
-                own = TicketRepository(db).get_by_session(session_uuid)
-                ticket = own
+                in_chat = TicketRepository(db).in_session(session_uuid)
+                if len(in_chat) > 1 and not ticket_number:
+                    for each in reversed(in_chat):
+                        self._show_ticket(each.display_number, str(each.status))
+                    return json.dumps({"exists": True, "tickets": _describe(in_chat)})
+                ticket = in_chat[0] if in_chat else None
                 if ticket_number:
                     digits = _ticket_digits(ticket_number)
                     conversation = SessionToAgentRepository(db).get_session(session_uuid)
                     ticket = find_own_ticket(db, conversation, int(digits)) if digits else None
                 if ticket is None or str(ticket.organization_id) != str(self.org_id):
                     return json.dumps({"exists": False, "message": "No such ticket among this customer's own."})
-                # A card only for this conversation's ticket
-                if own is not None and own.id == ticket.id:
+                # A card only for this conversation's own tickets
+                if any(own.id == ticket.id for own in in_chat):
                     self._show_ticket(ticket.display_number, str(ticket.status))
                 return json.dumps({
                     "exists": True,
@@ -336,25 +355,33 @@ class TicketTools(Toolkit):
         Returns:
             str: JSON string with "exists" and the ticket number if present;
                 otherwise "open_tickets", the customer's unresolved tickets.
+                A conversation with several, or with one sent as a form, has
+                them all in "tickets", and the unresolved ones in "open_tickets".
         """
         try:
             from app.repositories.ticket import TicketRepository
 
             with SessionLocal() as db:
                 session_uuid = UUID(str(self.session_id))
-                ticket = TicketRepository(db).get_by_session(session_uuid)
-                if ticket is None:
+                in_chat = TicketRepository(db).in_session(session_uuid)
+                if not in_chat:
                     conversation = SessionToAgentRepository(db).get_session(session_uuid)
                     open_tickets = unresolved_tickets_from_other_chats(db, conversation)
                     return json.dumps({"exists": False, "open_tickets": _describe(open_tickets)})
                 # Always this conversation's own ticket; after an overflow retry this
                 # is how a ticket made in the failed attempt still gets its card.
-                self._show_ticket(ticket.display_number, str(ticket.status))
-                return json.dumps({
+                for each in reversed(in_chat):
+                    self._show_ticket(each.display_number, str(each.status))
+                newest = in_chat[0]
+                found = {
                     "exists": True,
-                    "ticket_id": ticket.display_number,
-                    "status": str(ticket.status),
-                })
+                    "ticket_id": newest.display_number,
+                    "status": str(newest.status),
+                }
+                if _may_be_about_another(in_chat):
+                    found["tickets"] = _describe(in_chat)
+                    found["open_tickets"] = _describe(_still_open(in_chat))
+                return json.dumps(found)
         except Exception as e:
             logger.error(f"check_existing_ticket failed: {e}")
             return json.dumps({"exists": False})

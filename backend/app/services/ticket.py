@@ -15,7 +15,7 @@ limitations under the License.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -25,6 +25,7 @@ from app.core.logger import get_logger
 from app.models.chat_history import thread_speaker
 from app.models.investigation import (
     InvestigationRun,
+    InvestigationRunStatus,
     InvestigationRunType,
     InvestigationTrigger,
     ProposalStatus,
@@ -32,6 +33,7 @@ from app.models.investigation import (
 )
 from app.models.session_to_agent import SessionToAgent
 from app.models.ticket import (
+    AI_RUN_STATUSES,
     OPEN_TICKET_STATUSES,
     TICKET_STATUS_TRANSITIONS,
     ResolutionOutcome,
@@ -49,8 +51,10 @@ from app.models.ticket_settings import (
 )
 from app.repositories.chat import ChatRepository
 from app.repositories.session_to_agent import SessionToAgentRepository
+from app.services import ticket_extensions
 from app.services.delivery_failures import report_delivery_failure, report_undelivered
 from app.services.message_delivery import deliver_to_customer
+from app.services.ticket_files import LoadedFile, attach_to_chat, load_files
 from app.repositories.ticket import (
     InvestigationRepository,
     TicketActivityRepository,
@@ -71,6 +75,8 @@ DUPLICATE_SIMILARITY_THRESHOLD = 0.90
 # Denormalized mirror value on session_to_agents.integration_type for native
 # tickets (Jira sessions keep 'JIRA').
 NATIVE_INTEGRATION_TYPE = "NATIVE"
+
+ORPHANED_RUN_ERROR = "Worker restarted while run was in progress"
 
 # Trailing window for the workspace CSAT stat. Wider than the 7-day resolution
 # stats because CSAT responses are sparse.
@@ -104,12 +110,21 @@ def render_customer_template(template: str, customer_name: Optional[str], displa
     )
 
 
+def foremost_ticket(tickets: List[Ticket]) -> Optional[Ticket]:
+    """Of a chat's tickets (newest first), the one to show where only one fits:
+    the newest that is still open, else the newest."""
+    return next((t for t in tickets if str(t.status) in OPEN_TICKET_STATUSES), tickets[0] if tickets else None)
+
+
 class TicketService:
     """Ticket lifecycle. Every mutation writes a TicketActivity row — the
     activity table is the audit trail, never bypass it."""
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, origin: Optional[UUID] = None):
+        """`origin` names the outside system whose request this is, if any
+        (see app.services.ticket_extensions)."""
         self.db = db
+        self.origin = origin
         self.repo = TicketRepository(db)
         self.activity_repo = TicketActivityRepository(db)
         self.settings_repo = TicketSettingsRepository(db)
@@ -135,6 +150,7 @@ class TicketService:
         group_id: Optional[UUID] = None,
         created_by_user_id: Optional[UUID] = None,
         link_session_customer: bool = True,
+        auto_triage: bool = True,
     ) -> Tuple[Ticket, List[Tuple[Ticket, float]]]:
         """Create a ticket, link its session, mirror the legacy session
         columns, and enqueue triage. Returns (ticket, possible_duplicates).
@@ -145,7 +161,9 @@ class TicketService:
 
         link_session_customer=False keeps the session's customer off the
         ticket: a widget visitor bound to a customer by an email they only
-        typed must not hand the investigator that customer's identity."""
+        typed must not hand the investigator that customer's identity.
+
+        auto_triage=False starts no AI run by itself, whatever the settings say."""
         settings = self.settings_repo.get_or_create(organization_id)
 
         if customer_id is None and customer_email:
@@ -214,7 +232,7 @@ class TicketService:
             self.repo.link_session(ticket.id, session_record.session_id)
             self._mirror_session_columns(session_record, ticket)
 
-        if settings.auto_investigate_on_create:
+        if auto_triage and settings.auto_investigate_on_create:
             self.enqueue_run(
                 ticket,
                 run_type=InvestigationRunType.TRIAGE,
@@ -228,20 +246,16 @@ class TicketService:
         """The customer brought this ticket's issue up again in another chat: add
         what they said, and link the chat so it hears the ticket's updates."""
         self.repo.link_session(ticket.id, session.session_id)
-        self._add_activity(
+        activity = self._add_activity(
             ticket,
             TicketActivityType.CUSTOMER_REPLIED,
             actor_type=TicketActorType.AI,
             body=f"Reported again in a new conversation:\n{details}",
             metadata={"session_id": str(session.session_id)},
         )
-        if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
-            # Left as it was, the ticket would close itself with this unread
-            self.reopen(
-                ticket,
-                reason="Customer reported the issue again before confirming the resolution",
-                actor_type=TicketActorType.CUSTOMER,
-            )
+        self._customer_replied(
+            ticket, activity, "Customer reported the issue again before confirming the resolution"
+        )
         self._mirror_session_columns(session, ticket)
 
     def _mirror_session_columns(self, session_record: SessionToAgent, ticket: Ticket) -> None:
@@ -262,12 +276,19 @@ class TicketService:
             logger.error(f"Failed to mirror ticket columns onto session: {e}")
 
     def _sync_linked_sessions(self, ticket: Ticket) -> None:
+        """Bring the mirror of each chat this ticket is linked to up to date. In
+        a chat with several tickets it shows the newest open one."""
         session_repo = SessionToAgentRepository(self.db)
         for sid in self.repo.get_session_ids(ticket.id):
             record = session_repo.get_session(sid)
-            if record is not None and record.integration_type == NATIVE_INTEGRATION_TYPE:
-                record.ticket_status = str(ticket.status)
-                record.ticket_priority = str(ticket.priority)
+            if record is None or record.integration_type != NATIVE_INTEGRATION_TYPE:
+                continue
+            shown = foremost_ticket(self.repo.in_session(sid)) or ticket
+            if record.ticket_id != shown.display_number:
+                self._mirror_session_columns(record, shown)
+            else:
+                record.ticket_status = str(shown.status)
+                record.ticket_priority = str(shown.priority)
         self.db.flush()
 
     async def build_session_transcript(
@@ -286,6 +307,17 @@ class TicketService:
 
     # ---------- lifecycle ----------
 
+    def write_status(self, ticket: Ticket, new_status: str) -> None:
+        """The one place a ticket's status is assigned. Most callers want
+        transition_status, which also checks the move is legal and records it;
+        this alone is for the AI runs' own statuses, which come and go."""
+        ticket.status = new_status
+        self.changed(ticket)
+
+    def changed(self, ticket: Ticket) -> None:
+        """Announce a change to what the ticket's customer is told."""
+        ticket_extensions.notify_changed(self.db, ticket, self.origin)
+
     def transition_status(
         self,
         ticket: Ticket,
@@ -302,7 +334,6 @@ class TicketService:
         if new_status not in allowed:
             raise ValueError(f"Illegal status transition {current.value} -> {new_status.value}")
 
-        ticket.status = new_status
         now = datetime.now(timezone.utc)
         if new_status == TicketStatus.RESOLVED and ticket.resolved_at is None:
             ticket.resolved_at = now
@@ -316,6 +347,7 @@ class TicketService:
                 ticket.resolved_at = now
             if ticket.resolved_by_actor is None:
                 ticket.resolved_by_actor = "ai" if actor_type == TicketActorType.AI else "user"
+        self.write_status(ticket, new_status)
 
         self._add_activity(
             ticket,
@@ -390,7 +422,26 @@ class TicketService:
             TicketActorType.USER, TicketActorType.AI
         ) and not is_internal:
             ticket.first_response_at = datetime.now(timezone.utc)
+        if not is_internal:
+            self.changed(ticket)
         return activity
+
+    def record_customer_comment(self, ticket: Ticket, body: str) -> TicketActivity:
+        """A comment the customer made on the ticket in another system."""
+        activity = self.add_comment(
+            ticket, body, is_internal=False, actor_type=TicketActorType.CUSTOMER
+        )
+        self._customer_replied(
+            ticket, activity, "Customer commented before confirming the resolution"
+        )
+        return activity
+
+    def _customer_replied(self, ticket: Ticket, activity: TicketActivity, reopen_reason: str) -> None:
+        """The customer wrote on the ticket: say so, and reopen one waiting for
+        them to confirm. Left as it was, it would close itself with this unread."""
+        ticket_extensions.extension().customer_replied(self.db, ticket, activity)
+        if TicketStatus(str(ticket.status)) == TicketStatus.RESOLVED_PENDING_CONFIRMATION:
+            self.reopen(ticket, reason=reopen_reason, actor_type=TicketActorType.CUSTOMER)
 
     async def resolve(
         self,
@@ -419,6 +470,8 @@ class TicketService:
         if customer_message:
             ticket.customer_resolution_message = customer_message
         ticket.resolved_by_actor = "ai" if actor_type == TicketActorType.AI else "user"
+        if not already_pending:
+            ticket_extensions.extension().before_resolve(self.db, ticket, actor_type)
         self.transition_status(
             ticket,
             TicketStatus.RESOLVED_PENDING_CONFIRMATION,
@@ -452,12 +505,13 @@ class TicketService:
         actor_type: str = TicketActorType.USER,
         actor_user_id: Optional[UUID] = None,
     ) -> Ticket:
+        ticket_extensions.extension().before_reopen(self.db, ticket)
         ticket.reopened_count = (ticket.reopened_count or 0) + 1
         ticket.resolved_at = None
         ticket.closed_at = None
         ticket.confirmation_requested_at = None
         ticket.resolved_by_actor = None
-        ticket.status = TicketStatus.REOPENED
+        self.write_status(ticket, TicketStatus.REOPENED)
         self._add_activity(
             ticket,
             TicketActivityType.REOPENED,
@@ -469,6 +523,38 @@ class TicketService:
         return ticket
 
     # ---------- AI runs ----------
+
+    def release_from_run(self, ticket: Ticket, previous_status: Optional[str]) -> None:
+        """Put a ticket back where it was before an AI run took it, unless
+        someone has moved it since."""
+        if str(ticket.status) not in AI_RUN_STATUSES:
+            return
+        if not previous_status or previous_status in AI_RUN_STATUSES:
+            previous_status = TicketStatus.OPEN.value
+        self.write_status(ticket, previous_status)
+
+    def reap_orphaned_runs(self) -> int:
+        """Fail the runs a dead worker left behind (startup pass) and release
+        their tickets. Without that a crash mid-run leaves the ticket in
+        triaging/investigating with no active run, and nothing else recovers it."""
+        orphaned = self.run_repo.fail_running(ORPHANED_RUN_ERROR)
+        for run in orphaned:
+            if run.ticket is not None:
+                self.release_from_run(run.ticket, run.previous_status)
+        if orphaned:
+            self.db.commit()
+        return len(orphaned)
+
+    def cancel_run(self, ticket: Ticket) -> None:
+        """Call off the ticket's waiting or working AI run and put the ticket back
+        where it was. A run already working stops counting: what it finds no
+        longer moves the ticket."""
+        run = self.run_repo.get_active_for_ticket(ticket.id)
+        if run is None:
+            return
+        run.status = InvestigationRunStatus.CANCELLED
+        run.finished_at = datetime.now(timezone.utc)
+        self.release_from_run(ticket, run.previous_status)
 
     def _investigation_over_budget(self, ticket: Ticket) -> bool:
         """True when a metered (hosted-model) org has no message credits left.
@@ -492,6 +578,8 @@ class TicketService:
         context_note: Optional[str] = None,
         settings: Optional[OrganizationTicketSettings] = None,
     ) -> Optional[InvestigationRun]:
+        if ticket_extensions.extension().read_only_reason(self.db, ticket):
+            return None
         settings = settings or self.settings_repo.get_or_create(ticket.organization_id)
         if run_type == InvestigationRunType.INVESTIGATION:
             done = self.run_repo.count_for_ticket(ticket.id, InvestigationRunType.INVESTIGATION)
@@ -674,12 +762,24 @@ class TicketService:
     ) -> None:
         settings = settings or self.settings_repo.get_or_create(ticket.organization_id)
         template = settings.resolved_template or DEFAULT_RESOLVED_TEMPLATE
-        message = render_customer_template(
-            template, self._customer_name(ticket), ticket.display_number
+        await self.send_answer(
+            ticket, template, [ticket, *ticket_extensions.extension().resolved_with(self.db, ticket)]
         )
-        if ticket.customer_resolution_message:
-            message = f"{message}\n\n{ticket.customer_resolution_message}"
-        await self.send_customer_message(ticket, message)
+
+    async def send_answer(self, ticket: Ticket, template: str, recipients: List[Ticket]) -> None:
+        """Send this ticket's customer message and its files to the customers of
+        these tickets, each under their own name and ticket number."""
+        recipients = [r for r in recipients if self.can_notify_customer(r)]
+        if not recipients:
+            return
+        files = await load_files(ticket_extensions.extension().resolution_files(self.db, ticket))
+        for recipient in recipients:
+            message = render_customer_template(
+                template, self._customer_name(recipient), recipient.display_number
+            )
+            if ticket.customer_resolution_message:
+                message = f"{message}\n\n{ticket.customer_resolution_message}"
+            await self.send_customer_message(recipient, message, files=files)
 
     async def request_csat(self, ticket: Ticket) -> None:
         """Ask the customer to rate the ticket, reusing the widget's existing
@@ -693,7 +793,7 @@ class TicketService:
         "not requested" rather than a CSAT that will never arrive.
         """
         session_record = self._primary_session(ticket)
-        if session_record is None:
+        if session_record is None or not self._may_notify(ticket):
             return
         message = (
             f"How did we do on ticket {ticket.display_number}? "
@@ -796,17 +896,20 @@ class TicketService:
     def can_notify_customer(self, ticket: Ticket) -> bool:
         """Whether any outbound path to the customer exists: a linked
         conversation, or a customer with an email for direct sending."""
+        if not self._may_notify(ticket):
+            return False
         if self.repo.get_session_ids(ticket.id):
             return True
         return bool(ticket.customer and ticket.customer.email)
 
+    def _may_notify(self, ticket: Ticket) -> bool:
+        return ticket_extensions.extension().notifies_customer(self.db, ticket)
+
     def _scrub_for_customer(self, ticket: Ticket, message: str) -> str:
         """Redact identifiers that aren't the recipient's own before delivery."""
-        from app.services.ticket_privacy import scrub_outbound
+        from app.services.ticket_privacy import own_identifiers, scrub_outbound
 
-        customer = ticket.customer
-        owned = (customer.email, customer.phone) if customer else ()
-        scrubbed = scrub_outbound(message, owned)
+        scrubbed = scrub_outbound(message, own_identifiers(ticket.customer))
         if scrubbed != message:
             logger.warning(
                 f"Third-party identifiers redacted from an outbound message on "
@@ -815,7 +918,8 @@ class TicketService:
         return scrubbed or message
 
     async def send_customer_message(
-        self, ticket: Ticket, message: str, record_activity: bool = True
+        self, ticket: Ticket, message: str, record_activity: bool = True,
+        files: Sequence[LoadedFile] = (),
     ) -> None:
         """Deliver a ticket message to the customer: through the linked
         conversation's channel (widget socket or email/WhatsApp/... adapter)
@@ -827,10 +931,13 @@ class TicketService:
         identifiers are stripped: the investigator reads other customers'
         tickets and unscoped database rows, and at autonomy L3 its summary
         reaches the customer with no human in between."""
+        if not self._may_notify(ticket):
+            logger.info(f"Ticket {ticket.display_number}: its customer isn't messaged from here")
+            return
         message = self._scrub_for_customer(ticket, message)
         session_record = self._primary_session(ticket)
         if session_record is None:
-            await self._send_direct_email(ticket, message, record_activity)
+            await self._send_direct_email(ticket, message, record_activity, files)
             return
         channel = getattr(session_record, "channel", None) or WEB_CHANNEL
         chat_repo = ChatRepository(self.db)
@@ -846,10 +953,12 @@ class TicketService:
                 "customer_id": session_record.customer_id,
                 "attributes": {"ticket_number": ticket.display_number},
             })
+            attached = await attach_to_chat(self.db, stored, files)
             delivery = await deliver_to_customer(self.db, session_record, {
                 "message": message,
                 "type": "chat_response",
                 "session_id": str(session_record.session_id),
+                **({"attachments": attached} if attached else {}),
             }, message_id=stored.id, source=MessageSource.SYSTEM)
             if not delivery.ok:
                 await report_delivery_failure(self.db, stored.id, delivery)
@@ -882,10 +991,10 @@ class TicketService:
         if is_widget_channel(channel):
             to_email = self._deliverable_email(ticket)
             if to_email:
-                await self._email_customer_copy(ticket, message, to_email)
+                await self._email_customer_copy(ticket, message, to_email, files)
 
     async def _send_direct_email(
-        self, ticket: Ticket, message: str, record_activity: bool
+        self, ticket: Ticket, message: str, record_activity: bool, files: Sequence[LoadedFile]
     ) -> None:
         """Email fallback for tickets with no linked conversation."""
         to_email = self._deliverable_email(ticket)
@@ -894,7 +1003,7 @@ class TicketService:
                 f"Ticket {ticket.display_number}: no linked session or mailable customer email to notify"
             )
             return
-        if not await self._email_customer_copy(ticket, message, to_email):
+        if not await self._email_customer_copy(ticket, message, to_email, files):
             return
         if ticket.first_response_at is None:
             ticket.first_response_at = datetime.now(timezone.utc)
@@ -918,7 +1027,9 @@ class TicketService:
             return None
         return email
 
-    async def _email_customer_copy(self, ticket: Ticket, message: str, to_email: str) -> bool:
+    async def _email_customer_copy(
+        self, ticket: Ticket, message: str, to_email: str, files: Sequence[LoadedFile]
+    ) -> bool:
         """Email a ticket reply to a customer through the org's email channel.
         The single send point for both the widget (web) supplement and the
         no-session fallback. Returns whether the mail was sent.
@@ -934,6 +1045,7 @@ class TicketService:
             body=message,
             ticket_id=ticket.id,
             in_reply_to=self.last_customer_email_message_id(ticket),
+            files=files,
         )
 
     def last_customer_email_message_id(self, ticket: Ticket) -> Optional[str]:
@@ -967,15 +1079,9 @@ class TicketService:
                 "email_message_id": message_id,
             },
         )
-        current = TicketStatus(str(ticket.status))
-        if current == TicketStatus.RESOLVED_PENDING_CONFIRMATION and (
-            TicketStatus.REOPENED in TICKET_STATUS_TRANSITIONS.get(current, set())
-        ):
-            self.reopen(
-                ticket,
-                reason="Customer replied by email before confirming the resolution",
-                actor_type=TicketActorType.CUSTOMER,
-            )
+        self._customer_replied(
+            ticket, activity, "Customer replied by email before confirming the resolution"
+        )
         return activity
 
     def _primary_session(self, ticket: Ticket) -> Optional[SessionToAgent]:

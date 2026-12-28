@@ -194,7 +194,7 @@ export function useComposer({
     // held for the email the same way; beside a draft it goes out by itself, and
     // only when it could go now (no reply in flight, no email still to give).
     const sendAside = async (text: string) => {
-        const hasDraft = !!newMessage.value.trim() || uploadedAttachments.value.length > 0
+        const hasDraft = !!newMessage.value.trim() || uploadedAttachments.value.length > 0 || isUploading.value
         if (!hasDraft) {
             sendQuickAction(text)
             return
