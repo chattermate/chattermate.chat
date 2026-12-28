@@ -14,6 +14,8 @@ if (enterprise && !existsSync(env.enterpriseSpecDir)) {
 
 const signedInAsAdmin = { ...devices['Desktop Chrome'], storageState: storageStatePath('admin') }
 const ORG_WIDE = /\.org\.spec\.ts$/
+// Two org-wide specs at once would undo each other's settings.
+const ONE_AT_A_TIME = 1
 // Tests that need a capability the stack they run on leaves off: Redis, or a
 // single backend worker (socket.io polling isn't sticky across several).
 const unsupported = [env.redis ? null : /@redis/, env.multiWorker ? /@one-worker/ : null].filter((tag): tag is RegExp => tag !== null)
@@ -50,14 +52,15 @@ const projects: PlaywrightTestConfig['projects'] = [
     ? { name: 'setup', testDir: env.enterpriseSpecDir, testMatch: /.*\.setup\.ts/ }
     : { name: 'setup', testMatch: /.*\.setup\.ts/ },
   { name: 'chromium', dependencies: ['setup'], testIgnore: NOT_DEFAULT, grepInvert: unsupported, use: signedInAsAdmin },
-  // Specs that change org-wide settings (AI config, business hours, …). Run them in a
-  // separate invocation with --workers=1 (see package.json "test") so they never race
-  // the parallel suite, and are not skipped when an unrelated parallel test fails.
-  { name: 'org', dependencies: ['setup'], testMatch: ORG_WIDE, grepInvert: unsupported, use: signedInAsAdmin },
+  // Specs that change org-wide settings (AI config, business hours, …), one at a time
+  // however they are started. Run them in a separate invocation (see package.json "test")
+  // so they never race the parallel suite, and are not skipped when an unrelated parallel
+  // test fails; with --workers=1 when it runs both org projects, as the limit is per project.
+  { name: 'org', workers: ONE_AT_A_TIME, dependencies: ['setup'], testMatch: ORG_WIDE, grepInvert: unsupported, use: signedInAsAdmin },
   ...(enterprise
     ? [
         { name: 'enterprise', testDir: env.enterpriseSpecDir, dependencies: ['setup'], testIgnore: ORG_WIDE, grepInvert: unsupported, use: signedInAsAdmin },
-        { name: 'enterprise-org', testDir: env.enterpriseSpecDir, dependencies: ['setup'], testMatch: ORG_WIDE, grepInvert: unsupported, use: signedInAsAdmin },
+        { name: 'enterprise-org', workers: ONE_AT_A_TIME, testDir: env.enterpriseSpecDir, dependencies: ['setup'], testMatch: ORG_WIDE, grepInvert: unsupported, use: signedInAsAdmin },
       ]
     : []),
   // Widget screenshots, light and dark. Baselines live next to the specs, Linux only.
