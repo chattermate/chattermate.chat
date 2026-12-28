@@ -87,7 +87,7 @@ specs/setup/*.setup.ts      runs once per run: org, AI config, support team, sig
 2. **Web-first assertions only:** `await expect(locator).toHaveText(…)`. Never use `waitForTimeout`, and never `expect(await x.isVisible())`. Lint enforces both.
 3. **Seed through the API, assert through the UI.** Use the UI for setup only when the setup *is* the feature under test.
 4. **Every test is independent.** Fixtures give each test its own agent and widget with unique names. Never rely on another test's data or on test order.
-5. **Org-wide settings** (AI config, business hours, ticket settings) are changed only in `*.org.spec.ts`. Those run in a separate `--workers=1` invocation (`npm run test:org`).
+5. **Org-wide settings** (AI config, business hours, ticket settings) are changed only in `*.org.spec.ts`. Those run one at a time, in a separate invocation (`npm run test:org`).
 6. **Page objects don't assert,** except to wait for their own page to load. Assertions live in specs.
 7. **Wrap user-level actions in `step()`** (`src/support/step.ts`), so reports read like a story.
 8. **Tags in the title:**
