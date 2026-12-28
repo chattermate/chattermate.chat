@@ -30,6 +30,10 @@ class LeadStage(str, enum.Enum):
     CUSTOMER = "customer"
 
 
+# Longest id a business's own system may give us for a person
+EXTERNAL_ID_MAX_LENGTH = 255
+
+
 class Customer(Base):
     __tablename__ = "customers"
     __table_args__ = (
@@ -43,6 +47,10 @@ class Customer(Base):
         Index('uix_customer_phone_org', 'organization_id', 'phone', unique=True,
               postgresql_where=text('phone IS NOT NULL'),
               sqlite_where=text('phone IS NOT NULL')),
+        # The person's id in the business's own system: unique per org where set
+        Index('uix_customer_external_id_org', 'organization_id', 'external_id', unique=True,
+              postgresql_where=text('external_id IS NOT NULL'),
+              sqlite_where=text('external_id IS NOT NULL')),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -53,6 +61,10 @@ class Customer(Base):
     # Telegram share-contact) and by lead capture; uniqueness via the partial
     # index in __table_args__. Name is never an identity key.
     phone = Column(String, nullable=True)
+    # Who this is in the business's own system (POST /generate-token's
+    # `external_id`). Outranks the email, which such a person may not have. Only
+    # their server sets it, never a visitor, so it marks a signed-in person.
+    external_id = Column(String(EXTERNAL_ID_MAX_LENGTH), nullable=True)
     # Arbitrary integrator-supplied fields (e.g. student_name, center_name) passed via
     # POST /generate-token's `custom_data` and surfaced to agents in the chat inbox.
     meta_data = Column(JSON, nullable=True)
@@ -61,7 +73,7 @@ class Customer(Base):
     # did not vouch for may only edit or merge a customer its own scope created.
     conversation_key = Column(String(64), nullable=True)
     # True when the embedding app identified this person via POST /generate-token with a
-    # known identity (customer_email) — an existing/authenticated customer of the business,
+    # known identity (external_id or customer_email) — an existing/authenticated customer of the business,
     # not an organic lead the agent captured. Used to exclude them from the People/leads
     # views. Deliberately an explicit flag, NOT inferred from meta_data: meta_data can be
     # absent for an authenticated user and present for an anonymous one, and SQLAlchemy

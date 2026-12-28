@@ -122,8 +122,9 @@ async function saveName() {
 
 const customerFacts = computed(() => {
   const facts: DetailsFact[] = []
-  if (props.chat.customer.phone) facts.push({ label: 'Phone', value: props.chat.customer.phone })
-  const metaData = props.chat.customer.meta_data
+  const { external_id: externalId, phone, meta_data: metaData } = props.chat.customer
+  if (externalId) facts.push({ label: 'Customer ID', value: externalId })
+  if (phone) facts.push({ label: 'Phone', value: phone })
   if (metaData && typeof metaData === 'object') {
     for (const [key, value] of Object.entries(metaData)) {
       if (value === null || value === undefined || value === '') continue

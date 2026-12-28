@@ -127,6 +127,11 @@ def test_funnel_and_stuck_users_and_csv(client, db, test_agent, test_customer):
     assert test_customer.email in csv_response.text
     assert client.get(_url(test_agent, journey["id"], "steps", "nope", "users")).status_code == 404
 
+    test_customer.email, test_customer.external_id = "a1b2@noemail.com", "emp-0042"
+    db.commit()
+    users = client.get(_url(test_agent, journey["id"], "steps", "s1", "users")).json()
+    assert (users[0]["email"], users[0]["external_id"]) == (None, "emp-0042")
+
     timeline = client.get(f"/api/v1/people/{test_customer.id}/journeys").json()
     assert timeline[0]["journey_name"] == "First invoice" and timeline[0]["steps"][0]["reached_at"]
 

@@ -48,7 +48,7 @@ def _anon(db, org_id, email="1786455337798@noemail.com"):
 def test_form_asks_only_for_what_is_missing(email, name, expected):
     from types import SimpleNamespace
     form = build_handoff_contact_form(
-        SimpleNamespace(email=email, full_name=name), collect_email=True, collect_name=True
+        SimpleNamespace(email=email, full_name=name, external_id=None), collect_email=True, collect_name=True
     )
     assert [f["name"] for f in form["fields"]] == expected
 
@@ -56,14 +56,14 @@ def test_form_asks_only_for_what_is_missing(email, name, expected):
 def test_no_form_when_nothing_is_missing():
     from types import SimpleNamespace
     assert build_handoff_contact_form(
-        SimpleNamespace(email="real@acme.com", full_name="Arun"), True, True
+        SimpleNamespace(email="real@acme.com", full_name="Arun", external_id=None), True, True
     ) is None
 
 
 def test_no_form_when_both_toggles_are_off():
     from types import SimpleNamespace
     assert build_handoff_contact_form(
-        SimpleNamespace(email=None, full_name=None), collect_email=False, collect_name=False
+        SimpleNamespace(email=None, full_name=None, external_id=None), collect_email=False, collect_name=False
     ) is None
 
 
@@ -172,3 +172,26 @@ async def test_the_offline_form_asks_only_for_the_email(db, test_organization, t
     form = sio.emit.await_args.args[1]["form_data"]
     assert {field["name"] for field in form["fields"]} == fields
     assert form["title"] == title
+
+
+def test_someone_known_by_their_id_is_asked_for_a_name_only(db, test_organization):
+    """They may have no email, and the business knows who they are without one."""
+    customer = CustomerRepository(db).identify(organization_id=test_organization.id, external_id="42")
+
+    form = build_handoff_contact_form(customer, collect_email=True, collect_name=True)
+    assert [field["name"] for field in form["fields"]] == ["name"]
+
+    customer.full_name = "Mei Chen"
+    assert build_handoff_contact_form(customer, collect_email=True, collect_name=True) is None
+
+
+def test_an_email_typed_by_someone_known_by_their_id_is_not_their_email(db, test_organization):
+    """It could be another person's address, who would then be signed in as them."""
+    repo = CustomerRepository(db)
+    customer = repo.identify(organization_id=test_organization.id, external_id="42")
+
+    repo.update_contact(customer.id, email="someone.else@example.com", full_name="Mei Chen")
+
+    db.refresh(customer)
+    assert CustomerRepository.display_email(customer.email) is None
+    assert customer.full_name == "Mei Chen"

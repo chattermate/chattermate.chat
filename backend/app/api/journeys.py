@@ -188,7 +188,7 @@ async def stuck_users(agent_id: UUID, journey_id: UUID, step_id: str, format: st
     if format == "json":
         return users
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=["name", "email", "reached_at", "last_seen_at"], extrasaction="ignore")
+    writer = csv.DictWriter(out, fieldnames=["name", "email", "reached_at", "last_seen_at", "external_id"], extrasaction="ignore")
     writer.writeheader()
     writer.writerows(users)
     return Response(content=out.getvalue(), media_type="text/csv",

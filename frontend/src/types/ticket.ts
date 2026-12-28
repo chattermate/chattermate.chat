@@ -83,7 +83,7 @@ export interface Ticket extends TicketListItem {
   external_ref_url?: string | null
   created_by_user_id?: string | null
   assignee?: { id: string; full_name?: string | null; email?: string | null } | null
-  customer?: { id: string; full_name?: string | null; email?: string | null } | null
+  customer?: { id: string; full_name?: string | null; email?: string | null; external_id?: string | null } | null
 }
 
 export type TicketActivityType =

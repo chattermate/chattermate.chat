@@ -66,7 +66,7 @@ def _owner_keys(identifiers: Iterable[Optional[str]]) -> Set[str]:
 
 def own_identifiers(customer: Optional[Customer]) -> Tuple[Optional[str], ...]:
     """What may be told to this customer because it is theirs."""
-    return (customer.email, customer.phone) if customer else ()
+    return (customer.email, customer.phone, customer.external_id) if customer else ()
 
 
 def scrub_outbound(text: Optional[str], owner_identifiers: Iterable[Optional[str]] = ()) -> Optional[str]:

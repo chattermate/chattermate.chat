@@ -20,6 +20,7 @@ import { useRouter } from 'vue-router'
 import type { Ticket } from '@/types/ticket'
 import { formatSlaCountdown, ticketInitials } from './ticketMeta'
 import { useUsers } from '@/composables/useUsers'
+import { externalIdName } from '@/utils/customerIdentity'
 
 const props = defineProps<{
   ticket: Ticket
@@ -58,6 +59,11 @@ onMounted(() => {
 
 const sla = computed(() => formatSlaCountdown(props.ticket.sla_due_at, props.ticket.resolved_at))
 const firstResponseMet = computed(() => !!props.ticket.first_response_at)
+
+const customerLabel = computed(() => {
+  const customer = props.ticket.customer
+  return customer?.full_name || externalIdName(customer?.external_id) || 'Customer'
+})
 
 const assigneeName = computed(
   () => props.ticket.assignee?.full_name || props.ticket.assignee_name || null,
@@ -169,11 +175,12 @@ function pickAssignee(userId: string | null) {
       </template>
       <div v-else-if="ticket.customer" class="customer-row">
         <span class="customer-avatar">
-          {{ (ticket.customer.full_name || ticket.customer.email || '?')[0]?.toUpperCase() }}
+          {{ customerLabel[0].toUpperCase() }}
         </span>
         <div>
-          <div class="assignee-name">{{ ticket.customer.full_name || 'Customer' }}</div>
-          <div class="assignee-sub">{{ ticket.customer.email }}</div>
+          <div class="assignee-name">{{ customerLabel }}</div>
+          <div v-if="ticket.customer.email" class="assignee-sub">{{ ticket.customer.email }}</div>
+          <div v-if="ticket.customer.external_id" class="assignee-sub">ID {{ ticket.customer.external_id }}</div>
         </div>
       </div>
       <div v-else class="no-customer">
@@ -372,6 +379,9 @@ function pickAssignee(userId: string | null) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* An ID can be 255 characters without a space */
+.customer-row .assignee-name,
+.customer-row .assignee-sub { overflow-wrap: anywhere; }
 .change-btn {
   font-size: 11.5px;
   color: var(--accent-ink);

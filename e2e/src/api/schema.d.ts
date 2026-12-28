@@ -5546,7 +5546,7 @@ export interface paths {
          *     The token is signed with CONVERSATION_SECRET_KEY and can be verified by the widget.
          *
          *     Args:
-         *         body: GenerateTokenRequest with widget_id, customer_email, customer_name, ttl_seconds
+         *         body: GenerateTokenRequest with widget_id, external_id and/or customer_email, customer_name, ttl_seconds
          *         request: FastAPI request object (contains widget_app from API key validation)
          *         db: Database session
          *         api_key: Validated API key from Authorization header
@@ -5564,6 +5564,7 @@ export interface paths {
          *         Authorization: Bearer YOUR_API_KEY
          *         {
          *             "widget_id": "widget-123",
+         *             "external_id": "12345",
          *             "customer_email": "user@example.com",
          *             "customer_name": "John Doe",
          *             "ttl_seconds": 3600
@@ -7705,6 +7706,8 @@ export interface components {
             } | null;
             /** Phone */
             phone?: string | null;
+            /** External Id */
+            external_id?: string | null;
         };
         /**
          * CustomerNameUpdate
@@ -8538,6 +8541,8 @@ export interface components {
         GenerateTokenRequest: {
             /** Widget Id */
             widget_id: string;
+            /** External Id */
+            external_id?: string | null;
             /** Customer Email */
             customer_email?: string | null;
             /** Customer Name */
@@ -10114,6 +10119,8 @@ export interface components {
             email?: string | null;
             /** Phone */
             phone?: string | null;
+            /** External Id */
+            external_id?: string | null;
             /**
              * Identified
              * @default false
@@ -10175,6 +10182,8 @@ export interface components {
             email?: string | null;
             /** Phone */
             phone?: string | null;
+            /** External Id */
+            external_id?: string | null;
             /**
              * Is Anonymous
              * @default false
@@ -11176,6 +11185,8 @@ export interface components {
             email?: string | null;
             /** Full Name */
             full_name?: string | null;
+            /** External Id */
+            external_id?: string | null;
         };
         /** TicketDetailResponse */
         TicketDetailResponse: {

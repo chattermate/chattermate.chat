@@ -19,6 +19,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { formatDistanceToNow } from 'date-fns'
 import { journeysService } from '@/services/journeys'
 import { apiErrorMessage } from '@/utils/apiError'
+import { externalIdName } from '@/utils/customerIdentity'
 import type { Funnel, Journey, StuckUser } from '@/types/journeys'
 import { formatDuration } from './journeyModel'
 
@@ -128,7 +129,7 @@ async function downloadCsv() {
         <p v-if="!stuck.length" class="hint">Nobody is waiting on this step right now.</p>
         <ul v-else>
           <li v-for="user in stuck" :key="user.customer_id">
-            <span>{{ user.name || user.email || 'Anonymous visitor' }}</span>
+            <span>{{ user.name || user.email || externalIdName(user.external_id) || 'Anonymous visitor' }}</span>
             <span class="muted">{{ user.email }}</span>
             <span class="muted">last seen {{ formatDistanceToNow(new Date(user.last_seen_at), { addSuffix: true }) }}</span>
           </li>

@@ -24,6 +24,8 @@ export interface CustomerInfo {
   // POST /generate-token's `custom_data`.
   meta_data?: Record<string, unknown>
   phone?: string | null
+  /** Their id in the business's own system (POST /generate-token) */
+  external_id?: string | null
 }
 
 export interface Message {

@@ -59,7 +59,7 @@ class TestCustomerIdentitySection:
     def _section(self, **customer_fields):
         from app.workers.ticket_investigator import _customer_identity_section
 
-        fields = {"full_name": None, "email": None, "phone": None, "meta_data": None}
+        fields = {"full_name": None, "email": None, "phone": None, "meta_data": None, "external_id": None}
         fields.update(customer_fields)
         customer = SimpleNamespace(**fields)
         ticket = SimpleNamespace(customer=customer)
@@ -82,6 +82,11 @@ class TestCustomerIdentitySection:
     def test_placeholder_email_omitted(self):
         # Anonymous widget visitor with no real identity -> no section at all.
         assert self._section(email="1784547346351@noemail.com") is None
+
+    def test_the_businesss_own_id_is_included(self):
+        section = self._section(email="1784547346351@noemail.com", external_id="emp-0042")
+        assert "emp-0042" in section
+        assert "noemail.com" not in section
 
     def test_placeholder_email_but_real_name_keeps_name_only(self):
         section = self._section(

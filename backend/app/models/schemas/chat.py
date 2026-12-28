@@ -22,6 +22,7 @@ from enum import Enum
 from app.models.session_to_agent import SessionStatus
 from app.channels.constants import MAX_CHOICE_LENGTH, MAX_CHOICE_OPTIONS
 from app.models.chat_history import CLIENT_ID_MAX_LENGTH
+from app.models.schemas.shown_email import ShownEmail
 from app.services.file_upload_service import MAX_FILE_SIZE
 
 
@@ -40,12 +41,14 @@ class CustomerNameUpdate(BaseModel):
 
 class CustomerInfo(BaseModel):
     id: UUID
-    email: Optional[str]
+    email: ShownEmail
     full_name: Optional[str]
     # Integrator-supplied fields (e.g. student_name, center_name) set via
     # POST /generate-token's `custom_data`, shown to agents in the chat inbox.
     meta_data: Optional[Dict[str, Any]] = None
     phone: Optional[str] = None
+    # Their id in the business's own system
+    external_id: Optional[str] = None
 
 
 class AgentInfo(BaseModel):

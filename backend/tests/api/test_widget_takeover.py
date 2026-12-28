@@ -303,7 +303,7 @@ class TestPreClaimedAddress:
         claimed = CustomerRepository(db).get_by_id(_customer_of(data))
         assert claimed.email == "new.user@example.com"
 
-        signed_in = CustomerRepository(db).identify("new.user@example.com", test_organization.id)
+        signed_in = CustomerRepository(db).identify(email="new.user@example.com", organization_id=test_organization.id)
         assert signed_in.id == claimed.id and signed_in.is_authenticated
         users_chat = SessionToAgent(
             session_id=uuid4(), customer_id=signed_in.id, agent_id=test_widget.agent_id,

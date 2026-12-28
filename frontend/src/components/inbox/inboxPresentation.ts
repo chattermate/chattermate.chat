@@ -15,12 +15,13 @@ limitations under the License.
 */
 
 import type { CustomerInfo, TransferReason } from '@/types/chat'
+import { externalIdName } from '@/utils/customerIdentity'
 import { chatHandler, type HandlerCandidate } from '@/utils/chatState'
 import { WAITING_LATE_MINUTES, elapsedLabel, minutesSince } from './inboxTime'
 
 /** Who the conversation is with, by the best thing we know about them. */
 export function customerName(customer?: Partial<CustomerInfo> | null): string {
-  return customer?.full_name || customer?.email || customer?.phone || 'Visitor'
+  return customer?.full_name || customer?.email || customer?.phone || externalIdName(customer?.external_id) || 'Visitor'
 }
 
 /** A details panel row (DetailsFacts) */

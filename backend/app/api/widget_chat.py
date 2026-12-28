@@ -2129,7 +2129,7 @@ async def handle_form_submission(sid, data):
                     customer_repo = CustomerRepository(db)
                     customer = customer_repo.get_by_id(customer_id)
 
-                    if customer and CustomerRepository.is_placeholder_email(customer.email) \
+                    if customer and CustomerRepository.takes_typed_email(customer) \
                             and can_act_as(db, customer, session.get('conversation_scope')):
                         # Customer has a generated placeholder email, update it with the real one
                         try:

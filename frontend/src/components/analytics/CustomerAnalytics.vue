@@ -44,7 +44,7 @@ limitations under the License.
             <tr v-for="customer in paginatedCustomers" :key="customer.id">
               <td>
                 <div class="customer-info">
-                  <span class="customer-name">{{ customer.full_name || 'Anonymous' }}</span>
+                  <span class="customer-name">{{ customer.full_name || externalIdName(customer.external_id) || 'Anonymous' }}</span>
                   <span class="customer-email">{{ customer.email }}</span>
                 </div>
               </td>
@@ -169,7 +169,7 @@ limitations under the License.
           </div>
           <div class="modal-body">
             <div class="customer-profile">
-              <h4>{{ selectedCustomer.full_name || 'Anonymous' }}</h4>
+              <h4>{{ selectedCustomer.full_name || externalIdName(selectedCustomer.external_id) || 'Anonymous' }}</h4>
               <p class="customer-email">{{ selectedCustomer.email }}</p>
               <div class="customer-stats">
                 <div class="stat-item">
@@ -239,6 +239,7 @@ limitations under the License.
 <script setup lang="ts">
 import { ref, onMounted, watch, computed } from 'vue'
 import api from '@/services/api'
+import { externalIdName } from '@/utils/customerIdentity'
 
 interface CustomerFeedback {
   rating: number
@@ -249,7 +250,8 @@ interface CustomerFeedback {
 
 interface CustomerData {
   id: string
-  email: string
+  email: string | null
+  external_id: string | null
   full_name: string | null
   total_chats: number
   last_interaction: string
