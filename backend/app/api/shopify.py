@@ -51,9 +51,6 @@ from app.core.params import MAX_DB_INT
 router = APIRouter()
 logger = get_logger(__name__)
 
-# Define the scopes needed for your app
-SCOPES = "read_products,read_themes,write_themes,write_script_tags,read_script_tags,read_orders,read_all_orders,read_customers"
-
 
 def _require_shopify_agent_in_org(db, agent_id, org_id) -> None:
     """The agent being configured must belong to the resolved org, else 404.
