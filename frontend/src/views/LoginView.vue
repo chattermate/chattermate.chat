@@ -67,8 +67,13 @@ const {
 // The organization's own sign-in, found from the address's domain
 const {
     offer: companyOffer, leads: companyLeads, fromMemory: companyFromMemory, required: companyRequired,
-    usePassword: useCompanyPassword, remember: rememberCompany, forget: forgetCompany,
+    usePassword: useCompanyPassword, useCompany: useCompanyOffer, remember: rememberCompany, forget: forgetCompany,
 } = useCompanySignIn({ email, enabled: !embeddedOrFramed })
+// The password's error ("your organization signs in with…") is answered by going back
+const backToCompanySignIn = () => {
+    error.value = ''
+    useCompanyOffer()
+}
 const companyProviders = computed(() => (companyOffer.value ? [companyOffer.value] : []))
 const startCompanySignIn = () => {
     if (!companyOffer.value) return
@@ -403,6 +408,9 @@ const handleVerifyAndResetPassword = async () => {
                             <button v-if="!companyLeads" type="submit" class="auth-submit" :disabled="busy">
                                 <span v-if="isLoading">{{ router.currentRoute.value.query.embedded === 'true' ? 'Connecting…' : 'Signing in…' }}</span>
                                 <span v-else>Sign In</span>
+                            </button>
+                            <button v-if="companyOffer && !companyLeads" type="button" class="password-toggle is-quiet" :disabled="busy" @click="backToCompanySignIn">
+                                Use {{ companyOffer.label }} instead
                             </button>
                         </form>
                     </div>
@@ -786,7 +794,7 @@ const handleVerifyAndResetPassword = async () => {
     opacity: 0.5;
     cursor: not-allowed;
 }
-/* Company sign-in required: the password is for admins, so it stays out of the way. */
+/* The way in that few people need on a company sign-in's domain: it stays out of the way. */
 .password-toggle.is-quiet {
     padding: 6px 10px;
     font-size: 13px;

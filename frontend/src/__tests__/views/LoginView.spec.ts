@@ -948,6 +948,26 @@ describe('LoginView', () => {
       expect(wrapper.findAll('.sso-btn')).toHaveLength(0)
     })
 
+    it('goes back from the password to the company sign-in, clearing its error', async () => {
+      companySignIns.value = { 'acme.example': { ...ACME, required: true } }
+      await remountAt('/')
+      await typeAddress('ana@acme.example')
+      const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
+      expect(button('Use Microsoft instead')).toBeUndefined()
+
+      await button('Admin sign-in')!.trigger('click')
+      vi.mocked(authService.login).mockRejectedValueOnce(new Error('Your organization signs in with Microsoft.'))
+      await wrapper.find('#password').setValue('Secret123!')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.find('.auth-error').text()).toContain('signs in with Microsoft')
+
+      await button('Use Microsoft instead')!.trigger('click')
+      expect(wrapper.find('.auth-error').exists()).toBe(false)
+      expect(wrapper.find('#password').exists()).toBe(false)
+      expect(wrapper.findAll('.sso-btn').map((b) => b.text())).toEqual(['Continue with Microsoft'])
+    })
+
     it('offers no other provider with a remembered sign-in either', async () => {
       localStorage.setItem('company_sign_in', JSON.stringify({ domain: 'acme.example' }))
       await remountAt('/')

@@ -135,6 +135,11 @@ export function useCompanySignIn({ email, enabled }: CompanySignInOptions) {
     passwordChosenFor.value = domain.value
   }
 
+  /** Back from the password to the company sign-in. */
+  const useCompany = () => {
+    passwordChosenFor.value = ''
+  }
+
   /** Before sending the browser to it: lead with it on the next visit too. */
   const remember = () => {
     if (domain.value) writeRemembered({ domain: domain.value })
@@ -161,5 +166,5 @@ export function useCompanySignIn({ email, enabled }: CompanySignInOptions) {
   })
   onBeforeUnmount(() => clearTimeout(timer))
 
-  return { offer, leads, fromMemory, required, domain, usePassword, remember, forget }
+  return { offer, leads, fromMemory, required, domain, usePassword, useCompany, remember, forget }
 }
