@@ -65,6 +65,8 @@ describe('useStickToBottom', () => {
 
     it('leaves a visitor who scrolled up to read where they are', () => {
         const { wrapper, el, size, scrollToBottom } = mountLog()
+        size(2000, 800, 1200)
+        el.dispatchEvent(new Event('scroll'))
         size(2000, 800, 300)
         el.dispatchEvent(new Event('scroll'))
         resized()
@@ -74,6 +76,19 @@ describe('useStickToBottom', () => {
         size(2000, 800, 1190)
         el.dispatchEvent(new Event('scroll'))
         resized()
+        expect(scrollToBottom).toHaveBeenCalledTimes(1)
+        wrapper.unmount()
+    })
+
+    it('follows a picture that loads, also before its own scroll is reported', () => {
+        const { wrapper, el, size, scrollToBottom } = mountLog()
+        const picture = el.appendChild(document.createElement('img'))
+        size(2000, 800, 1200)
+        el.dispatchEvent(new Event('scroll'))
+        // The picture made the log longer before the browser reported a scroll
+        size(2400, 800, 1200)
+        el.dispatchEvent(new Event('scroll'))
+        picture.dispatchEvent(new Event('load'))
         expect(scrollToBottom).toHaveBeenCalledTimes(1)
         wrapper.unmount()
     })

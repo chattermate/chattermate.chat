@@ -30,7 +30,7 @@ function setUp(overrides: Record<string, unknown> = {}) {
     container.appendChild(document.createElement('iframe'))
     document.body.append(button, container)
     const state = { open: false, mounted: true, expand: true }
-    const config = { peekId: 'chattermate-peek', launcher: true, panelExpanded: false }
+    const config = { peekId: 'chattermate-peek', cardId: 'chattermate-card', launcher: true, panelExpanded: false }
     const post = vi.fn()
     const open = vi.fn(() => { state.open = true })
     const host = createPanelHost({
@@ -59,6 +59,49 @@ afterEach(() => {
     vi.unstubAllGlobals()
 })
 
+describe('a UI layer\'s card', () => {
+    const CARD = { text: 'Not sure about size?', buttons: [], onButton: vi.fn(), onClose: vi.fn() }
+    const card = () => document.getElementById('chattermate-card')
+    const up = () => !!card()?.classList.contains('show')
+
+    it('takes the place of the greeting, which doesn\'t take its', () => {
+        const { host } = setUp()
+        expect(host.greet('Hi there')).toBe(true)
+        expect(host.showCard(CARD)).toBe(true)
+        expect([shown(), up()]).toEqual([false, true])
+        expect(host.greet('Hi there')).toBe(false)
+        expect([shown(), up()]).toEqual([false, true])
+    })
+
+    it('makes way for a reply, and waits until that is read', () => {
+        const { host } = setUp()
+        host.showCard(CARD)
+        host.handleMessage({ type: 'UNREAD_PREVIEW', agentName: 'Maya', text: 'Your order shipped' })
+        expect([shown(), up()]).toEqual([true, false])
+        expect(host.showCard(CARD)).toBe(false)
+        host.toggled(true)
+        expect(host.showCard(CARD)).toBe(true)
+    })
+
+    it('has no place over an open chat, without a launcher, or once the widget is gone', () => {
+        const { host, state, config } = setUp()
+        state.open = true
+        expect(host.showCard(CARD)).toBe(false)
+        state.open = false
+        host.showCard(CARD)
+        host.toggled(true)
+        expect(up()).toBe(false)
+        host.showCard(CARD)
+        config.launcher = false
+        host.sync()
+        expect(up()).toBe(false)
+        expect(host.showCard(CARD)).toBe(false)
+        config.launcher = true
+        host.destroy()
+        expect(host.showCard(CARD)).toBe(false)
+    })
+})
+
 describe('createPanelHost', () => {
     it('scopes the panel\'s classes to the launcher and the container', () => {
         const { host, button, container, config } = setUp()
@@ -72,6 +115,24 @@ describe('createPanelHost', () => {
         expect(container.className).toBe('cm-v2')
     })
 
+    it('keeps the starting size until the frame says how tall it is, or for a moment', () => {
+        vi.useFakeTimers()
+        const { host, container } = setUp()
+        const settling = () => container.classList.contains('cm-settling')
+        host.settle()
+        expect(settling()).toBe(true)
+        host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 500 })
+        expect(settling()).toBe(false)
+        // Known already
+        host.settle()
+        expect(settling()).toBe(false)
+        host.reset()
+        host.settle()
+        vi.advanceTimersByTime(1000)
+        expect(settling()).toBe(false)
+        vi.useRealTimers()
+    })
+
     it('tells the frame its capabilities once mounted, and again on a resize only when they change', () => {
         const { host, state, post } = setUp()
         state.mounted = false
@@ -80,7 +141,7 @@ describe('createPanelHost', () => {
 
         state.mounted = true
         host.announce()
-        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false })
+        expect(post).toHaveBeenLastCalledWith({ type: 'HOST_CAPABILITIES', v: 1, expand: true, backdrop: expect.any(Boolean), navigate: true, swipe: false, contentHeight: false, sheet: false })
         host.announce(true)
         expect(post).toHaveBeenCalledTimes(1)
         state.expand = false
@@ -89,6 +150,21 @@ describe('createPanelHost', () => {
         // A mounting frame is always told, changed or not.
         host.announce()
         expect(post).toHaveBeenCalledTimes(3)
+    })
+
+    it("sizes the window to the panel's content, until another frame starts", () => {
+        const { host, container } = setUp({ canFitContent: () => true })
+        const height = () => container.style.getPropertyValue('--cm-content-height')
+        expect(host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470.4 })).toBe(true)
+        expect(height()).toBe('470px')
+        for (const odd of ['900px;color:red', Infinity, -5, null]) {
+            host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+            host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: odd })
+            expect(height()).toBe('')
+        }
+        host.handleMessage({ type: 'WIDGET_CONTENT_HEIGHT', height: 470 })
+        host.reset()
+        expect(height()).toBe('')
     })
 
     it('opens a same-site link from an answer in the page, and nothing else', () => {

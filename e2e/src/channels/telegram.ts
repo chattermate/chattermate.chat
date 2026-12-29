@@ -67,6 +67,14 @@ export class TelegramBot {
     if (!response.ok()) throw new Error(`Telegram webhook → ${response.status()}: ${await response.text()}`)
   }
 
+  /** The pictures the bot sent into `chatId`, by address. */
+  async photosTo(chatId: number): Promise<string[]> {
+    const calls = await this.externals.calls('telegram', 'sendPhoto', { contains: `/bot${this.token}/` })
+    return calls
+      .filter((c) => c.status === 200 && String((c.body as SendPhotoBody).chat_id) === String(chatId))
+      .map((c) => (c.body as SendPhotoBody).photo)
+  }
+
   /** The bot's edits to messages it sent into `chatId`, oldest first. */
   async editsIn(chatId: number): Promise<TelegramEdit[]> {
     const calls = await this.externals.calls('telegram', 'editMessageText', { contains: `/bot${this.token}/` })
@@ -83,6 +91,12 @@ export class TelegramBot {
       .filter((c) => c.status === 200 && String((c.body as SendMessageBody).chat_id) === String(chatId))
       .map((c) => ({ ...(c.body as SendMessageBody), message_id: (c.response as { result: { message_id: number } }).result.message_id }))
   }
+}
+
+/** A sendPhoto call: the picture's address, which Telegram fetches itself. */
+interface SendPhotoBody {
+  chat_id: number | string
+  photo: string
 }
 
 /** An editMessageText call: the bot changed a message it sent. */
@@ -124,6 +138,11 @@ export class TelegramChat {
   /** Every message the bot has sent into this chat, oldest first. */
   async replies(): Promise<string[]> {
     return (await this.bot.messagesTo(this.chatId)).map((m) => m.text)
+  }
+
+  /** The address of every picture the bot has sent into this chat. */
+  async photos(): Promise<string[]> {
+    return this.bot.photosTo(this.chatId)
   }
 
   /** The buttons under the bot's latest message that has any. */

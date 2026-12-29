@@ -113,6 +113,11 @@ export class AgentsPage {
     return this.page.getByRole('textbox', { name: 'Teammate joined message text' })
   }
 
+  /** Under Transfer Groups: who gets the chats while no chosen group can. */
+  get handoverFallback(): Locator {
+    return this.page.getByRole('status').filter({ hasText: 'Chats go to everyone who can answer them' })
+  }
+
   /** Whether that message is sent at all (every plan). */
   get handoverMessageSwitch(): Locator {
     return this.page.getByRole('checkbox', { name: 'Teammate joined message', exact: true })

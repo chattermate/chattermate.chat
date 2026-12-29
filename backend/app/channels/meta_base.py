@@ -160,7 +160,8 @@ async def graph_post(path: str, access_token: str, payload: dict,
             if response.status_code < 500:
                 return SendResult(ok=False, error=_graph_error(response),
                                   auth_failed=_is_auth_error(response),
-                                  error_code=_graph_error_code(response))
+                                  error_code=_graph_error_number(response, "code"),
+                                  error_subcode=_graph_error_number(response, "error_subcode"))
             last_error = _graph_error(response)
         except Exception as e:
             last_error = str(e)
@@ -483,10 +484,11 @@ def _is_auth_error(response: httpx.Response) -> bool:
         return False
 
 
-def _graph_error_code(response: httpx.Response) -> Optional[int]:
+def _graph_error_number(response: httpx.Response, field: str) -> Optional[int]:
+    """A number from the Graph error body: its `code` or `error_subcode`."""
     try:
-        code = response.json().get("error", {}).get("code")
-        return int(code) if code is not None else None
+        number = response.json().get("error", {}).get(field)
+        return int(number) if number is not None else None
     except Exception:
         return None
 

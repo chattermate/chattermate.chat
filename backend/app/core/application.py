@@ -17,6 +17,7 @@ limitations under the License.
 from fastapi import FastAPI
 from app.core.error_handlers import install_error_handlers
 from app.core.logger import get_logger
+from app.core.request_log import install_request_log_filter
 
 logger = get_logger(__name__)
 
@@ -29,6 +30,9 @@ app = FastAPI(
 
 # 5xx bodies must not carry our own error text; see error_handlers.
 install_error_handlers(app)
+
+# Request lines must not carry tokens, emails or searches; see request_log.
+install_request_log_filter()
 
 def initialize_cors_listener():
     """

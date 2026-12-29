@@ -22,6 +22,8 @@ import type { HumanAgent } from '../types/widget'
 import { resolveOrbStyle } from '../utils/orb'
 import { shouldShowAiDisclaimer } from '../utils/aiDisclaimer'
 import { livePresence, presenceLine } from '../utils/widgetPresence'
+import { MAX_CHAT_FILES, acceptChatFiles } from '../utils/chatFiles'
+import { addedFileKinds } from '../webclient/visitor-files'
 import { resolveWidgetUploadUrl } from '../webclient/widget-env'
 import { themeCssVars } from '../webclient/widget-theme'
 import { PANEL_COPY, PANEL_PRESENCE_TEXT } from '../webclient/copy'
@@ -52,10 +54,6 @@ const THEME_CLASS_MAP: Record<string, string> = {
     SUNRISE: 'theme-sunrise',
 }
 
-// File upload limits for the attach control.
-const MAX_FILES = 3
-const ACCEPT_TYPES = 'image/*,.pdf,.doc,.docx,.txt,.csv,.xlsx,.xls'
-
 /**
  * What the widget looks like and says, derived from the customization and the
  * conversation: theme, avatar, header presence, the on-open intro, footers and
@@ -84,7 +82,6 @@ export function useWidgetPresentation({
 
     // Pinned current behaviour (odd): nothing ever sets this, so the upload
     // spinner never shows.
-    const isUploading = ref(false)
 
     // A human agent has claimed the conversation, so replies no longer come from the AI.
     const isHandedOverToHuman = computed(() => !!humanAgent.value?.human_agent_name)
@@ -106,7 +103,7 @@ export function useWidgetPresentation({
     // 2. Chat has been handed over to a human agent (no need to wait for agent message)
     // 3. Haven't reached max file limit
     const canUploadMore = computed(() =>
-        allowAttachments.value && isHandedOverToHuman.value && uploadedAttachments.value.length < MAX_FILES
+        allowAttachments.value && isHandedOverToHuman.value && uploadedAttachments.value.length < MAX_CHAT_FILES
     )
 
     // Use the generated aurora orb when the user explicitly picked "orb", or as the Aurora
@@ -171,9 +168,8 @@ export function useWidgetPresentation({
 
     return {
         humanAgentPhotoUrl,
-        isUploading,
-        maxFiles: MAX_FILES,
-        acceptTypes: ACCEPT_TYPES,
+        maxFiles: MAX_CHAT_FILES,
+        acceptTypes: acceptChatFiles(addedFileKinds()),
         isHandedOverToHuman,
         presence,
         helpCenterUrl,

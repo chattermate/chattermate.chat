@@ -14,12 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import '@/__tests__/blobBytes'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { ChatDetail } from '@/types/chat'
 
-const chatService = vi.hoisted(() => ({ sendReply: vi.fn(), closeChat: vi.fn() }))
+const chatService = vi.hoisted(() => ({ sendReply: vi.fn(), closeChat: vi.fn(), holdReplyFile: vi.fn(), dropReplyFile: vi.fn() }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const socket = vi.hoisted(() => ({
   emit: vi.fn(), on: vi.fn(), off: vi.fn(), onReconnect: vi.fn(), offReconnect: vi.fn(),
@@ -30,7 +31,6 @@ vi.mock('@/services/socket', () => ({ socketService: socket }))
 vi.mock('@/services/user', () => ({ userService: { getUserId: () => 'me', getCurrentUser: () => null } }))
 vi.mock('vue-sonner', () => ({ toast }))
 vi.mock('@/composables/useOrgInboxRoom', () => ({ useOrgInboxRoom: () => {} }))
-vi.mock('@/components/common/FileUpload.vue', () => ({ default: {} }))
 
 import { useConversationChat } from '@/composables/useConversationChat'
 import { useConversationFiles } from '@/composables/useConversationFiles'
@@ -115,29 +115,72 @@ describe('the composer sends a reply over the API, not the socket (#614)', () =>
 })
 
 describe('a reply with files', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    URL.createObjectURL = vi.fn(() => 'blob:1')
+    URL.revokeObjectURL = vi.fn()
+  })
+
+  const pdf = () => new File(['%PDF-1.7'], 'invoice.pdf', { type: 'application/pdf' })
+  const recording = () => new File(['REC1'], 'call.rec', { type: 'application/x-recording' })
+  const KINDS = [{ category: 'recordings', types: { '.rec': 'application/x-recording' }, max_bytes: 1024 }]
+  const setupFiles = (sendReply = vi.fn().mockResolvedValue(true), canSend = true) => {
+    const newMessage = ref('Here you go')
+    return { sendReply, newMessage, ...useConversationFiles(newMessage, ref(canSend), sendReply, () => 's-1', () => KINDS) }
+  }
 
   it('sends the files with it, shows them meanwhile and empties the composer', async () => {
-    const sendReply = vi.fn().mockResolvedValue(true)
-    const newMessage = ref('Here you go')
-    const files = useConversationFiles(newMessage, ref(true), sendReply)
-    const pdf = { content: 'aGk=', filename: 'invoice.pdf', content_type: 'application/pdf', size: 2 }
-    files.handleFilesUploaded([pdf])
+    const files = setupFiles()
+    await files.addFiles([pdf()])
 
     expect(await files.handleSendMessageWithAttachments()).toBe(true)
 
-    expect(sendReply).toHaveBeenCalledWith({
+    expect(files.sendReply).toHaveBeenCalledWith({
       text: 'Here you go',
-      files: [pdf],
-      previews: [{ id: -1, filename: 'invoice.pdf', file_url: '', content_type: 'application/pdf', file_size: 2 }],
+      files: [{ content: btoa('%PDF-1.7'), filename: 'invoice.pdf', content_type: 'application/pdf', size: 8 }],
+      previews: [{ id: -1, filename: 'invoice.pdf', file_url: '', content_type: 'application/pdf', file_size: 8 }],
     })
-    expect(newMessage.value).toBe('')
-    expect(files.uploadedFiles.value).toEqual([])
+    expect(files.newMessage.value).toBe('')
+    expect(files.stagedFiles.value).toEqual([])
+  })
+
+  it('uploads a file too large for the reply first, and sends its id once it is there', async () => {
+    let arrive!: (id: number) => void
+    chatService.holdReplyFile.mockReturnValue(new Promise((resolve) => { arrive = resolve }))
+    const files = setupFiles()
+    await files.addFiles([recording()])
+    await vi.waitFor(() => expect(chatService.holdReplyFile).toHaveBeenCalled())
+    expect(chatService.holdReplyFile.mock.calls[0][0]).toBe('s-1')
+    expect(await files.handleSendMessageWithAttachments()).toBe(false)
+    expect(files.sendReply).not.toHaveBeenCalled()
+
+    arrive(7)
+    await vi.waitFor(() => expect(files.uploading.value).toBe(false))
+    expect(await files.handleSendMessageWithAttachments()).toBe(true)
+    expect(files.sendReply.mock.calls[0][0].files).toEqual([
+      { upload_id: 7, filename: 'call.rec', content_type: 'application/x-recording', size: 4 }])
+  })
+
+  it("says why a file wasn't taken, in the server's words", async () => {
+    chatService.holdReplyFile.mockRejectedValue({ response: { data: { detail: 'That file is off for this agent.' } } })
+    const files = setupFiles()
+    await files.addFiles([recording()])
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('That file is off for this agent.'))
+    expect(files.stagedFiles.value).toEqual([])
+  })
+
+  it('says what can be sent, and how large', async () => {
+    const files = setupFiles()
+    await files.addFiles([new File(['x'], 'run.exe')])
+    expect(toast.error).toHaveBeenLastCalledWith(
+      "run.exe can't be sent. Use an image, a PDF, an Office file or a text file. REC files work too.")
+    await files.addFiles([new File(['x'.repeat(2048)], 'long.rec')])
+    expect(toast.error).toHaveBeenLastCalledWith(expect.stringContaining('long.rec is too large. The limit is'))
   })
 
   it('sends nothing when there is nothing to send', async () => {
     const sendReply = vi.fn()
-    const files = useConversationFiles(ref('  '), ref(true), sendReply)
+    const files = useConversationFiles(ref('  '), ref(true), sendReply, () => 's-1', () => KINDS)
 
     expect(await files.handleSendMessageWithAttachments()).toBe(false)
     expect(sendReply).not.toHaveBeenCalled()

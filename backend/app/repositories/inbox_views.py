@@ -202,7 +202,7 @@ def _like_pattern(term: str) -> str:
 
 
 def search_clause(term: str, text_matches: Collection[UUID] = ()) -> ColumnElement:
-    """Customer name, email, phone, or a value the site passed about them
+    """Customer name, email, phone, external id, or a value the site passed about them
     (custom_data: an order number, an account id) containing `term`, or one of
     `text_matches`: conversations whose messages or title contain it.
 
@@ -215,6 +215,7 @@ def search_clause(term: str, text_matches: Collection[UUID] = ()) -> ColumnEleme
         Customer.full_name.ilike(pattern, escape='\\'),
         Customer.email.ilike(pattern, escape='\\'),
         Customer.phone.ilike(pattern, escape='\\'),
+        Customer.external_id.ilike(pattern, escape='\\'),
         cast(Customer.meta_data, String).ilike(pattern, escape='\\'),
     ]
     if text_matches:

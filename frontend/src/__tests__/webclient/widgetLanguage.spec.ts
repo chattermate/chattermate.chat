@@ -19,13 +19,12 @@ import { compileCopy, fill } from '@/webclient/copy-format'
 import { ENGLISH_PANEL_COPY, PANEL_COPY, PANEL_PRESENCE_TEXT, PREVIEW_SAMPLE_COPY } from '@/webclient/copy'
 import { ENGLISH_SERVER_TEXT, matchServerText, type ServerTextCopy } from '@/webclient/server-text'
 import {
-    applyWidgetLanguage, formatLocale, loaderCopy, readPack, registerLayerLanguage, serverError, serverText, widgetLanguage,
+    applyWidgetLanguage, cardLanguages, formatLocale, loaderCopy, readPack, registerLayerLanguage, serverError, serverText, widgetLanguage,
 } from '@/webclient/widget-language'
 import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from '@/webclient/loader/loaderCopy.js'
 import { relativeTime } from '@/webclient/panel/history-groups'
 import { describeOutcome } from '@/webclient/actions/receipts'
 import { validateFormField } from '@/webclient/forms/validation'
-import { cardLanguages } from '@/composables/useWidgetSocket'
 
 const french = (copy: Record<string, unknown> = {}) => ({
     code: 'fr',

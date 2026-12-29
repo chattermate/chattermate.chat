@@ -14,12 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
 from app.models.knowledge import Knowledge, SourceType
-from typing import List, Optional
+from typing import Dict, Iterable, List, Optional
 from sqlalchemy import func
 from sqlalchemy.sql import text
 import logging
@@ -28,6 +29,9 @@ from app.models.knowledge_to_agent import KnowledgeToAgent
 from app.models.knowledge_queue import KnowledgeQueue, QueueStatus
 
 logger = logging.getLogger(__name__)
+
+# How many of an agent's sources are returned when the caller doesn't say
+DEFAULT_AGENT_KNOWLEDGE_LIMIT = 100
 
 
 class KnowledgeRepository:
@@ -40,7 +44,7 @@ class KnowledgeRepository:
             .filter(Knowledge.id == knowledge_id)\
             .first()
 
-    def get_by_agent(self, agent_id: UUID, skip: int = 0, limit: int = 100):
+    def get_by_agent(self, agent_id: UUID, skip: int = 0, limit: int = DEFAULT_AGENT_KNOWLEDGE_LIMIT):
         """Get paginated knowledge items for an agent"""
         
         query = (self.db.query(Knowledge)
@@ -56,6 +60,38 @@ class KnowledgeRepository:
         result = query.all()
 
         return result
+
+    def get_by_agents(
+        self, agent_ids: Iterable[UUID], limit: int = DEFAULT_AGENT_KNOWLEDGE_LIMIT
+    ) -> Dict[UUID, List[Knowledge]]:
+        """The first `limit` knowledge items of each agent, as get_by_agent
+        returns them, in one query. An agent with none is left out."""
+        agent_ids = list(agent_ids)
+        if not agent_ids:
+            return {}
+
+        position = func.row_number().over(
+            partition_by=KnowledgeToAgent.agent_id,
+            order_by=KnowledgeToAgent.knowledge_id,
+        )
+        links = (self.db.query(
+                    KnowledgeToAgent.agent_id,
+                    KnowledgeToAgent.knowledge_id,
+                    position.label("position"))
+                .filter(KnowledgeToAgent.agent_id.in_(agent_ids))
+                .subquery())
+        # distinct: nothing stops a source being linked to an agent twice
+        rows = (self.db.query(links.c.agent_id, Knowledge)
+                .join(Knowledge, Knowledge.id == links.c.knowledge_id)
+                .filter(links.c.position <= limit)
+                .distinct()
+                .order_by(Knowledge.id)
+                .all())
+
+        by_agent = defaultdict(list)
+        for agent_id, knowledge in rows:
+            by_agent[agent_id].append(knowledge)
+        return dict(by_agent)
 
     def count_by_agent(self, agent_id: UUID) -> int:
         """Get total count of knowledge items for an agent"""

@@ -145,3 +145,13 @@ export const loaderCopy = (): Record<string, string> => ({ ...loaderWords })
 /** The locale for dates and numbers: the widget's language, else the browser's. */
 export const formatLocale = (): string | undefined =>
     (widgetLanguage.code === ENGLISH ? undefined : widgetLanguage.locale)
+
+/** The browser's preferred languages, at most five, most preferred first. */
+export const browserLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] =>
+    (nav.languages?.length ? [...nav.languages] : [nav.language]).filter(Boolean).slice(0, 5)
+
+/** The languages status cards are written in: the widget's own first, when it has one. */
+export const cardLanguages = (nav: Pick<Navigator, 'languages' | 'language'> = navigator): string[] => {
+    const own = formatLocale()
+    return (own ? [own, ...browserLanguages(nav)] : browserLanguages(nav)).slice(0, 5)
+}

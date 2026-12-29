@@ -48,11 +48,11 @@ async def test_the_history_rows_do_not_take_the_connection_back(db, test_organiz
 
     # A team to hand over to (its members are looked up, not part of this check)
     agent = SimpleNamespace(id=test_agent.id, name="Tom", display_name="Tom", groups=[SimpleNamespace(id="g-1")],
-                            jira_enabled=False, organization=None)
+                            jira_enabled=False, organization=None,
+                            organization_id=test_organization.id)
     with patch("app.agents.transfer_agent.TransferResponseAgent", FakeTransferAgent), \
-         patch("app.agents.transfer_agent.GroupRepository") as groups, \
+         patch("app.agents.transfer_agent.handover_people", return_value=[]), \
          patch("app.agents.transfer_agent.CustomerRepository") as customers:
-        groups.return_value.get_group_with_users.return_value = SimpleNamespace(users=[])
         customers.return_value.get_customer_email.return_value = None
         response = await get_agent_availability_response(
             agent=agent, customer_id=str(test_customer.id), chat_history=history, db=db,

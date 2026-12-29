@@ -92,3 +92,24 @@ def test_rejects_disallowed_format():
 def test_empty_rejected():
     with pytest.raises(HTTPException):
         sanitize_image(b"", allowed_content_types=RASTER, max_bytes=2_000_000, max_dim=4000)
+
+
+def test_a_turned_phone_photo_is_stored_upright():
+    exif = Image.Exif()
+    exif[0x0112] = 6  # shown turned a quarter clockwise
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 20)).save(buffer, "JPEG", exif=exif)
+    clean, content_type, _ = sanitize_image(
+        buffer.getvalue(), allowed_content_types=RASTER, max_bytes=2_000_000, max_dim=4000)
+    stored = Image.open(io.BytesIO(clean))
+    assert stored.size == (20, 40) and not stored.getexif() and content_type == "image/jpeg"
+
+
+def test_a_multi_picture_jpeg_is_a_jpeg():
+    buffer = io.BytesIO()
+    pictures = [Image.new("RGB", (40, 20), c) for c in ("red", "blue")]
+    pictures[0].save(buffer, "MPO", save_all=True, append_images=pictures[1:])
+    clean, content_type, extension = sanitize_image(
+        buffer.getvalue(), allowed_content_types=RASTER, max_bytes=2_000_000, max_dim=4000)
+    assert (content_type, extension) == ("image/jpeg", ".jpg")
+    assert Image.open(io.BytesIO(clean)).format == "JPEG"

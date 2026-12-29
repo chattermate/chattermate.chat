@@ -19,6 +19,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.channels.constants import WIDGET_CHANNELS
 from app.models.chat_history import ChatHistory
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.services.message_delivery import DeliveryResult
@@ -261,12 +262,15 @@ class TestCustomerEmailPath:
         assert ticket.first_response_at is not None
 
     @pytest.mark.asyncio
-    async def test_web_session_reply_is_also_emailed(
-        self, service, db, test_organization, test_session
+    @pytest.mark.parametrize("channel", sorted(WIDGET_CHANNELS))
+    async def test_widget_session_reply_is_also_emailed(
+        self, service, db, test_organization, test_session, channel
     ):
-        """A widget (web) reply is emitted over the socket to the browser tab
+        """A widget reply is emitted over the socket to the browser tab
         only; when the customer has a real inbox it must also be emailed so a
         ticket update reaches them after they've closed the chat."""
+        test_session.channel = channel
+        db.commit()
         ticket = make_ticket(
             service, db, test_organization, session_id=test_session.session_id
         )

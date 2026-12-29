@@ -28,10 +28,12 @@ import pytest
 from app.models.channels import ChannelAccount, ChannelConversation
 from app.models.chat_history import ChatHistory
 from app.models.customer import Customer
+from app.models.investigation import InvestigationRun
 from app.models.organization import Organization
 from app.models.session_to_agent import SessionStatus, SessionToAgent
-from app.models.ticket import Ticket, TicketSession, TicketStatus
+from app.models.ticket import Ticket, TicketSession, TicketSource, TicketStatus
 from app.models.ticket_activity import TicketActivity, TicketActivityType
+from app.repositories.ticket import TicketSettingsRepository
 from app.services.reply_ui import TICKET_EVENT, TurnEvents
 from app.services.ticket import TicketService
 from app.tools.ticket_toolkit import NEW_ISSUE, TicketTools
@@ -484,3 +486,57 @@ class TestChannels:
         person = world.customer(key=None)
         world.report(self._channel_chat(world, person, "whatsapp", "447700900000"))
         assert world.open_tickets(world.chat(person, key=None)) == []
+
+
+class TestSeveralInOneChat:
+    """A visitor can send a form in a chat that already has a ticket."""
+
+    @pytest.fixture
+    def chat(self, world):
+        return world.chat(world.customer())
+
+    def _form(self, world, chat, title):
+        ticket, _ = TicketService(world.db).create_ticket(
+            organization_id=world.org_id, title=title, description=title, source=TicketSource.FORM,
+            session_id=chat.session_id)
+        world.db.commit()
+        return ticket
+
+    def _check(self, world, chat):
+        return json.loads(world.tools(chat).check_existing_ticket())
+
+    def test_after_a_form_the_ai_says_which_issue_it_is(self, world, chat):
+        sent = self._form(world, chat, "Won't print")
+        assert [t["ticket_id"] for t in self._check(world, chat)["open_tickets"]] == [sent.display_number]
+        assert world.report(chat)["success"] is False
+        assert world.report(chat, same_issue_as=sent.display_number)["ticket_id"] == sent.display_number
+        assert world.report(chat, same_issue_as=NEW_ISSUE)["ticket_id"] != sent.display_number
+        assert len(world.tickets()) == 2
+
+    def test_all_are_listed_and_asked_after(self, world, chat):
+        first, second = self._form(world, chat, "Won't print"), self._form(world, chat, "Wrong bill")
+        world.set_status(first.display_number, TicketStatus.RESOLVED)
+        both = {first.display_number, second.display_number}
+        found = self._check(world, chat)
+        assert {t["ticket_id"] for t in found["tickets"]} == both
+        assert [t["ticket_id"] for t in found["open_tickets"]] == [second.display_number]
+        status = json.loads(world.tools(chat).get_ticket_status())
+        assert {t["ticket_id"] for t in status["tickets"]} == both
+
+    def test_the_chat_shows_the_newest_open_one(self, world, chat):
+        first, second = self._form(world, chat, "Won't print"), self._form(world, chat, "Wrong bill")
+        assert chat.ticket_id == second.display_number
+        service = TicketService(world.db)
+        service.transition_status(second, TicketStatus.IN_PROGRESS)
+        assert (chat.ticket_id, chat.ticket_status) == (second.display_number, "in_progress")
+        service.transition_status(second, TicketStatus.RESOLVED)
+        assert (chat.ticket_id, chat.ticket_status) == (first.display_number, "open")
+        service.transition_status(first, TicketStatus.CLOSED)
+        assert chat.ticket_id == second.display_number
+
+
+def test_a_form_can_be_kept_from_starting_an_ai_run(world):
+    settings = TicketSettingsRepository(world.db).get_or_create(world.org_id)
+    settings.auto_investigate_on_create = True
+    ticket, _ = TicketService(world.db).create_ticket(organization_id=world.org_id, title="x", auto_triage=False)
+    assert world.db.query(InvestigationRun).filter_by(ticket_id=ticket.id).count() == 0

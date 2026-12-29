@@ -44,7 +44,8 @@ class PeopleRepository:
         self.db = db
 
     def _is_anonymous(self, customer: Customer) -> bool:
-        return CustomerRepository.is_placeholder_email(customer.email) and not (customer.full_name or "").strip()
+        return (CustomerRepository.is_placeholder_email(customer.email) and not customer.external_id
+                and not (customer.full_name or "").strip())
 
     def _captured_contact_map(self, customer_ids) -> dict:
         """customer_id -> {'email':.., 'name':..} from qualifying lead responses.
@@ -90,8 +91,9 @@ class PeopleRepository:
 
     # A person is IDENTIFIED when something could actually reach or recognize
     # them: a real email (not the @noemail.com widget placeholder, not a
-    # synthesized {id}@{channel}.channel address), a phone, or a qualifying
-    # lead capture. Deliberately NOT name — name is never an identity key.
+    # synthesized {id}@{channel}.channel address), a phone, an id from the
+    # business's own system, or a qualifying lead capture. Deliberately NOT name —
+    # name is never an identity key.
     # The SQL restatement of CustomerRepository.is_placeholder_email — the one
     # copy that cannot be avoided, since this runs in the database. Its three
     # clauses mirror that function's three: empty, @noemail.com, .channel.
@@ -100,16 +102,16 @@ class PeopleRepository:
                        Customer.email.notilike("%.channel"))
 
     def _identified(self, qualified_cid):
-        return or_(self._REAL_EMAIL, Customer.phone.isnot(None),
+        return or_(self._REAL_EMAIL, Customer.phone.isnot(None), Customer.external_id.isnot(None),
                    qualified_cid.isnot(None))
 
     @staticmethod
     def _search_clauses(search: str):
-        """Name/email substring match, plus phone when the term looks like a
+        """Name/email/external id substring match, plus phone when the term looks like a
         number — matching on digits so "+91 12345" and "9112345" both hit."""
         term = search.strip()
         like = f"%{term}%"
-        clauses = [Customer.full_name.ilike(like), Customer.email.ilike(like)]
+        clauses = [Customer.full_name.ilike(like), Customer.email.ilike(like), Customer.external_id.ilike(like)]
         digits = re.sub(r"[\s\-().]", "", term)
         if re.fullmatch(r"\+?\d{3,}", digits):
             clauses.append(Customer.phone.like(f"%{digits.lstrip('+')}%"))
@@ -211,6 +213,7 @@ class PeopleRepository:
                 "name": name,
                 "email": email,
                 "phone": customer.phone,
+                "external_id": customer.external_id,
                 "is_anonymous": anon,
                 "lead_stage": customer.lead_stage,
                 "qualified": qcid is not None,
@@ -308,6 +311,7 @@ class PeopleRepository:
             "name": name,
             "email": email,
             "phone": customer.phone,
+            "external_id": customer.external_id,
             "identified": self.is_identified(customer, qualified),
             "is_anonymous": anon,
             "lead_stage": customer.lead_stage,
@@ -368,7 +372,7 @@ class PeopleRepository:
         unavoidable SQL restatement, and a third hand-rolled copy here is how
         the three quietly drift apart."""
         real_email = not CustomerRepository.is_placeholder_email(customer.email)
-        return bool(real_email or customer.phone or qualified)
+        return bool(real_email or customer.phone or customer.external_id or qualified)
 
     def _has_qualified_capture(self, customer_id: UUID) -> bool:
         return self.db.query(

@@ -27,6 +27,7 @@ import { onMounted, onUnmounted, ref, computed } from 'vue';
 import { agentService } from '@/services/agent'
 import { permissionChecks } from '@/utils/permissions'
 import AgentDetail from './AgentDetail.vue'
+import AgentChannelBadges from './AgentChannelBadges.vue'
 import CreateAgentModal from './CreateAgentModal.vue'
 import DeleteAgentModal from './DeleteAgentModal.vue'
 import { apiErrorMessage } from '@/utils/apiError'
@@ -51,6 +52,7 @@ const showCreateModal = ref(false)
 const showUpgradeModal = ref(false)
 const widgetLoadingMap = ref<Record<string, boolean>>({})
 const widgetMap = ref<Record<string, Widget | null>>({})
+const agentChannels = ref<Record<string, string[]>>({})
 const searchQuery = ref('')
 
 // Per-card kebab menu
@@ -175,7 +177,7 @@ const handleUpgrade = () => { window.location.href = '/settings/subscription' }
 
 const refreshAgents = async () => {
     agents.value = agentStorage.getAgents()
-    await loadWidgetsForAgents()
+    await Promise.all([loadWidgetsForAgents(), loadAgentChannels()])
 }
 
 const loadWidgetsForAgents = async () => {
@@ -188,6 +190,14 @@ const loadWidgetsForAgents = async () => {
         })
     } catch (error) {
         console.error('Failed to load widgets:', error)
+    }
+}
+
+const loadAgentChannels = async () => {
+    try {
+        agentChannels.value = await agentService.getAgentChannels()
+    } catch (error) {
+        console.error('Failed to load the agents\' channels:', error)
     }
 }
 
@@ -481,7 +491,7 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
                             <span class="status-dot"></span>
                             {{ agent.is_active ? 'Online' : 'Offline' }}
                         </span>
-                        <span class="badge-integration">Web</span>
+                        <AgentChannelBadges :channels="agentChannels[agent.id]" />
                         <!-- It answers only from linked sources: with none, only general answers -->
                         <span v-if="!agent.knowledge?.length" class="badge-no-kb" title="This agent has no knowledge linked, so it can only give general answers">
                             No knowledge
@@ -940,7 +950,6 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
 }
 
 .badge-status,
-.badge-integration,
 .badge-no-kb,
 .badge-workflow {
     display: inline-flex;
@@ -981,12 +990,6 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
 @keyframes pulse-online {
     0%, 100% { box-shadow: 0 0 5px rgba(95,227,214,.5); }
     50% { box-shadow: 0 0 10px rgba(95,227,214,.8); }
-}
-
-.badge-integration {
-    background: var(--o07);
-    border: 1px solid var(--o12);
-    color: var(--muted);
 }
 
 .badge-workflow {

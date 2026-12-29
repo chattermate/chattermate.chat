@@ -96,6 +96,9 @@ class InvestigationRun(Base):
     status = Column(String, nullable=False, default=InvestigationRunStatus.PENDING)
     trigger = Column(String, nullable=False, default=InvestigationTrigger.AUTO_ON_CREATE)
     requested_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # The ticket's status when the run took it, so a worker that restarts
+    # mid-run can put it back.
+    previous_status = Column(String(40), nullable=True)
     # Free-text context for the run, e.g. the human's rejection reason feeding
     # a refined investigation.
     context_note = Column(Text, nullable=True)

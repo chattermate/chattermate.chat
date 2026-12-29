@@ -22,7 +22,7 @@ import time
 from copy import deepcopy
 from datetime import datetime
 from dataclasses import dataclass, field
-from typing import Dict, List, Tuple, Optional, Callable
+from typing import Any, Dict, List, Tuple, Optional, Callable
 from urllib.parse import urljoin, urlparse, urldefrag, urlunparse
 from app.knowledge.crawler_identity import CRAWLER_USER_AGENT
 from app.knowledge.url_safety import BlockedHostError, safe_stream
@@ -51,6 +51,7 @@ from app.knowledge.domains import registrable_domain
 from app.knowledge.failure_advice import FailureCause, SourceUnreadable
 from app.knowledge.login_wall import is_auth_path, looks_like_login_wall
 from app.knowledge.main_content import select_main_node
+from app.services.rich_media import MEDIA_META_KEY, keep_page_embeds, page_media
 
 # Initialize logger for this module
 logger = get_logger(__name__)
@@ -159,7 +160,7 @@ class EnhancedWebsiteReader(WebsiteReader):
     _wrong_certificate_hosts: Dict[str, bool] = field(default_factory=dict, repr=False)
     # Each page's title and description, read before cleaning strips <head>,
     # for the widget's link cards. Keyed by URL: pages are read on many threads.
-    _page_meta: Dict[str, Dict[str, str]] = field(default_factory=dict, repr=False)
+    _page_meta: Dict[str, Dict[str, Any]] = field(default_factory=dict, repr=False)
     # Set by the knowledge base for the source being read: no new pages are
     # fetched once it passes (see app/knowledge/deadline.py).
     deadline: Optional[Deadline] = None
@@ -482,6 +483,28 @@ class EnhancedWebsiteReader(WebsiteReader):
         if meta:
             self._page_meta[page_url] = meta
 
+    def _remember_page_media(self, page_url: Optional[str], node: Tag, base_url: Optional[str], title: str) -> None:
+        """Keep the pictures and videos an answer from this page may show."""
+        if not page_url:
+            return
+        media = page_media(node, base_url or page_url, title)
+        if media:
+            self._page_meta.setdefault(page_url, {})[MEDIA_META_KEY] = media
+
+    def _remember_rendered_media(self, page_url: str, rendered: Optional[BeautifulSoup], base_url: Optional[str]) -> None:
+        """The same for a page whose text came from the browser: the HTML as served
+        often has no pictures yet. Works on a copy, as the page's links are still
+        to be read from its menus."""
+        if rendered is None:
+            return
+        page = deepcopy(rendered)
+        title = self._page_title(page)
+        keep_page_embeds(page)
+        self._clean_soup(page)
+        main_node = select_main_node(page, min_chars=self.min_content_length)
+        if main_node is not None:
+            self._remember_page_media(page_url, main_node, base_url, title)
+
     def _extract_main_content(self, soup: BeautifulSoup, base_url: Optional[str] = None,
                               page_url: Optional[str] = None) -> str:
         """
@@ -505,6 +528,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         self._remember_page_meta(page_url, page_title, soup)
 
         # Remove undesirable elements first
+        keep_page_embeds(soup)
         self._clean_soup(soup)
 
         main_node = select_main_node(soup, min_chars=self.min_content_length)
@@ -520,6 +544,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         content = self._get_clean_text(main_node, include_links=True, base_url=base_url)
         if len(content) >= self.min_content_length:
             content = self._prepend_title(page_title, content)
+            self._remember_page_media(page_url, main_node, base_url, page_title)
             logger.info(f"✓ Content extracted from <{main_node.name}> ({len(content)} chars)")
             return content
         logger.debug(f"  Main content node too short: {len(content)} chars")
@@ -834,7 +859,7 @@ class EnhancedWebsiteReader(WebsiteReader):
         last_cause = None
         browser_can_help = True
         is_javascript_heavy = False
-        soup = None
+        links: List[str] = []
         # What this page's relative links resolve against: where it was really
         # served from, once that is known
         link_base = current_url
@@ -864,6 +889,7 @@ class EnhancedWebsiteReader(WebsiteReader):
                 soup = BeautifulSoup(html, 'html.parser')
                 served_soup = soup
                 link_base = self._link_base(page.url, soup, scope, current_url)
+                links = self._links_to_follow(soup, link_base, scope, current_depth)
 
                 logger.info(f"HTML length: {len(html)} characters")
                 
@@ -935,18 +961,21 @@ class EnhancedWebsiteReader(WebsiteReader):
                         logger.info(f"🔄 Using Crawl4AI for JavaScript rendering: {current_url}")
                         # Note: fetch_with_browser returns (content, soup, screenshot)
                         crawl4ai_content, crawl4ai_soup, _ = crawl4ai.fetch_with_browser(current_url, take_screenshot=False)
+                        rendered_links = self._links_to_follow(crawl4ai_soup, link_base, scope, current_depth)
 
                         if crawl4ai_content and len(crawl4ai_content) >= self.min_content_length:
                             logger.info(f"✓ Crawl4AI extracted {len(crawl4ai_content)} chars (vs {len(content) if content else 0} from BeautifulSoup)")
                             content = crawl4ai_content
-                            soup = crawl4ai_soup if crawl4ai_soup else soup
+                            if crawl4ai_soup:
+                                soup, links = crawl4ai_soup, rendered_links
+                            self._remember_rendered_media(current_url, crawl4ai_soup, link_base)
                         elif crawl4ai_soup:
                             # Try to extract from crawl4ai soup
                             crawl4ai_extracted = self._extract_main_content(crawl4ai_soup, link_base, current_url)
                             if crawl4ai_extracted and len(crawl4ai_extracted) >= self.min_content_length:
                                 logger.info(f"✓ Extracted {len(crawl4ai_extracted)} chars from Crawl4AI HTML")
                                 content = crawl4ai_extracted
-                                soup = crawl4ai_soup
+                                soup, links = crawl4ai_soup, rendered_links
                             else:
                                 logger.warning(f"Crawl4AI didn't improve content extraction, keeping BeautifulSoup result")
                         else:
@@ -1004,17 +1033,20 @@ class EnhancedWebsiteReader(WebsiteReader):
                             # Note: fetch_with_browser returns (content, soup, screenshot)
                             # We don't need screenshot for backend crawling, so ignore it
                             crawl4ai_content, crawl4ai_soup, _ = crawl4ai.fetch_with_browser(current_url, take_screenshot=False)
-                            
+                            rendered_links = self._links_to_follow(crawl4ai_soup, link_base, scope, current_depth)
+
                             if crawl4ai_content and len(crawl4ai_content) >= self.min_content_length:
                                 logger.info(f"✓ Crawl4AI successfully extracted {len(crawl4ai_content)} chars")
                                 content = crawl4ai_content
-                                soup = crawl4ai_soup if crawl4ai_soup else soup
+                                if crawl4ai_soup:
+                                    links = rendered_links
+                                self._remember_rendered_media(current_url, crawl4ai_soup, link_base)
                             elif crawl4ai_soup:
                                 # Try to extract from crawl4ai soup
                                 content = self._extract_main_content(crawl4ai_soup, link_base, current_url)
                                 if content and len(content) >= self.min_content_length:
                                     logger.info(f"✓ Extracted {len(content)} chars from Crawl4AI HTML")
-                                    soup = crawl4ai_soup
+                                    links = rendered_links
                                 else:
                                     logger.error(f"Crawl4AI extraction also failed for {current_url}")
                             else:
@@ -1035,14 +1067,8 @@ class EnhancedWebsiteReader(WebsiteReader):
                 self._successful_crawls += 1
                 logger.info(f"✓ Successfully extracted {len(content)} chars from {current_url}")
                 
-                # Extract new links if not at max depth
-                if current_depth < self.max_depth:
-                    links = self._extract_links(soup, link_base, scope)
-                    
-                    next_depth = current_depth + 1
-                    new_links = [(link, next_depth) for link in links 
-                                if link not in self._visited]
-                    
+                new_links = self._not_visited(links, current_depth)
+
             except NotAPage as e:
                 # A download the page linked to (an installer, an archive): not
                 # content, and not the site failing. Never worth the browser.
@@ -1134,19 +1160,13 @@ class EnhancedWebsiteReader(WebsiteReader):
                     # We don't need screenshot for backend crawling, so ignore it
                     crawl4ai_content, crawl4ai_soup, _ = crawl4ai.fetch_with_browser(current_url, take_screenshot=False)
                     link_base = self._link_base(current_url, crawl4ai_soup, scope, current_url)
-                    
+                    rendered_links = self._links_to_follow(crawl4ai_soup, link_base, scope, current_depth)
+
                     if crawl4ai_content and len(crawl4ai_content) >= self.min_content_length:
                         logger.info(f"✓ Crawl4AI successfully bypassed error and extracted {len(crawl4ai_content)} chars")
                         content = crawl4ai_content
-                        soup = crawl4ai_soup if crawl4ai_soup else soup
-                        
-                        # Extract links if we got content
-                        if current_depth < self.max_depth and soup:
-                            links = self._extract_links(soup, link_base, scope)
-                            next_depth = current_depth + 1
-                            new_links = [(link, next_depth) for link in links 
-                                        if link not in self._visited]
-                        
+                        new_links = self._not_visited(rendered_links if crawl4ai_soup else links, current_depth)
+
                         self._successful_crawls += 1
                         page_end_time = time.time()
                         page_duration = page_end_time - page_start_time
@@ -1157,15 +1177,8 @@ class EnhancedWebsiteReader(WebsiteReader):
                         content = self._extract_main_content(crawl4ai_soup, link_base, current_url)
                         if content and len(content) >= self.min_content_length:
                             logger.info(f"✓ Extracted {len(content)} chars from Crawl4AI HTML")
-                            soup = crawl4ai_soup
-                            
-                            # Extract links
-                            if current_depth < self.max_depth:
-                                links = self._extract_links(soup, link_base, scope)
-                                next_depth = current_depth + 1
-                                new_links = [(link, next_depth) for link in links 
-                                            if link not in self._visited]
-                            
+                            new_links = self._not_visited(rendered_links, current_depth)
+
                             self._successful_crawls += 1
                             page_end_time = time.time()
                             page_duration = page_end_time - page_start_time
@@ -1309,6 +1322,20 @@ class EnhancedWebsiteReader(WebsiteReader):
 
         return crawler_result
 
+    def _links_to_follow(self, soup: Optional[BeautifulSoup], base_url: str, scope: CrawlScope,
+                         depth: int) -> List[str]:
+        """The page's links, unless it is as deep as the crawl goes.
+
+        Call it before _extract_main_content, which strips menus and sidebars from
+        the same soup: on many sites the menu is the only way to the other pages."""
+        if soup is None or depth >= self.max_depth:
+            return []
+        return self._extract_links(soup, base_url, scope)
+
+    def _not_visited(self, links: List[str], depth: int) -> List[Tuple[str, int]]:
+        """The links still to read, each with its depth in the crawl."""
+        return [(link, depth + 1) for link in links if link not in self._visited]
+
     def _extract_links(
         self, soup: BeautifulSoup, base_url: str, scope: Optional[CrawlScope] = None
     ) -> List[str]:
@@ -1339,9 +1366,10 @@ class EnhancedWebsiteReader(WebsiteReader):
             if not is_crawlable_url(href_str):
                 continue
 
-            full_url = urljoin(base_url, href_str)
-
-            if not isinstance(full_url, str):
+            try:
+                full_url = urljoin(base_url, href_str)
+            except ValueError:
+                # A leftover template link ("http://[your-site]/x"): skip it, not the page
                 continue
 
             # Skip query-string URLs before canonicalizing (kept for simplicity).

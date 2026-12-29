@@ -17,7 +17,8 @@ limitations under the License.
 import pytest
 
 from app.channels.send_failures import (
-    MESSAGE, NUMBER, advice_for_failure, code_from, meta_text, plain_failure,
+    CONVERSATION_ROUTING_URL, MESSAGE, NUMBER, advice_for_failure, code_from, meta_text, most_specific_code,
+    plain_failure,
 )
 
 
@@ -112,3 +113,35 @@ def test_refused_credentials_on_any_channel_say_reconnect(reason, code):
     advice = advice_for_failure(reason, code, auth_failed=True)
     assert advice.scope == NUMBER and "Reconnect" in advice.fix
     assert advice.reason == "This channel stopped accepting ChatterMate's access."
+
+
+# Meta's own words come in the Page's language: only the subcode tells these apart
+@pytest.mark.parametrize("code, subcode, words", [
+    (10, 2018300, "Another app"),
+    (100, 2534037, "Another app"),
+    (10, 2018278, "24 hours"),
+    (10, 2018065, "24 hours"),
+    (10, 2534022, "24 hours"),
+    (10, 2018108, "isn't available on Messenger"),
+])
+def test_messenger_subcodes_say_which_problem_it_was(code, subcode, words):
+    advice = advice_for_failure("(#10) لم يتم إرسال الرسالة", most_specific_code(code, subcode))
+    assert words in advice.reason and advice.scope == MESSAGE
+    assert "Reconnect" not in advice.fix
+    assert advice.code == str(subcode)
+
+
+def test_a_chat_another_app_has_points_at_the_page_settings():
+    advice = advice_for_failure("(#10) refused", "2018300")
+    assert "default app" in advice.fix
+    assert (advice.action_label, advice.action_url) == ("Open Page settings", CONVERSATION_ROUTING_URL)
+    assert advice.help_url == ""  # the WhatsApp guide would not help
+
+
+@pytest.mark.parametrize("code, subcode, kept", [
+    (190, 463, "190"),       # a subcode we have no advice for: the code explains it
+    (10, None, "10"),
+    (None, None, None),
+])
+def test_other_subcodes_leave_the_code_in_place(code, subcode, kept):
+    assert most_specific_code(code, subcode) == kept

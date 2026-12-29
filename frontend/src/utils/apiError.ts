@@ -28,11 +28,15 @@ export function apiErrorMessage(error: any, fallback: string): string {
   const data = error?.response?.data
   const detail = data?.detail
   if (typeof detail === 'string' && detail) return detail
+  // An error the page can tell apart by its code carries its sentence beside it
+  if (typeof detail?.message === 'string' && detail.message) return detail.message
   if (Array.isArray(detail)) {
     const msg = (detail as ValidationDetail[]).find((d) => typeof d?.msg === 'string')?.msg
     // Pydantic prefixes a validator's own message with "Value error, "
     if (msg) return msg.replace(/^Value error, /, '')
   }
+  // { code, message }: a refusal the page may act on
+  if (typeof detail?.message === 'string' && detail.message) return detail.message
   if (typeof data?.message === 'string' && data.message) return data.message
   return fallback
 }

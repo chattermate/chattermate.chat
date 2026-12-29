@@ -115,7 +115,7 @@ export interface ChatMessage {
   message_type?: string
 }
 
-export type ChatStyle = 'CHATBOT' | 'ASK_ANYTHING' | 'GLASS' | 'TERMINAL' | 'PLAYFUL' | 'CALM_MINT' | 'AURORA' | 'SUNRISE'
+export type ChatStyle = 'CHATBOT' | 'ASK_ANYTHING' | 'GLASS' | 'TERMINAL' | 'PLAYFUL' | 'CALM_MINT' | 'AURORA' | 'SUNRISE' | 'POSTCARD'
 export type WidgetPosition = 'FLOATING' | 'FIXED'
 
 export interface AgentCustomization {

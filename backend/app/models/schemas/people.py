@@ -27,6 +27,7 @@ class PersonListItem(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    external_id: Optional[str] = None
     is_anonymous: bool = False
     lead_stage: LeadStage
     qualified: bool = False
@@ -74,8 +75,10 @@ class PersonDetail(BaseModel):
     name: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
+    # Their id in the business's own system, from POST /generate-token
+    external_id: Optional[str] = None
     # True when something can reach/recognize this person (real email, phone,
-    # or a qualifying capture). Gates Mark-as-customer and outbound actions.
+    # external id or a qualifying capture). Gates Mark-as-customer and outbound actions.
     identified: bool = False
     is_anonymous: bool = False
     lead_stage: LeadStage

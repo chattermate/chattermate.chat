@@ -29,6 +29,7 @@ from app.api.widget_chat import CONVERSATION_GONE_MESSAGE
 from app.models.agent import DEFAULT_OFFLINE_MESSAGE
 from app.models.schemas.agent_customization import CustomizationCreate
 from app.services import widget_language
+from app.services.widget_language_choice import validate_choice
 from app.services.agent_close import CLOSING_MESSAGE, RATING_QUESTION
 from app.services.ai_access import AI_OFF_AWAY_NOTICE, AI_OFF_NOTICE, FORM_RECEIVED_NOTICE
 from app.services.contact_capture import HANDOFF_FORM_TEXT, OFFLINE_FORM_TEXT
@@ -51,16 +52,16 @@ def _agent(metadata=None, organization_id='org-1'):
 class TestChoice:
     @pytest.mark.parametrize('value', ['auto', 'fr', 'pt-BR', 'zh-CN', 'fil'])
     def test_takes_auto_and_language_codes(self, value):
-        assert widget_language.validate_choice(value) == value
+        assert validate_choice(value) == value
 
     @pytest.mark.parametrize('value', [None, ''])
     def test_empty_clears(self, value):
-        assert widget_language.validate_choice(value) is None
+        assert validate_choice(value) is None
 
     @pytest.mark.parametrize('value', ['French', 'FR', 'fr_FR', 'x' * 20, 3, ['fr'], 'fr-<script>'])
     def test_refuses_anything_else(self, value):
         with pytest.raises(ValueError):
-            widget_language.validate_choice(value)
+            validate_choice(value)
 
     def test_english_or_unset_or_junk_is_no_choice(self):
         assert widget_language.chosen_language(None) is None

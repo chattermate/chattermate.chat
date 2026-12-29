@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.chat_agent import ChatAgent
 from app.core.config import settings
+from app.repositories.customer import CustomerRepository
 
 GOLDEN_DIR = Path(__file__).parent / "golden_prompts"
 
@@ -37,6 +38,9 @@ GOLDEN_DIR = Path(__file__).parent / "golden_prompts"
 SWITCHES_OFF = {
     "AGENT_LINKS_DEFER_TO_INSTRUCTIONS": False,
     "AGENT_LEAD_ASK_AFTER_ANSWER": False,
+    "AGENT_LEAD_DEFERS_TO_INSTRUCTIONS": False,
+    "AGENT_OFFER_TEAM_ONLY_IF_REACHABLE": False,
+    "AGENT_ANSWER_BEFORE_HANDOVER": False,
 }
 
 
@@ -74,8 +78,8 @@ CASES = {
 
 
 def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=False,
-                shopify=False, model_type="openai", workflow=False,
-                instructions=("You are a helpful assistant",)) -> ChatAgent:
+                shopify=False, model_type="openai", workflow=False, mcp_tools=None,
+                instructions=("You are a helpful assistant",), customer=None) -> ChatAgent:
     """A ChatAgent with everything external stubbed, to read the prompt it built."""
     agent_data = Mock()
     agent_data.name = "Support"
@@ -91,7 +95,8 @@ def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=
     lead_repo.return_value.get_by_agent.return_value = lead_config if lead else None
 
     customer_repo = MagicMock()
-    customer_repo.return_value.get_by_id.return_value = None
+    customer_repo.return_value.get_by_id.return_value = customer
+    customer_repo.is_placeholder_email = CustomerRepository.is_placeholder_email
 
     storage = Mock()
     storage.get_session_state.return_value = {"status": "active"}
@@ -101,6 +106,7 @@ def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=
          patch('app.agents.chat_agent.JiraRepository') as mock_jira_repo, \
          patch('app.agents.chat_agent.AgentShopifyConfigRepository') as mock_shopify_repo, \
          patch('app.repositories.customer.CustomerRepository', customer_repo), \
+         patch('app.agents.chat_agent.trusts_identity_in_session', return_value=True), \
          patch('app.repositories.lead_capture.LeadCaptureConfigRepository', lead_repo), \
          patch('app.services.lead_capture.has_captured_lead', return_value=False), \
          patch('app.services.ticket_access.ticketing_allowed', return_value=ticketing), \
@@ -123,6 +129,7 @@ def build_agent(*, transfer=False, groups=(), lead=False, ticketing=False, jira=
             customer_id=CUSTOMER_ID,
             session_id=SESSION_ID,
             custom_system_prompt="You are the billing step of a workflow." if workflow else None,
+            mcp_tools=mcp_tools,
         )
 
 

@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import type { AddedFileKind } from '@/utils/chatFiles'
+
 export interface CustomerInfo {
   id: string
   email: string
@@ -22,6 +24,8 @@ export interface CustomerInfo {
   // POST /generate-token's `custom_data`.
   meta_data?: Record<string, unknown>
   phone?: string | null
+  /** Their id in the business's own system (POST /generate-token) */
+  external_id?: string | null
 }
 
 export interface Message {
@@ -201,4 +205,6 @@ export interface ChatDetail {
   message_edit_minutes?: number | null
   /** The team's notes, apart from `messages` (what the customer saw) */
   notes?: ConversationNote[]
+  /** Files a reply here can carry besides the usual ones */
+  file_kinds?: AddedFileKind[]
 }

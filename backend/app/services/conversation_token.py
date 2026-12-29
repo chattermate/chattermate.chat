@@ -55,6 +55,7 @@ MAX_CHAIN_SECONDS = 30 * 24 * 3600
 IDENTITY_CLAIMS = (
     "sub",
     "customer_id",
+    "external_id",
     "customer_email",
     "customer_name",
     "custom_data",
@@ -137,11 +138,24 @@ def is_identified(payload: Dict[str, Any]) -> bool:
 
     Deliberately narrower than "has a customer id": every widget visitor gets a
     customer row, including the anonymous `…@noemail.com` ones the widget
-    mints for itself. Only a token from POST /generate-token carries the email the
-    app asserted, and only that identity is worth refusing a request over - an
+    mints for itself. Only a token from POST /generate-token carries the id or email
+    the app asserted, and only that identity is worth refusing a request over - an
     anonymous token that lapses can simply be replaced, exactly as before.
     """
-    return bool(payload.get("customer_email") or payload.get("email"))
+    return bool(payload.get("external_id") or _email_claim(payload))
+
+
+def _email_claim(payload: Dict[str, Any]) -> Optional[str]:
+    return payload.get("customer_email") or payload.get("email")
+
+
+def session_owner(payload: Dict[str, Any]) -> Optional[str]:
+    """Whom a token's session is registered under, for reuse and revocation:
+    the email it names, or the customer when the app signed in someone without one."""
+    email = _email_claim(payload)
+    if email:
+        return email
+    return f"customer:{payload.get('customer_id')}" if payload.get("external_id") else None
 
 
 def new_conversation_key() -> str:
@@ -234,12 +248,12 @@ def mint(
 
     token = jwt.encode(payload, CONVERSATION_SECRET_KEY, algorithm=ALGORITHM)
 
-    # Registering the email mapping too keeps revoke_user_sessions() effective on
+    # Registering whose it is too keeps revoke_user_sessions() effective on
     # rotated tokens - without it a refresh would escape a bulk revocation.
     _store_token_in_redis(
         payload["jti"],
         ttl,
-        email=payload.get("customer_email") or payload.get("email"),
+        email=session_owner(payload),
         widget_id=payload.get("widget_id"),
     )
     return token, expires_at, ttl

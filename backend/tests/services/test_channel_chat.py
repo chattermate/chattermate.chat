@@ -1064,3 +1064,90 @@ class TestAfterTheConversationWasDeleted:
         assert db.get(Customer, session.customer_id) is not None
         assert db.query(ChannelConversation).one().customer_id == session.customer_id
         deliver.assert_awaited_once()
+
+
+class TestWhileAHandoverWaits:
+    """A chat the AI handed over keeps its answers until someone takes it."""
+
+    @pytest.fixture
+    def answering(self, db):
+        """The model, storing the customer's message as the real one does."""
+        agent = MagicMock(last_bot_message_id=None, last_ui_extras={})
+        agent.safe_cleanup_mcp_tools = AsyncMock()
+        agent.taken_by = None
+
+        async def answer(message, session_id, org_id, agent_id, customer_id, **_):
+            def store(text, kind):
+                return ChatRepository(db).create_message({
+                    "message": text, "message_type": kind, "session_id": session_id, "organization_id": org_id,
+                    "agent_id": agent_id, "customer_id": customer_id}).id
+            agent.last_user_message_id = store(message, "user")
+            agent.last_bot_message_id = store("We open at 9.", "bot")
+            if agent.taken_by:
+                db.query(SessionToAgent).one().user_id = agent.taken_by
+                db.commit()
+            return SimpleNamespace(message="We open at 9.", transfer_to_human=False, end_chat=False,
+                                   request_lead_capture=False)
+        agent.get_response = AsyncMock(side_effect=answer)
+        with patch.object(channel_chat.ChatAgent, "create_async", AsyncMock(return_value=agent)):
+            yield agent
+
+    @pytest.fixture
+    def delivered(self):
+        with patch.object(channel_chat, "deliver_to_customer",
+                          AsyncMock(return_value=DeliveryResult(ok=True))) as deliver:
+            yield deliver
+
+    @staticmethod
+    async def _hand_over(db, account, answers=True):
+        """Start a chat, then queue it for the team."""
+        await process_channel_message(account.id, make_inbound("I want a refund"))
+        session = db.query(SessionToAgent).one()
+        session.status = SessionStatus.TRANSFERRED
+        session.ai_answers_while_waiting = answers
+        db.commit()
+        return session
+
+    @pytest.mark.asyncio
+    async def test_the_ai_answers_and_the_team_is_told(self, db, routed_account, use_test_db, test_ai_config,
+                                                       mock_sio, answering, delivered):
+        await self._hand_over(db, routed_account)
+        delivered.reset_mock()
+        with patch.object(channel_chat, "notify_customer_message", AsyncMock()) as told:
+            await process_channel_message(routed_account.id, make_inbound("When do you open?"))
+
+        assert delivered.await_args.args[2]["message"] == "We open at 9."
+        told.assert_awaited_once()
+        assert told.await_args.args[2].message == "When do you open?"
+
+    @pytest.mark.asyncio
+    async def test_a_chat_the_ai_did_not_hand_over_stays_quiet(self, db, routed_account, use_test_db, test_ai_config,
+                                                               mock_sio, answering, delivered):
+        await self._hand_over(db, routed_account, answers=False)
+        delivered.reset_mock()
+        await process_channel_message(routed_account.id, make_inbound("When do you open?"))
+        delivered.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_another_agent_now_on_the_channel_does_not_answer_in_this_chat(
+            self, db, routed_account, use_test_db, test_ai_config, mock_sio, answering, delivered, test_organization):
+        await self._hand_over(db, routed_account)
+        other = AgentRepository(db).create_agent(name="Other", agent_type=AgentType.CUSTOMER_SUPPORT,
+                                                 instructions=["x"], org_id=test_organization.id)
+        AgentChannelConfigRepository(db).set_agent(routed_account.id, other.id)
+        delivered.reset_mock()
+        await process_channel_message(routed_account.id, make_inbound("When do you open?"))
+        delivered.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_a_reply_is_dropped_when_a_person_takes_the_chat(self, db, routed_account, use_test_db,
+                                                                   test_ai_config, mock_sio, answering, delivered,
+                                                                   test_user):
+        await self._hand_over(db, routed_account)
+        delivered.reset_mock()
+        answering.taken_by = test_user.id
+        await process_channel_message(routed_account.id, make_inbound("When do you open?"))
+
+        delivered.assert_not_awaited()
+        last = db.query(ChatHistory).order_by(ChatHistory.id.desc()).first()
+        assert last.message == "When do you open?"

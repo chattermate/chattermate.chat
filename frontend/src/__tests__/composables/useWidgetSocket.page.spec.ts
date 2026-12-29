@@ -57,6 +57,16 @@ describe('widget: the page goes with each message', () => {
     ])
   })
 
+  it('keeps what a message is about with it, as a restored one has it', async () => {
+    const { w } = await widget()
+    const about = { kind: 'product', handle: 'linen-shirt' }
+    await w.sendMessage('Is it see-through?', '', [], { about })
+    await w.sendMessage('And shipping?', '')
+    expect(sentChat()[0]).toMatchObject({ about })
+    expect(sentChat()[1]).not.toHaveProperty('about')
+    expect(w.messages.value.map(m => m.attributes)).toEqual([{ about }, undefined])
+  })
+
   it("leaves the page out of the dashboard's own test chat", async () => {
     const { w, session } = await widget({ sendsPage: false })
     session.setHostPageUrl('https://admin.shopify.com/store/x/apps/chattermate', 'ChatterMate')

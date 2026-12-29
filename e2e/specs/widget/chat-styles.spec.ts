@@ -56,3 +56,36 @@ for (const lost of [false, true]) {
     })
   })
 }
+
+test.describe('the Postcard style', () => {
+  const SUGGESTIONS = ['Track my order', 'Talk to a person']
+
+  test.beforeEach(async ({ agent, adminApi, llm }) => {
+    await customizeAgent(adminApi, agent.id, { chat_style: 'POSTCARD', quick_actions: SUGGESTIONS })
+    await llm.script(agent, (s) => s.otherwise().reply('It ships tomorrow.'))
+  })
+
+  test('opens short and wide, and grows for the conversation @widget', async ({ widget }) => {
+    await widget.embed()
+    await widget.open()
+    await expect(widget.suggestions.rows).toHaveText(SUGGESTIONS)
+    await widget.waitForOpenMotion()
+    const opening = await widget.windowSize()
+    expect(opening.width).toBe(520)
+    expect(opening.height).toBeLessThanOrEqual(420)
+
+    await widget.suggestions.rows.first().click()
+    await expect(widget.lastAgentMessage()).toHaveText('It ships tomorrow.', AI_REPLY)
+    expect((await widget.windowSize()).height).toBeGreaterThanOrEqual(opening.height)
+  })
+
+  test('a long conversation has one scrollbar @widget', async ({ agent, widget, llm }) => {
+    const longReply = Array.from({ length: 40 }, (_, line) => `Step ${line + 1}.`).join('\n\n')
+    await llm.script(agent, (s) => s.otherwise().reply(longReply))
+    await widget.embed()
+    await widget.open()
+    await widget.send('How do I set it up?')
+    await expect(widget.lastAgentMessage()).toContainText('Step 40.', AI_REPLY)
+    await expect.poll(() => widget.onlyMessagesScroll()).toBe(true)
+  })
+})

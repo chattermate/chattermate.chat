@@ -19,18 +19,22 @@ limitations under the License.
 import { computed } from 'vue'
 import { renderMarkdown } from '../../markdown'
 import AttachmentList from './AttachmentList.vue'
+import { uiLayer, type MessageAbout } from '../../ui-layer'
 import type { WidgetMessage } from '../../../types/widget'
 
 const props = defineProps<{ message: WidgetMessage; index: number }>()
 
 const text = computed(() => props.message.message || '')
 const files = computed(() => props.message.attachments ?? [])
+// The product the visitor picked before asking, when a chat UI layer draws it
+const about = computed(() => (uiLayer.aboutTag ? props.message.attributes?.about as MessageAbout | undefined : undefined))
 // A files-only message has no text bubble.
 const showBubble = computed(() => !!text.value || files.value.length === 0)
 </script>
 
 <template>
     <div class="message user-message cm-user">
+        <component :is="uiLayer.aboutTag" v-if="about" :about="about" />
         <div v-if="showBubble" class="message-bubble" v-html="renderMarkdown(text)"></div>
         <AttachmentList v-if="files.length" class="cm-user__files" :attachments="files" />
     </div>

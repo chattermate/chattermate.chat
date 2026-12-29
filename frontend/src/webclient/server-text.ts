@@ -16,9 +16,9 @@ limitations under the License.
 
 /**
  * The fixed English texts the server sends the widget: notices in the thread, the
- * contact form's defaults, default suggestions and error banners. The server keeps
- * writing English (the team reads the same conversation in the inbox); the widget
- * shows a language pack's words for the ones it knows, by their English text.
+ * contact form's defaults, default suggestions and error banners. The widget shows a
+ * language pack's words for the ones it knows, by their English text. A notice the
+ * server already wrote in the customer's language is shown as it came.
  *
  * Each must match the server's text exactly, `{name}` standing for a value
  * (backend/tests/test_widget_server_text.py checks the two stay in step).

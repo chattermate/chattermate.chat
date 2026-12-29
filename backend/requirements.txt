@@ -74,7 +74,8 @@ aiofiles
 
 # help-center article rendering: FAQ answers are authored/stored as Markdown and
 # rendered to sanitized HTML on the public page (markdown -> nh3 allowlist clean).
-markdown
+# Pinned: versions draw odd text differently, and 3.10 takes many seconds on some.
+markdown==3.11.5
 nh3
 # help-center article import: crawled help pages are converted HTML -> Markdown
 # (subclassed converter re-hosts images and absolutizes links inline).
@@ -95,6 +96,9 @@ groq
 
 # Embeddings run on fastembed (ONNX); no torch/transformers stack is installed.
 fastembed==0.7.3
+
+# Which language a customer writes in (a 4 MB model, run here)
+py3langid==0.4.0
 
 # Shopify API
 ShopifyAPI

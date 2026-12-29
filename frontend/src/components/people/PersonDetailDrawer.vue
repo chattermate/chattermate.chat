@@ -23,6 +23,7 @@ import PersonJourneys from './PersonJourneys.vue'
 import NewWhatsAppConversation from '@/components/conversations/NewWhatsAppConversation.vue'
 import type { PersonDetail } from '@/types/people'
 import { permissionChecks } from '@/utils/permissions'
+import { personName } from '@/utils/customerIdentity'
 
 const PROVIDER_LABELS: Record<string, string> = { hubspot: 'HubSpot', pipedrive: 'Pipedrive' }
 const providerLabel = (p: string) => PROVIDER_LABELS[p] || p
@@ -167,7 +168,7 @@ onMounted(() => { load(); loadWhatsAppAccounts(); loadCrm() })
     <aside class="pdd">
       <div class="pdd-head">
         <div class="pdd-head-main" v-if="person">
-          <div class="pdd-name">{{ person.name || (person.is_anonymous ? 'Anonymous visitor' : (person.email || '—')) }}</div>
+          <div class="pdd-name">{{ personName(person) }}</div>
           <div class="pdd-email">
             {{ person.is_anonymous ? 'anonymous' : (person.email || '') }}
             <span v-if="person.phone" class="pdd-phone">{{ person.phone }}</span>
@@ -266,6 +267,7 @@ onMounted(() => { load(); loadWhatsAppAccounts(); loadCrm() })
           </div>
         </div>
         <div v-else class="pdd-attrs">
+          <div v-if="person.external_id" class="pdd-attr"><span class="pdd-attr-k">Customer ID</span><span class="pdd-attr-v">{{ person.external_id }}</span></div>
           <div class="pdd-attr"><span class="pdd-attr-k">Phone</span><span class="pdd-attr-v">{{ person.phone || '—' }}</span></div>
         </div>
 

@@ -18,6 +18,8 @@ import { nextTick, onScopeDispose, ref, watch, type WatchSource } from 'vue'
 
 /** How close to the end still counts as "at the bottom", in px. */
 export const STICKY_THRESHOLD = 32
+/** Kept free above a message that is shown from its start, in px. */
+const START_GAP = 12
 
 /** Whether a scroll box shows its last pixels (within the threshold). */
 export const isAtBottom = (el: HTMLElement, threshold = STICKY_THRESHOLD): boolean =>
@@ -41,8 +43,11 @@ const cancelFrame = (id: number) => {
  * the typing indicator, a confirm card...). Content that grows by itself (an image
  * loading, a card unfolding, the composer growing) is caught by a ResizeObserver
  * on the scroll box and its content, where the browser has one.
+ *
+ * `readFrom` names an element at the end whose start must stay in view, when there
+ * is one: following it stops there instead of at its last pixel.
  */
-export function useStickyScroll(followers: WatchSource<unknown>[]) {
+export function useStickyScroll(followers: WatchSource<unknown>[], readFrom?: () => Element | null) {
     // Bound to the scroll box in the view (ref="scroller") and to the element
     // wrapping everything inside it (ref="content").
     const scroller = ref<HTMLElement | null>(null)
@@ -63,7 +68,15 @@ export function useStickyScroll(followers: WatchSource<unknown>[]) {
 
     const pinNow = () => {
         const el = scroller.value
-        if (el) scrollTo(el, el.scrollHeight)
+        if (!el) return
+        const start = readFrom?.()
+        if (!start) {
+            scrollTo(el, el.scrollHeight)
+            return
+        }
+        const startTop = el.scrollTop + start.getBoundingClientRect().top - el.getBoundingClientRect().top
+        // Never back up: the visitor may have read on into it
+        scrollTo(el, Math.max(el.scrollTop, startTop - START_GAP))
     }
 
     /**
@@ -110,8 +123,8 @@ export function useStickyScroll(followers: WatchSource<unknown>[]) {
     const restore = () => {
         const el = scroller.value
         if (!el || remembered === null) return
+        scrollTo(el, remembered)
         if (pinned.value) pinNow()
-        else scrollTo(el, remembered)
         remembered = null
     }
 

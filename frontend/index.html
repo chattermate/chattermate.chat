@@ -44,6 +44,10 @@
   <!-- Wordmark font: one instance (opsz 18, width 85, weight 800) subset to the word itself, ~1.5 KB. -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@18,85,800&text=ChatterMate&display=swap">
   <title>ChatterMate</title>
+  <!-- The service worker saves this page together with its response headers, so
+       a header changed on the server (Permissions-Policy, CSP) reaches returning
+       users only once this file changes too. Raise the number to do that. -->
+  <meta name="dashboard-shell" content="2">
   <meta name="shopify-api-key" content="<%= VITE_SHOPIFY_API_KEY %>" />
   <!-- Shopify App Bridge, and the Polaris web components the Shopify views use.
        Only loaded inside the Shopify admin (host/shop query params present);

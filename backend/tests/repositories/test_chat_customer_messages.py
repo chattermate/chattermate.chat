@@ -56,6 +56,13 @@ def test_only_what_the_customer_wrote_in_this_conversation(db, test_organization
     assert messages == ["order 1001", "a@b.co"]
 
 
+def test_latest_keeps_the_newest_in_the_order_they_were_written(db, test_organization_id, test_agent, customer):
+    session_id = conversation(db, test_organization_id, test_agent.id, customer.id,
+                              ("user", "first"), ("user", "second"), ("bot", "ok"), ("user", "third"))
+
+    assert ChatRepository(db).get_customer_messages(session_id, latest=2) == ["second", "third"]
+
+
 def test_an_empty_conversation_has_no_messages(db):
     assert ChatRepository(db).get_customer_messages(uuid4()) == []
 

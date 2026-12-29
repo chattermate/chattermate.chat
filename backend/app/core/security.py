@@ -308,10 +308,10 @@ def revoke_user_sessions(email: str) -> bool:
                 # NOTE: When creating or deleting widget-specific session keys elsewhere,
                 # be sure to add/remove the key from the widget_keys_set for this user.
                 
-                logger.info(f"Revoked {len(jti_set)} sessions for user: {email}")
+                logger.info(f"Revoked {len(jti_set)} sessions of a widget user")
                 return True
             else:
-                logger.info(f"No active sessions found for user: {email}")
+                logger.info("No active sessions found for a widget user")
                 return True
     except Exception as e:
         logger.error(f"Failed to revoke user sessions: {str(e)}")
@@ -346,10 +346,10 @@ def revoke_user_sessions_by_widget(email: str, widget_id: str) -> bool:
                 # Delete the widget-specific mapping
                 redis_client.delete(f"user_sessions:{email}:widget:{widget_id}")
                 
-                logger.info(f"Revoked {len(jti_set)} sessions for user: {email} in widget: {widget_id}")
+                logger.info(f"Revoked {len(jti_set)} sessions of a user in widget: {widget_id}")
                 return True
             else:
-                logger.info(f"No active sessions found for user: {email} in widget: {widget_id}")
+                logger.info(f"No active sessions found for a user in widget: {widget_id}")
                 return True
     except Exception as e:
         logger.error(f"Failed to revoke user sessions by widget: {str(e)}")
@@ -416,7 +416,7 @@ def get_existing_valid_token_jti(email: str, widget_id: str, customer_id: str) -
             jti_str = jti.decode() if isinstance(jti, bytes) else jti
             # Check if the token still exists in Redis (not revoked)
             if redis_client.exists(f"token:{jti_str}") > 0:
-                logger.info(f"Found existing valid token for {email} in widget {widget_id}, reusing it")
+                logger.info(f"Found an existing valid token in widget {widget_id}, reusing it")
                 return jti_str
         
         logger.debug(f"Active sessions found for {email} in widget {widget_id}, but none are valid in Redis")

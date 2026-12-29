@@ -16,6 +16,7 @@ limitations under the License.
 
 import enum
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import UUID
@@ -42,10 +43,14 @@ class TicketActivityType(_ValueStrEnum):
     CUSTOMER_NOTIFIED = "customer_notified"
     CUSTOMER_REPLIED = "customer_replied"
     CUSTOMER_LINKED = "customer_linked"
+    CUSTOMER_EMAIL_GIVEN = "customer_email_given"
     CSAT_REQUESTED = "csat_requested"
     CSAT_RECEIVED = "csat_received"
     REOPENED = "reopened"
     JIRA_ESCALATED = "jira_escalated"
+    DETAILS_CHANGED = "details_changed"
+    SOLUTION_SENT = "solution_sent"
+    MERGED = "merged"
 
 
 class TicketActorType(_ValueStrEnum):
@@ -79,7 +84,9 @@ class TicketActivity(Base):
     # Structured context: {"from": "open", "to": "investigating"},
     # {"run_id": ...}, {"channel": "web"}, ...
     activity_metadata = Column(JSON, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    # Its own time, not the transaction's: the feed is ordered by it, and one
+    # transaction often adds several.
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now())
 
     ticket = relationship("Ticket", back_populates="activities")
     actor_user = relationship("User")

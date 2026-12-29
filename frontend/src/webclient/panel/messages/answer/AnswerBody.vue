@@ -18,17 +18,21 @@ limitations under the License.
 /**
  * An answer's text: sanitized HTML with its links decorated (answer-links.ts).
  * aria-busy while it is still being revealed, so screen readers read it once. A
- * click on a same-site link asks the embedding page to open it (NAVIGATE).
+ * click on a same-site link asks the embedding page to open it (NAVIGATE). In a
+ * left-to-right widget an answer in Arabic, say, still reads right to left.
  */
-import { inject, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { WIDGET_PREVIEW } from '../../controller'
 import { postToHost } from '../../../host-bridge'
 import { sameSiteTarget } from '../../../answer-links'
+import { widgetLanguage } from '../../../widget-language'
 
 defineProps<{ html: string; busy: boolean }>()
 
 const preview = inject(WIDGET_PREVIEW, false)
 const root = ref<HTMLElement | null>(null)
+// Right to left already: an answer opening with a brand's name mustn't turn it round
+const direction = computed(() => (widgetLanguage.dir === 'rtl' ? undefined : 'auto'))
 
 const onClick = (event: MouseEvent) => {
     const url = sameSiteTarget(event)
@@ -44,5 +48,5 @@ defineExpose({ text })
 </script>
 
 <template>
-    <div ref="root" class="message-bubble cm-answer__body" :aria-busy="busy" @click="onClick" v-html="html"></div>
+    <div ref="root" class="message-bubble cm-answer__body" :dir="direction" :aria-busy="busy" @click="onClick" v-html="html"></div>
 </template>

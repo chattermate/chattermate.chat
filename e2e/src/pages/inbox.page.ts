@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
+import type { FileToSend } from '../support/files'
 import { PushNotices } from '../components/push-notices'
 
 /** The inbox sending a reply: POST /sessions/{id}/messages */
@@ -387,10 +388,21 @@ export class InboxPage {
     return this.page.getByRole('complementary', { name: 'Customer and conversation details' })
   }
 
+  async openDetails(): Promise<void> {
+    if (!(await this.details.isVisible())) await this.detailsToggle.click()
+    await expect(this.details).toBeVisible()
+  }
+
+  /** One of the customer's facts in the details panel (their phone, their ID), by its label */
+  customerFact(label: string): Locator {
+    // XPath: a definition has no accessible name to tell it from its neighbours, only the term before it
+    return this.details.getByRole('term').filter({ hasText: label }).locator('xpath=following-sibling::dd')
+  }
+
   /** Names the open chat's customer from the details panel, opening it first if it is closed. */
   async renameCustomer(name: string): Promise<void> {
     await step(`Agent names the customer "${name}"`, async () => {
-      if (!(await this.details.isVisible())) await this.detailsToggle.click()
+      await this.openDetails()
       await this.details.getByRole('button', { name: 'Edit customer name' }).click()
       await this.details.getByLabel('Customer name', { exact: true }).fill(name)
       await this.details.getByRole('button', { name: 'Save' }).click()
@@ -407,7 +419,7 @@ export class InboxPage {
   }
 
   /** Attaches a file and sends it with `text`, as the agent picking it from their device */
-  async replyWithFile(file: { name: string; mimeType: string; content: string }, text: string): Promise<void> {
+  async replyWithFile(file: FileToSend, text: string): Promise<void> {
     await step(`Agent replies "${text}" with ${file.name}`, async () => {
       // The composer's picker is a hidden <input type="file"> behind its + button
       await this.page.locator('.composer-wrap input[type="file"]')
