@@ -39,6 +39,7 @@ BROWSING_EVENTS = {
     "journey_dismiss": {},
     "set_context": {"context": {"plan": "free"}},
     "actions_available": {"names": ["open_page"], "host_origin": "https://shop.example"},
+    "action_approved": {"call_id": "x"},
     "page_suggestions": {"url": "https://shop.example/"},
     "get_chat_history": None,
     "get_workflow_state": None,
@@ -161,7 +162,7 @@ async def test_journey_sync_over_its_limit_is_dropped_quietly(redis, socket):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("event", ["journey_start", "set_context", "actions_available",
+@pytest.mark.parametrize("event", ["journey_start", "set_context", "actions_available", "action_approved",
                                    "get_chat_history", "get_workflow_state"])
 async def test_every_page_event_has_a_limit_and_no_error(redis, socket, event):
     with patch.object(widget_event_limit, "allow_request", return_value=False):

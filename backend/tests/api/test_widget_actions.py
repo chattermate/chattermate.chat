@@ -286,10 +286,9 @@ async def test_an_expired_card_is_not_reported_as_the_app_failing(
     assert agent.get_response.await_count == 2
 
 
-async def _approve_on_page(db, socket_session, call):
+async def _approve_on_page(db, call):
     """The visitor says yes to a page action's card; the page starts it."""
-    await host_action_runtime.handle_page_result(
-        "sid", socket_session, {"call_id": str(call.id), "status": "approved", "confirmed": True}, db)
+    await widget_actions.handle_action_approved("sid", {"call_id": str(call.id)})
     db.refresh(call)
 
 
@@ -297,7 +296,7 @@ async def _approve_on_page(db, socket_session, call):
 async def test_an_approved_card_is_running_and_cannot_be_passed_over(
         db, sio, socket_session, set_behaviour, monkeypatch):
     agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
-    await _approve_on_page(db, socket_session, call)
+    await _approve_on_page(db, call)
     assert call.status == "pending" and call.confirmed is True
 
     # Another tab still showing the card: the page is running it, so the message waits
@@ -312,7 +311,7 @@ async def test_an_approved_card_is_running_and_cannot_be_passed_over(
 async def test_an_approved_call_that_never_reports_back_may_have_run(
         db, sio, socket_session, set_behaviour, monkeypatch):
     agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
-    await _approve_on_page(db, socket_session, call)
+    await _approve_on_page(db, call)
     call.created_at = datetime.now(timezone.utc) - timedelta(minutes=10)
     db.commit()
 
@@ -386,3 +385,49 @@ async def test_a_message_that_waited_for_a_reply_which_then_paused_is_held(
 
     assert agent.get_response.await_count == 1
     assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [None, {}, {"call_id": 7}, {"call_id": "not-a-uuid"}, {"call_id": str(uuid4())}])
+async def test_an_approval_naming_no_open_call_changes_nothing(
+        db, sio, socket_session, set_behaviour, monkeypatch, data):
+    _, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+
+    await widget_actions.handle_action_approved("sid", data)
+
+    db.refresh(call)
+    assert call.status == "pending" and call.confirmed is None
+
+
+@pytest.mark.asyncio
+async def test_a_message_waits_for_the_whole_of_a_resumed_reply(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    finish_run = host_action_runtime.resume_reply
+    agent, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    monkeypatch.setattr(host_action_runtime, "resume_reply", finish_run)
+    order = []
+    resuming = MagicMock(safe_cleanup_mcp_tools=AsyncMock(), turn_events=None)
+
+    async def _build(*args):
+        await asyncio.sleep(0.05)  # the second message comes in before the run goes on
+        return resuming
+
+    async def _finish(*args, **kwargs):
+        order.append("not done")
+        return MagicMock(message="I did not change it.")
+
+    async def _answer(**kwargs):
+        order.append(kwargs["message"])
+        return MagicMock(message="Sure")
+
+    resuming.continue_response = _finish
+    agent.get_response = AsyncMock(side_effect=_answer)
+    monkeypatch.setattr(host_action_runtime, "build_widget_agent", _build)
+    monkeypatch.setattr(host_action_runtime, "deliver_ai_reply", AsyncMock())
+    passed = {"passed_card": str(call.id)}
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "First", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "Second", **passed}))
+
+    assert order[0] == "not done" and sorted(order[1:]) == ["First", "Second"]

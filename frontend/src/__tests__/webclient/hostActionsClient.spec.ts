@@ -153,7 +153,7 @@ describe('running', () => {
     expect(posted.filter((m) => m.type === 'ACTION_RUN')).toHaveLength(1)
     // The yes, the result, then the same result again for the replay
     expect(emitted).toHaveLength(3)
-    expect(emitted[0][1]).toEqual({ call_id: 'call-1', status: 'approved', confirmed: true })
+    expect(emitted[0]).toEqual(['action_approved', { call_id: 'call-1' }])
     expect(emitted[2]).toEqual(emitted[1])
   })
 
@@ -184,7 +184,7 @@ describe('confirming', () => {
     expect(confirm).toHaveBeenLastCalledWith(null)
     client.handleHostMessage({ type: 'ACTION_DONE', callId: 'call-1', status: 'ok' })
     // The server hears the yes first, so a call that then never reports back may have run
-    expect(emitted[0][1]).toEqual({ call_id: 'call-1', status: 'approved', confirmed: true })
+    expect(emitted[0]).toEqual(['action_approved', { call_id: 'call-1' }])
     expect(emitted[1][1]).toMatchObject({ status: 'ok', confirmed: true })
   })
 
@@ -361,7 +361,9 @@ describe('every call gets an answer', () => {
     vi.advanceTimersByTime(20_000)
     expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({ call_id: 'call-2' }) }))
     vi.advanceTimersByTime(10_000)
-    expect(emitted.map(([, d]) => [d.call_id, d.status])).toEqual([['call-1', 'approved'], ['call-1', 'ok'], ['call-2', 'unanswered']])
+    expect(emitted.map(([event, d]) => [event, d.call_id, d.status])).toEqual([
+      ['action_approved', 'call-1', undefined], ['action_result', 'call-1', 'ok'], ['action_result', 'call-2', 'unanswered'],
+    ])
   })
 
   it('asks anyway when the page never previews an asks-if-overwriting call', () => {

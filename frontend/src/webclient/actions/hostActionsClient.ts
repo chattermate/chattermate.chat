@@ -447,10 +447,9 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       return
     }
     // The server hears the yes before the result: a call that then gets no
-    // answer is one the page may have run, not a card nobody answered.
-    if (!local.has(request.call_id)) {
-      deps.emit('action_result', { call_id: request.call_id, status: 'approved', confirmed: true })
-    }
+    // answer is one the page may have run, not a card nobody answered. Its own
+    // event, so it never uses up the chat allowance the result needs.
+    if (!local.has(request.call_id)) deps.emit('action_approved', { call_id: request.call_id })
     runOnPage(request, true, preview)
   }
 

@@ -490,6 +490,17 @@ def _first_pending_id(repo: AgentActionCallRepository, run_id: str) -> Optional[
     return pending[0].id if pending else None
 
 
+def approve_page_call(session: dict, call_id: Any, db: Session) -> None:
+    """The visitor approved a page action's card: the page runs it now, and
+    reports how it went (handle_page_result). Anything but the call that was
+    sent is ignored."""
+    wanted = _parse_call_id(call_id)
+    repo = AgentActionCallRepository(db)
+    call = repo.open_call(_uuid(session['session_id'])) if wanted else None
+    if call is not None and call.id == wanted and _server_action(call) is None:
+        repo.mark_confirmed(call)
+
+
 async def handle_page_result(sid: str, session: dict, data: dict, db: Session) -> None:
     """Take the page's answer for one call; send the next call, or resume the
     reply once the whole step has an outcome."""
@@ -511,9 +522,7 @@ async def handle_page_result(sid: str, session: dict, data: dict, db: Session) -
         await _answer_server_action(sid, session, call, server, answer, db)
         return
     if status is None:
-        # A yes to a page action's card: the page runs it now, and reports how it went
-        if call is not None:
-            repo.mark_confirmed(call)
+        # "approved" is only an answer to a server-run call (a page's: approve_page_call)
         return
     error = data.get('error')[:200] if isinstance(data.get('error'), str) else None
     confirmed = data.get('confirmed') if isinstance(data.get('confirmed'), bool) else None
@@ -563,7 +572,14 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
                        final: bool = False) -> None:
     """Continue the paused run with the step's outcomes and deliver the reply.
     Past ACTION_PAUSES_PER_TURN, or when `final`, the model is told to answer
-    without more actions."""
+    without more actions. A message that comes in meanwhile waits for all of it
+    (wait_for_reply): the call it was waiting on is already closed."""
+    with writing_reply(session['session_id']):
+        await _continue_run(sid, session, run_id, results, db, final)
+
+
+async def _continue_run(sid: str, session: dict, run_id: str, results: Dict[str, Optional[str]], db: Session,
+                        final: bool) -> None:
     pause_number = int(session.get(PAUSES_KEY) or 1)
     at_limit = final or pause_number >= settings.ACTION_PAUSES_PER_TURN
     if at_limit:
@@ -575,14 +591,13 @@ async def resume_reply(sid: str, session: dict, run_id: str, results: Dict[str, 
     try:
         agent = await build_widget_agent(session, actions, step_actions_hint(db, session, actions))
         await _show_refusals(sid, session, agent)
-        with writing_reply(session['session_id']):
-            response = await agent.continue_response(
-                run_id, results,
-                session_id=session['session_id'],
-                org_id=session['org_id'],
-                agent_id=session['agent_id'],
-                customer_id=session['customer_id'],
-            )
+        response = await agent.continue_response(
+            run_id, results,
+            session_id=session['session_id'],
+            org_id=session['org_id'],
+            agent_id=session['agent_id'],
+            customer_id=session['customer_id'],
+        )
     except Exception as e:
         # The actions have their outcomes: the visitor still gets an answer
         logger.error(f"Could not resume host action run {run_id}: {e}")
