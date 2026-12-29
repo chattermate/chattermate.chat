@@ -59,6 +59,9 @@ class ConnectionOffer:
     id: str
     provider_key: str
     label: str
+    # The organization lets only this sign-in in (admins aside): the page
+    # then offers nothing else, and keeps the password for admins only.
+    required: bool = False
 
 
 def valid_id(value: Optional[str]) -> bool:

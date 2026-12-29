@@ -154,7 +154,9 @@ def discover(payload: DiscoverIn, request: Request, db: Session = Depends(get_db
     offer = sso_connections.discover(db, payload.domain)
     if offer is None:
         return {"provider": None}
-    return {"provider": {"key": offer.provider_key, "label": offer.label, "connection": offer.id}}
+    return {"provider": {
+        "key": offer.provider_key, "label": offer.label, "connection": offer.id, "required": offer.required,
+    }}
 
 
 def _start_provider(db: Session, provider_key: str, connection_id: Optional[str]) -> Provider:

@@ -36,6 +36,9 @@ export interface SsoProvider {
   /** An organization's own sign-in (its company directory), found by e-mail
    * domain: the sign-in starts with it, so it runs against that directory. */
   connection?: string
+  /** The organization lets only its own sign-in in (admins keep the
+   * password): the page offers nothing else for that domain. */
+  required?: boolean
 }
 
 export interface SsoConfig {
@@ -87,12 +90,12 @@ export const ssoService = {
    * organization set one up. Only the domain is sent, never the address.
    * Rejects when the lookup fails, so a failure isn't taken for "none". */
   async discover(domain: string): Promise<SsoProvider | null> {
-    const { data } = await api.post<{ provider?: { key?: string; label?: string; connection?: string } | null }>(
-      '/sso/discover', { domain },
-    )
+    const { data } = await api.post<{
+      provider?: { key?: string; label?: string; connection?: string; required?: boolean } | null
+    }>('/sso/discover', { domain })
     const found = data?.provider
     if (!found?.key || !found.label || !found.connection) return null
-    return { key: found.key, label: found.label, connection: found.connection }
+    return { key: found.key, label: found.label, connection: found.connection, required: found.required === true }
   },
 
   /** Where the browser goes to sign in with `provider`. `loginQuery` is the

@@ -108,8 +108,15 @@ describe('ssoService company sign-in', () => {
 
   it('looks a domain up', async () => {
     ;(api.post as any).mockResolvedValue({ data: { provider: { key: 'microsoft', label: 'Acme', connection: 'c1' } } })
-    expect(await ssoService.discover('acme.example')).toEqual({ key: 'microsoft', label: 'Acme', connection: 'c1' })
+    expect(await ssoService.discover('acme.example')).toEqual({ key: 'microsoft', label: 'Acme', connection: 'c1', required: false })
     expect(api.post).toHaveBeenCalledWith('/sso/discover', { domain: 'acme.example' })
+  })
+
+  it('says when the domain requires its own sign-in', async () => {
+    ;(api.post as any).mockResolvedValue({ data: { provider: { key: 'microsoft', label: 'Acme', connection: 'c1', required: true } } })
+    expect(await ssoService.discover('acme.example')).toMatchObject({ required: true })
+    ;(api.post as any).mockResolvedValue({ data: { provider: { key: 'microsoft', label: 'Acme', connection: 'c1', required: 'yes' } } })
+    expect(await ssoService.discover('acme.example')).toMatchObject({ required: false })
   })
 
   it('finds nothing when the domain has none or the answer is odd', async () => {
