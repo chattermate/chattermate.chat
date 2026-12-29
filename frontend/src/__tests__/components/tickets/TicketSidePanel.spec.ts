@@ -102,3 +102,36 @@ describe('TicketSidePanel linked conversation', () => {
     expect(push).toHaveBeenCalledWith({ path: '/conversations', query: { session: 'latest' } })
   })
 })
+
+describe('TicketSidePanel email given in chat', () => {
+  const customer = { id: 'c1', full_name: 'Visitor Name', email: null }
+  const mountWith = (props: { canManage?: boolean; unconfirmedEmail?: string | null }) =>
+    mount(TicketSidePanel, {
+      props: { ticket: { ...baseTicket, customer } as Ticket, linkedSessionIds: [], canManage: true, ...props },
+      global: { stubs: { 'font-awesome-icon': true } },
+    })
+
+  it('says the email is not confirmed, and links it only once saved', async () => {
+    const wrapper = mountWith({ unconfirmedEmail: 'mary@acme.com' })
+    const note = wrapper.find('.unconfirmed-email')
+    expect(note.text()).toContain('not confirmed')
+    expect(note.text()).toContain('mary@acme.com')
+
+    await note.find('button').trigger('click')
+    expect(wrapper.emitted('set-customer')).toBeUndefined()
+    await wrapper.find('.customer-save').trigger('click')
+
+    // Without the visitor's name, which would rename the customer being linked
+    expect(wrapper.emitted('set-customer')).toEqual([['mary@acme.com', '']])
+  })
+
+  it('only shows the email to someone who may not change the ticket', () => {
+    const note = mountWith({ canManage: false, unconfirmedEmail: 'mary@acme.com' }).find('.unconfirmed-email')
+    expect(note.text()).toContain('mary@acme.com')
+    expect(note.find('button').exists()).toBe(false)
+  })
+
+  it('shows nothing when no such email was given', () => {
+    expect(mountWith({ unconfirmedEmail: null }).find('.unconfirmed-email').exists()).toBe(false)
+  })
+})

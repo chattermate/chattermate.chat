@@ -164,7 +164,7 @@ def _launcher_look_script(db: Session, widget, request: Request) -> str:
     """
     if request.query_params.get("host") != "1":
         return ""
-    look = widget_bootstrap.launcher_look(db, widget)
+    look = widget_bootstrap.launcher_look(db, widget, request.headers.get("accept-language"))
     if look is None:
         return ""
     message = script_json({"type": "FRAME_LOOK", "data": look})
@@ -258,7 +258,7 @@ async def bootstrap_widget(
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail={"code": denied.code, "message": message})
 
-    data = await widget_bootstrap.initial_data(db, session)
+    data = await widget_bootstrap.initial_data(db, session, request.headers.get("accept-language"))
     # What the widget asks next (GET /widgets/{id}) for this same token, answered
     # now: one round trip less before the chat is ready.
     data["widgetData"] = await prefetched_widget_data(db, widget.id, session.token, body.source,

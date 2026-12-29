@@ -25,16 +25,18 @@ import type { Ticket } from '@/types/ticket'
 
 const props = defineProps<{ sessionId: string }>()
 const router = useRouter()
-const ticket = ref<Ticket | null>(null)
+// A chat can have raised more than one: newest first
+const tickets = ref<Ticket[]>([])
 
 async function load() {
-  ticket.value = props.sessionId
-    ? await ticketService.getTicketBySession(props.sessionId)
-    : null
+  const sessionId = props.sessionId
+  const found = sessionId ? await ticketService.getTicketsInSession(sessionId) : []
+  // The person may have opened another chat meanwhile
+  if (sessionId === props.sessionId) tickets.value = found
 }
 
 useTicketSocket((event) => {
-  if (ticket.value && event.ticket_id === ticket.value.id) load()
+  if (tickets.value.some((ticket) => ticket.id === event.ticket_id)) load()
 })
 
 // Gentle refresh keeps the card honest if the ticket was just created by the
@@ -51,14 +53,14 @@ watch(() => props.sessionId, load)
 </script>
 
 <template>
-  <div v-if="ticket" class="linked-ticket-card">
+  <div v-if="tickets.length" class="linked-ticket-card">
     <div class="card-header">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--accent-ink)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4 9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2 2 2 0 0 0 0 4 2 2 0 0 1-2 2H6a2 2 0 0 1-2-2 2 2 0 0 0 0-4z"></path>
       </svg>
-      <span class="card-title">Linked ticket</span>
+      <span class="card-title">{{ tickets.length > 1 ? 'Linked tickets' : 'Linked ticket' }}</span>
     </div>
-    <div class="card-body">
+    <div v-for="ticket in tickets" :key="ticket.id" class="card-body">
       <div class="chip-row">
         <span class="ticket-number">{{ ticket.display_number }}</span>
         <TicketStatusBadge :status="ticket.status" />
@@ -97,6 +99,9 @@ watch(() => props.sessionId, load)
 }
 .card-body {
   padding: 15px;
+}
+.card-body + .card-body {
+  border-top: 1px solid var(--o07);
 }
 .chip-row {
   display: flex;

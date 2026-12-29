@@ -51,7 +51,7 @@ describe('ChatterMate frame and lifecycle API', () => {
       expect(frame().getAttribute('src')).toBe(`${BASE_URL}/widgets/${WIDGET_ID}/frame?host=1`)
       expect(frame().title).toBe('Chat')
       // '*': a bare feature name would only cover the URL's own origin, not the frame host it redirects to
-      expect(frame().getAttribute('allow')).toBe('clipboard-write *')
+      expect(frame().getAttribute('allow')).toBe('clipboard-write *; display-capture *; microphone *; fullscreen *; autoplay *')
     })
 
     it('never calls the API from the host page', async () => {

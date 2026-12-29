@@ -593,7 +593,7 @@ async def refresh_token(
         # The sign-in policy may have changed since this session opened
         # (password sign-in switched off, an enterprise rule).
         try:
-            check_sign_in(db, user, session_method(db, payload.get("sid")))
+            check_sign_in(db, user, session_method(db, payload.get("sid")), session_id=payload.get("sid"))
         except SignInRefused as refused:
             revoke_session(db, payload.get("sid"))
             db.commit()

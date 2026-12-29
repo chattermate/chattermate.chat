@@ -25,6 +25,7 @@ from app.models.investigation import InvestigationRunStatus, InvestigationRunTyp
 from app.models.ticket import ResolutionOutcome, TicketPriority, TicketSource, TicketStatus
 from app.models.ticket_activity import TicketActivityType, TicketActorType
 from app.models.schemas.pagination import Pagination
+from app.models.schemas.shown_email import ShownEmail
 
 MAX_TITLE_LENGTH = 500
 MAX_DESCRIPTION_LENGTH = 20000
@@ -108,8 +109,10 @@ class TicketUserOut(BaseModel):
 class TicketCustomerOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
-    email: Optional[str] = None
+    email: ShownEmail = None
     full_name: Optional[str] = None
+    # Their id in the business's own system
+    external_id: Optional[str] = None
 
 
 class TicketActivityOut(BaseModel):

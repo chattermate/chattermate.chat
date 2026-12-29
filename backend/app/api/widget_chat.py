@@ -39,18 +39,19 @@ from app.core.auth_utils import (
 from app.database import close_session, release_connection, session_off_loop
 from app.repositories.ai_config import AIConfigRepository
 from app.repositories.widget import WidgetRepository
-from app.repositories.agent_shopify_config_repository import AgentShopifyConfigRepository
 from app.core.security import decrypt_api_key, verify_conversation_token
 from app.repositories.session_to_agent import SessionToAgentRepository
 from app.repositories.chat import ChatRepository
 from app.repositories.customer import CustomerRepository
-import uuid
 from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import CHAT_LOAD_EVENTS, WORKFLOW_LOAD_EVENTS, allow_widget_event
 from app.utils.keyed_lock import KeyedLock
 from app.services import conversation_token as conversation_token_service
 from app.services.workflow_chat import WorkflowChatService
 from app.services.file_upload_service import FileUploadService
-from app.services.file_storage import resolve_public_url
+from app.services.held_uploads import Uploader
+from app.services.message_files import attach_files, client_files, collect_files
+from app.services.visitor_attachments import attachment_refusal, attachment_types
 from app.services.visitor_payload import visitor_attributes, visitor_message, visitor_error
 
 from app.models.session_to_agent import ACTIVE_STATUSES, SessionStatus
@@ -65,7 +66,6 @@ from app.services.widget_presence import PRESENCE_EVENT, presence_room, widget_p
 from app.services.contact_capture import retain_unstored_email
 from app.services.human_routing import (
     HUMAN_ONLY_ACK,
-    QUEUED_FOR_HUMAN_NOTICE,
     notify_customer,
 )
 from app.services.host_action_runtime import (
@@ -77,6 +77,7 @@ from app.services import customer_memory, email_proof
 from app.services.visitor_language import preferred_languages
 from app.services.widget_answers import offers_follow_ups
 from app.services import widget_plan
+from app.services.widget_conversation import start_conversation
 from app.services.widget_reply import (
     FOLLOW_UPS_SESSION_KEY,
     LANGUAGES_SESSION_KEY,
@@ -91,10 +92,16 @@ from app.services.journey_runtime import step_actions_hint
 from app.services.host_prompt import clean_host_prompt, store_host_prompt
 from app.services.host_events import event_replies, events_with_message_context
 from app.services.reply_turns import wait_for_reply, writing_reply
+from app.services.message_about import about_attributes, message_for_agent, named_about, set_about
 from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
-from app.services.reply_limits import refuse_over_reply_limit
+from app.services.turn_context import TurnInput, with_turn_context
+from app.services.turn_context import collect as collect_turn_context
+from app.services.reply_limits import refusal_for, refuse_over_reply_limit
+from app.services.notice_language import in_customer_language
+from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from app.services.widget_identity import can_act_as, may_stand_for
 from app.services.agent_close import close_by_agent
+from app.services.takeover_notice import takeover_notice
 from app.repositories.rating import RatingRepository
 from app.services.ticket_csat import record_conversation_rating
 from app.repositories.jira import JiraRepository
@@ -103,11 +110,12 @@ from app.services.workflow_execution import WorkflowExecutionService
 
 from app.utils.sanitize import sanitize_message
 from app.models.chat_history import CLIENT_ID_MAX_LENGTH
-from app.services.agent_reply import ReplyRefused, send_agent_reply
+from app.services.agent_reply import FILES_NOT_STORED, ReplyRefused, send_agent_reply
 from app.utils.secret_redaction import redact_secrets
 
 router = APIRouter()
 logger = get_logger(__name__)
+
 
 def _echoable_client_id(client_id) -> Optional[str]:
     """The inbox's own id for a message it sends (a UUID): stored with the
@@ -127,18 +135,6 @@ def format_datetime(dt):
     """Convert datetime to ISO format string"""
     return dt.isoformat() if dt else None
 
-
-async def _client_attachments(uploaded_files: list) -> list:
-    """Socket payload for freshly uploaded files, each with a signed URL."""
-    return [
-        {
-            'filename': file_info['filename'],
-            'file_url': await resolve_public_url(file_info['file_url']),
-            'content_type': file_info['content_type'],
-            'file_size': file_info['size'],
-        }
-        for file_info in uploaded_files or []
-    ]
 
 def validate_email(email: str) -> bool:
     """Validate email format"""
@@ -248,24 +244,6 @@ def _own_session(session_repo: SessionToAgentRepository, session: dict, active_o
         session.get('conversation_scope'), active_only=active_only)
 
 
-def _start_conversation(db, agent_id, customer_id, org_id, scope) -> str:
-    """Open a new widget conversation and return its id. The channel is stamped
-    now, the way the messaging channels do: an agent wired to a Shopify store is
-    serving that storefront, and the inbox labels the conversation accordingly.
-    Still a widget surface — see WIDGET_CHANNELS."""
-    session_id = str(uuid.uuid4())
-    shopify_config = AgentShopifyConfigRepository(db).get_agent_shopify_config(str(agent_id))
-    SessionToAgentRepository(db).create_session(
-        session_id=session_id,
-        agent_id=agent_id,
-        customer_id=customer_id,
-        organization_id=org_id,
-        channel='shopify' if shopify_config and shopify_config.enabled else 'web',
-        conversation_key=conversation_token_service.session_key_for_scope(scope)
-    )
-    return session_id
-
-
 async def _announce_conversation(sid: str, session: dict, created: bool) -> None:
     """Tell the widget which conversation this socket is in, so end_chat and
     uploads use it. `authenticated` lets the widget tell the host page whether
@@ -322,7 +300,7 @@ async def _restart_deleted_conversation(sid: str, session: dict, db) -> bool:
         return False
 
     deleted_id = session['session_id']
-    session['session_id'] = _start_conversation(
+    session['session_id'] = start_conversation(
         db, session['agent_id'], session['customer_id'], session['org_id'], session.get('conversation_scope'))
     await sio.leave_room(sid, deleted_id, namespace='/widget')
     await sio.enter_room(sid, session['session_id'], namespace='/widget')
@@ -337,7 +315,7 @@ async def widget_connect(sid, environ, auth):
     db = None
     try:
        
-        logger.info(f"Widget client connected: {auth}")
+        logger.info(f"Widget client connecting: {sid}")
         # Authenticate using conversation token from Authorization header
         widget_id, org_id, customer_id, conversation_token = await authenticate_socket_conversation_token(sid, auth)
         
@@ -397,7 +375,7 @@ async def widget_connect(sid, environ, auth):
             session_id = str(active_session.session_id)
             logger.debug(f"Active session: {session_id}")
         else:
-            session_id = _start_conversation(db, widget.agent_id, customer_id, org_id, scope)
+            session_id = start_conversation(db, widget.agent_id, customer_id, org_id, scope)
             logger.debug(f"New session: {session_id}")
 
         # Join the room using session_id
@@ -501,6 +479,18 @@ async def widget_connect(sid, environ, auth):
             close_session(db)
 
 
+async def _refuse_while_page_acts(db, sid: str, session_id: str) -> bool:
+    """Tell the visitor their message has to wait while the page runs an action
+    for the last reply. True when it does."""
+    if not waiting_on_page(db, session_id):
+        return False
+    await sio.emit('error', {
+        'error': 'Still waiting for the app to finish the last step.',
+        'type': 'action_pending',
+    }, to=sid, namespace='/widget')
+    return True
+
+
 @sio.on('chat', namespace='/widget')
 @socket_rate_limit(namespace='/widget')
 async def handle_widget_chat(sid, data):
@@ -542,68 +532,41 @@ async def handle_widget_chat(sid, data):
             return
 
         session_id = session['session_id']
-        
+        # What it is about, when the visitor picked something. Read before the database
+        # is, since the store may be asked for the product's title
+        about = await named_about(session, data.get('about'))
+
         # Upload files if provided
         uploaded_files = []
+        uploader = Uploader(org_id, customer_id=customer_id)
         if files:
             db_temp = await session_off_loop()
             try:
-                agent_repo = AgentRepository(db_temp)
-                agent = agent_repo.get_agent(session['agent_id'])
-                if agent and not agent.allow_attachments:
+                agent = AgentRepository(db_temp).get_agent(session['agent_id'])
+                refusal = attachment_refusal(db_temp, agent, session_id)
+                if refusal:
+                    await sio.emit('error', {'error': refusal, 'type': 'validation_error'},
+                                   room=sid, namespace='/widget')
+                    return
+
+                allowed_types = attachment_types(db_temp, org_id, agent)
+                try:
+                    uploaded_files = await collect_files(db_temp, uploader, files, allowed_types)
+                except ValueError as val_err:
+                    logger.error(f"File validation error: {str(val_err)}")
                     await sio.emit('error', {
-                        'error': 'Attachments are not allowed for this agent',
-                        'type': 'validation_error'
+                        'error': str(val_err),
+                        'type': 'validation_error',
+                        'allowed_types': FileUploadService.get_friendly_allowed_types_message(allowed_types)
                     }, room=sid, namespace='/widget')
                     return
-                
-                # Get allowed attachment types for this agent
-                allowed_types = FileUploadService.get_allowed_types_for_agent(
-                    agent.allowed_attachment_types if agent else None
-                )
-                friendly_types = FileUploadService.get_friendly_allowed_types_message(allowed_types)
-                
-                # Check if chat is handed over to human agent
-                # Check if there's any agent message in the conversation
-                from app.models import ChatHistory
-                agent_message_exists = db_temp.query(ChatHistory).filter(
-                    ChatHistory.session_id == session_id,
-                    ChatHistory.message_type == 'agent'
-                ).first()
-                
-                if not agent_message_exists:
+                except Exception as upload_err:
+                    logger.error(f"Error uploading files: {str(upload_err)}")
                     await sio.emit('error', {
-                        'error': 'Attachments are only available when the chat is handed over to a human agent',
-                        'type': 'validation_error'
+                        'error': FILES_NOT_STORED,
+                        'type': 'upload_error'
                     }, room=sid, namespace='/widget')
                     return
-                
-                # Upload each file with security validation
-                for file_data in files:
-                    try:
-                        uploaded_file = await FileUploadService.upload_file(
-                            file_data=file_data,
-                            org_id=org_id,
-                            customer_id=customer_id,
-                            allowed_types=allowed_types
-                        )
-                        uploaded_files.append(uploaded_file)
-                    except ValueError as val_err:
-                        # Validation error
-                        logger.error(f"File validation error: {str(val_err)}")
-                        await sio.emit('error', {
-                            'error': str(val_err),
-                            'type': 'validation_error',
-                            'allowed_types': friendly_types
-                        }, room=sid, namespace='/widget')
-                        return
-                    except Exception as upload_err:
-                        logger.error(f"Error uploading file: {str(upload_err)}")
-                        await sio.emit('error', {
-                            'error': f"Failed to upload file: {file_data.get('filename', 'unknown')}",
-                            'type': 'upload_error'
-                        }, room=sid, namespace='/widget')
-                        return
             finally:
                 close_session(db_temp)
 
@@ -673,6 +636,11 @@ async def handle_widget_chat(sid, data):
             session[PAGE_SESSION_KEY] = page
         else:
             session.pop(PAGE_SESSION_KEY, None)
+        # For this reply, and stored with the message
+        set_about(session, about)
+        # Read once: the visitor's next message can replace it in the session while this one waits
+        message_attributes = about_attributes(session)
+        message_for_model = message_for_agent(message, session)
 
         # A human-only agent answers nothing: no model, no workflow, and no
         # transfer either — the chat was never with the AI, so there is nothing
@@ -700,13 +668,19 @@ async def handle_widget_chat(sid, data):
         plan_allows = (active_session.user_id is not None
                        or plan_allows_ai(db, org_id, session['ai_config'].model_type))
         ai_replies_enabled = agent_uses_ai and plan_allows
+        # Handed over by the AI, nobody on it yet: it answers on meanwhile. Not a
+        # file, which is for the team, nor past the agent's reply limits: those
+        # still reach the team below
+        ai_fills_the_wait = (ai_replies_enabled and ai_answers_while_waiting(active_session)
+                             and not uploaded_files and await refusal_for(session) is None)
 
         # Check if agent uses workflow and no human agent has taken over. A plan
         # without workflows falls through to the normal AI agent below.
         uses_workflow = bool(ai_replies_enabled and active_session.workflow_id and active_session.user_id is None
                              and plan_feature_on(db, org_id, WORKFLOW_FEATURE))
-        ai_answers = (not uses_workflow and ai_replies_enabled and active_session.status == SessionStatus.OPEN
-                      and active_session.user_id is None)
+        # Open and nobody has taken over, or handed over and still waiting for someone
+        ai_answers = not uses_workflow and (ai_fills_the_wait or (
+            ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None))
         # The visitor wrote instead of answering a confirm card: that action did
         # not run. Whoever answers this message, the card is closed (the widget
         # has already taken it away); when the AI answers, its reply is finished
@@ -728,7 +702,8 @@ async def handle_widget_chat(sid, data):
                 session=session,
                 sio=sio,
                 namespace='/widget',
-                source=session.get('source')
+                source=session.get('source'),
+                message_for_model=message_for_model
             )
             
             # If response is None, it means a form was displayed and no regular response should be sent
@@ -738,38 +713,43 @@ async def handle_widget_chat(sid, data):
             # below), so it asks for the visitor's contact details too (#536), and
             # from the agent that stored it, so it carries the live handover card.
             chat_agent = workflow_chat_service.reply_agent
-        elif ai_answers: # open and user has not taken over
+        elif ai_answers:
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.
-            if waiting_on_page(db, session_id):
-                await sio.emit('error', {
-                    'error': 'Still waiting for the app to finish the last step.',
-                    'type': 'action_pending',
-                }, to=sid, namespace='/widget')
+            if await _refuse_while_page_acts(db, sid, session_id):
                 return
             # A reply whose action got no answer in time is finished first, so
             # the visitor hears what wasn't done before this one is answered
             await finish_expired_turn(sid, session, db)
-            if await refuse_over_reply_limit(sio, sid, session, session_id):
+            if not ai_fills_the_wait and await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
-            # One reply at a time: one the page asked for (an app event) finishes first
+            # One reply at a time: any under way (an app event's, or a message sent
+            # just before) finishes first. Marked the moment the wait ends, with
+            # nothing awaited in between, or two waiting messages would both start
             await wait_for_reply(session_id, settings.HOST_EVENT_REPLY_MAX_WAIT_S)
-            await emit_bot_typing(session_id)
-            logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
-            host_actions = offered_actions(db, session)
-            if await customer_memory.prepare_widget(db, session):
-                # Only this key: another handler may have saved the session since it was read
-                latest = await sio.get_session(sid, namespace='/widget')
-                latest[customer_memory.SESSION_KEY] = session[customer_memory.SESSION_KEY]
-                await sio.save_session(sid, latest, namespace='/widget')
-            # App events still waiting for their own reply are answered with this one
-            app_events = events_with_message_context(event_replies.take_pending(session_id))
-            agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions),
-                                               app_events)
-            # Everything the model call needs is read: let the connection go
-            # rather than hold it through the call
-            release_connection(db)
             with writing_reply(session_id):
+                # The reply just waited for may have stopped on an action of its own
+                if await _refuse_while_page_acts(db, sid, session_id):
+                    return
+                await emit_bot_typing(session_id)
+                logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
+                host_actions = offered_actions(db, session)
+                if await customer_memory.prepare_widget(db, session):
+                    # Only this key: another handler may have saved the session since it was read
+                    latest = await sio.get_session(sid, namespace='/widget')
+                    latest[customer_memory.SESSION_KEY] = session[customer_memory.SESSION_KEY]
+                    await sio.save_session(sid, latest, namespace='/widget')
+                # App events still waiting for their own reply are answered with this one
+                app_events = events_with_message_context(event_replies.take_pending(session_id))
+                agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions),
+                                                   app_events)
+                # Everything the model call needs is read: let the connection go
+                # rather than hold it through the call
+                release_connection(db)
+                # What an extension knows about this moment (the visitor's shared screen)
+                agent_kwargs = with_turn_context(agent_kwargs, await collect_turn_context(TurnInput(
+                    session_id=session_id, org_id=str(org_id), agent_id=str(session['agent_id']),
+                    customer_id=str(customer_id), message=message)))
                 chat_agent = await create_widget_agent(agent_kwargs)
                 try:
                     # Get response from ai agent (this already handles end chat internally)
@@ -778,13 +758,17 @@ async def handle_widget_chat(sid, data):
                         session_id=chat_agent.agent.session_id,
                         org_id=org_id,
                         agent_id=session['agent_id'],
-                        customer_id=customer_id)
+                        customer_id=customer_id,
+                        user_attributes=message_attributes,
+                        message_for_model=message_for_model)
                 finally:
                     await chat_agent.safe_cleanup_mcp_tools()
+            if ai_fills_the_wait:
+                waiting_message = ChatRepository(db).get_message(chat_agent.last_user_message_id)
             if isinstance(response, PausedTurn):
                 # The page runs the action; the reply follows its answer.
                 await start_paused_turn(sid, session, response, host_actions, db)
-                return
+                response = None
         # An Offline agent's queued chat gets the offline message below instead
         elif (plan_allows and active_session.status == SessionStatus.TRANSFERRED
               and active_session.user_id is None and not should_tell_offline(agent, active_session)):
@@ -799,22 +783,12 @@ async def handle_widget_chat(sid, data):
                 "organization_id": org_id,
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Told once the visitor has their reply
             waiting_message = user_msg
@@ -836,12 +810,9 @@ async def handle_widget_chat(sid, data):
                     session_id=session_id
                 )
             else:
-                # No group queue configured. The availability agent apologises
-                # that it is "unable to transfer the chat", which is untrue
-                # here — the chat is queued and shows in the inbox as waiting.
-                # Only reachable now that a chat can be queued without a group:
-                # human-only agents, and Hand to my team.
-                availability_response = {"message": QUEUED_FOR_HUMAN_NOTICE}
+                # No team chosen for this agent: the chat is queued and shows in
+                # the inbox as waiting, so say that without asking the model.
+                availability_response = {"message": in_customer_language(db, session_id, QUEUED_FOR_HUMAN_NOTICE)}
                 # A canned line: no model wrote it, so it doesn't count as a reply
                 queued_notice_source = {"source": MessageSource.SYSTEM.value}
 
@@ -888,29 +859,19 @@ async def handle_widget_chat(sid, data):
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
                 "user_id": active_session.user_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Get session data to find assigned user
             session_data = session_repo.get_session(session_id)
             user_id = str(session_data.user_id) if session_data and session_data.user_id else None
             timestamp = format_datetime(datetime.datetime.now(datetime.timezone.utc))
             
-            attachments_data = await _client_attachments(uploaded_files)
+            attachments_data = client_files(uploaded_files)
 
             if user_id:
                 # Also emit to user-specific room
@@ -922,7 +883,8 @@ async def handle_widget_chat(sid, data):
                     'transfer_to_human': False,
                     'session_id': session_id,
                     'created_at': timestamp,
-                    'attachments': attachments_data if attachments_data else None
+                    'attachments': attachments_data if attachments_data else None,
+                    'attributes': message_attributes,
                 }, room=user_room, namespace='/agent')
 
             # Emit to both session room and user's personal room
@@ -933,7 +895,8 @@ async def handle_widget_chat(sid, data):
                 'transfer_to_human': False,
                 'session_id': session_id,
                 'timestamp': timestamp,
-                'attachments': attachments_data if attachments_data else None
+                'attachments': attachments_data if attachments_data else None,
+                'attributes': message_attributes,
             }, room=session_id, namespace='/agent')    
             if not team_paged:
                 await notify_customer_message(db, active_session, user_msg, reopened=reopened)
@@ -949,29 +912,19 @@ async def handle_widget_chat(sid, data):
                 "agent_id": session['agent_id'],
                 "customer_id": customer_id,
                 "user_id": active_session.user_id,
+                "attributes": message_attributes,
             })
             
             # Attach uploaded files to the user message
             if uploaded_files:
-                from app.models import FileAttachment
-                for file_info in uploaded_files:
-                    file_attachment = FileAttachment(
-                        file_url=file_info['file_url'],
-                        filename=file_info['filename'],
-                        content_type=file_info['content_type'],
-                        file_size=file_info['size'],
-                        chat_history_id=user_msg.id,
-                        organization_id=org_id,
-                        uploaded_by_customer_id=customer_id
-                    )
-                    db.add(file_attachment)
+                attach_files(db, user_msg, uploaded_files, uploader)
                 db.commit()
             # Get session data to find assigned user
             session_data = session_repo.get_session(session_id)
             user_id = str(session_data.user_id) if session_data and session_data.user_id else None
             timestamp = format_datetime(datetime.datetime.now(datetime.timezone.utc))
             
-            attachments_data = await _client_attachments(uploaded_files)
+            attachments_data = client_files(uploaded_files)
 
             if user_id:
                 # Also emit to user-specific room
@@ -983,7 +936,8 @@ async def handle_widget_chat(sid, data):
                     'transfer_to_human': False,
                     'session_id': session_id,
                     'created_at': timestamp,
-                    'attachments': attachments_data if attachments_data else None
+                    'attachments': attachments_data if attachments_data else None,
+                    'attributes': message_attributes,
                 }, room=user_room, namespace='/agent')
 
 
@@ -995,7 +949,8 @@ async def handle_widget_chat(sid, data):
                 'transfer_to_human': False,
                 'session_id': session_id,
                 'timestamp': timestamp,
-                'attachments': attachments_data if attachments_data else None
+                'attachments': attachments_data if attachments_data else None,
+                'attributes': message_attributes,
             }, room=session_id, namespace='/agent')    
 
             # Nothing is going to answer this on its own, so acknowledge once —
@@ -1037,7 +992,6 @@ async def handle_widget_chat(sid, data):
 
 
 @sio.on('get_chat_history', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def get_widget_chat_history(sid):
     db = None
     try:
@@ -1049,6 +1003,8 @@ async def get_widget_chat_history(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, CHAT_LOAD_EVENTS):
             return
 
         db = await session_off_loop()
@@ -1427,8 +1383,22 @@ async def handle_leave_room(sid, data):
 
 @sio.on('taken_over', namespace='/agent')
 async def handle_taken_over(sid, data):
-    logger.info(f"Agent {data['user_name']} has taken over chat {data['session_id']}")
-    await sio.emit('handle_taken_over', data, room=data['session_id'] , namespace='/widget')
+    db = None
+    try:
+        session = await sio.get_session(sid, namespace='/agent')
+        session_id = data.get('session_id') if isinstance(data, dict) else None
+        db = await session_off_loop()
+        notice = takeover_notice(db, session, session_id)
+        if notice is None:
+            logger.warning(f"Refused taken_over from sid {sid} for chat {str(session_id)[:64]!r}")
+            return
+        logger.info(f"Agent {session.get('user_id')} has taken over chat {notice['session_id']}")
+        await sio.emit('handle_taken_over', notice, room=notice['session_id'], namespace='/widget')
+    except Exception as e:
+        logger.error(f"Error announcing takeover for sid {sid}: {str(e)}")
+    finally:
+        if db:
+            close_session(db)
 
 @sio.on('submit_rating', namespace='/widget')
 @socket_rate_limit(namespace='/widget')
@@ -1523,7 +1493,6 @@ _workflow_starts = KeyedLock()
 
 
 @sio.on('get_workflow_state', namespace='/widget')
-@socket_rate_limit(namespace='/widget', read_only=True)
 async def handle_get_workflow_state(sid):
     """Get current workflow state and execute next node if no chat history"""
     db = None
@@ -1537,6 +1506,8 @@ async def handle_get_workflow_state(sid):
         if not widget_id or not org_id:
             logger.error(f"No authenticated widget session for sid {sid}")
             await sio.emit('error', {'error': 'Authentication failed', 'type': 'auth_error'}, room=sid, namespace='/widget')
+            return
+        if not allow_widget_event(session, WORKFLOW_LOAD_EVENTS):
             return
 
         session_id = session['session_id']
@@ -2132,7 +2103,7 @@ async def handle_form_submission(sid, data):
             
             if validation_errors:
                 error_message = "; ".join(validation_errors)
-                logger.error(f"Form validation failed: {error_message}")
+                logger.error(f"Form validation failed: {len(validation_errors)} field(s)")
                 await sio.emit('error', {
                     'error': error_message,
                     'type': 'validation_error'
@@ -2182,7 +2153,7 @@ async def handle_form_submission(sid, data):
                     customer_repo = CustomerRepository(db)
                     customer = customer_repo.get_by_id(customer_id)
 
-                    if customer and CustomerRepository.is_placeholder_email(customer.email) \
+                    if customer and CustomerRepository.takes_typed_email(customer) \
                             and can_act_as(db, customer, session.get('conversation_scope')):
                         # Customer has a generated placeholder email, update it with the real one
                         try:
@@ -2190,12 +2161,11 @@ async def handle_form_submission(sid, data):
                             existing_customer = customer_repo.get_customer_by_email(submitted_email, org_id)
                             if not existing_customer:
                                 # Update customer email
-                                old_email = customer.email
                                 customer.email = submitted_email
                                 db.commit()
-                                logger.info(f"Updated customer {customer_id} email from {old_email} to {submitted_email}")
+                                logger.info(f"Updated customer {customer_id} email from a form")
                             else:
-                                logger.warning(f"Email {submitted_email} already exists for another customer, skipping update")
+                                logger.warning(f"The email given by customer {customer_id} belongs to another customer, skipping update")
                         except Exception as e:
                             logger.error(f"Failed to update customer email: {str(e)}")
                             db.rollback()

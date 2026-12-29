@@ -182,7 +182,7 @@ describe('usePreviewController', () => {
         expect(fetchSpy).not.toHaveBeenCalled()
         expect(postSpy).not.toHaveBeenCalled()
         expect(ctrl.connectionStatus.value).toBe('connected')
-        expect(ctrl.hostCapabilities.value).toEqual({ expand: false, backdrop: false, navigate: false, swipe: false })
+        expect(ctrl.hostCapabilities.value).toEqual({ expand: false, backdrop: false, navigate: false, swipe: false, contentHeight: false, sheet: false })
         ctrl.sendFeedback(ctrl.messages.value[1], 'up')
 
         // "New chat" goes back to the start state; nothing is ended.

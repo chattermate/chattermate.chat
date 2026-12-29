@@ -281,6 +281,10 @@ class TestBothVisitorRoutesAreGated:
             "widget_display": served["customization_metadata"].get("widget_display"),
             "launcher": served["customization_metadata"].get("launcher"),
             "launcher_logo_url": served["launcher_logo_url"],
+            # The loader's words: none for an English widget
+            "copy": None,
+            # The size a chat UI layer opens at: none without one
+            "layer_window": None,
         }
 
     def test_frame_page_look_for_an_agent_with_no_customization(self):
@@ -291,6 +295,9 @@ class TestBothVisitorRoutesAreGated:
             "widget_display": None,
             "launcher": launcher.uncustomized_defaults()["customization_metadata"]["launcher"],
             "launcher_logo_url": None,
+            "copy": None,
+            # The size a chat UI layer opens at: none without one
+            "layer_window": None,
         }
 
     def test_no_frame_page_look_without_an_agent(self):

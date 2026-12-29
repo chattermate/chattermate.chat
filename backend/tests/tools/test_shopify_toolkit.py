@@ -16,8 +16,11 @@ limitations under the License.
 
 import pytest
 import json
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
-from app.tools.shopify_toolkit import ShopifyTools, cart_variant_id, is_sold_out, product_from_node
+from app.services import reply_ui
+from app.services.reply_ui import TurnEvents
+from app.tools.shopify_toolkit import NOTHING_TO_SUGGEST, ShopifyTools, cart_variant_id, is_sold_out, product_from_node
 from agno.tools.function import Function, FunctionCall
 from app.tools.shopify_order_access import (
     EMAIL_REQUIRED,
@@ -935,3 +938,57 @@ def test_a_proven_email_stands_in_when_none_is_given(shopify_tools, mock_shopify
         result = json.loads(shopify_tools.get_order_status(order_number="#1001"))
     assert result["success"] is True, result
     assert _sent_search(post) == f"email:{OWNER_EMAIL} AND name:1001"
+
+
+class TestTheStoresOwnSay:
+    """A chat UI layer's rules decide which of the products found are suggested."""
+    FIND = [
+        lambda tools: tools.search_products("board", limit=2),
+        lambda tools: tools.recommend_products(product_type="board", limit=2),
+        lambda tools: tools.recommend_products(limit=2),
+        lambda tools: tools.list_products(limit=2),
+    ]
+
+    @pytest.fixture
+    def held_back(self, shopify_tools, mock_shopify_service, monkeypatch):
+        """Boards 1 to 4 are found; the ids given are never suggested."""
+        nodes = [{"id": f"gid://shopify/Product/{n}", "title": f"Board {n}", "handle": f"board-{n}", "publishedAt": PUBLISHED,
+                  "variants": {"edges": [_variant()]}} for n in range(1, 5)]
+        response = MagicMock(status_code=200)
+        response.json.return_value = {"data": {"products": {
+            "edges": [{"cursor": f"c{n}", "node": node} for n, node in enumerate(nodes, 1)], "pageInfo": {"hasNextPage": False}}}}
+        mock_shopify_service.get_products.return_value = {"success": True, "products": [product_from_node(node) for node in nodes]}
+        post = MagicMock(return_value=response)
+        monkeypatch.setattr("requests.post", post)
+        shopify_tools.turn_events = TurnEvents(products_in_view=["board-1"])
+        asked = []
+
+        def with_never(*never):
+            def choose(found, limit, query, in_view):
+                asked.append((limit, query, list(in_view)))
+                kept = [one for one in found if one["id"] not in never]
+                return kept[:limit], [one for one in found if one["id"] in never]
+            monkeypatch.setattr(reply_ui, "suggestion_rules", lambda agent_id, org_id: SimpleNamespace(choose=choose))
+        with_never.asked, with_never.post = asked, post
+        return with_never
+
+    @pytest.mark.parametrize("find", FIND, ids=["search", "recommend", "recent", "list"])
+    def test_the_next_ones_take_the_places_of_those_left_out(self, shopify_tools, held_back, find):
+        held_back("1")
+        shown = json.loads(find(shopify_tools))["shopify_output"]
+        assert shown["product_ids"] == ["2", "3"]
+        assert held_back.asked[0][0] == 2 and held_back.asked[0][2] == ["board-1"]
+        if "pageInfo" in shown:
+            assert shown["pageInfo"] == {"hasNextPage": True, "endCursor": "c3"}
+            sent = held_back.post.call_args.kwargs["json"]
+            assert sent["variables"]["limit"] > 2 and "cursor" in sent["query"].split("edges {")[1].split("node")[0]
+
+    @pytest.mark.parametrize("find", FIND, ids=["search", "recommend", "recent", "list"])
+    def test_the_customer_does_not_hear_that_what_was_left_out_is_not_sold(self, shopify_tools, held_back, find):
+        held_back("1", "2", "3", "4")
+        assert json.loads(find(shopify_tools)) == {"success": True, "message": NOTHING_TO_SUGGEST}
+
+    def test_the_words_searched_for_reach_the_rules(self, shopify_tools, held_back):
+        held_back()
+        shopify_tools.search_products("blue board", limit=2)
+        assert held_back.asked == [(2, "blue board", ["board-1"])]

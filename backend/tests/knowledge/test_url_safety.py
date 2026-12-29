@@ -123,3 +123,66 @@ def test_guard_url_raises_on_blocked():
 ])
 def test_is_public_ip(address, public):
     assert is_public_ip(ipaddress.ip_address(address)) is public
+
+
+class TestLegacyNumericHosts:
+    """inet_aton spellings are judged by the address they mean, the same on
+    every C library (macOS reads 0177.0.0.1 as 177.0.0.1, glibc as 127.0.0.1)."""
+
+    @pytest.mark.parametrize("host, address", [
+        ("2130706433", "127.0.0.1"),
+        ("0x7f000001", "127.0.0.1"),
+        ("0177.0.0.1", "127.0.0.1"),
+        ("0x7f.1", "127.0.0.1"),
+        ("127.1", "127.0.0.1"),
+        ("0xa9fea9fe", "169.254.169.254"),
+        ("0300.0250.1.1", "192.168.1.1"),
+        ("0x", "0.0.0.0"),
+    ])
+    def test_parsed(self, host, address):
+        assert str(url_safety.legacy_ipv4(host)) == address
+
+    @pytest.mark.parametrize("host", [
+        "example.com", "256.1.1.1", "08.1.1.1", "1.2.3.4.5", "1..1", "4294967296", "",
+    ])
+    def test_not_numeric(self, host):
+        assert url_safety.legacy_ipv4(host) is None
+
+    @pytest.mark.parametrize("url", [
+        "http://2130706433/", "http://0177.0.0.1/", "http://0x7f.1/", "http://0xa9fea9fe/latest",
+        "http://127.0.0.1./", "http://localhost./",
+    ])
+    def test_blocked_without_resolving(self, url):
+        with patch.object(url_safety.socket, "getaddrinfo") as resolver:
+            assert url_safety.is_blocked_host(url) is True
+        resolver.assert_not_called()
+
+    def test_public_numeric_host_is_not_blocked(self):
+        assert url_safety.is_blocked_host("http://134744072/") is False  # 8.8.8.8
+
+    @pytest.mark.parametrize("host", ["1" * 5000, "0x" + "f" * 5000, "07" * 3000, "1.1.1." + "9" * 5000])
+    def test_a_huge_numeric_host_is_not_an_address(self, host):
+        assert url_safety.legacy_ipv4(host) is None
+        assert url_safety.resolves_to_blocked_host(f"http://{host}/") is False
+
+
+class TestAmbiguousHosts:
+    """URLs a browser opens at a different host than urlparse reports."""
+
+    @pytest.mark.parametrize("url", [
+        "http://127.0.0.1\\@example.com/", "http://127.0.0.1\\.example.com/", "http://\\127.0.0.1/",
+        "http:\\\\127.0.0.1/", "http://%31%32%37.0.0.1/", "HTTP:/127.0.0.1/", "https:///127.0.0.1/",
+        "http:127.0.0.1", "http://",
+    ])
+    def test_refused_without_resolving(self, url):
+        with patch.object(url_safety.socket, "getaddrinfo") as resolver, \
+                pytest.raises(url_safety.BlockedHostError):
+            url_safety.guard_url(url)
+        resolver.assert_not_called()
+
+    @pytest.mark.parametrize("url", [
+        "https://example.com/a%20b?q=100%25", "https://example.com/a\\b", "https://us%40er:p@example.com/",
+        "https://b\u00fccher.example/", "//example.com", "example.com",
+    ])
+    def test_ordinary_urls_are_not_refused(self, url):
+        assert url_safety.is_blocked_host(url) is False

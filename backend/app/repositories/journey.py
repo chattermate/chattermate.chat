@@ -27,6 +27,7 @@ from app.models.journey import (
     AgentContextKey, Journey, JourneyProgress, JourneyStatus, JourneyStepProgress, ProgressStatus,
 )
 from app.models.schemas.journey import JourneyWrite
+from app.repositories.customer import CustomerRepository
 
 # How stale a context key's "last seen" may get before it is written again.
 CONTEXT_KEY_TOUCH_INTERVAL = timedelta(hours=1)
@@ -226,7 +227,8 @@ class JourneyProgressRepository:
         return [{
             "customer_id": customer.id,
             "name": customer.full_name,
-            "email": customer.email,
+            "email": CustomerRepository.display_email(customer.email),
+            "external_id": customer.external_id,
             "reached_at": step_row.reached_at if step_row else None,
             "last_seen_at": progress.last_seen_at,
         } for progress, customer, step_row in rows]

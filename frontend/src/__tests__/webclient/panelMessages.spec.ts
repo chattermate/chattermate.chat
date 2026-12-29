@@ -99,7 +99,7 @@ describe('a message in the panel', () => {
     })
 
     it('draws the takeover note as a divider with lines, other notes without', async () => {
-        item({ message_type: 'system', message: 'Priya joined the conversation' })
+        item({ message_type: 'system', message: 'Priya joined the conversation', joinedBy: 'Priya' })
         expect(wrapper!.get('.cm-joined__text').text()).toBe('Priya joined the conversation')
         expect(wrapper!.findAll('.cm-joined__line')).toHaveLength(2)
         wrapper!.unmount()

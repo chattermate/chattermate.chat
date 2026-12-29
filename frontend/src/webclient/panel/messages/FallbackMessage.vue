@@ -19,11 +19,12 @@ limitations under the License.
 // sanitised, so nothing the conversation holds is silently dropped.
 import { computed } from 'vue'
 import { renderMarkdown } from '../../markdown'
+import { serverText } from '../../widget-language'
 import type { WidgetMessage } from '../../../types/widget'
 
 const props = defineProps<{ message: WidgetMessage; index: number }>()
 
-const html = computed(() => renderMarkdown(props.message.message || ''))
+const html = computed(() => renderMarkdown(serverText(props.message.message || '')))
 </script>
 
 <template>

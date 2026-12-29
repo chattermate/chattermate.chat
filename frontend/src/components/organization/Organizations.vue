@@ -17,8 +17,13 @@ limitations under the License.
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useOrganizationSettings } from '@/composables/useOrganizationSettings'
+import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 // @ts-ignore
 import { timezoneOptions } from '@/utils/timezones'
+
+// How the team signs in, beyond a password (nothing in open source)
+const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+const CompanySignIn = enterpriseComponent(moduleImports.companySignIn)
 
 const {
   formData,
@@ -220,6 +225,9 @@ onMounted(async () => {
             </div>
           </div>
         </section>
+
+        <!-- How the team signs in (nothing in open source) -->
+        <CompanySignIn />
 
         <!-- DANGER ZONE -->
         <section class="card danger-card">

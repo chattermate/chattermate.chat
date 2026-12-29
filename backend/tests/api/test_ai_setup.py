@@ -804,3 +804,40 @@ def test_public_only_policy_refuses_an_internal_base_url_on_update(client, db, t
     })
     assert response.status_code == 400
     assert response.json()["detail"]["type"] == "invalid_base_url"
+
+
+@pytest.mark.parametrize("base_url", [
+    "http://2130706433/v1",                 # decimal loopback
+    "http://0xa9fea9fe/latest/meta-data",   # hex metadata address
+    "http://[fd00:ec2::254]/",              # IPv6 metadata address
+    "http://100.64.0.1/v1",                 # carrier-grade NAT
+    "file:///etc/passwd",
+])
+def test_public_only_policy_refuses_other_internal_forms_on_update(client, db, test_user, test_ai_config, monkeypatch, base_url):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", "public_only")
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key") as key_test:
+        response = client.put("/api/ai/config", json={
+            "model_type": "OPENAI_COMPATIBLE",
+            "model_name": "local-model",
+            "api_key": "test_valid_key",
+            "base_url": base_url,
+        })
+    assert response.status_code == 400
+    assert response.json()["detail"]["type"] == "invalid_base_url"
+    key_test.assert_not_called()
+
+
+def test_any_policy_keeps_a_local_base_url(client, db, test_user, test_ai_config, monkeypatch):
+    """A self-hosted install still points the base URL at its own Ollama."""
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "OUTBOUND_URL_POLICY", "any")
+    with patch.object(ai_setup_router.ChatAgent, "test_api_key", return_value=True) as key_test:
+        response = client.put("/api/ai/config", json={
+            "model_type": "OPENAI_COMPATIBLE",
+            "model_name": "local-model",
+            "api_key": "test_valid_key",
+            "base_url": "http://localhost:11434/v1",
+        })
+    assert response.status_code == 200, response.text
+    key_test.assert_called_once()

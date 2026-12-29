@@ -35,7 +35,8 @@ import type { ConnectionStatus } from '@/composables/useWidgetSocket'
 import type { HostCapabilities } from '@/composables/useHostMessages'
 import type { HostPrompt, PageChip, PendingConfirm } from '@/webclient/actions/hostActionsClient'
 import type { JourneyProgress } from '@/webclient/journeys/journeyClient'
-import type { PreviewFile, UploadedFile } from '@/composables/useWidgetFiles'
+import type { StagedFile } from '@/composables/useStagedFiles'
+import type { PreviewFile } from '@/composables/useWidgetFiles'
 import type { WorkflowForm } from '@/composables/useWorkflowScreens'
 import type { PresenceLine } from '@/utils/widgetPresence'
 import { emptyHistory, type HistoryState } from '@/composables/useConversationHistory'
@@ -61,7 +62,7 @@ const baseController = () => ({
     quickActions: ref<string[]>([]),
     welcomeMessageText: ref(''),
     hostVisible: ref(true),
-    hostCapabilities: ref<HostCapabilities>({ expand: false, backdrop: false, navigate: false, swipe: false }),
+    hostCapabilities: ref<HostCapabilities>({ expand: false, backdrop: false, navigate: false, swipe: false, contentHeight: false, sheet: false }),
     themeVars: ref<Record<string, string>>({}),
     containerStyles: ref<Record<string, string>>({}),
     useAskAiPanel: ref(false),
@@ -117,7 +118,7 @@ const baseController = () => ({
     sendMessage: vi.fn(async () => {}),
     sendQuickAction: vi.fn((_label: string) => {}),
     heldForEmail: ref(false),
-    uploadedAttachments: ref<UploadedFile[]>([]),
+    uploadedAttachments: ref<StagedFile[]>([]),
     isUploading: ref(false),
     canUploadMore: ref(false),
     acceptTypes: 'image/*',
@@ -128,9 +129,9 @@ const baseController = () => ({
     handleDrop: vi.fn(async (_event: DragEvent) => {}),
     handleDragOver: vi.fn((_event: DragEvent) => {}),
     handleDragLeave: vi.fn((_event: DragEvent) => {}),
-    removeAttachment: vi.fn(async (_index: number) => {}),
+    removeAttachment: vi.fn((_index: number) => {}),
     isImage: (type: string) => type.startsWith('image/'),
-    isImageAttachment: (type: string) => type.startsWith('image/'),
+    fileProblem: ref(''),
     getPreviewUrl: (file: { url: string; file_url?: string }) => `https://files.test/${file.file_url || file.url}`,
     previewModal: ref(false),
     previewFile: ref<PreviewFile | null>(null),
@@ -184,7 +185,7 @@ const baseController = () => ({
 export type FakeController = ReturnType<typeof baseController>
 
 /** A file staged in the composer. */
-export const stagedFile = (filename: string, type = 'application/pdf'): UploadedFile =>
+export const stagedFile = (filename: string, type = 'application/pdf'): StagedFile =>
     ({ filename, type, size: 9, content: '', url: '', file_url: '' })
 
 export const fakeController = (overrides: Partial<FakeController> = {}): FakeController =>

@@ -55,6 +55,38 @@ describe('sanitizeArticleHtml', () => {
   })
 })
 
+describe('sanitizeArticleHtml: videos', () => {
+  const parse = (html: string) => new DOMParser().parseFromString(sanitizeArticleHtml(html), 'text/html')
+
+  it.each([
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0',
+    'https://player.vimeo.com/video/76979871?dnt=1',
+  ])('keeps a player from %s, in our sandbox', (src) => {
+    const frame = parse(`<p><iframe src="${src}" title="Pairing" sandbox="allow-top-navigation" onload="x()"></iframe></p>`)
+      .querySelector('iframe')!
+    expect(frame.getAttribute('src')).toBe(src)
+    expect(frame.getAttribute('title')).toBe('Pairing')
+    expect(frame.getAttribute('loading')).toBe('lazy')
+    expect(frame.getAttribute('sandbox')).not.toContain('top-navigation')
+    expect(frame.hasAttribute('onload')).toBe(false)
+  })
+
+  it.each([
+    'https://evil.test/embed/dQw4w9WgXcQ', 'https://www.youtube-nocookie.com.evil.test/embed/x',
+    'https://www.youtube-nocookie.com/redirect?q=x', 'http://player.vimeo.com/video/1', 'javascript:alert(1)', '',
+  ])('removes a frame from %s', (src) => {
+    expect(parse(`<iframe src="${src}"></iframe><iframe srcdoc="<b>x</b>"></iframe>`).querySelector('iframe')).toBeNull()
+  })
+
+  it('keeps an https video file with its controls, and no other', () => {
+    const video = parse('<video src="https://cdn.test/a.mp4" autoplay onplay="x()"></video>').querySelector('video')!
+    expect(video.hasAttribute('controls')).toBe(true)
+    expect(video.hasAttribute('autoplay')).toBe(false)
+    expect(video.hasAttribute('onplay')).toBe(false)
+    expect(parse('<video src="data:video/mp4;base64,AAAA"></video><video></video>').querySelector('video')).toBeNull()
+  })
+})
+
 describe('readerLink', () => {
   it('routes links to articles and to the reader itself', () => {
     expect(readerLink('/help-center/a/billing')).toBe('/help-center/a/billing')

@@ -49,6 +49,7 @@ from app.models.lead_capture import (
     LeadCaptureConfig, LeadCaptureResponse,
     LeadAssignmentMode, CrmSyncTarget,
 )
+from app.models.taught_answer import TaughtAnswer
 from app.models.channels import (
     ChannelAccount, ChannelType, ChannelConversation, AgentChannelConfig, ChannelOptOut,
 )
@@ -97,6 +98,7 @@ __all__ = [
     "ChatHistory",
     "SessionToAgent",
     "ConversationNote",
+    "TaughtAnswer",
     "ConversationNoteMention",
     "SessionStatus",
     "Rating",

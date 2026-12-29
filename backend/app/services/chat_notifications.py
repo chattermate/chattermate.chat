@@ -23,23 +23,12 @@ from app.core.logger import get_logger
 from app.models.session_to_agent import SessionStatus
 from app.repositories.channels import ChannelConversationRepository
 from app.repositories.chat import ChatRepository
-from app.repositories.group import GroupRepository
 from app.repositories.notification_settings import UserNotificationSettingsRepository
-from app.repositories.user import UserRepository
 from app.utils.uuids import as_uuid
+from app.services.handover_team import handover_people, unassigned_chat_viewers
 from app.services.notifications import ChatNotificationEvent, notify_chat_event
 
 logger = get_logger(__name__)
-
-# A brand-new chat belongs to nobody, so recipients are whoever could actually
-# open it from the inbox. Anything narrower (e.g. the agent's groups) misses
-# new chats, which usually have no group at all.
-UNASSIGNED_CHAT_VIEWERS = (
-    "view_all_chats",
-    "manage_all_chats",
-    "view_unassigned_chats",
-    "super_admin",
-)
 
 # The team's notice for a chat that waits for a human (transfer or no AI)
 WAITING_CHAT_TITLE = "Chat waiting for a human"
@@ -63,9 +52,9 @@ async def notify_new_chat(db: Session, session) -> None:
         if session is None or not session.organization_id:
             return
 
-        users = UserRepository(db).get_users_with_any_permission(
-            session.organization_id, UNASSIGNED_CHAT_VIEWERS
-        )
+        # A brand-new chat belongs to nobody. Anything narrower (e.g. the agent's
+        # groups) misses new chats, which usually have no group at all.
+        users = unassigned_chat_viewers(db, session.organization_id)
         if not users:
             return
 
@@ -176,17 +165,11 @@ async def notify_chat_assigned(db: Session, session, user_id, assigned_by: Optio
 def waiting_chat_recipients(db: Session, session, group_id) -> list:
     """Who to tell about a chat that waits for a human.
 
-    A group queue notifies that group; without one the chat belongs to nobody,
-    so it goes to whoever could actually open it from the inbox.
+    A group queue notifies that group; without one (or with nobody in it) the
+    chat goes to whoever could actually open it from the inbox.
     """
-    if group_id:
-        group = GroupRepository(db).get_group_with_users(as_uuid(group_id))
-        users = group.users if group else []
-    else:
-        users = UserRepository(db).get_users_with_any_permission(
-            session.organization_id, UNASSIGNED_CHAT_VIEWERS
-        )
-    return [user.id for user in users]
+    group_ids = [as_uuid(group_id)] if group_id else []
+    return [user.id for user in handover_people(db, session.organization_id, group_ids)]
 
 
 # Customer messages closer together than this are one burst: the team hears

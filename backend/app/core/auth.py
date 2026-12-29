@@ -30,6 +30,7 @@ from app.models.organization import Organization
 from app.services.auth_sessions import ACCESS, live_payload, revoke_session, session_id_of
 from app.core.config import secure_cookies
 from app.core.cors import ACCESS_TOKEN_EXPIRES_IN_HEADER
+from app.core.enterprise_hooks import enterprise_hook
 from app.core.logger import get_logger
 from app.models.role import Role
 
@@ -42,24 +43,18 @@ logger = get_logger(__name__)
 #
 # The enterprise resolver is imported lazily (on first use) rather than at module load: the
 # enterprise package pulls in the API routers, which import this module, so an eager import
-# here would create a circular import during application start-up.
+# here would create a circular import during application start-up. enterprise_hook remembers
+# the outcome only once the import has finished, so tokens that arrive together just after a
+# restart all wait for it.
 PAT_TOKEN_PREFIX = "cmat_"
-_pat_resolver = None
-_pat_resolver_loaded = False
+PAT_RESOLVER_HOOK = ("app.enterprise.services.pat", "resolve_pat_user")
 
 
 def _resolve_pat_user(token: str, db: Session) -> Optional[User]:
-    global _pat_resolver, _pat_resolver_loaded
-    if not _pat_resolver_loaded:
-        _pat_resolver_loaded = True
-        try:
-            from app.enterprise.services.pat import resolve_pat_user
-            _pat_resolver = resolve_pat_user
-        except ImportError:  # community edition / enterprise package not installed
-            _pat_resolver = None
-    if _pat_resolver is None:
+    resolver = enterprise_hook(*PAT_RESOLVER_HOOK)
+    if resolver is None:  # community edition / enterprise package not installed
         return None
-    return _pat_resolver(token, db)
+    return resolver(token, db)
 
 def check_permissions(user: User, required_permissions: List[str]) -> bool:
     """Check if user has required permissions through their role"""

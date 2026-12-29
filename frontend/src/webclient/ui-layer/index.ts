@@ -22,14 +22,19 @@ limitations under the License.
  */
 
 import installed from 'virtual:cm-widget-ext'
-import type { WidgetUiLayer, WidgetUiLayerHost } from './types'
+import type { MessageAbout, WidgetUiLayer, WidgetUiLayerHost } from './types'
+import type { AgentCustomization } from '../../types/agent'
 import type { WidgetMessage } from '../../types/widget'
+import { registerLayerLanguage } from '../widget-language'
 
-export type { WidgetUiLayer, WidgetUiLayerHost } from './types'
+export type { MessageAbout, WidgetUiLayer, WidgetUiLayerHost } from './types'
 
 const NO_LAYER: WidgetUiLayer = {}
 
 export const uiLayer: WidgetUiLayer = installed ?? NO_LAYER
+
+// The layer's words follow the widget's language
+registerLayerLanguage(uiLayer.languages)
 
 /** The layer's component for a message it draws whole, or undefined. */
 export function layerComponentFor(message: WidgetMessage) {
@@ -43,6 +48,32 @@ export function setupLayer(host: WidgetUiLayerHost): void {
         uiLayer.setup?.(host)
     } catch (error) {
         console.error('Chat UI layer failed to start', error)
+    }
+}
+
+/** Whether the layer has something open that only the chat panel can show. */
+export const layerNeedsPanel = (customization: Partial<AgentCustomization>): boolean =>
+    uiLayer.needsPanel?.(customization) === true
+
+/** Whether the layer opens the empty chat itself. A failing layer leaves the panel's own start state. */
+export function layerOpensChat(): boolean {
+    if (!uiLayer.startScreen) return false
+    try {
+        return uiLayer.showsStartScreen?.() === true
+    } catch (error) {
+        console.error('Chat UI layer failed to open the chat', error)
+        return false
+    }
+}
+
+/** What the visitor's next message is about, as the message's `about`; nothing when the layer doesn't say. */
+export function layerMessageAbout(): { about?: MessageAbout } {
+    try {
+        const about = uiLayer.messageAbout?.()
+        return about ? { about } : {}
+    } catch (error) {
+        console.error('Chat UI layer failed to say what a message is about', error)
+        return {}
     }
 }
 

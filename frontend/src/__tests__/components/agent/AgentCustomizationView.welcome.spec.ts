@@ -24,6 +24,8 @@ vi.mock('@/composables/useEnterpriseFeatures', async () => {
   return {
     useEnterpriseFeatures: () => ({
       hasEnterpriseModule: false,
+      enterpriseComponent: () => ({ render: () => null }),
+      moduleImports: {},
       subscriptionStore: ref({ availablePlans: [] }),
       initializeSubscriptionStore: vi.fn(async () => undefined),
     }),

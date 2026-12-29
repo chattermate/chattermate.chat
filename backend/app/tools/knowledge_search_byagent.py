@@ -23,11 +23,15 @@ from app.database import SessionLocal
 from app.core.config import settings
 from app.knowledge.chunking import chunk_id, page_id_of, split_text
 from app.repositories.knowledge import KnowledgeRepository
+from app.services import reply_ui
+from app.services.rich_media import MEDIA_META_KEY
 from agno.knowledge.agent import AgentKnowledge
 from agno.vectordb.pgvector import PgVector, SearchType
 from app.knowledge.embedder import get_embedder
 from uuid import UUID
 
+# What the model reads when the search itself broke, which is not "nothing found"
+SEARCH_FAILED = "Error searching knowledge base."
 NO_RESULTS = "No relevant information found in the knowledge base."
 NO_FURTHER_RESULTS = (
     "No further results for this topic in the knowledge base beyond what earlier "
@@ -38,7 +42,7 @@ NO_FURTHER_RESULTS = (
 class _Hit:
     """One chunk row as rendered to the model, plus what groups and orders it."""
 
-    __slots__ = ("id", "content", "page_id", "chunk", "chunk_count", "url", "name")
+    __slots__ = ("id", "content", "page_id", "chunk", "chunk_count", "url", "name", "media")
 
     def __init__(self, id: str, content: str, meta: Dict[str, Any], name: str):
         self.id = id
@@ -48,6 +52,7 @@ class _Hit:
         self.chunk = meta.get("chunk") if isinstance(meta.get("chunk"), int) else None
         self.chunk_count = meta.get("chunk_count") if isinstance(meta.get("chunk_count"), int) else None
         self.url = meta.get("url")
+        self.media = meta.get(MEDIA_META_KEY)
 
     @property
     def is_chunked(self) -> bool:
@@ -70,6 +75,8 @@ class KnowledgeSearchByAgent(Toolkit):
         # them and returns the next-best material instead of the same text again,
         # so every tool call within the turn's budget adds something new.
         self.seen_chunk_ids: Set[str] = set()
+        # Set for a turn whose answer may show its pages' pictures and videos
+        self.page_media: Optional[reply_ui.PageMediaPicker] = None
 
         # NOTE: this used to export the org's key as OPENAI_API_KEY for agno's
         # old default OpenAI embedder. Search now uses the local FastEmbed
@@ -85,6 +92,8 @@ class KnowledgeSearchByAgent(Toolkit):
         """Forget this turn's citations and shown chunks before the next run."""
         self.collected_sources = []
         self.seen_chunk_ids = set()
+        if self.page_media is not None:
+            self.page_media.reset()
 
     def search_knowledge_base(self, query: str) -> str:
         """Use this function to search the knowledge base for information about a query.
@@ -172,7 +181,7 @@ class KnowledgeSearchByAgent(Toolkit):
         except Exception as e:
             logger.error(f"Error searching knowledge base: {str(e)}")
             logger.error(f"Full traceback: {traceback.format_exc()}")
-            return "Error searching knowledge base."
+            return SEARCH_FAILED
 
     def _page_context(self, db, hits: List[_Hit]) -> Tuple[List[_Hit], Dict[str, _Hit]]:
         """Context for each hit on a chunked page, fetched in one query.
@@ -260,9 +269,15 @@ class KnowledgeSearchByAgent(Toolkit):
                 page_hits.append(head)
                 total += size
 
-        blocks = [_page_block(page_hits, source_types) for page_hits in placed]
+        blocks = [_page_block(page_hits, source_types) + self._media_note(page_hits) for page_hits in placed]
         shown = [hit for page_hits in placed for hit in page_hits]
         return _PAGE_SEPARATOR.join(blocks), shown
+
+
+    def _media_note(self, page_hits: List[_Hit]) -> str:
+        """Every chunk of a page carries the page's media."""
+        note = reply_ui.offer_media(self.page_media, page_hits[0].media)
+        return f"\n{note}" if note else ""
 
 
 _PAGE_SEPARATOR = "\n\n"

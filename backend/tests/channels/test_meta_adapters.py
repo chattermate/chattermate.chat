@@ -858,6 +858,22 @@ class TestGraphPostAuthFailure:
         assert result.auth_failed is False
 
 
+class TestGraphPostErrorNumbers:
+    """The code and subcode are kept: Messenger's code 10 covers several problems."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("error,code,subcode", [
+        ({"message": "refused", "code": 10, "error_subcode": 2018300}, 10, 2018300),
+        ({"message": "refused", "code": 10}, 10, None),
+        ({"message": "refused", "code": 10, "error_subcode": "odd"}, 10, None),
+        ("not a dict", None, None),
+    ])
+    async def test_kept_from_the_error_body(self, graph_client, error, code, subcode):
+        graph_client.response = _FakeResponse(400, {"error": error})
+        result = await graph_post("me/messages", "tok", {})
+        assert (result.error_code, result.error_subcode) == (code, subcode)
+
+
 class TestWhatsAppHealth:
     """Meta's health_status: registered and connected is not the same as able to send."""
 

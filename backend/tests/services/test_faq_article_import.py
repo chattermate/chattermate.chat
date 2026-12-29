@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import urlparse
 
 import pytest
+from bs4 import BeautifulSoup
 
 from app.models.faq import FAQ, FAQStatus
 from app.models.faq_generation_job import FAQGenerationJob, FAQJobType
@@ -444,3 +445,31 @@ async def test_article_import_still_stores_cross_links_as_slug_paths(db, test_or
     assert first.url_path == "/hc/articles/1"
     assert f"(/a/{first.slug})" in second.answer
     assert "/hc/articles/1" not in second.answer
+
+
+# ---------- embeds ----------
+
+def _imported(body: str) -> str:
+    html = f"<html><body><article><h1>Pairing</h1><p>{'Pair the device. ' * 20}</p>{body}</article></body></html>"
+    with patch.object(faq_article_import, "_fetch_soup",
+                      return_value=(BeautifulSoup(html, "html.parser"), "https://help.example.com/articles/1")):
+        return fetch_article(MagicMock(), "https://help.example.com/articles/1").markdown
+
+
+@pytest.mark.parametrize("embed", [
+    '<iframe src="https://www.googletagmanager.com/ns.html?id=GTM-1"></iframe>',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
+    '<cm-embed markdown="[x](javascript:alert(1))"></cm-embed>',
+])
+def test_an_embed_nothing_vouches_for_is_dropped(embed):
+    assert _imported(f"{embed}<p>Then press start.</p>").endswith("Pair the device.\n\nThen press start.")
+
+
+def test_an_installed_extension_says_what_an_embed_becomes(monkeypatch):
+    def mark(soup, base_url):
+        for frame in soup.find_all("iframe"):
+            frame.replace_with(soup.new_tag("cm-embed", attrs={"markdown": f"[Clip]({base_url}#clip)"}))
+    monkeypatch.setattr("app.services.rich_media.enterprise_hook",
+                        lambda module, name: MagicMock(mark_imported_embeds=mark))
+    imported = _imported('<iframe src="/clip"></iframe><p>Then press start.</p>')
+    assert "\n\n[Clip](https://help.example.com/articles/1#clip)\n\nThen press start." in imported

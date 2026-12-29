@@ -16,7 +16,7 @@ limitations under the License.
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, status, Header, Request, Query
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from typing import Optional, Tuple
 import uuid
 import os
@@ -31,21 +31,15 @@ from app.core.security import verify_conversation_token
 from app.models import User
 from app.core.auth import get_current_user
 from app.database import get_db
+from app.repositories.file_attachment import FileAttachmentRepository
+from app.services.file_storage import SIGNED_UPLOAD_FOLDERS, public_url
+from app.services.shared_file_links import SHARED_FILE_ROUTE, opens_shared_file
 
 logger = get_logger(__name__)
 
+ATTACHMENTS_FOLDER = 'chat_attachments'
+
 router = APIRouter()
-
-# Allowed file types and size limits
-ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'}
-ALLOWED_DOCUMENT_TYPES = {'application/pdf', 'application/msword', 
-                          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                          'text/plain', 'text/csv', 'application/vnd.ms-excel',
-                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
-ALLOWED_FILE_TYPES = ALLOWED_IMAGE_TYPES | ALLOWED_DOCUMENT_TYPES
-
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
 
 
 async def get_current_user_or_widget(
@@ -98,12 +92,12 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found")
 
 
-def attachment_key(file_path: str) -> Tuple[str, str]:
+def attachment_key(file_path: str, folders: Tuple[str, ...] = (ATTACHMENTS_FOLDER,)) -> Tuple[str, str]:
     """Parse a download path into (org_id, storage key), or 404.
 
-    Uploads only ever land at `chat_attachments/<org_id>/<uuid>.<ext>` (see
-    FileUploadService.upload_file), so anything else is not a servable
-    attachment. Matching that shape exactly rules out traversal: no `..`
+    Uploads only ever land at `<folder>/<org_id>/<uuid>.<ext>` (see
+    FileUploadService.upload_file), so anything else, or in a folder not among
+    `folders`, is not servable. Matching that shape exactly rules out traversal: no `..`
     segment can survive a three-part match on a UUID directory.
     """
     # Accept the stored form ("/uploads/chat_attachments/...") and the bare key.
@@ -112,13 +106,13 @@ def attachment_key(file_path: str) -> Tuple[str, str]:
         clean_path = clean_path[len('uploads/'):]
 
     parts = clean_path.split('/')
-    if len(parts) != 3 or parts[0] != 'chat_attachments' or not parts[2] or parts[2] in ('.', '..'):
+    if len(parts) != 3 or parts[0] not in folders or not parts[2] or parts[2] in ('.', '..'):
         raise _not_found()
     try:
         path_org_id = str(uuid.UUID(parts[1]))
     except ValueError:
         raise _not_found()
-    return path_org_id, '/'.join(('chat_attachments', path_org_id, parts[2]))
+    return path_org_id, '/'.join((parts[0], path_org_id, parts[2]))
 
 
 def authorized_attachment_key(file_path: str, org_id: Optional[str]) -> str:
@@ -154,18 +148,37 @@ async def serve_signed_local_file(
     exp: Optional[int] = Query(None),
     sig: Optional[str] = Query(None),
 ):
-    """Serve a local-storage attachment through a link from sign_local_key.
+    """Serve a private local upload through a link from sign_local_key.
 
     The signature is the authorization, as with an S3 presigned URL, because
     the widget loads attachments with plain <img>/<a> tags.
     """
-    _, key = attachment_key(file_path)
+    _, key = attachment_key(file_path, SIGNED_UPLOAD_FOLDERS)
     if not verify_local_signature(key, exp, sig):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired link")
     path = os.path.join("uploads", key)
     if not os.path.isfile(path):
         raise _not_found()
     return _inline_attachment(path, os.path.basename(key))
+
+
+@router.get(SHARED_FILE_ROUTE)
+def open_shared_file(
+    attachment_id: int,
+    exp: Optional[int] = Query(None),
+    sig: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """Open an attachment through a link sent to a customer on a messaging
+    channel (see app.services.shared_file_links). The signature is the
+    authorization."""
+    if not opens_shared_file(attachment_id, exp, sig):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid or expired link")
+    attachment = FileAttachmentRepository(db).get_attachment(attachment_id)
+    if attachment is None:
+        raise _not_found()
+    # The storage link expires soon, so the redirect must not be remembered
+    return RedirectResponse(public_url(attachment.file_url), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/download/{file_path:path}")

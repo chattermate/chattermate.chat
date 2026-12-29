@@ -118,6 +118,16 @@ def test_answers_are_cached(monkeypatch):
     assert len(lookups) == 2  # bare + www, once
 
 
+
+def test_a_site_that_goes_live_is_found_at_once(monkeypatch):
+    """"Doesn't exist" isn't remembered: a site whose DNS record was just
+    added is found on the next ask, not 10 minutes later."""
+    fake_dns(monkeypatch)
+    assert asyncio.run(domain_resolves("just-live.example")) is False
+    assert "just-live.example" not in domain_check._cache
+    fake_dns(monkeypatch, known={"just-live.example"})
+    assert asyncio.run(domain_resolves("just-live.example")) is True
+
 def test_one_overall_time_budget(monkeypatch):
     fake_dns(monkeypatch, slow=True)
     monkeypatch.setattr(domain_check, "LOOKUP_TIMEOUT_SECONDS", 0.05)

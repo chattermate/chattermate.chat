@@ -322,6 +322,16 @@ describe('every call gets an answer', () => {
     expect(emitted).toEqual([['action_result', { call_id: 'call-1', status: 'unanswered' }]])
   })
 
+  it('later messages name the passed-over card again, until the server sends another call', () => {
+    const { client } = setup()
+    client.handleRequest(request({ confirm: 'always' }))
+    expect(client.passOver()).toBe('call-1')
+    // The first message may have been refused before the server closed the call
+    expect(client.passOver()).toBe('call-1')
+    client.handleRequest(request({ call_id: 'call-2', confirm: 'never' }))
+    expect(client.passOver()).toBeNull()
+  })
+
   it('passing over with no card, or a chip\'s card, names no server call', () => {
     const { client } = setup()
     expect(client.passOver()).toBeNull()

@@ -30,13 +30,15 @@ import SourceChips from './answer/SourceChips.vue'
 import LinkCard from './answer/LinkCard.vue'
 import AnswerActions from './answer/AnswerActions.vue'
 import FollowUpChips from './answer/FollowUpChips.vue'
+import ImproveAnswer from './answer/ImproveAnswer.vue'
 import { agentFace } from '../agent-face'
 import { renderMarkdown } from '../../markdown'
 import { decorateAnswerLinks, type AnswerSource } from '../../answer-links'
 import { hostOrigin } from '../../host-bridge'
 import { feedbackOf, followUpsOf, isSystemNotice } from '../answer-extras'
 import { uiLayer } from '../../ui-layer'
-import { PANEL_COPY } from '../../copy'
+import { answerLabel } from '../../copy'
+import { serverText } from '../../widget-language'
 import type { WidgetMessage } from '../../../types/widget'
 
 const props = defineProps<{
@@ -54,7 +56,7 @@ const inConversation = computed(() => props.index >= 0)
 const streaming = computed(() => inConversation.value && ctrl.isStreaming(props.index))
 const sources = computed<AnswerSource[]>(() => (ctrl.showCitations.value ? props.message.sources ?? [] : []))
 const answer = computed(() => {
-    const full = props.message.message || ''
+    const full = serverText(props.message.message || '')
     const shown = streaming.value ? ctrl.displayText(props.index, full) : full
     return decorateAnswerLinks(renderMarkdown(shown), sources.value, {
         hostOrigin: preview ? null : hostOrigin(),
@@ -81,7 +83,7 @@ const answerText = () => body.value?.text() ?? ''
     <div class="message agent-message cm-answer">
         <div class="cm-answer__label">
             <AgentMark size="sm" :face="face" :photo-url="photoUrl" :orb-style="orbStyle" />
-            <span class="cm-answer__name">{{ PANEL_COPY.answerLabel(agentName) }}</span>
+            <span class="cm-answer__name">{{ answerLabel(agentName) }}</span>
         </div>
         <AnswerBody ref="body" :html="answer.html" :busy="streaming" />
         <LinkCard v-if="answer.card && !streaming" :source="answer.card" class="cm-fade" />
@@ -94,7 +96,9 @@ const answerText = () => body.value?.text() ?? ''
             :can-rate="canRate"
             :text="answerText"
             @feedback="value => ctrl.sendFeedback(message, value)"
-        />
+        >
+            <ImproveAnswer :messages="messages" :index="index" />
+        </AnswerActions>
         <FollowUpChips
             v-if="followUps.length"
             :choices="followUps"

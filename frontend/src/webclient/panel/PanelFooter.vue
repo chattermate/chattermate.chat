@@ -22,8 +22,7 @@ limitations under the License.
 import { computed, inject } from 'vue'
 import { WIDGET_CTX } from './controller'
 import BrandMark from '../../components/common/BrandMark.vue'
-import { AI_DISCLAIMER_TEXT } from '../../utils/aiDisclaimer'
-import { PANEL_COPY } from '../copy'
+import { BRAND_NAME, PANEL_COPY } from '../copy'
 
 const props = defineProps<{ brandingOnly?: boolean }>()
 
@@ -33,10 +32,10 @@ const showDisclaimer = computed(() => !props.brandingOnly && ctrl.showAiDisclaim
 
 <template>
     <p class="cm-footer">
-        <span v-if="showDisclaimer" class="ai-disclaimer">{{ AI_DISCLAIMER_TEXT }}</span>
+        <span v-if="showDisclaimer" class="ai-disclaimer">{{ PANEL_COPY.aiDisclaimer }}</span>
         <a class="cm-footer__brand" href="https://chattermate.chat" target="_blank" rel="noopener">
             <BrandMark :size="13" />
-            <span>{{ PANEL_COPY.poweredBy }} <strong>{{ PANEL_COPY.brandName }}</strong></span>
+            <span>{{ PANEL_COPY.poweredBy }} <strong>{{ BRAND_NAME }}</strong></span>
         </a>
     </p>
 </template>

@@ -20,11 +20,17 @@ import type { HumanAgent, WidgetMessage } from '../types/widget'
 import type { WidgetController } from '../webclient/panel/controller'
 import type { PreviewConversation } from '../webclient/panel/preview-sample'
 import { NO_HOST_CAPABILITIES } from './useHostMessages'
+import { PANEL_COPY } from '../webclient/copy'
+import { layerNeedsPanel } from '../webclient/ui-layer'
 import { followUpsOn } from '../webclient/widget-answers'
+import { layerOpensChat } from '../webclient/ui-layer'
+import { isAskAiStyle } from '../webclient/ask-ai-style'
 import { emptyHistory } from './useConversationHistory'
 import { useCurrency } from './useCurrency'
+import { usePreviewLanguage } from './usePreviewLanguage'
 import { useWidgetPresentation } from './useWidgetPresentation'
 import { useWidgetStyles } from './useWidgetStyles'
+import { isImageType } from '../utils/chatFiles'
 
 /** What the dashboard knows that the widget would learn from its startup data. */
 export interface PreviewContext {
@@ -82,30 +88,35 @@ const startStateFields = (c: Partial<AgentCustomization>) => JSON.stringify([
  *
  * It shows the sample conversation; an edit to the welcome text or quick actions
  * shows the start state, where they are, until a quick action brings the sample back.
+ * So does a chat UI layer that opens the chat itself.
  *
  * Given a live conversation it shows that instead, from the start state, and
  * sending works: still no visitor, host page or stored widget session.
  */
 export function usePreviewController(
     customization: Readonly<Ref<Partial<AgentCustomization>>>,
-    sampleConversation: PreviewConversation,
+    sampleConversation: PreviewConversation | (() => PreviewConversation),
     context: PreviewContext,
     live?: LiveConversation,
 ): WidgetController {
     const isAuroraStyle = computed(() => customization.value.chat_style === 'AURORA')
-    const isAskAnythingStyle = computed(() => customization.value.chat_style === 'ASK_ANYTHING' || isAuroraStyle.value)
+    const isAskAnythingStyle = computed(() => isAskAiStyle(customization.value.chat_style))
 
+    usePreviewLanguage(customization)
+    // A factory is read again when the language changes: the sample is in its words
+    const sample = typeof sampleConversation === 'function' ? sampleConversation : () => sampleConversation
     const showingStart = ref(false)
     watch(() => startStateFields(customization.value), () => { showingStart.value = true })
+    watch(layerOpensChat, opens => { showingStart.value = opens }, { immediate: true })
     // The Ask AI designs open on their palette with nothing asked yet, as in the classic preview.
     // Follow-up chips under the sample answer only when the agent turned them on.
     const messages = computed<WidgetMessage[]>(() => {
         if (live) return live.messages.value
         return showingStart.value || isAskAnythingStyle.value
             ? []
-            : withFollowUps(sampleConversation.messages, followUpsOn(customization.value))
+            : withFollowUps(sample().messages, followUpsOn(customization.value))
     })
-    const receipts = computed(() => (!live && messages.value.length ? sampleConversation.receipts : []))
+    const receipts = computed(() => (!live && messages.value.length ? sample().receipts : []))
 
     const humanAgent = ref<HumanAgent>({})
     const presentation = useWidgetPresentation({
@@ -187,7 +198,7 @@ export function usePreviewController(
         hostVisible: ref(false),
         // No embed loader: no expand, no frosted backdrop.
         hostCapabilities: ref({ ...NO_HOST_CAPABILITIES }),
-        useAskAiPanel: isAskAnythingStyle,
+        useAskAiPanel: computed(() => isAskAnythingStyle.value && !layerNeedsPanel(customization.value)),
         // The dashboard keeps its own ⌘K.
         askAiHotkey: ref(false),
         formatCurrency,
@@ -240,7 +251,7 @@ export function usePreviewController(
         secretInMessage: ref(false),
         isMessageInputEnabled: ref(true),
         canTypeMessage: ref(true),
-        placeholderText: computed(() => (isAskAnythingStyle.value ? 'Ask me anything...' : 'Type a message...')),
+        placeholderText: computed(() => (isAskAnythingStyle.value ? PANEL_COPY.placeholderAsk : PANEL_COPY.placeholderType)),
         sendMessage,
         sendQuickAction,
         handleKeyPress,
@@ -253,8 +264,8 @@ export function usePreviewController(
         previewModal: ref(false),
         previewFile: ref(null),
         formatFileSize: (bytes) => `${bytes} B`,
-        isImage: (type) => type.startsWith('image/'),
-        isImageAttachment: (contentType) => contentType.startsWith('image/'),
+        isImage: isImageType,
+        fileProblem: ref(''),
         getDownloadUrl: (fileUrl) => fileUrl || '',
         getPreviewUrl: (file) => file.file_url || file.url,
         handleFileSelect: asyncNoop,
@@ -262,7 +273,7 @@ export function usePreviewController(
         handleDragOver: noop,
         handleDragLeave: noop,
         handlePaste: asyncNoop,
-        removeAttachment: asyncNoop,
+        removeAttachment: noop,
         openPreview: noop,
         closePreview: noop,
 

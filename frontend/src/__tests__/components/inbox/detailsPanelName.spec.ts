@@ -102,3 +102,20 @@ describe('DetailsPanel customer name', () => {
     expect(panel.find('form.name-edit').exists()).toBe(false)
   })
 })
+
+describe('DetailsPanel customer ID', () => {
+  const panelFor = (customer: object) => mount(DetailsPanel, {
+    props: { chat: { ...detail(), customer: { id: 'c1', ...customer } } as any, overlay: false },
+    global: { stubs: { LinkedTicketCard: true } },
+  })
+
+  it('shows the business\'s own id for the customer', () => {
+    const text = panelFor({ external_id: 'emp-0042', full_name: 'Mei Chen' }).find('.customer').text()
+    expect(text).toContain('Customer ID')
+    expect(text).toContain('emp-0042')
+  })
+
+  it('has no row for a customer without one', () => {
+    expect(panelFor({ full_name: 'Mei Chen' }).find('.customer').text()).not.toContain('Customer ID')
+  })
+})

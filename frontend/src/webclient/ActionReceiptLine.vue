@@ -16,6 +16,7 @@ limitations under the License.
 <script setup lang="ts">
 /** One line in the chat saying what an in-app action did: "✓ Currency: USD → GBP". */
 import type { ActionReceipt } from './actions/receipts'
+import { PANEL_COPY } from './copy'
 
 defineProps<{ receipt: ActionReceipt }>()
 </script>
@@ -25,7 +26,7 @@ defineProps<{ receipt: ActionReceipt }>()
     <svg v-if="receipt.tone === 'done'" class="cm-receipt-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" class="fill" /><path d="M7.5 12.5l3 3 6-6.5" class="tick" /></svg>
     <svg v-else-if="receipt.tone === 'failed'" class="cm-receipt-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" class="ring" /><path d="M12 7.5v5.5M12 16.5v.01" class="mark" /></svg>
     <svg v-else class="cm-receipt-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" class="ring" /><path d="M8 12h8" class="mark" /></svg>
-    <span class="cm-visually-hidden">{{ receipt.tone === 'done' ? 'Done:' : receipt.tone === 'failed' ? 'Failed:' : 'Skipped:' }}</span>
+    <span class="cm-visually-hidden">{{ receipt.tone === 'done' ? PANEL_COPY.receiptDoneSr : receipt.tone === 'failed' ? PANEL_COPY.receiptFailedSr : PANEL_COPY.receiptSkippedSr }}</span>
     <span class="cm-receipt-text">{{ receipt.text }}</span>
   </div>
 </template>

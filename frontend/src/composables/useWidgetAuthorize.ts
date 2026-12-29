@@ -19,6 +19,8 @@ import type { Ref } from 'vue'
 import { isValidEmail, isReauthorizingRefusal, type HumanAgent } from '../types/widget'
 import type { AgentCustomization } from '../types/agent'
 import { widgetEnv } from '../webclient/widget-env'
+import { PANEL_COPY } from '../webclient/copy'
+import { serverError } from '../webclient/widget-language'
 import { IDENTITY_EXPIRED_CODE } from './useConversationToken'
 import type { useVisitorIdentity } from './useVisitorIdentity'
 import type { WidgetSocket } from './useWidgetSocket'
@@ -104,7 +106,7 @@ export function useWidgetAuthorize({
         // These indicate the widget requires token auth (require_token_auth=true)
         if (errorDetail.includes('generate-token') || errorDetail.includes('API key') || errorDetail.includes('Token required')) {
             isApiKeyAuthRequired.value = true
-            fail('Widget authentication not configured. Please contact the website administrator.')
+            fail(PANEL_COPY.authNotConfigured)
             adoptToken(null)
         }
         // For plain "Unauthorized" - this is a regular non-auth agent waiting for email
@@ -140,7 +142,7 @@ export function useWidgetAuthorize({
         try {
             if (!widgetId.value) {
                 console.error('Widget ID is not available')
-                fail('Widget ID is not available. Please refresh and try again.')
+                fail(PANEL_COPY.widgetIdMissing)
                 return false
             }
 
@@ -178,7 +180,7 @@ export function useWidgetAuthorize({
                     handleUnauthorized((await response.json()).detail)
                 } catch {
                     // If we can't parse the error, assume it's a token issue
-                    fail('Authentication required. Your token has expired or is invalid. Please refresh the page.')
+                    fail(PANEL_COPY.tokenInvalid)
                     adoptToken(null)
                 }
                 return false
@@ -188,9 +190,9 @@ export function useWidgetAuthorize({
                 // Other error status
                 try {
                     const errorData = await response.json()
-                    authError.value = errorData.detail || `Error: ${response.statusText}`
+                    authError.value = errorData.detail ? serverError(String(errorData.detail)) : PANEL_COPY.statusError(response.statusText)
                 } catch {
-                    authError.value = `Error: ${response.statusText}. Please try again.`
+                    authError.value = PANEL_COPY.statusErrorRetry(response.statusText)
                 }
                 showAuthError.value = true
                 return false
@@ -235,7 +237,7 @@ export function useWidgetAuthorize({
             return true
         } catch (error) {
             console.error('Error checking authorization:', error)
-            fail('An unexpected error occurred. Please try again.')
+            fail(PANEL_COPY.unexpectedError)
             hasConversationToken.value = false
             return false
         } finally {

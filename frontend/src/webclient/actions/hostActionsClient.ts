@@ -209,6 +209,9 @@ export function createHostActionsClient(deps: HostActionsDeps) {
   // before it has recorded the answer, and gets the same answer again.
   const settled = new Map<string, Record<string, unknown>>()
 
+  // The last card a message was written past, until the server sends another call.
+  let passedOver: string | null = null
+
   function remember(result: Record<string, unknown> & { call_id: string }) {
     settled.set(result.call_id, result)
     if (settled.size > SETTLED_REMEMBERED) settled.delete(settled.keys().next().value as string)
@@ -357,6 +360,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       deps.emit('action_result', answered)
       return
     }
+    passedOver = null
     // A replay (after a reconnect) of a call already running, previewing or on screen.
     if (waiting.has(request.call_id) || previews.has(request.call_id) || onServer.has(request.call_id)
       || pending?.request.call_id === request.call_id) {
@@ -483,9 +487,11 @@ export function createHostActionsClient(deps: HostActionsDeps) {
    * about does not run, and the card goes. Returns the server's call id, sent
    * with the message so the server closes that call and answers the message
    * rather than holding it behind the card; null when no server call was asking.
+   * Later messages name it again, in case the server refused the first one (its
+   * file, say) before closing the call; it ignores a call already closed.
    */
   function passOver(): string | null {
-    if (!pending) return null
+    if (!pending) return passedOver
     const { request, preview } = pending
     setPending(null)
     forgetPreview(request.call_id)
@@ -494,11 +500,12 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     if (done) {
       local.delete(request.call_id)
       done('unanswered')
-      return null
+      return passedOver
     }
     // A replay before the server has the message gets this answer, not a new card
     remember({ call_id: request.call_id, status: 'unanswered' })
-    return request.call_id
+    passedOver = request.call_id
+    return passedOver
   }
 
   /** Run an action the widget itself started (a chip), with the same asking

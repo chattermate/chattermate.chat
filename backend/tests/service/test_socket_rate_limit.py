@@ -452,7 +452,7 @@ def test_rate_window_is_always_a_valid_redis_expiry(rps, expected):
     assert window >= 1 and max_requests >= 1
 
 
-def _run_decorated(mock_redis, rps, eval_count, read_only=False):
+def _run_decorated(mock_redis, rps, eval_count):
     """Call a decorated handler once with the given per-second setting and counter value."""
     mock_handler = AsyncMock()
     session = {
@@ -475,7 +475,7 @@ def _run_decorated(mock_redis, rps, eval_count, read_only=False):
              patch('app.services.socket_rate_limit.sio.get_environ', return_value={'REMOTE_ADDR': TEST_IP}), \
              patch('app.services.socket_rate_limit.sio.emit', mock_emit), \
              patch('asyncio.wait_for', side_effect=mock_wait_for):
-            decorated = socket_rate_limit(read_only=read_only)(mock_handler)
+            decorated = socket_rate_limit()(mock_handler)
             return await decorated('test_sid')
 
     return run, mock_handler, mock_emit
@@ -503,13 +503,3 @@ async def test_blocked_message_never_says_negative_wait(mock_redis):
     mock_redis.ttl.return_value = -1
     await run()
     assert emit.call_args[0][1]['error'] == "You're sending messages too quickly. Please wait 1 second before sending another message."
-
-
-@pytest.mark.asyncio
-async def test_read_only_events_skip_the_per_second_counter(mock_redis):
-    """Read-only events (history, state) don't use up the chat message budget."""
-    run, handler, emit = _run_decorated(mock_redis, 1.0, 99, read_only=True)
-    await run()
-    handler.assert_called_once()
-    mock_redis.eval.assert_not_called()
-

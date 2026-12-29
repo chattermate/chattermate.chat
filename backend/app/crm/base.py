@@ -114,7 +114,7 @@ def classify_error_response(response: httpx.Response) -> CrmPushResult:
     honoring Retry-After; 5xx → transient; other 4xx → permanent (payload/
     scope problems a retry can't fix).
     """
-    logger.warning(f"CRM provider HTTP {response.status_code}: {response.text[:1000]}")
+    logger.warning(f"CRM provider HTTP {response.status_code}")
     error = f"HTTP {response.status_code}: {summarize_provider_error(response.text)}"
     if response.status_code == 401:
         return CrmPushResult(ok=False, error=error, auth_failed=True)

@@ -14,8 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 An organization's website: the one check every surface stores it through, and
-whether it resolves in DNS - for a soft warning, never a block: some people
-sign up before their site is live.
+whether it resolves in DNS. What a "doesn't exist" answer means is the
+caller's call: the community edition only warns (some people sign up before
+their site is live), a hosted signup may refuse it.
 """
 
 import asyncio
@@ -39,8 +40,10 @@ _slots = threading.BoundedSemaphore(MAX_LOOKUPS)
 # Only these mean "no such name"; anything else (EAI_AGAIN, a failing
 # resolver) is a temporary failure and says nothing about the domain.
 _NOT_FOUND = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)}
-# The field re-checks on every pause in typing: remember definite answers
-# for a while so that doesn't cost a lookup each time.
+# The field re-checks on every pause in typing: remember a site that exists
+# for a while so that doesn't cost a lookup each time. "Doesn't exist" is
+# never remembered: the site can go live at any moment, and a caller that
+# refuses on it must not keep refusing after it has.
 CACHE_SECONDS = 600
 CACHE_LIMIT = 1000
 _cache: Dict[str, Tuple[float, bool]] = {}
@@ -172,7 +175,7 @@ def _combine(answers) -> Optional[bool]:
 
 async def domain_resolves(domain: str) -> Optional[bool]:
     """True/False when DNS answered, None when it couldn't say in time (or the
-    input isn't a hostname) - callers warn only on a definite False. Asks for
+    input isn't a hostname) - callers act only on a definite False. Asks for
     the bare domain and www. together (some sites only publish www), within
     one overall time budget."""
     host = bare_host(domain)
@@ -188,7 +191,7 @@ async def domain_resolves(domain: str) -> Optional[bool]:
         ))
     except asyncio.TimeoutError:
         result = None
-    if result is not None:
+    if result is True:
         if len(_cache) >= CACHE_LIMIT:
             _cache.clear()
         _cache[host] = (time.monotonic(), result)

@@ -12,6 +12,10 @@
 //                                      says who the account is (src/pages/provider-sign-in.page.ts)
 //   POST /<idp>/authorize              Continue → back to redirect_uri with a code;
 //                                      Cancel → with error=access_denied
+//   GET  /microsoft/<tenant>/v2.0/adminconsent   a directory admin approving the app
+//                                      for everyone: Approve / Decline
+//   POST /microsoft/<tenant>/v2.0/adminconsent   back to redirect_uri with admin_consent=True,
+//                                      or error=access_denied
 //   POST /<idp>/token                  the code for an ID token, refused (400 invalid_grant)
 //                                      unless the code is fresh and the PKCE verifier,
 //                                      redirect_uri and client credentials match
@@ -90,16 +94,29 @@ const FIELDS: Record<string, Field[]> = {
   ],
 }
 
+// The request's own parameters, carried through the page's form
+const carriedInputs = (query: URLSearchParams) =>
+  [...query].map(([k, v]) => `<input type="hidden" name="q_${escape(k)}" value="${escape(v)}">`).join('')
+
 function signInPage(idp: string, query: URLSearchParams): string {
-  const carried = [...query].map(([k, v]) => `<input type="hidden" name="q_${escape(k)}" value="${escape(v)}">`).join('')
+  const carried = carriedInputs(query)
+  // Like the real ones, the page starts on the account a login_hint names.
+  const filled = (f: Field) => (f.name === 'email' && query.get('login_hint') ? ` value="${escape(query.get('login_hint')!)}"` : '')
   const fields = FIELDS[idp].map((f) => f.type === 'checkbox'
     ? `<p><label><input type="checkbox" name="${f.name}" value="true"${f.checked ? ' checked' : ''}> ${f.label}</label></p>`
-    : `<p><label>${f.label} <input name="${f.name}"></label></p>`).join('')
+    : `<p><label>${f.label} <input name="${f.name}"${filled(f)}></label></p>`).join('')
   const title = idp === 'google' ? 'Sign in with Google' : 'Sign in to Microsoft'
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head>
 <body><main><h1>${title}</h1><form method="post">${carried}${fields}
 <button type="submit" name="action" value="continue">Continue</button>
 <button type="submit" name="action" value="cancel">Cancel</button></form></main></body></html>`
+}
+
+function consentPage(query: URLSearchParams): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Permissions requested</title></head>
+<body><main><h1>Permissions requested</h1><form method="post">${carriedInputs(query)}
+<button type="submit" name="action" value="approve">Accept</button>
+<button type="submit" name="action" value="decline">Cancel</button></form></main></body></html>`
 }
 
 async function readBody(req: IncomingMessage): Promise<URLSearchParams> {
@@ -200,6 +217,20 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, discovery('microsoft', shared ? MICROSOFT_ISSUER : MICROSOFT_ISSUER.replace('{tenantid}', tenant), origin))
   }
   if (path.startsWith('/graph/')) return send(res, 404, { error: { code: 'ImageNotFound' } })
+  const consent = /^\/microsoft\/([^/]+)\/v2\.0\/adminconsent$/.exec(path)
+  if (consent && req.method === 'GET') {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    return res.end(consentPage(url.searchParams))
+  }
+  if (consent && req.method === 'POST') {
+    const form = await readBody(req)
+    const redirectUri = form.get('q_redirect_uri') ?? ''
+    const state = form.get('q_state') ?? ''
+    if (form.get('action') !== 'approve') {
+      return redirect(res, redirectUri, { error: 'access_denied', error_description: 'The admin declined', state })
+    }
+    return redirect(res, redirectUri, { admin_consent: 'True', tenant: consent[1], state })
+  }
 
   const endpoint = /^\/(google|microsoft)\/(authorize|token)$/.exec(path)
   if (!endpoint) return send(res, 404, { error: `no route for ${path}` })

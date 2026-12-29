@@ -53,6 +53,17 @@ describe('widget: an edited reply', () => {
     })
   })
 
+  it('shows the files of a live reply, from the agent and from the team', async () => {
+    const w = await widget()
+    const file = { filename: 'steps.png', file_url: '/f/steps.png', content_type: 'image/png', file_size: 9 }
+    for (const type of ['chat_response', 'agent_message']) {
+      fire('chat_response', { type, message: 'Here is how', message_id: 41, session_id: 's1', attachments: [file] })
+      expect(w.messages.value.at(-1)?.attachments).toEqual([{ id: 41000, ...file }])
+      fire('chat_response', { type, message: 'No files', message_id: 42, session_id: 's1', attachments: [] })
+      expect(w.messages.value.at(-1)).not.toHaveProperty('attachments')
+    }
+  })
+
   it('ignores an edit to a message it never showed, or one without text', async () => {
     const w = await widget()
     fire('chat_response', { type: 'agent_message', message: 'Hello', message_id: 7, session_id: 's1' })

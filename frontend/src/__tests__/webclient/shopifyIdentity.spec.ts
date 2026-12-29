@@ -86,9 +86,12 @@ describe('the storefront\'s signed-in customer', () => {
     expect(s.signOut).not.toHaveBeenCalled()
   })
 
-  it('never replaces a token the page itself gave', async () => {
+  it.each([
+    ['by email', PAGE_TOKEN],
+    ['by the site\'s own id', token({ sub: 'c-4', external_id: '42' })],
+  ])('never replaces a token the page itself gave, naming someone %s', async (_, given) => {
     const s = store()
-    await s.sync(PAGE_TOKEN)
+    await s.sync(given)
     expect(s.fetch).not.toHaveBeenCalled()
     expect(s.signOut).not.toHaveBeenCalled()
   })

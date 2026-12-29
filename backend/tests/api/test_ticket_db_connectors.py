@@ -51,7 +51,7 @@ def public_only(monkeypatch):
 
 
 def _stored_connector(**overrides):
-    values = dict(ssh_enabled=False, ssh_host=None, host="db.example.com")
+    values = dict(ssh_enabled=False, ssh_host=None, host="db.example.com", port=5432)
     values.update(overrides)
     return SimpleNamespace(**values)
 
@@ -117,3 +117,28 @@ async def test_update_turning_off_ssh_exposes_the_private_database_host(public_o
             await api.update_connector(uuid4(), DBConnectorUpdate(ssh_enabled=False),
                                        current_user=user, db=MagicMock())
     assert "Database host" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_an_allowed_database_saves_for_its_own_organization_only(public_only, user, monkeypatch):
+    monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_DATABASES", f"{user.organization_id}@127.0.0.1:5432")
+    payload = DBConnectorCreate(name="c", host="127.0.0.1", **CONNECTION)
+    db = MagicMock()
+    with patch.object(api, "encrypt_api_key", return_value="enc"):
+        await api.create_connector(payload, current_user=user, db=db)
+        db.add.assert_called_once()
+        with pytest.raises(HTTPException):
+            await api.create_connector(
+                payload, current_user=SimpleNamespace(organization_id=uuid4()), db=db)
+    db.add.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_changing_only_the_port_leaves_the_allowed_database(public_only, user, monkeypatch):
+    monkeypatch.setattr(settings, "OUTBOUND_ALLOWED_DATABASES", f"{user.organization_id}@127.0.0.1:5432")
+    connector = _stored_connector(host="127.0.0.1")
+    with patch.object(api, "_get_connector_or_404", return_value=connector):
+        await api.update_connector(uuid4(), DBConnectorUpdate(name="renamed"), current_user=user, db=MagicMock())
+        with pytest.raises(HTTPException):
+            await api.update_connector(uuid4(), DBConnectorUpdate(port=6379), current_user=user, db=MagicMock())
+    assert connector.port == 5432

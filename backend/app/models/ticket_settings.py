@@ -38,6 +38,9 @@ DEFAULT_RESOLVED_TEMPLATE = (
     "and what we did to fix it. Reply if anything's still off."
 )
 
+# An answer sent while the ticket is still open
+ANSWER_TEMPLATE = "Hi [customer], here is an answer on ticket [ticket]."
+
 # Default SLA targets in minutes, keyed by priority value.
 DEFAULT_SLA_TARGETS = {
     "urgent": {"first_response_minutes": 15, "resolution_minutes": 120},

@@ -52,6 +52,12 @@ _METADATA_TTL_SECONDS = 60 * 60
 _FAILURE_TTL_SECONDS = 30
 
 
+# The state an admin-consent link carries (Microsoft's way for a directory
+# admin to approve our app for everyone). Its return only shows a notice and
+# redeems nothing, so it needs no secret; see the callback in app.api.sso.
+ADMIN_CONSENT_STATE = "admin_consent"
+
+
 def redirect_uri(provider: Provider) -> str:
     """Derived from BACKEND_URL like every other OAuth callback in the app, so
     the only thing to register at the provider is this exact URL."""
@@ -67,7 +73,10 @@ def new_pkce_pair() -> Tuple[str, str]:
 
 # ---------------------------------------------------------------------------
 # Provider metadata. Per-process caches: a worker refetches two small documents
-# an hour, which is nothing, and a rotated key is picked up on demand.
+# an hour, which is nothing, and a rotated key is picked up on demand. Keyed by
+# URL, not provider: one provider key (an organization's own Microsoft
+# directory, app.services.sso_connections) can stand for many directories,
+# each with its own issuer.
 # ---------------------------------------------------------------------------
 _discovery_cache: Dict[str, Tuple[dict, float]] = {}
 _jwks_cache: Dict[str, Tuple[dict, float]] = {}
@@ -112,26 +121,28 @@ def _fresh(entry: Optional[Tuple[dict, float]]) -> Optional[dict]:
 
 
 async def discovery(provider: Provider) -> dict:
-    doc = _fresh(_discovery_cache.get(provider.key))
+    url = provider.discovery_url
+    doc = _fresh(_discovery_cache.get(url))
     if doc is None:
-        failed_at = _discovery_failures.get(provider.key)
+        failed_at = _discovery_failures.get(url)
         if failed_at and time.time() - failed_at < _FAILURE_TTL_SECONDS:
             raise SsoError("provider_error", f"{provider.key} discovery failed {int(time.time() - failed_at)}s ago")
         try:
-            doc = await _get_json(provider.discovery_url)
+            doc = await _get_json(url)
         except (httpx.HTTPError, SsoError):
-            _discovery_failures[provider.key] = time.time()
+            _discovery_failures[url] = time.time()
             raise
-        _discovery_failures.pop(provider.key, None)
-        _discovery_cache[provider.key] = (doc, time.time())
+        _discovery_failures.pop(url, None)
+        _discovery_cache[url] = (doc, time.time())
     return doc
 
 
 async def jwks(provider: Provider, force: bool = False) -> dict:
-    keys = None if force else _fresh(_jwks_cache.get(provider.key))
+    url = _endpoint(await discovery(provider), "jwks_uri")
+    keys = None if force else _fresh(_jwks_cache.get(url))
     if keys is None:
-        keys = await _get_json(_endpoint(await discovery(provider), "jwks_uri"))
-        _jwks_cache[provider.key] = (keys, time.time())
+        keys = await _get_json(url)
+        _jwks_cache[url] = (keys, time.time())
     return keys
 
 
@@ -145,7 +156,11 @@ def clear_caches() -> None:
 # ---------------------------------------------------------------------------
 # The flow
 # ---------------------------------------------------------------------------
-async def authorize_url(provider: Provider, state: str, nonce: str, code_challenge: str) -> str:
+async def authorize_url(
+    provider: Provider, state: str, nonce: str, code_challenge: str, login_hint: Optional[str] = None
+) -> str:
+    """`login_hint`: the address the person typed, so the provider goes
+    straight to that account instead of asking which one."""
     doc = await discovery(provider)
     params = {
         "client_id": provider.client_id,
@@ -156,11 +171,16 @@ async def authorize_url(provider: Provider, state: str, nonce: str, code_challen
         "nonce": nonce,
         "code_challenge": code_challenge,
         "code_challenge_method": "S256",
-        # Always offer the account chooser: a shared machine must not silently
-        # sign in whoever Google/Microsoft remembers.
-        "prompt": "select_account",
         **provider.authorize_params(),
     }
+    if login_hint:
+        # The providers ignore the hint while the chooser is forced. Either way
+        # the account is the one named, never whoever happens to be remembered.
+        params["login_hint"] = login_hint
+    else:
+        # Offer the account chooser: a shared machine must not silently sign
+        # in whoever Google/Microsoft remembers.
+        params["prompt"] = "select_account"
     return f"{_endpoint(doc, 'authorization_endpoint')}?{urlencode(params)}"
 
 

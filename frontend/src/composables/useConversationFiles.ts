@@ -14,71 +14,91 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { ref, type Ref } from 'vue'
-import FileUpload from '@/components/common/FileUpload.vue'
+import type { Ref } from 'vue'
+import { toast } from 'vue-sonner'
 import { getApiUrl } from '@/config/api'
-import type { ReplyFile } from '@/services/chat'
+import { chatService } from '@/services/chat'
 import type { ReplyDraft } from '@/composables/useReplySender'
+import { filesIn, toOutgoingFile, useStagedFiles, type StagedFile, type StagingProblem } from '@/composables/useStagedFiles'
+import { apiErrorMessage } from '@/utils/apiError'
 import { buildAttachmentUrl } from '@/utils/avatars'
+import { MAX_CHAT_FILES, type AddedFileKind } from '@/utils/chatFiles'
 
 type Preview = NonNullable<ReplyDraft['previews']>[number]
 
-/** An image shown from memory until the stored copy's link replaces it */
-function previewUrl(file: ReplyFile): string {
-  if (!file.content_type.startsWith('image/')) return ''
-  const bytes = Uint8Array.from(atob(file.content), (c) => c.charCodeAt(0))
-  return URL.createObjectURL(new Blob([bytes], { type: file.content_type }))
-}
-
-function previewOf(file: ReplyFile, index: number): Preview {
+/** Shown from memory until the stored copy's link replaces it */
+function previewOf(file: StagedFile, index: number): Preview {
   return {
     // Negative: never a stored attachment's id
     id: -(index + 1),
     filename: file.filename,
-    file_url: previewUrl(file),
-    content_type: file.content_type,
+    file_url: file.url,
+    content_type: file.type,
     file_size: file.size,
   }
 }
 
+/** "MP4, WEBM or MOV" */
+function extensionsOf(kinds: readonly AddedFileKind[]): string {
+  const names = kinds.flatMap((kind) => Object.keys(kind.types)).map((extension) => extension.slice(1).toUpperCase())
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('')
+}
+
+function problemText(problem: StagingProblem, filename: string, addedKinds: readonly AddedFileKind[]): string {
+  switch (problem.reason) {
+    case 'full': return `You can send up to ${MAX_CHAT_FILES} files at a time.`
+    case 'some': return `Only ${problem.left} more can be added. You can send up to ${MAX_CHAT_FILES} files at a time.`
+    case 'chosen': return `${filename} is already added.`
+    case 'type': {
+      const added = addedKinds.length ? ` ${extensionsOf(addedKinds)} files work too.` : ''
+      return `${filename} can't be sent. Use an image, a PDF, an Office file or a text file.${added}`
+    }
+    case 'size': {
+      const what = problem.kind === 'added' ? '' : ` for ${problem.kind}s`
+      return `${filename} is too large. The limit${what} is ${problem.limitMB} MB.`
+    }
+    case 'upload': return problem.detail || `${filename} could not be uploaded. Try again.`
+  }
+}
+
+/** The files of the reply being written, and sending it with them */
 export function useConversationFiles(
   newMessage: Ref<string>,
   canSendMessage: Ref<boolean>,
-  sendReply: (draft: ReplyDraft) => Promise<boolean>
+  sendReply: (draft: ReplyDraft) => Promise<boolean>,
+  sessionId: () => string,
+  addedKinds: () => readonly AddedFileKind[],
 ) {
-  // File upload refs
-  const fileUploadRef = ref<InstanceType<typeof FileUpload> | null>(null)
-  const uploadedFiles = ref<ReplyFile[]>([])
+  const staged = useStagedFiles({
+    hold: async (file, onProgress, signal) => {
+      try {
+        return await chatService.holdReplyFile(sessionId(), file, onProgress, signal)
+      } catch (error) {
+        throw new Error(apiErrorMessage(error, ''))
+      }
+    },
+    drop: (uploadId) => chatService.dropReplyFile(sessionId(), uploadId),
+  }, (problem, filename) => toast.error(problemText(problem, filename, addedKinds())), addedKinds)
 
-  // Handle file uploads
-  const handleFilesUploaded = (files: ReplyFile[]) => {
-    uploadedFiles.value = files
-  }
-
-  const handleFileUploadError = (error: string) => {
-    console.error('File upload error:', error)
-  }
-
-  // Handle paste events for screenshots
+  /** A pasted screenshot is attached; pasted text goes in the box as usual */
   const handleChatPaste = (event: ClipboardEvent) => {
-    if (fileUploadRef.value) {
-      fileUploadRef.value.handlePaste(event)
-    }
+    const files = canSendMessage.value ? filesIn(event.clipboardData?.items) : []
+    if (!files.length) return
+    event.preventDefault()
+    void staged.add(files)
   }
 
   /** Sends the composer's text and files; true once the server has stored them */
   const handleSendMessageWithAttachments = async (): Promise<boolean> => {
-    if (!newMessage.value.trim() && uploadedFiles.value.length === 0) return false
-    if (!canSendMessage.value) return false
+    if (!newMessage.value.trim() && !staged.files.value.length) return false
+    if (!canSendMessage.value || staged.uploading.value) return false
 
     const text = newMessage.value
-    const files = uploadedFiles.value.map(({ content, filename, content_type, size }) => ({ content, filename, content_type, size }))
     // The composer clears at once: the reply stays in the thread, with
     // Retry, if it doesn't get there
     newMessage.value = ''
-    fileUploadRef.value?.clearFiles()
-    uploadedFiles.value = []
-    return sendReply({ text, files, previews: files.map(previewOf) })
+    const files = staged.take()
+    return sendReply({ text, files: files.map(toOutgoingFile), previews: files.map(previewOf) })
   }
 
   // Format file size for display
@@ -90,26 +110,18 @@ export function useConversationFiles(
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
   }
 
-  // Check if attachment is an image
-  const isImageAttachment = (contentType: string): boolean => {
-    return contentType.startsWith('image/')
-  }
-
   // Attachment links and image sources resolve the same way: see buildAttachmentUrl.
   const getDownloadUrl = (fileUrl: string | undefined | null): string =>
     buildAttachmentUrl(fileUrl, getApiUrl())
-  const getImageUrl = getDownloadUrl
 
   return {
-    fileUploadRef,
-    uploadedFiles,
-    handleFilesUploaded,
-    handleFileUploadError,
+    stagedFiles: staged.files,
+    uploading: staged.uploading,
+    addFiles: staged.add,
+    removeFile: staged.remove,
     handleChatPaste,
     handleSendMessageWithAttachments,
     formatFileSize,
-    isImageAttachment,
     getDownloadUrl,
-    getImageUrl
   }
 }

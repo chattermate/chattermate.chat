@@ -56,12 +56,14 @@ def build_handoff_contact_form(
 ) -> Optional[Dict[str, Any]]:
     """Return ``form_data`` (``form_type='contact'``) for the handoff contact prompt, or
     ``None`` when there is nothing to collect (toggles off, or the customer already has the
-    info). The widget renders this with its existing inline form UI.
+    info). Someone the business signed in by its own id isn't asked for an email: it knows
+    who they are, and they may not have one. The widget renders this with its existing
+    inline form UI.
     """
     if customer is None:
         return None
 
-    needs_email = bool(collect_email) and CustomerRepository.is_placeholder_email(getattr(customer, 'email', None))
+    needs_email = bool(collect_email) and CustomerRepository.takes_typed_email(customer)
     full_name = (getattr(customer, 'full_name', None) or '').strip()
     needs_name = bool(collect_name) and not full_name
 

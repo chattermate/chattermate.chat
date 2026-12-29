@@ -22,13 +22,15 @@ limitations under the License.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
-import { ssoService, type SsoProvider } from '@/services/sso'
+import { SSO_CONSENT_MESSAGES, ssoService, type SsoProvider } from '@/services/sso'
+import { navigateWithPost } from '@/utils/postNavigation'
 import { isInternalPath } from '@/utils/validators'
 
 // The return leg's markers: read once, then dropped so a reload neither
 // repeats the sign-in nor shows a stale error. sso_from=login rides along when
 // a sign-in from the login page went on to signup (where it signs up).
-const RETURN_PARAMS = ['sso', 'sso_error', 'sso_from']
+// sso_consent: back from a directory admin's approval, where nothing signs in.
+const RETURN_PARAMS = ['sso', 'sso_error', 'sso_from', 'sso_consent']
 
 // The page to come back to (?redirect=), kept in this tab for the provider round
 // trip. The backend carries only short parameters (they ride in its state
@@ -92,12 +94,14 @@ export interface SsoSignInOptions {
   onSignedIn?: () => void
   /** Something to tell the person; `code` is the backend's `sso_error`, if any. */
   onError: (message: string, code: string | null) => void
+  /** Good news that isn't a sign-in, like a directory admin's approval. */
+  onNotice?: (message: string) => void
   /** 'signup' from the signup page: an account that doesn't exist yet is
    * signed up rather than refused (where the backend offers signup). */
   intent?: 'signup'
 }
 
-export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) {
+export function useSsoSignIn({ onSignedIn, onError, onNotice, intent }: SsoSignInOptions) {
   const router = useRouter()
 
   // Configured providers; none means no buttons.
@@ -127,13 +131,17 @@ export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) 
     configLoaded.value = true
   }
 
-  const start = (provider: SsoProvider) => {
+  /** `loginHint`: the address the person typed, so the provider goes
+   * straight to that account. Posted, to keep it out of URLs and logs. */
+  const start = (provider: SsoProvider, loginHint?: string) => {
     redirecting.value = provider.key
     // The backend carries the login page's own parameters (?redirect=, the
     // Shopify flows) through the provider and hands them back with ?sso=ok.
     const query = intent ? { ...router.currentRoute.value.query, intent } : router.currentRoute.value.query
     saveRedirect(query)
-    window.location.href = ssoService.startUrl(provider.key, query)
+    const url = ssoService.startUrl(provider.key, query, provider.connection)
+    if (loginHint) navigateWithPost(url, { login_hint: loginHint })
+    else window.location.href = url
   }
 
   // Drops the return markers, and puts back a ?redirect= the backend couldn't carry
@@ -143,8 +151,16 @@ export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) 
     await router.replace({ query })
   }
 
+  // Back from a directory admin's approval: say how it went, nothing to sign in
+  const showConsent = async (outcome: string) => {
+    await dropReturnParams()
+    if (outcome === 'granted') onNotice?.(SSO_CONSENT_MESSAGES.granted)
+    else onError(SSO_CONSENT_MESSAGES.refused, null)
+  }
+
   const finish = async () => {
-    const { sso, sso_error: ssoError } = router.currentRoute.value.query
+    const { sso, sso_error: ssoError, sso_consent: consent } = router.currentRoute.value.query
+    if (typeof consent === 'string') return showConsent(consent)
     if (typeof ssoError !== 'string' && sso !== 'ok') return
     await dropReturnParams()
     if (typeof ssoError === 'string') {
@@ -177,5 +193,5 @@ export function useSsoSignIn({ onSignedIn, onError, intent }: SsoSignInOptions) 
   })
   onBeforeUnmount(() => window.removeEventListener('pageshow', onPageShow))
 
-  return { providers, passwordLogin, configLoaded, available, leads, redirecting, completing, start }
+  return { providers, passwordLogin, configLoaded, available, leads, redirecting, completing, start, embeddedOrFramed }
 }

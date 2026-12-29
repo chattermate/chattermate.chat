@@ -36,7 +36,7 @@ def serving(handler):
     """The reader's HTTP client, answering every request with `handler(request)`:
     real httpx responses, headers and streaming included."""
     return patch(
-        'app.knowledge.enhanced_website_reader.httpx.Client',
+        'app.knowledge.enhanced_website_reader.crawler_http_client',
         side_effect=lambda **kwargs: _RealClient(transport=httpx.MockTransport(handler), **kwargs),
     )
 
@@ -567,7 +567,7 @@ class TestUnreachableHostsFailFast(unittest.TestCase):
     def _crawl_with(self, error):
         """Run one page through the fetch path with `error` raised every time."""
         scope = CrawlScope.for_seed("https://example.com", DEFAULT_CRAWL_SCOPE)
-        with patch('app.knowledge.enhanced_website_reader.httpx.Client') as client, \
+        with patch('app.knowledge.enhanced_website_reader.crawler_http_client') as client, \
              patch('app.knowledge.enhanced_website_reader.get_crawl4ai_fallback') as browser, \
              patch('app.knowledge.enhanced_website_reader.time.sleep') as sleep:
             client.return_value.__enter__.return_value.stream.side_effect = error
@@ -808,7 +808,7 @@ class TestWwwApexFallback(unittest.TestCase):
         """A www host that hangs must not stall the crawl for a full page timeout."""
         from app.knowledge.enhanced_website_reader import STATUS_CHECK_TIMEOUT_SECONDS
         self.reader.timeout = 60
-        with patch('app.knowledge.enhanced_website_reader.httpx.Client') as client, \
+        with patch('app.knowledge.enhanced_website_reader.crawler_http_client') as client, \
              patch('app.knowledge.enhanced_website_reader.safe_stream') as stream:
             stream.return_value.__enter__.return_value.status_code = 522
             self.assertEqual(self.reader._status_of("https://www.example.com"), 522)

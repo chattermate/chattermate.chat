@@ -62,7 +62,7 @@ def user_fields(customer: Optional[Customer]) -> Dict[str, Any]:
     fields.update({
         "name": name or None,
         "first_name": name.split(" ")[0] if name else None,
-        "email": customer.email,
+        "email": CustomerRepository.display_email(customer.email),
     })
     return fields
 

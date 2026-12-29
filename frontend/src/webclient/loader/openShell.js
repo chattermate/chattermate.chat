@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
+
 // The chat window while the widget inside it is still starting. The frame is
 // transparent until the widget paints, so a visitor who opens the chat early would
 // otherwise get an empty window: this draws its outline at once (a header, a few
@@ -24,14 +26,12 @@ limitations under the License.
 // panel's light/dark elevation.
 
 export const SHELL_CLASS = 'cm-open-shell'
-export const SHELL_LABEL = 'Loading chat…'
 
 // The panel's surface for each elevation (panel-style.ts), close to the widget's
 // own so the hand-over doesn't flash.
 const SURFACE = { light: '#FFFFFF', dark: '#16141F' }
 const INK = { light: '15, 23, 42', dark: '255, 255, 255' }
 
-export const CLOSE_LABEL = 'Close chat'
 
 /**
  * Shows and hides the shell inside `container`, which the loader may empty at any
@@ -40,12 +40,12 @@ export const CLOSE_LABEL = 'Close chat'
  * keyboard focus goes when the shell is taken away while it has it (its close
  * button), so it never drops back to the top of the page.
  */
-export function createOpenShell(doc, container, { onClose, refocus }) {
+export function createOpenShell(doc, container, { onClose, refocus, copy = function () { return ENGLISH_LOADER_COPY } }) {
   let shell = null
 
   function show() {
     if (!shell || shell.parentNode !== container) {
-      shell = build(doc, onClose)
+      shell = build(doc, onClose, copy())
       container.appendChild(shell)
     }
   }
@@ -60,7 +60,7 @@ export function createOpenShell(doc, container, { onClose, refocus }) {
   return { show, hide, isShown: function () { return !!shell && shell.parentNode === container } }
 }
 
-function build(doc, onClose) {
+function build(doc, onClose, words) {
   const shell = el(doc, 'div', SHELL_CLASS)
   shell.setAttribute('aria-busy', 'true')
 
@@ -87,13 +87,13 @@ function build(doc, onClose) {
 
   // For screen readers: the placeholders are decoration
   const label = el(doc, 'span', 'cm-shell-label')
-  label.textContent = SHELL_LABEL
+  label.textContent = words.loadingChat
   outline.appendChild(label)
   shell.appendChild(outline)
 
   const close = el(doc, 'button', 'cm-shell-close')
   close.type = 'button'
-  close.setAttribute('aria-label', CLOSE_LABEL)
+  close.setAttribute('aria-label', words.closeChat)
   close.addEventListener('click', function () { onClose() })
   shell.appendChild(close)
   return shell

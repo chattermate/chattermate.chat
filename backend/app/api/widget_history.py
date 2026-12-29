@@ -30,8 +30,7 @@ from app.core.logger import get_logger
 from app.core.socketio import sio
 from app.database import SessionLocal
 from app.services import visitor_history, widget_plan
-from app.services.public_rate_limit import allow_request
-from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import HISTORY_EVENTS, allow_widget_event
 from app.services.widget_reply import WIDGET_NAMESPACE
 
 logger = get_logger(__name__)
@@ -43,8 +42,8 @@ def _field(data, name: str):
     return data.get(name) if isinstance(data, dict) else None
 
 
-# History events per conversation per minute, on top of the agent's own limits
-# (which are off unless the agent turned them on)
+# History events per conversation per minute. Never the agent's message limit: the
+# widget lists past chats by itself when it opens
 EVENTS_PER_MINUTE = 60
 
 
@@ -62,7 +61,7 @@ async def _run(sid: str, work):
         return None, None
     if not widget_plan.session_allows(session, widget_plan.CONVERSATION_HISTORY_FEATURE):
         return session, None
-    if not allow_request(f"history:{session.get('session_id')}", EVENTS_PER_MINUTE, 60):
+    if not allow_widget_event(session, HISTORY_EVENTS, EVENTS_PER_MINUTE):
         return session, None
     try:
         return session, await asyncio.to_thread(_in_thread, work, session)
@@ -72,7 +71,6 @@ async def _run(sid: str, work):
 
 
 @sio.on('list_conversations', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE, read_only=True)
 async def handle_list_conversations(sid, data=None):
     session, page = await _run(sid, lambda db, s: visitor_history.list_conversations(db, s, _field(data, 'cursor')))
     if session is not None:
@@ -81,7 +79,6 @@ async def handle_list_conversations(sid, data=None):
 
 
 @sio.on('get_conversation', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE, read_only=True)
 async def handle_get_conversation(sid, data):
     session, conversation = await _run(sid, lambda db, s: visitor_history.get_conversation(
         db, s, _field(data, 'id'), _field(data, 'before')))
@@ -94,7 +91,6 @@ async def handle_get_conversation(sid, data):
 
 
 @sio.on('search_conversations', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE, read_only=True)
 async def handle_search_conversations(sid, data):
     q = _field(data, 'q')
     session, result = await _run(sid, lambda db, s: visitor_history.search_conversations(db, s, q))
@@ -104,7 +100,6 @@ async def handle_search_conversations(sid, data):
 
 
 @sio.on('continue_conversation', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_continue_conversation(sid, data):
     session, continued = await _run(sid, lambda db, s: visitor_history.continue_conversation(db, s, _field(data, 'id')))
     if session is None:

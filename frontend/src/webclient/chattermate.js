@@ -9,6 +9,10 @@ import { frameBase } from './loader/frameAddress.js'
 import { panelCss } from './loader/panelMotion.js'
 import { createPanelHost } from './loader/panelHost.js'
 import { createOpenShell, shellCss } from './loader/openShell.js'
+import { openingWindow } from './loader/layerWindow.js'
+import { layerSheetCss } from './loader/layerSheet.js'
+import { actionCardCss } from './loader/actionCardCss.js'
+import { ENGLISH_LOADER_COPY, pickLoaderCopy, withHost } from './loader/loaderCopy.js'
 import { DEFAULT_FRAME, pickPanelLook } from './panel-style'
 // TypeScript declarations for global variables
 /** @type {string} */
@@ -116,7 +120,11 @@ import {
     hasOpened: false, // whether the visitor has opened the chat at least once
     panel: { ...DEFAULT_FRAME }, // How the frame asks to be framed (pickPanelLook)
     panelExpanded: false, // The panel's header asked for the bigger size (WIDGET_EXPAND)
+    layerWindow: null, // The size the Postcard style or a chat UI layer opens the corner window at (layerWindow.js)
     peekId: 'chattermate-peek', // The panel's peek nudge (peekNudge.js)
+    cardId: 'chattermate-card', // A chat UI layer's card by the launcher (actionCard.js)
+    // The loader's words in the widget's language (loaderCopy.js), from its look
+    copy: { ...ENGLISH_LOADER_COPY },
   }
 
   // How long the page has to be in view before the panel's peek shows.
@@ -247,13 +255,25 @@ import {
     }
   }
 
+  // The launcher and the mobile top bar in the language the widget just sent.
+  function relabel() {
+    const launcher = document.getElementById(config.buttonId)
+    if (launcher) launcher.setAttribute('aria-label', controller && controller.isOpen() ? config.copy.closeChat : config.copy.openChat)
+    const title = document.querySelector('#chattermate-mobile-topbar .topbar-title')
+    if (title) title.textContent = config.copy.chat
+  }
+
   // The dashboard's look for the launcher: colour, chat style, placement and launcher
   // settings. From the frame's CUSTOMIZATION_UPDATE, or from the copy the last one
   // left in the site's storage (lookCache). Every field is checked here either way.
   function applyLook(look) {
     if (isValidHexColor(look.chat_bubble_color)) config.chatBubbleColor = look.chat_bubble_color
     config.panel = pickPanelLook(look.panel)
+    config.layerWindow = openingWindow(look)
     if (typeof look.chat_style === 'string') config.chatStyle = look.chat_style
+    // The frame page's early look has words only for a language other than English;
+    // the widget's own update always has them
+    if (look.copy) config.copy = pickLoaderCopy(look.copy)
     applyDashboardDisplay(look.widget_display)
     applyDashboardLauncher(look.launcher, look.launcher_logo_url)
     // ASK_ANYTHING sits a little lower than the other styles (desktop only).
@@ -286,6 +306,8 @@ import {
     }
     applyLook(applied)
     earlyLook = { origin: event.origin, look: applied }
+    // The early look carries the launcher's words for a language other than English
+    relabel()
     updateStyles()
     revealWhenLogoReady()
   }
@@ -387,16 +409,26 @@ import {
     const target = frameWindow()
     if (target && frameOrigin) target.postMessage(message, frameOrigin)
   }
-  // The page's in-app actions and context (ChatterMate.registerActions/setContext).
-  // Only reaches the frame once it has mounted; announced again on every mount.
-  const hostActions = createHostActions(function (message) {
+  // The same, once the widget is listening. Whether it was.
+  function postToWidget(message) {
     if (!widgetMounted) return false
     postToFrame(message)
     return true
-  }, (function () { try { return window.sessionStorage } catch (e) { return null } })())
+  }
+  // The page's in-app actions and context (ChatterMate.registerActions/setContext).
+  // Only reaches the frame once it has mounted; announced again on every mount.
+  const hostActions = createHostActions(postToWidget, (function () { try { return window.sessionStorage } catch (e) { return null } })())
   // The chat UI layer's side on the page ("Add to cart" on a Shopify storefront),
   // when the build has one (scripts/widget-ext.ts). Sent only once the widget is listening.
-  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToFrame) : null
+  // It may raise the page's events (ChatterMate.on), open the chat and add methods
+  // to window.ChatterMate too.
+  const pageExtension = createLoaderExtension ? createLoaderExtension(window, postToWidget, {
+    isOpen: function () { return !!controller && controller.isOpen() },
+    open: function () { withController(function () { controller.open() }) },
+    showCard: function (card) { return !!panelHost && panelHost.showCard(card) },
+    hideCard: function () { if (panelHost) panelHost.hideCard() },
+    emitEvent: emitEvent,
+  }) : null
   const pushLayout = createPushLayout(window)
   // Only the widget frame may talk to the loader: the right window, and the right
   // origin - which is only known once it says hello, so until then hello is all it
@@ -417,7 +449,6 @@ import {
   // The last load failed in a way that may have passed (a server error, a frame
   // that never answered): the next time the visitor opens the chat, try again.
   let retryOnOpen = false
-  const NOT_CONFIGURED = 'This chat widget is not currently configured. Please contact the website administrator to enable chat support.'
   // A frame of ours that this page's Content-Security-Policy refused (no frame-src
   // for us): the widget is then built inside the page instead (fallBackInPage).
   let frameRefusedByPolicy = false
@@ -1226,20 +1257,22 @@ import {
       #${config.buttonId}, #${config.buttonId}.mobile-closed { display: none !important; }
       `}
     `
-    style.textContent += panelCss(
-      { button: config.buttonId, container: config.containerId, peek: config.peekId },
-      {
-        mode,
-        side,
-        floating: isFloatingWindow(),
-        sizeIsExplicit,
-        dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
-        peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
-        sideOffset: config.launcherRight || 20,
-        zIndex: config.zIndex,
-      },
-      config.panel,
-    )
+    const layout = {
+      mode,
+      side,
+      floating: isFloatingWindow(),
+      sizeIsExplicit,
+      layerWindow: config.layerWindow,
+      dotsScale: look.px / LAUNCHER_SIZE_PX.lg,
+      peekBottom: (config.launcherBottom || 20) + launcherHeight + 12,
+      sideOffset: config.launcherRight || 20,
+      zIndex: config.zIndex,
+    }
+    style.textContent += panelCss({ button: config.buttonId, container: config.containerId, peek: config.peekId }, layout, config.panel)
+    if (pageExtension) style.textContent += actionCardCss({ button: config.buttonId, card: config.cardId }, layout, config.panel)
+    if (opensAsSheet()) {
+      style.textContent += layerSheetCss({ container: config.containerId, backdrop: config.backdropId }, config.layerWindow.height, config.zIndex)
+    }
     style.textContent += shellCss(config.containerId, { accent: config.chatBubbleColor, elevation: config.panel.elevation, palette: isAskAiModal() })
     syncPanelClasses()
     // Remove existing style if it exists
@@ -1270,6 +1303,12 @@ import {
   function isFloatingWindow() {
     const mode = config.displayMode
     return mode !== 'sidebar-left' && mode !== 'sidebar-right' && !isAskAiModal()
+  }
+
+  // On a phone a chat UI layer's opening comes from the bottom, unless the site has
+  // said itself how the chat opens there (mobileMode).
+  function opensAsSheet() {
+    return isFloatingWindow() && !!config.layerWindow && !!config.layerWindow.phone && !devOverrides.mobileMode
   }
 
   // Run `cb` once the launcher is visible: now, if it already is.
@@ -1449,7 +1488,7 @@ import {
     button.classList.add('chattermate-pending')
     button.setAttribute('role', 'button')
     button.setAttribute('tabindex', '0')
-    button.setAttribute('aria-label', 'Open chat')
+    button.setAttribute('aria-label', config.copy.openChat)
     button.setAttribute('aria-expanded', 'false')
     button.innerHTML = `
       <span class="cm-ring"></span>
@@ -1489,6 +1528,7 @@ import {
       <h3 class="topbar-title">Chat</h3>
       <div style="width: 44px;"></div>
     `
+    mobileTopbar.querySelector('.topbar-title').textContent = config.copy.chat
 
     // Dimmed backdrop behind the centered Ask AI palette. Always in the DOM but only
     // visible in that mode (see updateStyles); clicking it closes, as users expect.
@@ -1529,7 +1569,9 @@ import {
       post: postToFrame,
       canAnnounce: function () { return widgetMounted },
       canExpand: function () { return isFloatingWindow() && !isMobileDevice() },
+      canFitContent: function () { return isMobileDevice() ? opensAsSheet() : isFloatingWindow() && !sizeIsExplicit.height },
       isPhone: isMobileDevice,
+      opensAsSheet: opensAsSheet,
     })
     panelHost = panel
     panel.sync()
@@ -1554,6 +1596,7 @@ import {
       onClose: function () { if (isOpen) toggleChat({ returnFocus: true }) },
       // The chat when it has just become ready, otherwise the launcher
       refocus: function () { (iframe && widgetMounted ? iframe : button).focus() },
+      copy: function () { return config.copy },
     })
     function setWidgetStarting(starting) {
       widgetStarting = starting
@@ -1562,6 +1605,7 @@ import {
     function showStartingState() {
       const waiting = widgetStarting && isOpen
       button.classList.toggle('loading', waiting)
+      container.classList.toggle('cm-starting', waiting)
       if (waiting) openShell.show()
       else openShell.hide()
     }
@@ -1575,7 +1619,7 @@ import {
       backdrop.classList.toggle('active', isOpen)
       button.classList.toggle('active')
       showStartingState()
-      button.setAttribute('aria-label', isOpen ? 'Close chat' : 'Open chat')
+      button.setAttribute('aria-label', isOpen ? config.copy.closeChat : config.copy.openChat)
       button.setAttribute('aria-expanded', String(isOpen))
       mobileCloseButton.classList.toggle('active')
       applyPush()
@@ -1600,7 +1644,7 @@ import {
 
       // The peek fades as the panel grows, so it seems to turn into it.
       panel.toggled(isOpen)
-
+      if (pageExtension && pageExtension.toggled) pageExtension.toggled(isOpen)
 
       // Handle mobile button visibility
       if (isMobileDevice()) {
@@ -1742,7 +1786,7 @@ import {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'chattermate-error-close';
-      closeBtn.setAttribute('aria-label', 'Close chat');
+      closeBtn.setAttribute('aria-label', config.copy.closeChat);
       closeBtn.textContent = '×';
       closeBtn.addEventListener('click', function () {
         if (isOpen) toggleChat();
@@ -1771,7 +1815,7 @@ import {
       // Title
       const title = document.createElement('h2');
       title.className = 'chattermate-error-title';
-      title.textContent = 'Chat Unavailable';
+      title.textContent = config.copy.chatUnavailable;
 
       // Message
       const messageEl = document.createElement('p');
@@ -1797,7 +1841,7 @@ import {
       footerText.target = '_blank';
       footerText.rel = 'noopener noreferrer';
       footerText.className = 'chattermate-error-footer-link';
-      footerText.textContent = 'Powered by ChatterMate';
+      footerText.textContent = config.copy.poweredBy;
       footer.appendChild(logoSvg);
       footer.appendChild(footerText);
 
@@ -1889,7 +1933,7 @@ import {
     }
 
     function showUnavailable() {
-      showLoadError('Chat is unavailable right now. Please try again later.')
+      showLoadError(config.copy.unavailableRetry)
       retryOnOpen = true
     }
 
@@ -1909,10 +1953,10 @@ import {
       if (frameRefusedByPolicy && fallBackInPage(frameSources())) return
       const host = window.location.hostname || 'this site'
       if (frameRefusedByPolicy) {
-        showLoadError('Chat couldn’t load on “' + host + '”: this page’s Content-Security-Policy blocks it. The site owner can allow it in the policy’s frame-src.')
+        showLoadError(withHost(config.copy.blockedByPolicy, host))
         return
       }
-      showLoadError('Chat couldn’t load on “' + host + '”. If the widget is limited to certain domains, add this one in its settings; otherwise check the widget ID.')
+      showLoadError(withHost(config.copy.couldNotLoad, host))
     }
 
     // The widget runs on our own origin, in a frame that asks for the visitor's token
@@ -1922,7 +1966,7 @@ import {
       if (iframe) return
       const src = frameUrl()
       if (!src) {
-        showLoadError(NOT_CONFIGURED)
+        showLoadError(config.copy.notConfigured)
         return
       }
       setWidgetStarting(true)
@@ -1931,11 +1975,14 @@ import {
       iframe = document.createElement('iframe')
       iframe.className = 'chattermate-iframe'
       // Screen readers announce a frame by its title.
-      iframe.title = 'Chat'
-      // A srcdoc frame inherited this from the page; a real frame must be granted it.
+      iframe.title = config.copy.chat
+      // A srcdoc frame inherited these from the page; a real frame must be granted them.
       // '*': the frame may be redirected to the frame host, a different origin from
       // the URL set here, and a bare feature name only grants that first origin.
-      iframe.setAttribute('allow', 'clipboard-write *')
+      // Clipboard for Copy; screen and microphone only when the visitor shares
+      // them (the browser asks them each time). The last two are for videos in the
+      // chat: full screen, and one press to play.
+      iframe.setAttribute('allow', 'clipboard-write *; display-capture *; microphone *; fullscreen *; autoplay *')
       watchForPolicyRefusal(src, generation)
       iframe.src = src
       iframe.addEventListener('load', function () {
@@ -1972,6 +2019,7 @@ import {
       }
       widgetMounted = true
       setWidgetStarting(false)
+      if (config.layerWindow) panel.settle()
       focusChatOpenedEarly()
       // Developer display overrides, known now. Dashboard defaults merge later; the
       // CUSTOMIZATION_UPDATE reply re-sends the final values.
@@ -2013,7 +2061,7 @@ import {
       }
       if (code === 'token_required') {
         removeToken()
-        showLoadError(NOT_CONFIGURED)
+        showLoadError(config.copy.notConfigured)
         return
       }
       showUnavailable()
@@ -2253,7 +2301,7 @@ import {
       peekTimeoutId = setTimeout(() => {
         peekTimeoutId = null
         if (isDestroyed || isOpen || !shouldShowInitiation()) return
-        if (panel.show('', getRandomInitiationMessage())) markInitiationShown()
+        if (panel.greet(getRandomInitiationMessage())) markInitiationShown()
       }, PEEK_DWELL_MS)
     })
 
@@ -2451,6 +2499,7 @@ import {
       // in its final colour, mode and position — no jump.
       applyLook(customData)
       lookCache().save(customData)
+      relabel()
 
       // Store chat initiation messages
       if (customData.chat_initiation_messages && Array.isArray(customData.chat_initiation_messages)) {
@@ -2862,4 +2911,5 @@ import {
       if (i !== -1) cbs.splice(i, 1)
     },
   }
+  if (pageExtension && pageExtension.api) Object.assign(window.ChatterMate, pageExtension.api)
 })()

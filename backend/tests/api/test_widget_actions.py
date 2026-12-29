@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -337,3 +338,51 @@ async def test_a_card_passed_over_once_a_person_answers_is_closed_without_an_ai_
     db.refresh(call)
     assert call.status == "unanswered"
     assert resumed.await_count == 0 and agent.get_response.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_two_messages_sent_together_past_a_card_are_answered_one_at_a_time(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    under_way, most_at_once = 0, 0
+
+    async def _reply(**kwargs):
+        nonlocal under_way, most_at_once
+        under_way += 1
+        most_at_once = max(most_at_once, under_way)
+        await asyncio.sleep(0.05)
+        under_way -= 1
+        return MagicMock(message="Sure")
+
+    agent.get_response = AsyncMock(side_effect=_reply)
+    passed = {"passed_card": str(call.id)}
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "What would that change?", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "And can I undo it?", **passed}))
+
+    assert _emitted(sio, "error") == []
+    assert agent.get_response.await_count == 2 and most_at_once == 1
+    # Both named the card; its reply was finished once
+    assert resumed.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_waited_for_a_reply_which_then_paused_is_held(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    passed = {"passed_card": str(call.id)}
+
+    async def _pause_again(**kwargs):
+        await asyncio.sleep(0.05)
+        return PausedTurn(run_id="r2", calls=[ToolExecution(
+            tool_call_id="c2", tool_name="set_behaviour", tool_args={}, external_execution_required=True)])
+
+    agent.get_response = AsyncMock(side_effect=_pause_again)
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "Do it differently", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "Hello?", **passed}))
+
+    assert agent.get_response.await_count == 1
+    assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]

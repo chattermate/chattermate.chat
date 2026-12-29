@@ -16,6 +16,7 @@ limitations under the License.
 
 """Local-storage chat attachments are served only through signed links."""
 
+import os
 import time
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlparse
@@ -30,7 +31,7 @@ from app.core.local_file_urls import sign_local_key, verify_local_signature
 from app.models.chat_history import ChatHistory
 from app.models.file_attachment import FileAttachment
 from app.repositories.chat import ChatRepository
-from app.services.file_storage import resolve_public_url, signed_upload_key
+from app.services.file_storage import SIGNED_UPLOAD_FOLDERS, public_url, resolve_public_url, signed_upload_key
 
 ORG_ID = "bab82aab-d095-46f8-bf16-da638671bcf4"
 OTHER_ORG_ID = "11111111-2222-3333-4444-555555555555"
@@ -64,6 +65,17 @@ class TestSignedRoute:
         assert response.text == f"attachment of {ORG_ID}"
         assert response.headers["content-security-policy"] == "script-src 'none'"
         assert response.headers["x-content-type-options"] == "nosniff"
+
+    @pytest.mark.parametrize("folder", SIGNED_UPLOAD_FOLDERS)
+    def test_every_folder_that_is_signed_is_served(self, client, folder):
+        path = os.path.join("uploads", folder, ORG_ID)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "a.txt"), "w") as f:
+            f.write(folder)
+        assert client.get(public_url(f"/api/v1/uploads/{folder}/{ORG_ID}/a.txt")).text == folder
+
+    def test_a_folder_that_is_not_signed_is_not_served(self, client):
+        assert client.get(sign_local_key(f"imports/{ORG_ID}/3f1c2b4e.txt")).status_code == 404
 
     def test_an_unsigned_path_is_refused(self, client):
         assert client.get(f"/api/v1/files/local/{KEY}").status_code == 403

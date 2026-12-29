@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.url_safety import guard_url, safe_get
 from app.models.faq import FAQ, FAQStatus
 from app.models.faq_generation_job import FAQGenerationJob, FAQJobStage
@@ -86,7 +87,7 @@ def fetch_page_text(url: str) -> str:
     text = ""
     final_url = url
     try:
-        with httpx.Client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS) as client:
+        with crawler_http_client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS) as client:
             response = safe_get(client, url)
             response.raise_for_status()
             # The hop-validated final URL — the browser fallback fetches this,

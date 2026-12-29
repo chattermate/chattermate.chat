@@ -23,6 +23,7 @@ host dispatcher will ever serve the domain. SSL turns active once an HTTPS
 probe against /healthz succeeds with a valid certificate.
 """
 
+import ipaddress
 import os
 import secrets
 from datetime import datetime, timezone
@@ -31,6 +32,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.outbound_policy import public_only
+from app.knowledge.url_safety import is_public_ip
 from app.models.help_center import HelpCenterSettings, SSLStatus
 from app.repositories.help_center import HelpCenterRepository
 
@@ -73,13 +76,13 @@ def _resolver():
     return resolver
 
 
-def check_txt_record(row: HelpCenterSettings) -> bool:
-    """True when the verification TXT record is present."""
+def has_txt_record(host: str, expected: str) -> bool:
+    """True when `host` publishes a TXT record whose value is `expected`,
+    asked of public DNS. Any proof-of-control record goes through here."""
     import dns.resolver
 
-    expected = expected_txt_value(row)
     try:
-        answers = _resolver().resolve(txt_record_host(row.custom_domain), "TXT")
+        answers = _resolver().resolve(host, "TXT")
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer, dns.resolver.NoNameservers,
             dns.resolver.LifetimeTimeout):
         return False
@@ -88,6 +91,11 @@ def check_txt_record(row: HelpCenterSettings) -> bool:
         if value.strip() == expected:
             return True
     return False
+
+
+def check_txt_record(row: HelpCenterSettings) -> bool:
+    """True when the help center's verification TXT record is present."""
+    return has_txt_record(txt_record_host(row.custom_domain), expected_txt_value(row))
 
 
 def check_cname_record(domain: str) -> bool:
@@ -128,6 +136,9 @@ def probe_ssl(domain: str) -> bool:
         ip = str(_resolver().resolve(domain, "A")[0])
     except Exception as e:
         logger.info(f"SSL probe DNS for {domain} not ready: {e}")
+        return False
+    if public_only() and not is_public_ip(ipaddress.ip_address(ip)):
+        logger.warning(f"SSL probe refused {domain}: it points at a non-public address")
         return False
     try:
         ctx = ssl.create_default_context()

@@ -18,7 +18,8 @@ Whether a user who has proven who they are may sign in this way.
 Every dashboard sign-in asks check_sign_in() once the credentials are good:
 password login with the password checked, SSO with the account linked, and
 every token refresh again with how its session was opened (an SSO refresh
-has no `identity`), so a policy that changes reaches sessions already open. The
+has no `identity`, but names its session), so a policy that changes reaches
+sessions already open. The
 community edition's one rule is PASSWORD_LOGIN_ENABLED=false (see below); an
 installed enterprise module adds its own through
 app.enterprise.services.sign_in_policy.check_sign_in, e.g. per-organization
@@ -84,14 +85,16 @@ def _enterprise_rules() -> Optional[Callable]:
         return _refuse_all
 
 
-def _refuse_all(db: Session, user: User, method: str, identity: Optional[SsoIdentity] = None) -> None:
+def _refuse_all(db: Session, user: User, method: str, identity: Optional[SsoIdentity] = None, session_id=None) -> None:
     raise SignInRefused("Sign-in is unavailable right now. Contact your administrator.")
 
 
-def check_sign_in(db: Session, user: User, method: str, identity: Optional[SsoIdentity] = None) -> None:
+def check_sign_in(db: Session, user: User, method: str, identity: Optional[SsoIdentity] = None, session_id=None) -> None:
     """Raise SignInRefused when `user` may not sign in with `method`
-    (PASSWORD_LOGIN or SSO_LOGIN; `identity` is the SSO account for SSO)."""
+    (PASSWORD_LOGIN or SSO_LOGIN; `identity` is the SSO account for SSO).
+    `session_id`: on a refresh, the session being kept alive, so a policy can
+    tell which account opened it and when."""
     _community_rules(db, user, method)
     enterprise_check = _enterprise_rules()
     if enterprise_check is not None:
-        enterprise_check(db, user, method, identity)
+        enterprise_check(db, user, method, identity, session_id=session_id)

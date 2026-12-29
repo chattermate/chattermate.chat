@@ -31,7 +31,7 @@ SESSION = {"agent_id": "a", "org_id": "o", "customer_id": "c", "session_id": "s"
 def _patches(session=SESSION, **service):
     return [patch.object(handlers, "authenticated_session", AsyncMock(return_value=dict(session))),
             patch.object(handlers, "SessionLocal", MagicMock()),
-            patch.object(handlers, "allow_request", return_value=True)] + \
+            patch.object(handlers, "allow_widget_event", return_value=True)] + \
         [patch.object(handlers.visitor_history, name, **spec) for name, spec in service.items()]
 
 
@@ -74,7 +74,7 @@ async def test_continuing_keeps_the_context_for_the_agent():
 @pytest.mark.asyncio
 async def test_too_many_requests_answer_nothing_but_an_empty_list():
     patches = [patch.object(handlers, "authenticated_session", AsyncMock(return_value=dict(SESSION))),
-               patch.object(handlers, "allow_request", return_value=False),
+               patch.object(handlers, "allow_widget_event", return_value=False),
                patch.object(handlers.visitor_history, "list_conversations")]
     with patch.object(handlers, "sio") as sio:
         sio.emit = AsyncMock()

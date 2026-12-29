@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, ref } from 'vue'
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import FormFields from '@/webclient/panel/screens/FormFields.vue'
@@ -60,6 +60,18 @@ const mountPart = (component: any, overrides: Partial<FakeController> = {}, prop
 describe('the shared form fields', () => {
     const fields = (overrides: Partial<FakeController> = {}) =>
         mountPart(FormFields, overrides, { fields: FIELDS, idPrefix: 'f' })
+
+    it("draws and changes a form's own answers when it keeps them", async () => {
+        const change = vi.fn()
+        mountPart(FormFields, { formData: ref({ name: 'From the workflow' }) }, {
+            fields: FIELDS, idPrefix: 'f', answers: { values: { name: 'Ada' }, errors: { email: 'Enter an email' }, change },
+        })
+        expect(wrapper!.get<HTMLInputElement>('#f-name').element.value).toBe('Ada')
+        expect(wrapper!.get('#f-email').attributes('aria-invalid')).toBe('true')
+        await wrapper!.get('#f-name').setValue('Grace')
+        expect(change).toHaveBeenCalledWith('name', 'Grace')
+        expect(ctrl.handleFieldChange).not.toHaveBeenCalled()
+    })
 
     it('gives every field an accessible name, the required ones marked as required', () => {
         fields()

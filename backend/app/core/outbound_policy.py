@@ -28,19 +28,26 @@ itself is then pinned: the address that passed the check is the one dialled
 (app.core.outbound_http for HTTP clients, pin_outbound_target for databases),
 so a hostname that re-resolves elsewhere (DNS rebinding) or a redirect to an
 internal host is refused at connect time too.
+
+Under public_only a URL target must also be http(s). OUTBOUND_ALLOWED_DATABASES
+names internal databases that one organization's ticket connector may still reach.
 """
 
 import ipaddress
 import socket
 from typing import List, Optional
+from urllib.parse import urlparse
+from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.core.allowed_databases import AllowedDatabase, normalize_host, parse_allowed_databases
 from app.core.config import settings
 from app.knowledge.url_safety import is_public_ip, resolves_to_blocked_host
 
 POLICY_ANY = "any"
 POLICY_PUBLIC_ONLY = "public_only"
+ALLOWED_SCHEMES = ("http", "https")
 
 
 class OutboundTargetBlocked(ValueError):
@@ -49,6 +56,15 @@ class OutboundTargetBlocked(ValueError):
 
 def public_only() -> bool:
     return settings.OUTBOUND_URL_POLICY == POLICY_PUBLIC_ONLY
+
+
+def is_allowed_database(organization_id: Optional[UUID], host: Optional[str], port: int) -> bool:
+    """Whether the operator lets this organization's connector reach this
+    internal database (OUTBOUND_ALLOWED_DATABASES)."""
+    if not organization_id or not host:
+        return False
+    target = AllowedDatabase(organization_id, normalize_host(host), port)
+    return target in parse_allowed_databases(settings.OUTBOUND_ALLOWED_DATABASES)
 
 
 def _blocked(label: str) -> OutboundTargetBlocked:
@@ -78,7 +94,11 @@ def check_outbound_target(target: Optional[str], label: str) -> None:
     link-local or reserved address. ``label`` names the field in the error."""
     if not public_only() or not target:
         return
-    if resolves_to_blocked_host(_as_url(target.strip())):
+    url = _as_url(target.strip())
+    parsed = urlparse(url)
+    if parsed.scheme and parsed.scheme.lower() not in ALLOWED_SCHEMES:
+        raise OutboundTargetBlocked(f"{label} must start with http:// or https://.")
+    if resolves_to_blocked_host(url):
         raise _blocked(label)
 
 

@@ -29,7 +29,7 @@ SESSION = {"agent_id": "a-1", "org_id": "o-1", "session_id": "s-1"}
 
 async def _ask(data, **patches):
     with patch.object(handlers, "authenticated_session", AsyncMock(return_value=SESSION)), \
-         patch.object(handlers, "allow_request", patches.pop("allow", MagicMock(return_value=True))), \
+         patch.object(handlers, "allow_widget_event", patches.pop("allow", MagicMock(return_value=True))), \
          patch.object(handlers, "sio") as sio:
         sio.emit = AsyncMock()
         with patch.object(handlers, "_suggestions", **patches):

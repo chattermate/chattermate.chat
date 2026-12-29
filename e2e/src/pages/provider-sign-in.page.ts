@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { step } from '../support/step'
 
 export type SsoProvider = 'Google' | 'Microsoft'
@@ -37,6 +37,11 @@ export class ProviderSignIn {
     await expect(this.page.getByRole('heading', { name: title })).toBeVisible()
   }
 
+  /** The account the page starts on: the address a sign-in hinted, if any. */
+  get account(): Locator {
+    return this.page.getByLabel('Email', { exact: true })
+  }
+
   async signInAs(account: ProviderAccount): Promise<void> {
     await step(`Sign in to ${this.provider} as ${account.email || 'an account without an email'}`, async () => {
       const field = (label: string) => this.page.getByLabel(label, { exact: true })
@@ -68,6 +73,37 @@ export class ProviderSignIn {
   /** Backs out at the provider, which sends the browser back with an error. */
   async cancel(): Promise<void> {
     await step(`Cancel at ${this.provider}`, async () => {
+      await this.page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    })
+  }
+}
+
+/**
+ * Microsoft's page where an admin of a directory approves an app for everyone
+ * in it (the admin-consent link), as services/fake-sso plays it.
+ */
+export class MicrosoftAdminConsent {
+  readonly page: Page
+
+  constructor(page: Page) {
+    this.page = page
+  }
+
+  async open(link: string): Promise<void> {
+    await step('Open the approval link as the Microsoft directory admin', async () => {
+      await this.page.goto(link)
+      await expect(this.page.getByRole('heading', { name: 'Permissions requested' })).toBeVisible()
+    })
+  }
+
+  async approve(): Promise<void> {
+    await step('Accept at Microsoft', async () => {
+      await this.page.getByRole('button', { name: 'Accept', exact: true }).click()
+    })
+  }
+
+  async decline(): Promise<void> {
+    await step('Cancel at Microsoft', async () => {
       await this.page.getByRole('button', { name: 'Cancel', exact: true }).click()
     })
   }

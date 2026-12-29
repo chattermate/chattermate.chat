@@ -28,7 +28,8 @@ import re
 from uuid import uuid4
 
 from app.core.config import settings
-from app.services.file_storage import store_upload
+from app.core.s3 import url_for_s3_key
+from app.services.file_storage import delete_upload, store_upload
 
 def strip_upload_host(text: str) -> str:
     """Convert the app's OWN absolute upload URLs to relative /api/v1/uploads/...
@@ -122,3 +123,10 @@ async def store_article_image(content: bytes, content_type: str) -> str:
     file_name = f"{uuid4()}{FAQ_IMAGE_TYPES[content_type]}"
     await store_upload(content, folder=UPLOAD_FOLDER, file_name=file_name, content_type=content_type)
     return article_image_path(file_name)
+
+
+async def discard_article_image(path: str) -> None:
+    """Delete an image store_article_image just stored, by the path it returned:
+    the article it was for was not made."""
+    key = f"{UPLOAD_FOLDER}/{path.rsplit('/', 1)[-1]}"
+    await delete_upload(url_for_s3_key(key) if settings.S3_FILE_STORAGE else key)

@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.utils.uuids import as_uuid
 from app.models.customer import Customer
+from app.repositories.customer_identity import identify_customer
 from app.utils.phone import normalize_phone, whatsapp_equivalents
 from app.utils.customer_names import is_placeholder_name
 from uuid import UUID, uuid4
@@ -121,85 +122,30 @@ class CustomerRepository:
             self.db.rollback()
             raise
 
+    def get_customer_by_external_id(
+        self,
+        external_id: str,
+        organization_id: UUID
+    ) -> Customer | None:
+        """The person the business's own system knows by this id."""
+        return self.db.query(Customer).filter(
+            Customer.external_id == external_id,
+            Customer.organization_id == organization_id
+        ).first()
+
     def identify(
         self,
-        email: str,
+        email: str | None = None,
+        *,
         organization_id: UUID,
         full_name: str = None,
-        meta_data: dict = None
+        meta_data: dict = None,
+        external_id: str = None
     ) -> Customer:
-        """Find or create the customer an embedding app has just named, and record
-        that the identity came from a system that already knew who they were.
-
-        `is_authenticated` is what separates these people from leads the agent
-        captured: they are the business's own signed-in users, so the People and
-        lead views filter them out. It is set on creation and backfilled on an
-        existing row, because the same person may first have arrived anonymously.
-
-        A supplied name replaces a stale one, and supplied meta_data is merged
-        (existing keys not named in this call are kept).
-        """
-        email = (email or "").strip()
-        if not email:
-            raise ValueError("identify() needs an email")
-        try:
-            customer = self.get_customer_by_email(email, organization_id)
-            if not customer:
-                customer = self._create_identified(email, organization_id, full_name, meta_data)
-                if customer is not None:
-                    return customer
-                # Someone else created them between our read and our insert —
-                # two dashboard tabs opening the chat at once is enough. Their
-                # row is the one that exists now, so carry on updating it.
-                customer = self.get_customer_by_email(email, organization_id)
-                if customer is None:
-                    raise RuntimeError(f"Customer {email} vanished after a create conflict")
-
-            changed = False
-            if not customer.is_authenticated:
-                customer.is_authenticated = True
-                changed = True
-            if full_name and customer.full_name != full_name:
-                customer.full_name = full_name
-                changed = True
-            if changed:
-                self.db.commit()
-            # Only when it would actually change something: this runs on every
-            # token request, and an unconditional merge writes a row per request
-            # to store what is already there.
-            if meta_data and {**(customer.meta_data or {}), **meta_data} != (customer.meta_data or {}):
-                customer = self.update_meta_data(customer.id, meta_data) or customer
-            return customer
-        except Exception as e:
-            logger.error(f"Error identifying customer: {str(e)}")
-            self.db.rollback()
-            raise
-
-    def _create_identified(
-        self,
-        email: str,
-        organization_id: UUID,
-        full_name: str = None,
-        meta_data: dict = None
-    ) -> Customer | None:
-        """Insert the customer, or None when the (email, organization_id) unique
-        constraint says a concurrent caller got there first."""
-        customer = Customer(
-            email=email,
-            full_name=full_name,
-            meta_data=meta_data,
-            is_authenticated=True,
-            organization_id=organization_id,
-        )
-        self.db.add(customer)
-        try:
-            self.db.commit()
-        except IntegrityError:
-            self.db.rollback()
-            return None
-        self.db.refresh(customer)
-        logger.info(f"Identified new customer {customer.id} ({email})")
-        return customer
+        """Find or create the customer an embedding app has just named (see
+        customer_identity)."""
+        return identify_customer(self, organization_id, email=email, external_id=external_id,
+                                 full_name=full_name, meta_data=meta_data)
 
     def update_meta_data(
         self,
@@ -239,7 +185,7 @@ class CustomerRepository:
         existing = self.get_customer_by_phone(phone, customer.organization_id)
         if existing and existing.id != customer.id:
             logger.warning(
-                f"Phone {phone} already belongs to customer {existing.id} in org "
+                f"Phone already belongs to customer {existing.id} in org "
                 f"{customer.organization_id}; not setting it on {customer.id}"
             )
             return False
@@ -315,7 +261,7 @@ class CustomerRepository:
                 if by_email is not None and by_email.id != by_phone.id:
                     logger.warning(
                         f"Identity conflict in org {organization_id}: phone matches "
-                        f"customer {by_phone.id} but email {email} matches "
+                        f"customer {by_phone.id} but email matches "
                         f"{by_email.id}; using the phone match and leaving both "
                         f"records for manual review"
                     )
@@ -400,6 +346,17 @@ class CustomerRepository:
         return None if CustomerRepository.is_placeholder_email(email) else email
 
     @staticmethod
+    def takes_typed_email(customer) -> bool:
+        """True when an address the visitor gives may become this customer's own.
+
+        Only for a stand-in: a real one is never overwritten. And never for a
+        person the business signed in by its own id: their email comes from its
+        server alone. One they typed could be someone else's, who would then be
+        signed in as them by that address.
+        """
+        return CustomerRepository.is_placeholder_email(customer.email) and not customer.external_id
+
+    @staticmethod
     def _email_is_identity_key(customer) -> bool:
         """True when this customer is *found* by their synthesized address.
 
@@ -455,15 +412,14 @@ class CustomerRepository:
 
             if email:
                 email = email.strip()
-                # Only replace a placeholder/empty email — don't clobber a real one,
-                # and never one that is still doing duty as the identity key.
-                if email and self.is_placeholder_email(customer.email) \
+                # Never one that is still doing duty as the identity key.
+                if email and self.takes_typed_email(customer) \
                         and not self._email_is_identity_key(customer) \
                         and email.lower() != (customer.email or '').lower():
                     existing = self.get_customer_by_email(email, customer.organization_id)
                     if existing and existing.id != customer.id:
                         logger.warning(
-                            f"Email {email} already belongs to another customer in org "
+                            f"Email already belongs to another customer in org "
                             f"{customer.organization_id}; skipping email update for {customer_id}"
                         )
                     else:
@@ -480,7 +436,7 @@ class CustomerRepository:
                 normalized = normalize_phone(phone)
                 if not normalized:
                     logger.warning(
-                        f"Captured phone {phone!r} for customer {customer_id} is not a "
+                        f"Captured phone for customer {customer_id} is not a "
                         f"resolvable E.164 number; skipping"
                     )
                 elif self.set_phone_if_absent(customer, normalized):

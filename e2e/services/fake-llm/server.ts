@@ -115,8 +115,9 @@ function defaultFor(rawSchema: JsonSchema, root: JsonSchema): Json {
 function structuredContent(req: ChatRequest, reply: Reply): string {
   const schema = req.response_format?.json_schema?.schema
   const base = schema ? (defaultFor(schema, schema) as { [key: string]: Json }) : {}
-  const message = reply.message ?? DEFAULT_REPLY.message
-  const content = { ...base, message, ...(reply.fields as { [key: string]: Json } | undefined) }
+  // Only a chat reply has a message; ticket triage has none
+  const chat = !schema || 'message' in (schema.properties ?? {}) ? { message: reply.message ?? DEFAULT_REPLY.message } : {}
+  const content = { ...base, ...chat, ...(reply.fields as { [key: string]: Json } | undefined) }
   const errors = schema ? schemaErrors(content, schema) : []
   if (errors.length) {
     throw new HttpError(400, `the scripted reply does not fit response_format '${req.response_format?.json_schema?.name ?? ''}': ${errors.join('; ')}`)

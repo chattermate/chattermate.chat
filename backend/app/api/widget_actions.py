@@ -40,6 +40,7 @@ from app.services.host_action_runtime import (
     OFFERED_KEY, handle_page_result, page_may_offer_actions, refresh_confirm_text, register_page_actions,
 )
 from app.services.socket_rate_limit import socket_rate_limit
+from app.services.widget_event_limit import PAGE_ACTIONS_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event
 from app.services.widget_journeys import EVENT_NAME, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -63,10 +64,9 @@ def _names(data) -> list:
 
 
 @sio.on('actions_available', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_actions_available(sid, data):
     session = await authenticated_session(sid)
-    if session is None:
+    if session is None or not allow_widget_event(session, PAGE_ACTIONS_EVENTS):
         return
     db = await session_off_loop()
     try:
@@ -86,7 +86,6 @@ async def handle_actions_available(sid, data):
 
 
 @sio.on('set_context', namespace=WIDGET_NAMESPACE)
-@socket_rate_limit(namespace=WIDGET_NAMESPACE)
 async def handle_set_context(sid, data):
     session = await authenticated_session(sid)
     if session is None:
@@ -95,6 +94,9 @@ async def handle_set_context(sid, data):
     session['host_context'] = clean_host_context((data or {}).get('context') if isinstance(data, dict) else None)
     await sio.save_session(sid, session, namespace=WIDGET_NAMESPACE)
     if not session['host_context'] or session['host_context'] == previous:
+        return
+    # The newest context is always kept (above): only the work it sets off is limited
+    if not allow_widget_event(session, PAGE_CONTEXT_EVENTS):
         return
     db = await session_off_loop()
     try:

@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { ENGLISH_LOADER_COPY } from './loaderCopy.js'
+
 // The redesigned widget's peek nudge (plan G2): a small card above the launcher
 // with one line of text - the agent's opening line, an unread reply, or the page's
 // own prompt() - and a dismiss button. Text only ever goes in through textContent:
@@ -28,7 +30,7 @@ export function peekText(value) {
   return text.length > PEEK_MAX_CHARS ? text.slice(0, PEEK_MAX_CHARS - 1).trimEnd() + '…' : text
 }
 
-export function createPeek(doc, { id, onOpen }) {
+export function createPeek(doc, { id, onOpen, copy = function () { return ENGLISH_LOADER_COPY } }) {
   let el = null
   let fromEl = null
   let textEl = null
@@ -56,7 +58,7 @@ export function createPeek(doc, { id, onOpen }) {
     const close = doc.createElement('button')
     close.type = 'button'
     close.className = 'cm-peek-close'
-    close.setAttribute('aria-label', 'Dismiss')
+    close.setAttribute('aria-label', copy().dismiss)
     close.textContent = '×'
     close.addEventListener('click', function (event) {
       event.stopPropagation()

@@ -24,11 +24,11 @@ const makeBox = (scrollHeight = 1000, scrollTop = 600) =>
 
 let scope: EffectScope | null = null
 
-const setup = () => {
+const setup = (readFrom?: () => Element | null) => {
     const count = ref(0)
     const typing = ref(false)
     scope = effectScope()
-    const sticky = scope.run(() => useStickyScroll([count, typing]))!
+    const sticky = scope.run(() => useStickyScroll([count, typing], readFrom))!
     const box = makeBox()
     sticky.scroller.value = box
     return { ...sticky, box, count, typing }
@@ -66,6 +66,44 @@ describe('useStickyScroll', () => {
         list.count.value++
         await settle()
         expect(list.box.scrollTop).toBe(1200)
+    })
+
+    describe('with a message to read from its start', () => {
+        /** It starts 700px into the list, wherever the list is scrolled to. */
+        const withTallAnswer = () => {
+            const answer = { getBoundingClientRect: () => ({ top: 700 - list.box.scrollTop }) } as Element
+            const list = setup(() => answer)
+            list.box.getBoundingClientRect = () => ({ top: 0 }) as DOMRect
+            return list
+        }
+
+        it('stops at the start, not at the end', async () => {
+            const list = withTallAnswer()
+            list.box.scrollHeight = 2000
+            list.count.value++
+            await settle()
+            expect(list.box.scrollTop).toBe(688)
+        })
+
+        it('does not pull a visitor who read on back to the start', async () => {
+            const list = withTallAnswer()
+            list.box.scrollHeight = 2000
+            list.box.scrollTop = 1100
+            list.onScroll()
+            list.follow()  // a picture loaded
+            await settle()
+            expect(list.box.scrollTop).toBe(1100)
+        })
+
+        it('puts them back where they had read to when the widget is shown again', () => {
+            const list = withTallAnswer()
+            list.box.scrollHeight = 2000
+            list.box.scrollTop = 1100
+            list.remember()
+            list.box.scrollTop = 0
+            list.restore()
+            expect(list.box.scrollTop).toBe(1100)
+        })
     })
 
     it('leaves a visitor who scrolled up where they are', async () => {

@@ -86,6 +86,18 @@ function onClick(event: MouseEvent) {
   margin: 0 0 1em;
 }
 
+/* The dashboard's reset takes these away */
+.article-body :deep(ul),
+.article-body :deep(ol) {
+  padding-left: 1.5em;
+}
+
+.article-body :deep(strong),
+.article-body :deep(b) {
+  color: var(--text);
+  font-weight: var(--font-weight-semibold);
+}
+
 .article-body :deep(a) {
   color: var(--c-teal);
 }
@@ -95,6 +107,17 @@ function onClick(event: MouseEvent) {
   height: auto;
   border-radius: 10px;
   border: 1px solid var(--o08);
+}
+
+.article-body :deep(iframe),
+.article-body :deep(video) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 8px;
+  border: 1px solid var(--o08);
+  border-radius: 10px;
+  background: var(--o05);
 }
 
 .article-body :deep(code) {

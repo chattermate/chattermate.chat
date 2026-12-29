@@ -37,6 +37,7 @@ from app.services.help_center_public import (
     related_articles,
 )
 from app.services.help_center_seo import article_url
+from app.services.rich_media import article_embeds
 
 # The dashboard route articles live under; links between articles point here
 READER_PATH = "/help-center"
@@ -73,7 +74,8 @@ def reader_article(
         slug=faq.slug,
         question=faq.question,
         category=faq.category,
-        answer_html=render_article_html(faq.answer, base_path=READER_PATH),
+        answer_html=render_article_html(faq.answer, base_path=READER_PATH,
+                                        embeds=article_embeds(db, row.organization_id)),
         read_time=read_time_label(faq.answer),
         public_url=article_url(site, faq) if site else None,
         related=[

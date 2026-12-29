@@ -33,13 +33,13 @@ from app.channels.constants import MessageSource
 from app.channels.send_failures import DELIVERY_ADVICE_ATTRIBUTE
 from app.core.logger import get_logger
 from app.models.chat_history import ChatHistory
-from app.models.file_attachment import FileAttachment
 from app.models.session_to_agent import SessionStatus, SessionToAgent
 from app.repositories.agent import AgentRepository
 from app.services.delivery_failures import report_delivery_failure
-from app.services.file_storage import delete_upload, resolve_public_url
-from app.services.file_upload_service import FileUploadService
+from app.services.held_uploads import Uploader
 from app.services.message_delivery import DeliveryResult, deliver_to_customer
+from app.services.message_files import MessageFile, attach_files, client_files, collect_files, discard_files
+from app.services.visitor_attachments import attachment_types
 from app.utils.sanitize import sanitize_message
 from app.utils.uuids import as_uuid
 
@@ -49,6 +49,7 @@ NOT_THE_HOLDER = "Only the person handling this chat can reply"
 CHAT_CLOSED = "This chat is closed. Reopen it to reply."
 UNSAFE_CONTENT = "Your message contains unsafe content and cannot be sent."
 NOTHING_TO_SEND = "Write a reply or attach a file"
+FILES_NOT_STORED = "Your files could not be uploaded. Try again."
 NOT_SENT = "The reply could not be sent."
 NOT_DELIVERED = "Message saved but could not be delivered to the customer."
 
@@ -96,38 +97,22 @@ def _clean_text(text: Optional[str]) -> str:
     return cleaned
 
 
-async def _upload(db: Session, session: SessionToAgent, user_id: UUID, files: list[dict]) -> list[dict]:
-    """Store the attached files; a file the agent may not send is refused."""
+async def _collect(db: Session, session: SessionToAgent, uploader: Uploader, files: list[dict]) -> list[MessageFile]:
+    """The attached files, stored; a file the agent may not send is refused."""
     if not files:
         return []
     agent = AgentRepository(db).get_agent(session.agent_id) if session.agent_id else None
-    allowed_types = FileUploadService.get_allowed_types_for_agent(
-        agent.allowed_attachment_types if agent else None)
-    uploaded: list[dict] = []
     try:
-        for file_data in files:
-            try:
-                uploaded.append(await FileUploadService.upload_file(
-                    file_data=file_data, org_id=str(session.organization_id),
-                    user_id=str(user_id), allowed_types=allowed_types))
-            except ValueError as invalid:
-                raise ReplyRefused(422, str(invalid))
-            except Exception as e:
-                logger.error(f"Error uploading file: {e}")
-                raise ReplyRefused(500, f"Failed to upload file: {file_data.get('filename') or 'unknown'}")
-    except ReplyRefused:
-        await _discard(uploaded)
-        raise
-    return uploaded
+        return await collect_files(db, uploader, files, attachment_types(db, session.organization_id, agent))
+    except ValueError as invalid:
+        raise ReplyRefused(422, str(invalid))
+    except Exception as e:
+        logger.error(f"Error uploading files: {e}")
+        raise ReplyRefused(500, FILES_NOT_STORED)
 
 
-async def _discard(uploaded: list[dict]) -> None:
-    for file_info in uploaded:
-        await delete_upload(file_info['file_url'])
-
-
-def _store(db: Session, session: SessionToAgent, user_id: UUID, text: str,
-           client_id: Optional[str], uploaded: list[dict]) -> Optional[ChatHistory]:
+def _store(db: Session, session: SessionToAgent, uploader: Uploader, text: str,
+           client_id: Optional[str], files: list[MessageFile]) -> Optional[ChatHistory]:
     """The reply and its files in one transaction; None when another attempt
     with the same client_id stored it first."""
     message = ChatHistory(
@@ -137,23 +122,14 @@ def _store(db: Session, session: SessionToAgent, user_id: UUID, text: str,
         organization_id=session.organization_id,
         agent_id=session.agent_id,
         customer_id=session.customer_id,
-        user_id=user_id,
+        user_id=uploader.user_id,
         client_id=client_id,
         attributes={},
     )
     try:
         db.add(message)
         db.flush()
-        for file_info in uploaded:
-            db.add(FileAttachment(
-                file_url=file_info['file_url'],
-                filename=file_info['filename'],
-                content_type=file_info['content_type'],
-                file_size=file_info['size'],
-                chat_history_id=message.id,
-                organization_id=session.organization_id,
-                uploaded_by_user_id=user_id,
-            ))
+        attach_files(db, message, files, uploader)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -167,7 +143,7 @@ def _store(db: Session, session: SessionToAgent, user_id: UUID, text: str,
     return message
 
 
-async def _customer_payload(message: ChatHistory, text: str, uploaded: list[dict]) -> dict:
+def _customer_payload(message: ChatHistory, text: str, files: list[MessageFile]) -> dict:
     """The reply as the widget and channel senders take it."""
     payload = {
         'message': text,
@@ -181,16 +157,8 @@ async def _customer_payload(message: ChatHistory, text: str, uploaded: list[dict
         'end_chat_description': None,
         'shopify_output': False,
     }
-    if uploaded:
-        payload['attachments'] = [
-            {
-                'filename': file_info['filename'],
-                'file_url': await resolve_public_url(file_info['file_url']),
-                'content_type': file_info['content_type'],
-                'file_size': file_info['size'],
-            }
-            for file_info in uploaded
-        ]
+    if files:
+        payload['attachments'] = client_files(files)
     return payload
 
 
@@ -237,13 +205,14 @@ async def send_agent_reply(db: Session, session: SessionToAgent, user_id: UUID |
     if not cleaned.strip() and not files:
         raise ReplyRefused(422, NOTHING_TO_SEND)
 
-    uploaded = await _upload(db, session, user_id, files or [])
-    message = _store(db, session, user_id, cleaned, client_id, uploaded)
+    uploader = Uploader(session.organization_id, user_id=user_id)
+    stored_files = await _collect(db, session, uploader, files or [])
+    message = _store(db, session, uploader, cleaned, client_id, stored_files)
     if message is None:
         # The same reply, sent twice at once: the other attempt has it
-        await _discard(uploaded)
+        await discard_files(stored_files)
         return AgentReply(_stored(db, session.session_id, client_id), duplicate=True)
 
     # What the agent wrote goes out live, as it always has; the stored copy is
     # the sanitized one
-    return await _send(db, session, message, await _customer_payload(message, text or '', uploaded))
+    return await _send(db, session, message, _customer_payload(message, text or '', stored_files))

@@ -22,6 +22,7 @@ import { computed } from 'vue'
 import { CONFIRM_TEXT_MAX_CHARS, type PendingConfirm } from './actions/hostActionsClient'
 import { confirmWording } from './actions/receipts'
 import { renderMarkdown } from './markdown'
+import { PANEL_COPY } from './copy'
 
 const props = defineProps<{ pending: PendingConfirm }>()
 const emit = defineEmits<{ (e: 'approve'): void; (e: 'decline'): void }>()
@@ -63,14 +64,14 @@ const wording = computed(() => {
 
 <template>
   <div class="cm-action-confirm" role="group" :aria-label="pending.request.label">
-    <div class="cm-action-head">{{ pending.request.label }}?</div>
+    <div class="cm-action-head">{{ PANEL_COPY.actionQuestion(pending.request.label) }}</div>
     <template v-if="overwriting">
       <div class="cm-action-row before">
-        <span class="cm-action-tag">Current</span>
+        <span class="cm-action-tag">{{ PANEL_COPY.actionCurrent }}</span>
         <span class="cm-action-text">{{ show(pending.preview?.before) }}</span>
       </div>
       <div class="cm-action-row after">
-        <span class="cm-action-tag">New</span>
+        <span class="cm-action-tag">{{ PANEL_COPY.actionNew }}</span>
         <span class="cm-action-text">{{ show(pending.preview?.after) }}</span>
       </div>
     </template>

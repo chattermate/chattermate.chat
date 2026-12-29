@@ -17,7 +17,8 @@ Article-mode help-center import: crawl the linked article pages of an existing
 help-center/FAQ index and import each one AS-IS — HTML converted straight to
 Markdown (no LLM, no credits), images downloaded and re-hosted on our storage,
 links absolutized. One draft FAQ per article: question = page title, answer =
-the article body in Markdown.
+the article body in Markdown, with what an installed extension keeps of its
+embeds (rich_media.py).
 """
 
 import asyncio
@@ -32,6 +33,7 @@ from markdownify import MarkdownConverter
 
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.main_content import select_main_node
 from app.knowledge.sitemap_parser import _registrable_domain
 from app.knowledge.url_safety import safe_get
@@ -48,6 +50,7 @@ from app.services.help_center_images import (
     store_article_image,
 )
 from app.services.help_center_settings import assign_faq_url_paths
+from app.services.rich_media import EMBED_MARKDOWN, mark_imported_embeds
 
 logger = get_logger(__name__)
 
@@ -138,6 +141,10 @@ class _ArticleConverter(MarkdownConverter):
         index = len(self.images)
         self.images[index] = image
         return f"![{alt}]({_IMG_PLACEHOLDER.format(index=index)})"
+
+    def convert_cm_embed(self, el, text, parent_tags):  # rich_media.EMBED_TAG
+        markdown = el[EMBED_MARKDOWN]
+        return markdown if "_inline" in parent_tags else f"\n\n{markdown}\n\n"
 
     def _download(self, url: str) -> Optional[Tuple[bytes, str]]:
         try:
@@ -395,6 +402,7 @@ def fetch_article(
     if soup is None:
         return None
     og_title, doc_title = _head_titles(soup)  # before <head> is stripped below
+    mark_imported_embeds(soup, final_url)  # before select_main_node, which strips every iframe
     node = select_main_node(soup)
     if node is None:
         return None
@@ -497,7 +505,7 @@ async def run_article_import_job(db, job: FAQGenerationJob) -> int:
     job_repo = FAQGenerationJobRepository(db)
     job_repo.update_progress(job.id, stage=FAQJobStage.ANALYZING_SOURCES, progress_percentage=5.0)
 
-    client = httpx.Client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS)
+    client = crawler_http_client(timeout=settings.FAQ_IMPORT_FETCH_TIMEOUT, headers=_FETCH_HEADERS)
     try:
         links = await asyncio.to_thread(
             discover_article_links, client, job.source_url, settings.FAQ_ARTICLE_IMPORT_MAX_PAGES

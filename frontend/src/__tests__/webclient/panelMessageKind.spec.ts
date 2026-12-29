@@ -39,7 +39,7 @@ describe('which component draws a message', () => {
     })
 
     it('tells the takeover note from other system notes', () => {
-        const joined = message({ message_type: 'system', message: 'Priya joined the conversation' })
+        const joined = message({ message_type: 'system', message: 'Priya joined the conversation', joinedBy: 'Priya' })
         const thanks = message({ message_type: 'system', message: 'Thank you for your feedback!' })
         expect(messageKind(joined)).toBe('joined')
         expect(isJoinedNote(joined)).toBe(true)

@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.channels.constants import WIDGET_CHANNELS
 from app.models.session_to_agent import SessionToAgent, SessionStatus
 from app.models.chat_history import ChatHistory
 from app.services.human_routing import notify_customer, route_session_to_human
@@ -111,6 +112,22 @@ async def test_handover_notice_is_delivered_against_its_stored_row(db, open_sess
 
     notice = db.query(ChatHistory).filter_by(session_id=open_session.session_id).one()
     assert deliver.await_args.kwargs["message_id"] == notice.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", sorted(WIDGET_CHANNELS))
+async def test_a_notice_for_channels_skips_every_widget(db, open_session, channel):
+    """The widget shows the handover itself, in a Shopify storefront too."""
+    open_session.channel = channel
+    db.commit()
+    with patch("app.services.human_routing.deliver_to_customer",
+               new=AsyncMock(return_value=DeliveryResult(ok=True))) as deliver:
+        await notify_customer(db, open_session, "You're now connected with our team.")
+        deliver.assert_not_awaited()
+        await notify_customer(db, open_session, "Back to the AI.", channels_only=False)
+        deliver.assert_awaited_once()
+
+    assert db.query(ChatHistory).filter_by(session_id=open_session.session_id).count() == 1
 
 
 @pytest.mark.asyncio

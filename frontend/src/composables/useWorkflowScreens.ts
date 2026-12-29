@@ -16,6 +16,7 @@ limitations under the License.
 
 import { computed, ref, type Ref } from 'vue'
 import { validateFormField, type FormFieldRule } from '../webclient/forms/validation'
+import { PANEL_COPY } from '../webclient/copy'
 
 /** A form field as the workflow sends it: the validation rules plus its key. */
 export type WorkflowField = FormFieldRule & {
@@ -23,6 +24,14 @@ export type WorkflowField = FormFieldRule & {
     placeholder?: string
     /** A select or radio field's choices: a list, or one per line. */
     options?: string[] | string
+}
+
+/** A form's answers where the workflow doesn't keep them (FormFields). */
+export interface FormAnswers {
+    values: Record<string, unknown>
+    /** What is wrong, by field name */
+    errors: Record<string, string>
+    change: (name: string, value: unknown) => void
 }
 
 export interface WorkflowForm {
@@ -62,11 +71,11 @@ export interface WorkflowScreensOptions {
     isWorkflowAgent: () => boolean
 }
 
-const DEFAULT_BUTTON_TEXT = 'Start Chat'
 
 const isOpenForm = (msg: WorkflowMessage) => msg.message_type === 'form' && !msg.isSubmitted
 
-const errorsFor = (fields: WorkflowField[], data: Record<string, any>) => {
+/** What is wrong with a form's answers, by field name; empty when nothing is. */
+export const errorsFor = (fields: WorkflowField[], data: Record<string, any>) => {
     const errors: Record<string, string> = {}
     for (const field of fields) {
         const error = validateFormField(field, data[field.name])
@@ -94,7 +103,7 @@ export function useWorkflowScreens({
 
     const showLandingPage = ref(false)
     const landingPageData = ref<any>(null)
-    const workflowButtonText = ref(DEFAULT_BUTTON_TEXT)
+    const workflowButtonText = ref(PANEL_COPY.startChat)
 
     const showFullScreenForm = ref(false)
     const fullScreenFormData = ref<WorkflowForm | null>(null)
@@ -132,7 +141,7 @@ export function useWorkflowScreens({
 
     // Registered with the socket's onWorkflowState by the widget.
     const handleWorkflowState = (data: WorkflowState) => {
-        workflowButtonText.value = data.button_text || DEFAULT_BUTTON_TEXT
+        workflowButtonText.value = data.button_text || PANEL_COPY.startChat
 
         if (data.type === 'landing_page') {
             landingPageData.value = data.landing_page_data

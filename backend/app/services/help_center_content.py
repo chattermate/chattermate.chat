@@ -21,15 +21,21 @@ text for previews, meta descriptions and FAQPage structured data.
 Security: the rendered HTML is dropped onto the *public* help center, so an org
 admin's Markdown is untrusted input for visitors. Everything is run through an
 nh3 (ammonia) allowlist clean — the template must mark this output `| safe`, so
-this is the ONLY place org content is ever trusted as HTML.
+this is the ONLY place org content is ever trusted as HTML. An installed
+extension's embeds (rich_media.py) are the one thing added after the clean, built
+by it from parsed parts, never from the author's markup.
 """
 
 import re
-from typing import Mapping, Optional
+from html import escape
+from typing import Iterable, Mapping, Optional
 
 import markdown as _markdown
 import nh3
 from bs4 import BeautifulSoup
+from markdown.extensions import Extension
+
+from app.services import rich_media
 
 # `extra` enables tables/fenced code/etc; `sane_lists` fixes mixed list quirks;
 # `nl2br` treats single newlines as <br> so plain-text FAQ answers (the common
@@ -54,6 +60,29 @@ _URL_SCHEMES = {"http", "https", "mailto"}
 
 _WHITESPACE_RE = re.compile(r"\s+")
 
+# The Markdown parser looks for the end of each open bracket and backtick run
+# through the rest of its paragraph. Past these, in one paragraph, that takes it
+# seconds to minutes, and no real text comes close.
+_MAX_OPEN_BRACKETS = 50
+_MAX_BACKTICK_RUN = 20
+_BACKTICK_RUN_RE = re.compile("`{%d}" % (_MAX_BACKTICK_RUN + 1))
+_PARAGRAPH_END_RE = re.compile(r"\n[ \t]*\n")
+_BRACKET_PAIRS = ("[]", "()")
+# What the parser drops, and what it reads as a new line, before it starts
+_DROPPED_RE = re.compile("[\x02\x03]")
+_NEW_LINE_RE = re.compile(r"\r\n?")
+# Quotes and lists inside one another. The parser goes a call deeper for each, and
+# how many it survives differs between its versions, so it never gets to choose.
+_MAX_NESTING = 50
+_INDENT_PER_LEVEL = 4
+_NESTING_RE = re.compile(r"^([ \t]*)((?:(?:>|(?:[-*+:]|\d+[.)])(?=[ \t]))[ \t]*)+)(.*)$", re.MULTILINE)
+_NESTING_MARK_RE = re.compile(r"[>\-*+:]|\d+")
+_DIVIDER_RE = re.compile(r" {0,3}(?:(?:- {0,2}){3,}|(?:\* {0,2}){3,})")  # "- - -", a line across the page
+# An abbreviation taken back: "*[x]: ''". When it was never given, one version of
+# the parser fails and another swallows the line.
+_TAKEN_BACK_RE = re.compile(
+    r"""\*\[(?:(?!\*\[|\n[ \t]*\n)[^\\])*\][ ]?:[\s>]*(?:''|"")[ \t]*$""", re.MULTILINE)
+
 # Intra-help-center links are stored ROOT-RELATIVE (/a/{slug}, or / for the home)
 # so they survive a move between path mode and a subdomain/custom domain. The
 # serving prefix is added here at render time. `/a/` (with the trailing slash)
@@ -61,8 +90,50 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _INTERNAL_HREF_RE = re.compile(r'(href=")(/a/[^"]*|/)(")')
 
 
+def _to_html(text: str, extra_extensions: Iterable[Extension] = ()) -> str:
+    """Markdown -> HTML, not yet sanitized. Text the parser can't handle in
+    reasonable time or depth comes out as it was typed."""
+    text = _NEW_LINE_RE.sub("\n", _DROPPED_RE.sub("", text))
+    if not _is_tangled(text):
+        try:
+            return _markdown.markdown(text, extensions=[*_MD_EXTENSIONS, *extra_extensions], output_format="html")
+        except RecursionError:  # nested in a way _nesting doesn't know
+            pass
+    typed = escape(text, quote=False).replace("\n", "<br>\n")
+    return f"<p>{typed}</p>"
+
+
+def _is_tangled(text: str) -> bool:
+    return bool(_BACKTICK_RUN_RE.search(text) or _TAKEN_BACK_RE.search(text)) or any(
+        paragraph.count(opening) > _MAX_OPEN_BRACKETS
+        and _most_open(paragraph, opening, closing) > _MAX_OPEN_BRACKETS
+        for paragraph in _PARAGRAPH_END_RE.split(text) for opening, closing in _BRACKET_PAIRS
+    ) or any(_nesting(line) > _MAX_NESTING for line in _NESTING_RE.finditer(text))
+
+
+def _nesting(line: re.Match) -> int:
+    """How deep the quotes and lists this line starts or continues are."""
+    if _DIVIDER_RE.fullmatch(line.group()):
+        return 0
+    indent, marks, _ = line.groups()
+    return len(indent.expandtabs(_INDENT_PER_LEVEL)) // _INDENT_PER_LEVEL + len(_NESTING_MARK_RE.findall(marks))
+
+
+def _most_open(text: str, opening: str, closing: str) -> int:
+    """The most brackets of this kind that are open at once."""
+    depth = most = 0
+    for char in text:
+        if char == opening:
+            depth += 1
+            most = max(most, depth)
+        elif char == closing and depth:
+            depth -= 1
+    return most
+
+
 def render_article_html(
-    text: str, base_path: str = "", link_paths: Optional[Mapping[str, str]] = None
+    text: str, base_path: str = "", link_paths: Optional[Mapping[str, str]] = None,
+    embeds: Optional[rich_media.ArticleEmbeds] = None,
 ) -> str:
     """Markdown -> sanitized HTML for the public article body. Safe to render
     with Jinja's `| safe` because nh3 strips every tag/attr/scheme off-allowlist
@@ -76,12 +147,13 @@ def render_article_html(
     the articles whose original URL was preserved on a help-center migration.
     Cross-article links stay STORED as /a/{slug} (stable when a path is later
     edited, and the only form the regex above can prefix) and are resolved here,
-    so a link lands directly on the preserved URL instead of via its 301."""
+    so a link lands directly on the preserved URL instead of via its 301.
+
+    `embeds` is the organization's (rich_media.article_embeds), one per render."""
     if not text or not text.strip():
         return ""
-    raw = _markdown.markdown(text, extensions=_MD_EXTENSIONS, output_format="html")
     html = nh3.clean(
-        raw,
+        _to_html(text, [embeds.markdown_extension] if embeds else ()),
         tags=_ALLOWED_TAGS,
         attributes=_ALLOWED_ATTRS,
         url_schemes=_URL_SCHEMES,
@@ -92,7 +164,7 @@ def render_article_html(
             lambda m: f"{m.group(1)}{base_path}{_resolve_internal_href(m.group(2), link_paths)}{m.group(3)}",
             html,
         )
-    return html
+    return embeds.finish(html) if embeds else html
 
 
 def _resolve_internal_href(href: str, link_paths: Optional[Mapping[str, str]]) -> str:
@@ -105,10 +177,10 @@ def _resolve_internal_href(href: str, link_paths: Optional[Mapping[str, str]]) -
 
 def to_plain_text(text: str) -> str:
     """Strip Markdown/HTML to a single line of readable text (previews, meta
-    descriptions, JSON-LD answer text)."""
+    descriptions, JSON-LD answer text). Images and embeds leave nothing behind."""
     if not text or not text.strip():
         return ""
-    html = _markdown.markdown(text, extensions=_MD_EXTENSIONS, output_format="html")
+    html = _to_html(text, rich_media.plain_text_extensions())
     plain = BeautifulSoup(html, "html.parser").get_text(" ")
     return _WHITESPACE_RE.sub(" ", plain).strip()
 

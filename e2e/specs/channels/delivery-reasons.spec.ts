@@ -22,6 +22,13 @@ const PAGE_ROLE_LOST = { error: {
   type: 'OAuthException', code: 190, error_subcode: 492, fbtrace_id: 'e2e',
 } }
 
+// 21 Dec 2026: Meta refused a reply because another app on the Page had the chat.
+// Its text came in Arabic, and the inbox said to reconnect, which changes nothing.
+const OTHER_APP_HAS_CHAT = { error: {
+  message: '(#10) لم يتم إرسال الرسالة. يتحكم تطبيق آخر في سلسلة الرسائل هذه.',
+  type: 'OAuthException', code: 10, error_subcode: 2018300, fbtrace_id: 'e2e',
+} }
+
 test.describe('why a reply was not delivered', () => {
   test('an AI reply Meta refuses shows the reason and the fix in the open inbox @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
     await llm.script(agent, (s) => s
@@ -105,6 +112,31 @@ test.describe('a Messenger Page nobody can manage anymore', () => {
 
     const page = (await listChannelAccounts(adminApi)).find((a) => a.channel_type === 'messenger' && a.agent_id === agent.id)
     expect(page?.needs_reconnect).toBe(true)
+    await restore()
+  })
+})
+
+test.describe('a Messenger chat another app on the Page is handling', () => {
+  test('the reply says so and links the Page setting, not reconnecting @channels @inbox', async ({ agent, llm, adminApi, request, inbox }) => {
+    const reply = `We are open today, ${unique('clinic')}.`
+    await llm.script(agent, (s) => s.otherwise().reply(reply))
+    const customer = unique('Salma')
+    const chat = (await channels.Messenger({ api: adminApi, request, agentId: agent.id })).chatWith(customer, { profileName: customer })
+    const restore = await new FakeExternals(request).fail({
+      provider: 'graph', action: 'messages', contains: reply, status: 400, body: OTHER_APP_HAS_CHAT,
+    })
+    await chat.send('Are you open?')
+
+    await inbox.goto()
+    await inbox.openConversationWith(customer)
+    const refused = inbox.aiMessage(reply)
+    await expect(refused).toContainText('Not delivered', AI_REPLY)
+    const note = inbox.deliveryNote(refused)
+    await expect(note).toContainText('Another app connected to your Page or Instagram account is handling this chat')
+    await expect(note).not.toContainText('Reconnect')
+    await expect(note.getByRole('link')).toHaveCount(1)
+    await expect(note.getByRole('link', { name: 'Open Page settings' }))
+      .toHaveAttribute('href', 'https://www.facebook.com/settings?tab=msgr_conversation_routing')
     await restore()
   })
 })

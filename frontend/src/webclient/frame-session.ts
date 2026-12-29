@@ -31,6 +31,8 @@ import { ref } from 'vue'
 import { sanitizeToken, localTokenStore, memoryTokenStore, TOKEN_STORAGE_KEY, type TokenStore } from '../composables/useConversationToken'
 import { postToHost, setHostOrigin } from './host-bridge'
 import { widgetEnv } from './widget-env'
+import { PANEL_COPY } from './copy'
+import { TEACH_PARAM } from '../utils/teachDraft'
 
 interface FrameBoot {
   widgetId: string
@@ -66,6 +68,10 @@ export const isHosted = (): boolean => hosted
  * sandboxed page - any page could be its parent, so tokens stay out of messages.
  */
 export const hostSharesIdentity = (): boolean => !boot || (hosted && !opaqueHost)
+
+/** The dashboard previews this frame for someone who can teach the agent. */
+export const previewTeaches = (): boolean =>
+  !!boot && window.parent !== window && new URL(window.location.href).searchParams.get(TEACH_PARAM) === '1'
 
 /** The embedding page's own URL, as its loader reported it. */
 export const reportedPageUrl = (): string | null => hostPageUrl
@@ -141,7 +147,7 @@ const refusalCode = async (response: Response): Promise<string> => {
 
 const showUnavailable = () => {
   const app = document.getElementById('app')
-  if (app) app.textContent = 'Chat is unavailable right now.'
+  if (app) app.textContent = PANEL_COPY.chatUnavailableNow
 }
 
 /**

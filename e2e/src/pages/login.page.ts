@@ -29,4 +29,9 @@ export class LoginPage {
   get error(): Locator {
     return this.page.getByRole('alert')
   }
+
+  /** Good news that isn't a sign-in, like a Microsoft directory admin's approval. */
+  get notice(): Locator {
+    return this.page.getByRole('status')
+  }
 }

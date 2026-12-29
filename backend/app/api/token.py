@@ -18,10 +18,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status, Request
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 import logging
-import time
 from typing import Optional, Dict, Any
 
 from app.database import get_db
+from app.models.schemas.external_id import ExternalId
 from app.models.widget import Widget
 from app.models.customer import Customer
 from app.core.config import settings
@@ -51,6 +51,8 @@ CUSTOM_DATA_MAX_BYTES = 4096
 class GenerateTokenRequest(BaseModel):
     """Request to generate widget token - requires API key in Authorization header"""
     widget_id: str
+    # The person's id in the caller's own system. Enough on its own: they need no email.
+    external_id: Optional[ExternalId] = None
     customer_email: Optional[str] = None
     customer_name: Optional[str] = None
     custom_data: Optional[Dict[str, Any]] = None
@@ -142,6 +144,16 @@ def validate_api_key(request: Request, db: Session = Depends(get_db)):
 
     return api_key
 
+
+def _email_claim(customer: Customer) -> Optional[str]:
+    """The email a token names: the customer's own, which is not the one in the
+    request when that belongs to someone else. None for a person known only by
+    their external id. An anonymous customer keeps its stand-in, which is what
+    lets the embedding app's token renew."""
+    if customer.external_id:
+        return CustomerRepository.display_email(customer.email)
+    return customer.email
+
 # ============================================================================
 # ENDPOINTS
 # ============================================================================
@@ -162,7 +174,7 @@ async def generate_widget_token(
     The token is signed with CONVERSATION_SECRET_KEY and can be verified by the widget.
 
     Args:
-        body: GenerateTokenRequest with widget_id, customer_email, customer_name, ttl_seconds
+        body: GenerateTokenRequest with widget_id, external_id and/or customer_email, customer_name, ttl_seconds
         request: FastAPI request object (contains widget_app from API key validation)
         db: Database session
         api_key: Validated API key from Authorization header
@@ -180,6 +192,7 @@ async def generate_widget_token(
         Authorization: Bearer YOUR_API_KEY
         {
             "widget_id": "widget-123",
+            "external_id": "12345",
             "customer_email": "user@example.com",
             "customer_name": "John Doe",
             "ttl_seconds": 3600
@@ -217,29 +230,29 @@ async def generate_widget_token(
         
         # Create or update customer
         customer = None
-        
-        if body.customer_email:
+        conversation_key = None
+
+        if body.external_id or body.customer_email:
             # The embedding app supplied a known identity, so this is an
             # authenticated/integration customer (excluded from the People/leads
             # views), not an organic lead. Shared with the hosted support chat,
             # which identifies the signed-in dashboard user the same way.
             customer = CustomerRepository(db).identify(
                 email=body.customer_email,
+                external_id=body.external_id,
                 organization_id=widget.organization_id,
                 full_name=body.customer_name,
                 meta_data=body.custom_data,
             )
         else:
-            # No email provided - create anonymous customer
-            # Generate a unique email for anonymous customers
-            import time
-            timestamp = int(time.time() * 1000)
-            anonymous_email = f"anonymous-{timestamp}@{widget.organization_id}.local"
-
+            # Nobody named: an anonymous customer, whose token reaches the chats
+            # it starts and no others, like the widget's own anonymous visitors
+            conversation_key = conversation_token.new_conversation_key()
             customer = Customer(
-                email=anonymous_email,
+                email=CustomerRepository.anonymous_email(),
                 full_name=body.customer_name or "Anonymous",
                 meta_data=body.custom_data,
+                conversation_key=conversation_key,
                 organization_id=widget.organization_id
             )
             db.add(customer)
@@ -260,31 +273,34 @@ async def generate_widget_token(
 
         # Check for existing valid token for this customer/widget combination
         # This prevents token multiplication when user refreshes page
-        customer_email = body.customer_email or customer.email
-        existing_jti = get_existing_valid_token_jti(customer_email, body.widget_id, str(customer.id))
+        claims = {
+            "sub": str(customer.id),  # Sub is now always the customer_id
+            "widget_id": body.widget_id,
+            "external_id": customer.external_id,
+            "customer_email": _email_claim(customer),
+            "customer_name": body.customer_name or customer.full_name,
+            "customer_id": str(customer.id),  # Explicit customer_id claim
+            "custom_data": body.custom_data,
+            conversation_token.CONVERSATION_KEY_CLAIM: conversation_key,
+        }
+        existing_jti = get_existing_valid_token_jti(
+            conversation_token.session_owner(claims), body.widget_id, str(customer.id))
         if existing_jti:
             # Only the JTI is kept in Redis, so the token itself is re-signed - reusing
             # the ID keeps this customer to one revocable session per widget.
             logger.info(f"Found existing valid token for customer {customer.id} in widget {body.widget_id}, reusing JTI")
 
         token, expires_at, ttl = conversation_token.mint(
-            {
-                "sub": str(customer.id),  # Sub is now always the customer_id
-                "widget_id": body.widget_id,
-                "customer_email": customer_email,
-                "customer_name": body.customer_name or customer.full_name,
-                "customer_id": str(customer.id),  # Explicit customer_id claim
-                "custom_data": body.custom_data,
-            },
+            claims,
             ttl_seconds=body.ttl_seconds,
             jti=existing_jti,
         )
         now = datetime.now(timezone.utc)
 
         if not existing_jti:
-            logger.info(f"Generated new widget token for widget_id={body.widget_id}, customer_email={customer_email}, expires_in={ttl}s")
+            logger.info(f"Generated new widget token for widget_id={body.widget_id}, expires_in={ttl}s")
         else:
-            logger.info(f"Reused JTI and refreshed Redis TTL for widget_id={body.widget_id}, customer_email={customer_email}, jti={existing_jti[:8]}...")
+            logger.info(f"Reused JTI and refreshed Redis TTL for widget_id={body.widget_id}")
         
         return GenerateTokenResponse(
             success=True,

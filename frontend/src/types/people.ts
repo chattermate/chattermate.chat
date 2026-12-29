@@ -21,6 +21,8 @@ export interface PersonListItem {
   name?: string | null
   email?: string | null
   phone?: string | null
+  /** Their id in the business's own system (POST /generate-token) */
+  external_id?: string | null
   is_anonymous: boolean
   lead_stage: LeadStage
   qualified: boolean
@@ -66,7 +68,9 @@ export interface PersonDetail {
   name?: string | null
   email?: string | null
   phone?: string | null
-  /** Real email, phone, or qualifying capture — gates person actions */
+  /** Their id in the business's own system (POST /generate-token) */
+  external_id?: string | null
+  /** Real email, phone, external id, or qualifying capture — gates person actions */
   identified: boolean
   is_anonymous: boolean
   lead_stage: LeadStage

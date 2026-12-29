@@ -55,6 +55,12 @@ describe('launcher look from the frame page', () => {
     expect(css()).toContain('width: 48px;')
   })
 
+  it('labels the launcher in the widget\'s language before the widget has started', async () => {
+    await loadLoader()
+    earlyLook({ chat_bubble_color: BRAND, copy: { openChat: 'Ouvrir le chat' } })
+    expect(button().getAttribute('aria-label')).toBe('Ouvrir le chat')
+  })
+
   it('uses the default colour for an agent without one, as the widget does', async () => {
     remember({ chat_bubble_color: BRAND })
     await loadLoader()

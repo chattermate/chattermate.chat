@@ -20,6 +20,7 @@ is the rate-limited "Ask AI".
 """
 
 from html import escape
+from typing import Iterable
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -47,6 +48,7 @@ from app.services.help_center_content import (
     to_plain_text,
 )
 from app.services.help_center_ask import ask_help_center
+from app.services.help_center_csp import page_security_policy
 from app.services.help_center_public import (
     MAX_QUESTION_CHARS,
     ask_available,
@@ -75,6 +77,7 @@ from app.services.help_center_seo import (
     site_url,
 )
 from app.services.public_rate_limit import allow_request
+from app.services.rich_media import article_embeds
 
 public_app = FastAPI(title="ChatterMate Help Center", docs_url=None, redoc_url=None, openapi_url=None)
 install_error_handlers(public_app)
@@ -186,6 +189,13 @@ def _base_path(request: Request) -> str:
     return request.scope.get("help_center", {}).get("base_path", "")
 
 
+def _page(request: Request, template: str, context: dict, embed_origins: Iterable[str] = ()) -> Response:
+    return templates.TemplateResponse(request, template, context, headers={
+        "Cache-Control": PAGE_CACHE_CONTROL,
+        "Content-Security-Policy": page_security_policy(embed_origins),
+    })
+
+
 async def _chrome_context(db: Session, row: HelpCenterSettings, base_path: str = "") -> dict:
     """Shared header/footer/widget context used by every rendered page.
 
@@ -274,9 +284,7 @@ async def index(request: Request, q: str = "", db: Session = Depends(get_db)):
         "json_ld": index_json_ld(row, published, site, social["seo_logo_url"]),
         "ask_enabled": ask_available(row),
     }
-    response = templates.TemplateResponse(request, "help_center/index.html", context)
-    response.headers["Cache-Control"] = PAGE_CACHE_CONTROL
-    return response
+    return _page(request, "help_center/index.html", context)
 
 
 @public_app.get("/a/{slug}", response_class=HTMLResponse)
@@ -335,12 +343,13 @@ async def _render_article(
         for other in faqs
         if other.slug and other.url_path
     }
+    embeds = article_embeds(db, row.organization_id)
     article_view = {
         "question": faq.question,
         "category": faq.category,
         "color": default_color,
         "read_time": read_time_label(faq.answer),
-        "body_html": render_article_html(faq.answer, base_path, link_paths),
+        "body_html": render_article_html(faq.answer, base_path, link_paths, embeds),
         # Feedback always posts to the slug route, whatever URL the page itself
         # is served at — location.pathname would miss on a preserved path. None
         # for a slug-less legacy row reached by its preserved path: there's no
@@ -366,9 +375,7 @@ async def _render_article(
             row, faq, site, crumbs, social["seo_logo_url"], social["og_image"]
         ),
     }
-    response = templates.TemplateResponse(request, "help_center/article.html", context)
-    response.headers["Cache-Control"] = PAGE_CACHE_CONTROL
-    return response
+    return _page(request, "help_center/article.html", context, embeds.frame_origins if embeds else ())
 
 
 @public_app.post("/ask")

@@ -37,6 +37,7 @@ import httpx
 from defusedxml import ElementTree as DefusedET
 
 from app.core.logger import get_logger
+from app.core.outbound_http import crawler_http_client
 from app.knowledge.url_safety import BlockedHostError, MAX_REDIRECTS, guard_url
 
 logger = get_logger(__name__)
@@ -180,7 +181,7 @@ def fetch_sitemap_urls(
     seen_pages: set = set()
     pages: List[str] = []
 
-    with httpx.Client(
+    with crawler_http_client(
         timeout=timeout, follow_redirects=True, headers=headers, verify=verify_ssl
     ) as client:
         while to_visit and len(pages) < max_urls and len(visited_sitemaps) < max_sitemaps:

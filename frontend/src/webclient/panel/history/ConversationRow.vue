@@ -19,6 +19,7 @@ limitations under the License.
 import { computed } from 'vue'
 import { relativeTime } from '../history-groups'
 import { PANEL_COPY } from '../../copy'
+import { serverText } from '../../widget-language'
 import type { ConversationItem } from '../../../composables/useConversationHistory'
 
 const props = defineProps<{ item: ConversationItem }>()
@@ -32,7 +33,7 @@ const when = computed(() => relativeTime(props.item.last_at))
 <template>
     <button type="button" class="cm-conversation cm-press" :class="{ 'is-open': item.open, 'is-current': item.current }" @click="emit('open')">
         <span class="cm-conversation__text">
-            <span class="cm-conversation__title">{{ item.title }}</span>
+            <span class="cm-conversation__title">{{ serverText(item.title) }}</span>
             <span class="cm-conversation__line">{{ line }}</span>
         </span>
         <span class="cm-conversation__meta">

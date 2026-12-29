@@ -20,6 +20,7 @@ from typing import List, Literal, NamedTuple, Optional
 from dotenv import load_dotenv
 from pathlib import Path
 from pydantic import field_validator
+from app.core.allowed_databases import parse_allowed_databases
 from app.core.logger import get_logger
 
 # Get the absolute path to the backend directory (parent of app directory)
@@ -200,6 +201,9 @@ class Settings(BaseSettings):
     # install reaching its own network; "public_only" refuses private,
     # loopback, link-local and reserved targets on a shared deployment.
     OUTBOUND_URL_POLICY: Literal["any", "public_only"] = os.getenv("OUTBOUND_URL_POLICY", "any")
+    # Internal databases public_only still lets one organization's ticket
+    # connector reach: comma-separated <organization id>@<host>:<port>.
+    OUTBOUND_ALLOWED_DATABASES: str = os.getenv("OUTBOUND_ALLOWED_DATABASES", "")
     # STDIO MCP connectors start a process on this server from a command an org
     # admin types. Fine on your own install; on a shared deployment it hands
     # every customer a shell, so turn it off there.
@@ -361,6 +365,26 @@ class Settings(BaseSettings):
     #                                      reply that answered, never after "I
     #                                      couldn't find that" (agents/lead_ask.py).
     AGENT_LEAD_ASK_AFTER_ANSWER: bool = os.getenv("AGENT_LEAD_ASK_AFTER_ANSWER", "true").lower() == "true"
+    # AGENT_LEAD_DEFERS_TO_INSTRUCTIONS  -> the business's own instructions on when to
+    #                                      ask for contact details win over lead
+    #                                      capture (agents/lead_ask.py).
+    AGENT_LEAD_DEFERS_TO_INSTRUCTIONS: bool = os.getenv("AGENT_LEAD_DEFERS_TO_INSTRUCTIONS", "true").lower() == "true"
+    # AGENT_LEAD_KNOWS_GIVEN_NUMBER     -> a lead-capture agent is reminded that
+    #                                      the visitor already typed a number, so it
+    #                                      doesn't ask again (agents/lead_given.py).
+    AGENT_LEAD_KNOWS_GIVEN_NUMBER: bool = os.getenv("AGENT_LEAD_KNOWS_GIVEN_NUMBER", "true").lower() == "true"
+    # AGENT_OFFER_TEAM_ONLY_IF_REACHABLE -> only an agent that can hand a chat over
+    #                                      offers the team; the others promise no
+    #                                      person (agents/reach_the_team.py).
+    AGENT_OFFER_TEAM_ONLY_IF_REACHABLE: bool = os.getenv("AGENT_OFFER_TEAM_ONLY_IF_REACHABLE", "true").lower() == "true"
+    # AGENT_ANSWER_BEFORE_HANDOVER      -> a question the agent can't fully answer
+    #                                      gets what it knows and an offer of the
+    #                                      team, not a handover (agents/handover_prompt.py).
+    AGENT_ANSWER_BEFORE_HANDOVER: bool = os.getenv("AGENT_ANSWER_BEFORE_HANDOVER", "true").lower() == "true"
+    # AGENT_ANSWER_WHILE_WAITING        -> after its own handover the AI answers on
+    #                                      until someone takes the chat
+    #                                      (services/waiting_for_team.py).
+    AGENT_ANSWER_WHILE_WAITING: bool = os.getenv("AGENT_ANSWER_WHILE_WAITING", "true").lower() == "true"
     # AGENT_HANDOVER_BUSY_LINE          -> the handover line says the team is busy,
     #                                      has been notified and will be there as
     #                                      soon as possible (transfer_agent.py).
@@ -370,6 +394,13 @@ class Settings(BaseSettings):
     # Kept as the raw string (split by busy_team_line_on): a set-typed field is
     # JSON-decoded from the environment, so "org-a,org-b" would fail at startup.
     AGENT_HANDOVER_BUSY_LINE_ORGS: str = os.getenv("AGENT_HANDOVER_BUSY_LINE_ORGS", "")
+
+    # Train your AI: every switched-on answer is in the prompt of every reply, so
+    # the total is what keeps the cost flat (about 2,000 tokens in English).
+    TAUGHT_QUESTION_MAX_CHARS: int = 300
+    TAUGHT_ANSWER_MAX_CHARS: int = 2000
+    TAUGHT_ANSWERS_MAX: int = 100
+    TAUGHT_ANSWERS_TOTAL_CHARS: int = 8000
 
     # Help center (public FAQ site)
     # How the public help center URL is advertised (live_url):
@@ -458,6 +489,12 @@ class Settings(BaseSettings):
     EXPLORE_AGENT_ID: str = os.getenv("EXPLORE_AGENT_ID", "b20188ee-2800-41d0-8bf1-8fc291ab0076")
     EXPLORE_USER_ID: str = os.getenv("EXPLORE_USER_ID", "154540a3-6177-4b1b-aab2-f23f0ef74ac7")
     EXPLORE_WIDGET_ID: str = os.getenv("EXPLORE_WIDGET_ID", "397046dc-0093-4499-ab45-a0afe3c3ee14")
+
+    @field_validator("OUTBOUND_ALLOWED_DATABASES", mode="after")
+    @classmethod
+    def _check_allowed_databases(cls, value: str) -> str:
+        parse_allowed_databases(value)  # a malformed entry stops startup
+        return value
 
     @field_validator("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", mode="after")
     @classmethod

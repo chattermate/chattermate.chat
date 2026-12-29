@@ -347,3 +347,16 @@ class TestPhoneAsSoleIdentityKey:
         assert error is None
         db.refresh(person)
         assert person.phone == "+919999900002"
+
+
+def test_someone_known_by_their_id_is_a_person_and_findable(repo, db, test_organization_id):
+    known = _customer(db, test_organization_id, external_id="emp-0042", is_authenticated=True)
+    _customer(db, test_organization_id, external_id="emp-0077", is_authenticated=True)
+
+    items, total = repo.list_people(test_organization_id, view="signed_in", search="0042")
+
+    assert ([str(i["id"]) for i in items], total) == ([str(known.id)], 1)
+    item = items[0]
+    assert (item["external_id"], item["email"], item["is_anonymous"]) == ("emp-0042", None, False)
+    detail = repo.get_detail(test_organization_id, known.id)
+    assert (detail["external_id"], detail["identified"], detail["is_anonymous"]) == ("emp-0042", True, False)

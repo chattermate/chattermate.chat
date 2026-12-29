@@ -20,11 +20,14 @@ import { useRouter } from 'vue-router'
 import type { Ticket } from '@/types/ticket'
 import { formatSlaCountdown, ticketInitials } from './ticketMeta'
 import { useUsers } from '@/composables/useUsers'
+import { externalIdName } from '@/utils/customerIdentity'
 
 const props = defineProps<{
   ticket: Ticket
   linkedSessionIds: string[]
   canManage: boolean
+  /** An email given in the chat that may not be this customer's (unconfirmedEmail) */
+  unconfirmedEmail?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -40,10 +43,14 @@ const isEditingCustomer = ref(false)
 const customerEmailDraft = ref('')
 const customerNameDraft = ref('')
 
-function startCustomerEdit() {
-  customerEmailDraft.value = props.ticket.customer?.email || ''
-  customerNameDraft.value = props.ticket.customer?.full_name || ''
+function editCustomer(email = '', name = '') {
+  customerEmailDraft.value = email
+  customerNameDraft.value = name
   isEditingCustomer.value = true
+}
+
+function startCustomerEdit() {
+  editCustomer(props.ticket.customer?.email || '', props.ticket.customer?.full_name || '')
 }
 
 function saveCustomer() {
@@ -58,6 +65,11 @@ onMounted(() => {
 
 const sla = computed(() => formatSlaCountdown(props.ticket.sla_due_at, props.ticket.resolved_at))
 const firstResponseMet = computed(() => !!props.ticket.first_response_at)
+
+const customerLabel = computed(() => {
+  const customer = props.ticket.customer
+  return customer?.full_name || externalIdName(customer?.external_id) || 'Customer'
+})
 
 const assigneeName = computed(
   () => props.ticket.assignee?.full_name || props.ticket.assignee_name || null,
@@ -128,6 +140,9 @@ function pickAssignee(userId: string | null) {
       </div>
     </div>
 
+    <!-- An extension's cards about the ticket -->
+    <slot />
+
     <div class="panel-card">
       <div class="card-label-row">
         <div class="card-label">Customer</div>
@@ -166,15 +181,24 @@ function pickAssignee(userId: string | null) {
       </template>
       <div v-else-if="ticket.customer" class="customer-row">
         <span class="customer-avatar">
-          {{ (ticket.customer.full_name || ticket.customer.email || '?')[0]?.toUpperCase() }}
+          {{ customerLabel[0].toUpperCase() }}
         </span>
         <div>
-          <div class="assignee-name">{{ ticket.customer.full_name || 'Customer' }}</div>
-          <div class="assignee-sub">{{ ticket.customer.email }}</div>
+          <div class="assignee-name">{{ customerLabel }}</div>
+          <div v-if="ticket.customer.email" class="assignee-sub">{{ ticket.customer.email }}</div>
+          <div v-if="ticket.customer.external_id" class="assignee-sub">ID {{ ticket.customer.external_id }}</div>
         </div>
       </div>
       <div v-else class="no-customer">
         No customer linked — notifications can't be sent for this ticket.
+      </div>
+      <!-- Linking leaves the name empty: this one's isn't theirs -->
+      <div v-if="unconfirmedEmail && !isEditingCustomer" class="unconfirmed-email" role="note">
+        <div class="assignee-sub">Email given in chat, not confirmed</div>
+        <div class="unconfirmed-row">
+          <span class="unconfirmed-address">{{ unconfirmedEmail }}</span>
+          <button v-if="canManage" class="change-btn" @click="editCustomer(unconfirmedEmail)">Link</button>
+        </div>
       </div>
     </div>
 
@@ -369,6 +393,27 @@ function pickAssignee(userId: string | null) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.unconfirmed-email {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--o08);
+}
+.unconfirmed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+.unconfirmed-address {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+/* An ID can be 255 characters without a space */
+.customer-row .assignee-name,
+.customer-row .assignee-sub { overflow-wrap: anywhere; }
 .change-btn {
   font-size: 11.5px;
   color: var(--accent-ink);

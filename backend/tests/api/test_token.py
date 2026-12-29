@@ -70,6 +70,7 @@ def mock_customer(mock_widget):
     customer = MagicMock()
     customer.id = uuid4()
     customer.email = "test@example.com"
+    customer.external_id = None
     customer.full_name = "Test User"
     customer.organization_id = mock_widget.organization_id
     return customer
@@ -179,7 +180,7 @@ class TestGenerateToken:
         # Mock the query chain
         mock_query = MagicMock()
         mock_filter = MagicMock()
-        mock_filter.first.return_value = mock_widget
+        mock_filter.first.side_effect = [mock_widget, None]  # then: no such customer yet
         mock_query.filter.return_value = mock_filter
         mock_db.query.return_value = mock_query
 
@@ -392,6 +393,7 @@ class TestGenerateToken:
         existing_customer = MagicMock()
         existing_customer.id = uuid4()
         existing_customer.email = "test@example.com"
+        existing_customer.external_id = None
         existing_customer.full_name = "Test User"  # String, not MagicMock
         existing_customer.organization_id = mock_widget.organization_id
 
@@ -872,6 +874,7 @@ class TestTokenCustomData:
             # is the repository's job (see TestIdentify).
             mock_customer_repo.identify.assert_called_once_with(
                 email=mock_customer.email,
+                external_id=None,
                 organization_id=mock_widget.organization_id,
                 full_name=None,
                 meta_data=custom_data,

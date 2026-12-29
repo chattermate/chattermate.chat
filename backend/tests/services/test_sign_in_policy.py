@@ -78,14 +78,17 @@ def test_the_login_page_leads_with_sso_only_when_both_are_set(google_configured,
 def test_an_installed_enterprise_policy_has_the_last_word(db, test_user, monkeypatch):
     calls = []
 
-    def enterprise(db_, user, method, identity):
-        calls.append((user.id, method, identity))
+    def enterprise(db_, user, method, identity, session_id=None):
+        calls.append((user.id, method, identity, session_id))
         raise SignInRefused("This organization signs in with SSO only.")
 
     monkeypatch.setattr(sign_in_policy, "_enterprise_rules", lambda: enterprise)
     with pytest.raises(SignInRefused, match="SSO only"):
         check_sign_in(db, test_user, PASSWORD_LOGIN)
-    assert calls == [(test_user.id, PASSWORD_LOGIN, None)]
+    with pytest.raises(SignInRefused):
+        check_sign_in(db, test_user, SSO_LOGIN, session_id="sid-1")
+    # A refresh names the session it keeps alive.
+    assert calls == [(test_user.id, PASSWORD_LOGIN, None, None), (test_user.id, SSO_LOGIN, None, "sid-1")]
 
 
 def test_the_community_edition_has_no_enterprise_policy():

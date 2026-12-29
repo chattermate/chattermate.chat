@@ -114,11 +114,11 @@ describe('the v2 stylesheet', () => {
 
     it('opens to 400×672 unless a size was set, clamped to the window', () => {
         expect(css()).toContain(`width: ${PANEL_DEFAULT_WIDTH}px;`)
-        expect(css()).toContain(`height: ${PANEL_DEFAULT_HEIGHT}px;`)
+        expect(css()).toContain(`var(--cm-content-height, ${PANEL_DEFAULT_HEIGHT}px), ${PANEL_DEFAULT_HEIGHT}px);`)
         expect(css()).toContain('max-height: calc(100vh - 132px);')
         const sized = css({ sizeIsExplicit: { width: true, height: true } })
         expect(sized).not.toContain(`width: ${PANEL_DEFAULT_WIDTH}px;`)
-        expect(sized).not.toContain(`height: ${PANEL_DEFAULT_HEIGHT}px;`)
+        expect(sized).not.toContain('--cm-content-height')
     })
 
     it('takes the panel\'s radius and casts one long shadow, with the glow ring on dark themes', () => {

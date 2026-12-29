@@ -22,6 +22,8 @@ import enum
 
 from app.core.brand import BRAND_COLORS
 from app.core.s3 import sign_s3_url_stable, strip_s3_signature
+from app.services.customization_keys import validate_metadata
+from app.services.widget_language_choice import LANGUAGE_KEY, validate_choice
 
 # Cap launcher/welcome copy so it can't balloon the widget (the launcher nudge is
 # also clamped to 4 lines client-side). Limits match the frontend input maxlengths
@@ -39,6 +41,8 @@ class ChatStyle(str, enum.Enum):
     CALM_MINT = "CALM_MINT"
     AURORA = "AURORA"
     SUNRISE = "SUNRISE"
+    # A short, wide window; the colours are the agent's own
+    POSTCARD = "POSTCARD"
 
 
 class WidgetPosition(str, enum.Enum):
@@ -230,7 +234,15 @@ class CustomizationCreate(CustomizationBase):
             # mode='json' turns enums into plain strings — the dict goes straight
             # into a JSON column, so it must hold JSON primitives, not enum members.
             v[key] = validated.model_dump(mode='json', exclude_none=True)
-        return v
+        # The widget's language: a code or "auto"; empty clears it (English)
+        if LANGUAGE_KEY in v:
+            choice = validate_choice(v[LANGUAGE_KEY])
+            if choice is None:
+                v.pop(LANGUAGE_KEY)
+            else:
+                v[LANGUAGE_KEY] = choice
+        # Keys an installed extension owns (services/customization_keys.py)
+        return validate_metadata(v)
 
 
 def customization_schema() -> Dict:

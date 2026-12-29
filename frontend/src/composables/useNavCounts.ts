@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted } from 'vue'
 import type { AxiosError } from 'axios'
 import { chatService } from '@/services/chat'
 import type { InboxCounts } from '@/types/chat'
@@ -22,6 +22,7 @@ import { ticketService } from '@/services/tickets'
 import { canAccessPath } from '@/router/routePermissions'
 import { isEmbeddedShopify } from '@/utils/shopifyEmbed'
 import emitter from '@/utils/emitter'
+import { createSharedResource } from '@/utils/sharedResource'
 
 /** How often the badges refresh while the tab is visible. */
 export const NAV_COUNTS_POLL_MS = 60_000
@@ -33,60 +34,61 @@ const isPermanentRefusal = (error: unknown) =>
   PERMANENT_REFUSALS.has((error as AxiosError)?.response?.status ?? 0)
 
 /**
+ * One badge's number, shared by every page. A refusal shows no badge and is
+ * remembered, so the timer leaves it alone; the next page may ask again, in
+ * case the plan or the role has changed.
+ */
+function createNavCount(ask: () => Promise<number>) {
+  let refused = false
+  const count = createSharedResource<number | null>(async () => {
+    try {
+      const value = await ask()
+      refused = false
+      return value
+    } catch (error) {
+      refused = isPermanentRefusal(error)
+      if (refused) return null
+      throw error
+    }
+  })
+  return { ...count, isRefused: () => refused }
+}
+
+const waitingForHuman = createNavCount(async () => (await chatService.getInboxCounts()).waiting_for_human)
+const openTickets = createNavCount(async () => (await ticketService.getCounts()).open)
+
+type NavCount = typeof waitingForHuman
+
+// A passing failure keeps the last count until the next poll
+const settle = (requests: Promise<void>[]) => Promise.allSettled(requests)
+
+/**
  * Counts for the navigation badges: conversations waiting for a human (Inbox)
  * and open tickets (Tickets).
  *
- * Fetched on mount, every NAV_COUNTS_POLL_MS while the tab is visible, as soon
- * as a hidden tab comes back, and right after this agent takes, hands over,
- * reassigns or closes a chat ('inbox-changed'). Org-wide handovers reach no
- * socket room this user is in, so polling is what keeps "waiting" honest.
+ * Fetched when a page opens without a recent count, every NAV_COUNTS_POLL_MS
+ * while the tab is visible, as soon as a hidden tab comes back, and right after
+ * this agent takes, hands over, reassigns or closes a chat ('inbox-changed').
+ * Org-wide handovers reach no socket room this user is in, so polling is what
+ * keeps "waiting" honest.
  *
- * A count the user may not see stays null (no badge); a refusal stops that
- * request for good, so an org without ticketing is not asked every minute.
+ * A count the user may not see stays null (no badge), and a refusal stops the
+ * polling, so an org without ticketing is not asked every minute.
  */
 export function useNavCounts() {
-  const waitingForHuman = ref<number | null>(null)
-  const openTickets = ref<number | null>(null)
-
-  let inboxEnabled = canAccessPath('/conversations') && !isEmbeddedShopify()
-  let ticketsEnabled = canAccessPath('/tickets') && !isEmbeddedShopify()
+  const allowed: NavCount[] = []
+  if (!isEmbeddedShopify()) {
+    if (canAccessPath('/conversations')) allowed.push(waitingForHuman)
+    if (canAccessPath('/tickets')) allowed.push(openTickets)
+  }
   let timer: ReturnType<typeof setInterval> | null = null
 
-  // When the inbox (or anything) last fetched the counts: a poll that soon
-  // after would only ask again
-  let inboxCountsAt = 0
-  const onInboxCounts = (counts: InboxCounts) => {
-    inboxCountsAt = Date.now()
-    waitingForHuman.value = counts.waiting_for_human
-  }
+  const working = () => allowed.filter((count) => !count.isRefused())
+  const refresh = () => settle(working().map((count) => count.refresh()))
+  // The inbox (or another page) may have just asked: a poll that soon would only repeat it
+  const poll = () => settle(working().map((count) => count.refreshIfStale()))
 
-  const refreshInbox = async ({ ifStale = false } = {}) => {
-    if (!inboxEnabled) return
-    if (ifStale && Date.now() - inboxCountsAt < NAV_COUNTS_POLL_MS / 2) return
-    try {
-      waitingForHuman.value = (await chatService.getInboxCounts()).waiting_for_human
-    } catch (error) {
-      if (isPermanentRefusal(error)) {
-        inboxEnabled = false
-        waitingForHuman.value = null
-      }
-      // Anything else is transient: keep the last count until the next poll.
-    }
-  }
-
-  const refreshTickets = async () => {
-    if (!ticketsEnabled) return
-    try {
-      openTickets.value = (await ticketService.getCounts()).open
-    } catch (error) {
-      if (isPermanentRefusal(error)) {
-        ticketsEnabled = false
-        openTickets.value = null
-      }
-    }
-  }
-
-  const refresh = () => Promise.all([refreshInbox(), refreshTickets()])
+  const onInboxCounts = (counts: InboxCounts) => waitingForHuman.set(counts.waiting_for_human)
 
   const stopPolling = () => {
     if (timer) clearInterval(timer)
@@ -95,22 +97,20 @@ export function useNavCounts() {
 
   const startPolling = () => {
     stopPolling()
-    if (inboxEnabled || ticketsEnabled) {
-      timer = setInterval(() => Promise.all([refreshInbox({ ifStale: true }), refreshTickets()]), NAV_COUNTS_POLL_MS)
-    }
+    if (allowed.length) timer = setInterval(poll, NAV_COUNTS_POLL_MS)
   }
 
   const onVisibilityChange = () => {
     if (document.hidden) {
       stopPolling()
     } else {
-      refresh()
+      void refresh()
       startPolling()
     }
   }
 
   onMounted(() => {
-    refresh()
+    void settle(allowed.map((count) => count.refreshIfStale()))
     startPolling()
     document.addEventListener('visibilitychange', onVisibilityChange)
     emitter.on('inbox-changed', refresh)
@@ -124,5 +124,5 @@ export function useNavCounts() {
     emitter.off('inbox-counts', onInboxCounts)
   })
 
-  return { waitingForHuman, openTickets, refresh }
+  return { waitingForHuman: waitingForHuman.data, openTickets: openTickets.data, refresh }
 }

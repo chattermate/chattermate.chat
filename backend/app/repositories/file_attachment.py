@@ -14,10 +14,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from app.models.file_attachment import FileAttachment
 from typing import List, Optional
+from datetime import datetime
 from uuid import UUID
+
+# Belongs to no message yet. Give another record its own link to an attachment
+# (a ticket, say) and add it here, or its files are cleared away as unsent.
+_IS_HELD = FileAttachment.chat_history_id.is_(None)
 
 
 class FileAttachmentRepository:
@@ -93,3 +99,61 @@ class FileAttachmentRepository:
             self.db.refresh(attachment)
             return attachment
         return None
+
+    # --- Held uploads: stored ahead of the message they will go with, so they
+    # belong to no message yet (see app.services.held_uploads) ---
+
+    def _held(self, organization_id: UUID, user_id: Optional[UUID], customer_id: Optional[UUID]):
+        """One person's held files. An upload with neither owner is nobody's."""
+        return self.db.query(FileAttachment).filter(
+            _IS_HELD,
+            FileAttachment.organization_id == organization_id,
+            FileAttachment.uploaded_by_user_id == user_id,
+            FileAttachment.uploaded_by_customer_id == customer_id,
+            or_(FileAttachment.uploaded_by_user_id.isnot(None),
+                FileAttachment.uploaded_by_customer_id.isnot(None)),
+        )
+
+    def get_held(self, ids: List[int], organization_id: UUID, user_id: Optional[UUID],
+                 customer_id: Optional[UUID]) -> List[FileAttachment]:
+        return self._held(organization_id, user_id, customer_id).filter(FileAttachment.id.in_(ids)).all()
+
+    def claim_held(self, attachment_id: int, chat_history_id: int) -> bool:
+        """Give a held file to a message, in the caller's transaction. False
+        when another message took it first."""
+        return self.db.query(FileAttachment).filter(
+            FileAttachment.id == attachment_id,
+            _IS_HELD,
+        ).update({FileAttachment.chat_history_id: chat_history_id}, synchronize_session=False) == 1
+
+    def take_held(self, attachment_id: int, organization_id: UUID, user_id: Optional[UUID],
+                  customer_id: Optional[UUID]) -> Optional[str]:
+        """Remove one held file; its stored URL, still to be deleted from storage."""
+        held = self._held(organization_id, user_id, customer_id).filter(
+            FileAttachment.id == attachment_id).first()
+        return next(iter(self._take([held])), None) if held else None
+
+    def take_held_beyond(self, newest: int, organization_id: UUID, user_id: Optional[UUID],
+                         customer_id: Optional[UUID]) -> List[str]:
+        """Remove one person's held files except the `newest` latest; their
+        stored URLs, still to be deleted from storage."""
+        return self._take(self._held(organization_id, user_id, customer_id).order_by(
+            FileAttachment.id.desc()).offset(newest).all())
+
+    def take_stale_held(self, organization_id: UUID, before: datetime) -> List[str]:
+        """Remove the organization's files held since before then; their stored
+        URLs, still to be deleted from storage."""
+        return self._take(self.db.query(FileAttachment).filter(
+            _IS_HELD,
+            FileAttachment.organization_id == organization_id,
+            FileAttachment.created_at < before,
+        ).all())
+
+    def _take(self, held: List[FileAttachment]) -> List[str]:
+        """Deletes only what is still held: a message may claim one meanwhile."""
+        taken = [attachment.file_url for attachment in held
+                 if self.db.query(FileAttachment).filter(
+                     FileAttachment.id == attachment.id, _IS_HELD,
+                 ).delete(synchronize_session=False)]
+        self.db.commit()
+        return taken

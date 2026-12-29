@@ -23,8 +23,9 @@ import AskAiPanel from './AskAiPanel.vue'
 import JourneyPlan from './JourneyPlan.vue'
 import ActionReceiptLine from './ActionReceiptLine.vue'
 import ActionConfirmCard from './ActionConfirmCard.vue'
+import ImproveAnswer from './panel/messages/answer/ImproveAnswer.vue'
 import { WIDGET_CTX, WIDGET_PREVIEW } from './panel/controller'
-import { AI_DISCLAIMER_TEXT } from '../utils/aiDisclaimer'
+import { PANEL_COPY } from './copy'
 
 const ctrl = inject(WIDGET_CTX)!
 const preview = inject(WIDGET_PREVIEW, false)
@@ -56,7 +57,7 @@ const pickReply = (index: number) => {
         :typing-enabled="canTypeMessage"
         :loading="loading && !pendingConfirm"
         :show-citations="showCitations"
-        :disclaimer="showAiDisclaimer ? AI_DISCLAIMER_TEXT : ''"
+        :disclaimer="showAiDisclaimer ? PANEL_COPY.aiDisclaimer : ''"
         :active="hostVisible"
         :hotkey="askAiHotkey"
         :can-start-new-chat="canStartNewChat"
@@ -83,6 +84,7 @@ const pickReply = (index: number) => {
             <JourneyPlan class="askai-guide" :progress="journeyProgress" @skip="ctrl.skipStep" @end="ctrl.dismissJourney" />
         </template>
         <template #afterTurn="{ index }">
+            <ImproveAnswer v-if="!ctrl.isStreaming(index)" class="askai-improve" :messages="messages" :index="index" />
             <!-- What the turn above set off, threaded under it. -->
             <div v-if="ctrl.receiptsAfter(index + 1).length" class="askai-receipts">
                 <ActionReceiptLine
@@ -107,6 +109,7 @@ const pickReply = (index: number) => {
     padding: 0;
     background: none;
 }
+.askai-improve { display: block; margin: 4px 0 18px -8px; }
 .askai-receipts {
     display: flex;
     flex-direction: column;

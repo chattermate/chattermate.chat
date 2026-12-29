@@ -23,6 +23,7 @@ import DashboardLayout from '@/layouts/DashboardLayout.vue'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { subscriptionStorage } from '@/utils/storage'
 import { getInitials } from '@/utils/text'
+import { externalIdName, personName } from '@/utils/customerIdentity'
 
 const { hasEnterpriseModule } = useEnterpriseFeatures()
 
@@ -104,8 +105,8 @@ watch(search, () => {
 
 function initials(p: PersonListItem): string {
   // Anonymous visitors get the dashed empty avatar, not letters
-  if (p.is_anonymous || !p.name) return ''
-  return getInitials(p.name, '')
+  if (p.is_anonymous) return ''
+  return getInitials(p.name || externalIdName(p.external_id), '')
 }
 function stageLabel(s: string) { return s.charAt(0).toUpperCase() + s.slice(1) }
 function fmtDate(d?: string | null) {
@@ -127,10 +128,11 @@ function sourceLabel(p: PersonListItem) {
 function sourceTitle(p: PersonListItem): string {
   return p.source?.page_url || ''
 }
-// Short stable visitor id (first 8 chars of the customer UUID) — lets you match a
+// Their id in the business's own system, else a short stable visitor id (first
+// 8 chars of the customer UUID) — lets you match a
 // person to widget sessions/devices even before they share an email.
 function shortId(p: PersonListItem): string {
-  return `#${String(p.id).slice(0, 8)}`
+  return p.external_id ? `ID ${p.external_id}` : `#${String(p.id).slice(0, 8)}`
 }
 
 function onPersonUpdated(updatedStage?: string) {
@@ -211,11 +213,11 @@ onMounted(() => {
         <span class="pv-person rcards-primary">
           <span class="pv-avatar" :class="{ anon: p.is_anonymous }">{{ initials(p) }}</span>
           <span class="pv-person-text">
-            <span class="pv-name">{{ p.name || (p.is_anonymous ? 'Anonymous visitor' : (p.email || '—')) }}</span>
+            <span class="pv-name">{{ personName(p) }}</span>
             <span class="pv-email">
               {{ p.is_anonymous ? 'anonymous' : (p.email || '') }}
               <span v-if="p.phone" class="pv-phone">{{ p.phone }}</span>
-              <span class="pv-id" :title="String(p.id)">{{ shortId(p) }}</span>
+              <span class="pv-id" :title="p.external_id || String(p.id)">{{ shortId(p) }}</span>
             </span>
           </span>
         </span>

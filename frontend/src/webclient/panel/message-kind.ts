@@ -44,8 +44,6 @@ export type MessageKind =
     /** A type this widget does not know: its text, never dropped. */
     | 'fallback'
 
-/** The socket's takeover note (useWidgetSocket, handle_taken_over). */
-const JOINED_SUFFIX = ' joined the conversation'
 
 const AI_TYPES = new Set(['bot', 'assistant'])
 
@@ -67,6 +65,6 @@ export function messageKind(message: WidgetMessage): MessageKind {
     return KIND_FOR_TYPE[type] || 'fallback'
 }
 
-/** Whether a system message is the takeover note. */
+/** Whether a system message is the takeover note (useWidgetSocket, handle_taken_over). */
 export const isJoinedNote = (message: WidgetMessage): boolean =>
-    message.message_type === 'system' && (message.message || '').endsWith(JOINED_SUFFIX)
+    message.message_type === 'system' && !!message.joinedBy

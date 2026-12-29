@@ -14,10 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from typing import ClassVar, List, Optional
+from types import MappingProxyType
+from typing import ClassVar, List, Mapping, Optional
 
 from app.channels.base import (
-    InboundMessage, InteractiveKind, InteractiveMessage, InteractiveReply, InteractiveReplyType, SendResult,
+    InboundMessage, InteractiveKind, InteractiveMessage, InteractiveReply, InteractiveReplyType,
+    OutboundMedia, SendResult,
 )
 from app.channels.interactive import to_text_fallback
 from app.channels.interactive_limits import MESSENGER_LIMITS, InteractiveLimits
@@ -30,6 +32,18 @@ logger = get_logger(__name__)
 
 # Messenger send API limit
 MAX_MESSAGE_LENGTH = MESSENGER_LIMITS.body_max
+# Messenger and Instagram direct messages take the same files:
+# https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging-api
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+_MAX_FILE_BYTES = 25 * 1024 * 1024
+MEDIA_LIMITS = MappingProxyType({
+    "image/jpeg": _MAX_IMAGE_BYTES,
+    "image/png": _MAX_IMAGE_BYTES,
+    "video/mp4": _MAX_FILE_BYTES,
+    "video/quicktime": _MAX_FILE_BYTES,
+    "video/webm": _MAX_FILE_BYTES,
+    "application/pdf": _MAX_FILE_BYTES,
+})
 
 
 class MessengerAdapter(MetaBaseAdapter):
@@ -53,6 +67,7 @@ class MessengerAdapter(MetaBaseAdapter):
     # Choices go as quick replies (buttons only: no lists or link buttons)
     interactive_limits: ClassVar[Optional[InteractiveLimits]] = MESSENGER_LIMITS
     max_text_length: ClassVar[Optional[int]] = MAX_MESSAGE_LENGTH
+    media_limits: ClassVar[Mapping[str, int]] = MEDIA_LIMITS
 
     @staticmethod
     def _event_seconds(raw) -> Optional[int]:
@@ -124,6 +139,16 @@ class MessengerAdapter(MetaBaseAdapter):
             "text": text,
             "quick_replies": [{"content_type": "text", "title": b.title, "payload": b.id}
                               for b in message.buttons],
+        })
+
+    async def send_media(self, account: ChannelAccount, conversation: ChannelConversation,
+                         media: OutboundMedia) -> SendResult:
+        kind = media.content_type.split("/")[0]
+        return await self._send(account, conversation, {
+            "attachment": {
+                "type": kind if kind in ("image", "video") else "file",
+                "payload": {"url": media.url},
+            },
         })
 
     async def _send(self, account: ChannelAccount, conversation: ChannelConversation,

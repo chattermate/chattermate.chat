@@ -16,7 +16,8 @@ limitations under the License.
 
 import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
 import type { HumanAgent } from '../types/widget'
-import { NEW_CHAT_CONFIRM_TIMEOUT_MS, NEW_CHAT_FAILED_TEXT } from '../webclient/new-chat'
+import { NEW_CHAT_CONFIRM_TIMEOUT_MS } from '../webclient/new-chat'
+import { PANEL_COPY } from '../webclient/copy'
 
 /** The parts of the widget socket a new chat touches. */
 export interface NewChatConversation {
@@ -107,7 +108,7 @@ export function useNewChat({
             // still considers open, and the old messages would come back on reconnect.
             const closed = await endChat()
             if (!closed) {
-                newChatError.value = NEW_CHAT_FAILED_TEXT
+                newChatError.value = PANEL_COPY.newChatFailed
                 return
             }
             humanAgent.value = {}
@@ -115,7 +116,7 @@ export function useNewChat({
             await initializeWidget()
         } catch (error) {
             console.error('Failed to start a new chat:', error)
-            newChatError.value = NEW_CHAT_FAILED_TEXT
+            newChatError.value = PANEL_COPY.newChatFailed
         } finally {
             startingNewChat.value = false
         }

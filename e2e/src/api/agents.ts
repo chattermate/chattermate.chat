@@ -11,7 +11,7 @@ export interface NewAgent {
   instructions: string[]
   agentType?: 'customer_support' | 'sales' | 'tech_support' | 'general' | 'custom'
   transferToHuman?: boolean
-  /** Handover only happens if the agent has at least one group with an online member. */
+  /** The teams its chats are handed to; without one they wait for everyone who can answer them. */
   groupIds?: string[]
   /** The widget asks for a star rating when the agent ends the chat. */
   askForRating?: boolean
@@ -71,6 +71,13 @@ export async function enableLeadCapture(api: ApiClient, agentId: string, fields?
 /** The org's agents as the agent list reads them. */
 export async function listAgents(api: ApiClient): Promise<Array<Agent & { display_name: string | null, instructions: string[] }>> {
   return api.get('/agent/list')
+}
+
+/** The agent's rate limiting, as its settings save it: chat messages allowed per visitor address. */
+export async function limitMessages(api: ApiClient, agentId: string, limits: { perDay: number; perSecond: number }): Promise<void> {
+  await api.put(`/agent/${agentId}`, {
+    data: { enable_rate_limiting: true, overall_limit_per_ip: limits.perDay, requests_per_sec: limits.perSecond },
+  })
 }
 
 /** The agent's Online/Offline switch, as the dashboard sets it. Offline stops the AI. */

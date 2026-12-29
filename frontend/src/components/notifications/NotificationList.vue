@@ -15,7 +15,7 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { notificationService, type Notification } from '@/services/notification'
 import { getNotificationIcon } from './notificationIcons'
@@ -40,6 +40,7 @@ const error = ref('')
 const fetchNotifications = async () => {
     try {
         isLoading.value = true
+        error.value = ''
         notifications.value = await notificationService.getNotifications()
     } catch (err) {
         error.value = 'Failed to load notifications'
@@ -158,7 +159,11 @@ const formatTime = (timestamp: string): string => {
     return date.toLocaleDateString()
 }
 
-onMounted(fetchNotifications)
+// Asked for as the drawer opens, not on every page that carries it: most page
+// views never open it, and the list is fresh when they do.
+watch(() => props.isOpen, (open) => {
+    if (open) void fetchNotifications()
+}, { immediate: true })
 </script>
 
 <template>

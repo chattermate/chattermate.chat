@@ -71,6 +71,8 @@ export type EnterpriseModule = {
   forgetSessionToken?: () => void
   useShopifyIntegration?: (agentId: string) => any
   setupService?: { getProgress: () => Promise<{ step: string; agent_id: string | null; widget_id: string | null }> }
+  /** A widget language's words for the customization preview (unknown: the widget checks them). */
+  previewPack?: (code: string) => Promise<unknown>
   wordpressSites?: { connectToken: (widgetId: string, siteUrl: string, returnUrl: string) => Promise<string> }
   captureSignupAttribution?: (query: LocationQuery) => void
 }
@@ -144,6 +146,12 @@ const moduleImports = {
   inboxNewView: '/src/modules/enterprise/components/inbox/InboxNewView.vue',
   // Export in the inbox list's header (nothing in open source)
   inboxExport: '/src/modules/enterprise/components/inbox/InboxExport.vue',
+  // Pictures and videos an answer showed from its source page, and an attached
+  // file played in place (nothing in open source: the file's link is there)
+  inboxAnswerMedia: '/src/modules/enterprise/components/inbox/InboxAnswerMedia.vue',
+  attachmentPlayer: '/src/modules/enterprise/components/media/AttachmentPlayer.vue',
+  // More to insert in a help article (nothing in open source)
+  articleInsertTools: '/src/modules/enterprise/components/faq/ArticleInsertTools.vue',
   // The team's saved replies (settings page)
   savedRepliesView: '/src/modules/enterprise/views/SavedRepliesView.vue',
   // WordPress connect: teach the agent the site through the plugin (nothing in open source)
@@ -151,16 +159,43 @@ const moduleImports = {
   wordpressSites: '/src/modules/enterprise/utils/wordpressSites.ts',
   // The WordPress site connected to an agent's widget, with Disconnect (agent Integrations tab)
   agentWordPressSite: '/src/modules/enterprise/components/wordpress/AgentWordPressSite.vue',
+  // The widget's language: its section on the customization screen, and the
+  // words the preview shows in it (nothing in open source: the widget is English)
+  widgetLanguageSection: '/src/modules/enterprise/components/agent/WidgetLanguageSection.vue',
+  widgetLanguagePacks: '/src/modules/enterprise/utils/widgetLanguagePacks.ts',
+  // The widget header's menu: its section on the customization screen (nothing in open source)
+  headerMenuSection: '/src/modules/enterprise/components/agent/HeaderMenuSection.vue',
   // What the agent may do to a customer's store order (nothing in open source)
   agentOrderActions: '/src/modules/enterprise/components/agent/AgentOrderActions.vue',
+  // The agent's Ticket form tab: the form visitors report an issue with (nothing in open source)
+  agentTicketForm: '/src/modules/enterprise/components/ticketForm/TicketFormTab.vue',
   // The agent's "Remember returning customers" switch (nothing in open source)
   agentCustomerMemory: '/src/modules/enterprise/components/agent/AgentCustomerMemory.vue',
+  // The agent's Live sessions tab: its button and its panel (nothing in open source)
+  agentLiveSessionsTab: '/src/modules/enterprise/components/agent/AgentLiveSessionsTab.vue',
+  agentLiveSessionsPanel: '/src/modules/enterprise/components/agent/AgentLiveSessionsPanel.vue',
   // A WhatsApp number that stays in the owner's WhatsApp Business app (nothing
   // in open source): choosing it while connecting, and how it works once connected
   whatsappPhoneAppSignup: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSignup.vue',
   whatsappPhoneAppSettings: '/src/modules/enterprise/components/whatsapp/WhatsAppPhoneAppSettings.vue',
   // Who may read the public help center beyond "anyone", in its settings (nothing in open source)
   helpCenterAccess: '/src/modules/enterprise/components/helpCenter/HelpCenterAccess.vue',
+  // The ticket page's additions (nothing in open source; see types/ticketPage.ts):
+  // the loader that hands the page its state, and one part per place on the page
+  ticketExtras: '/src/modules/enterprise/components/tickets/TicketExtras.ts',
+  ticketNumbers: '/src/modules/enterprise/components/tickets/TicketNumbers.vue',
+  ticketNotice: '/src/modules/enterprise/components/tickets/TicketMergedNotice.vue',
+  ticketMerge: '/src/modules/enterprise/components/tickets/TicketMerge.vue',
+  ticketDescription: '/src/modules/enterprise/components/tickets/TicketFormattedText.vue',
+  ticketSolution: '/src/modules/enterprise/components/tickets/TicketSolution.vue',
+  ticketAnswer: '/src/modules/enterprise/components/tickets/TicketAnswer.vue',
+  ticketSideCards: '/src/modules/enterprise/components/tickets/TicketSideCards.vue',
+  // Signing the team in with the organization's own directory, on the
+  // organization settings page (nothing in open source)
+  companySignIn: '/src/modules/enterprise/components/organization/CompanySignIn.vue',
+  // More cards on Settings → Integrations (none in open source): a component that
+  // emits them (`update`, IntegrationCard[]) and renders the dialogs they open
+  integrationCards: '/src/modules/enterprise/components/teamviewer/TeamViewerIntegration.vue',
   // Which emails the user gets, on their settings page (nothing in open source)
   userEmailSettings: '/src/modules/enterprise/components/user/UserEmailSettings.vue',
   // Counts a dashboard visit that came from one of our emails (nothing in open source)

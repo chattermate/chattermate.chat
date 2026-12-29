@@ -16,14 +16,19 @@ limitations under the License.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { isRef, nextTick, ref, type Ref } from 'vue'
-import { useComposer, type StagedAttachment } from '@/composables/useComposer'
+import { useComposer } from '@/composables/useComposer'
+import type { StagedFile } from '@/composables/useStagedFiles'
+
+const staged = (over: Partial<StagedFile> = {}): StagedFile => ({
+    content: 'eA==', filename: 'a.png', type: 'image/png', size: 1, url: '', file_url: '', ...over,
+})
 
 interface SetupOptions {
     hasStartedChat?: boolean
     email?: string
     collectEmail?: boolean
     workflowAgent?: boolean
-    attachments?: StagedAttachment[]
+    attachments?: StagedFile[]
     cardWaiting?: boolean | Ref<boolean>
 }
 
@@ -45,20 +50,24 @@ const setup = ({
     const afterSend = vi.fn()
     const authorize = vi.fn().mockResolvedValue(true)
     const emailInput = ref(email)
-    const uploadedAttachments = ref<StagedAttachment[]>(attachments)
+    const uploadedAttachments = ref<StagedFile[]>(attachments)
+    const isUploading = ref(false)
+    const clearFiles = vi.fn(() => { uploadedAttachments.value = [] })
     const composer = useComposer({
         socket,
         emailGate: { emailInput, shouldCollectEmail: ref(collectEmail) },
         hasConversationToken: ref(true),
         isAskAnythingStyle: ref(false),
         uploadedAttachments,
+        isUploading,
+        clearFiles,
         authorize,
         beforeSend,
         afterSend,
         isWorkflowAgent: () => workflowAgent,
         cardWaiting: isRef(cardWaiting) ? cardWaiting : ref(cardWaiting),
     })
-    return { ...composer, socket, beforeSend, afterSend, authorize, emailInput, uploadedAttachments }
+    return { ...composer, socket, beforeSend, afterSend, authorize, emailInput, uploadedAttachments, isUploading, clearFiles }
 }
 
 const keyEvent = (shiftKey: boolean) => ({
@@ -125,6 +134,19 @@ describe('useComposer', () => {
         expect(composer.socket.sendMessage).toHaveBeenCalledWith('actually, wait', '', [], { passed_card: 'call-1' })
     })
 
+    it('keeps the card and the message while the connection is down', async () => {
+        const composer = setup({ cardWaiting: true })
+        composer.socket.connectionStatus.value = 'connecting'
+        composer.newMessage.value = 'actually, wait'
+        await composer.sendMessage()
+        expect(composer.beforeSend).not.toHaveBeenCalled()
+        expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+        expect(composer.newMessage.value).toBe('actually, wait')
+        composer.socket.connectionStatus.value = 'connected'
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).toHaveBeenCalledOnce()
+    })
+
     it('drops the hold, keeping the text, when the chat ended meanwhile', async () => {
         const composer = setup()
         composer.socket.loading.value = true
@@ -180,34 +202,36 @@ describe('useComposer', () => {
             'how much?', '', [], { host_prompt: 'Visitor is on the pricing page' })
     })
 
-    it('sends staged files in the outgoing shape and revokes their blob URLs after', async () => {
+    it('hands the staged files, with their previews, to the message', async () => {
         const revoke = vi.fn()
         URL.revokeObjectURL = revoke
-        const composer = setup({
-            attachments: [{
-                content: 'aGVsbG8=',
-                filename: 'note.txt',
-                type: 'text/plain',
-                size: 5,
-                url: 'blob:preview',
-                file_url: 'blob:file',
-            }],
-        })
+        const file = staged({ url: 'blob:preview' })
+        const composer = setup({ attachments: [file] })
         composer.newMessage.value = 'see attached'
         await composer.sendMessage()
-        expect(composer.socket.sendMessage).toHaveBeenCalledWith('see attached', '', [
-            { content: 'aGVsbG8=', filename: 'note.txt', content_type: 'text/plain', size: 5 },
-        ], {})
-        expect(revoke).toHaveBeenCalledWith('blob:preview')
-        expect(revoke).toHaveBeenCalledWith('blob:file')
-        expect(revoke.mock.invocationCallOrder[0])
-            .toBeGreaterThan(composer.socket.sendMessage.mock.invocationCallOrder[0])
+        expect(composer.socket.sendMessage).toHaveBeenCalledWith('see attached', '', [file], {})
+        // The message shows the preview, and what was uploaded is its own now
+        expect(revoke).not.toHaveBeenCalled()
+        expect(composer.clearFiles).not.toHaveBeenCalled()
         expect(composer.uploadedAttachments.value).toEqual([])
+    })
+
+    it('waits for a file that is still uploading', async () => {
+        const composer = setup({ attachments: [staged({ filename: 'call.rec', progress: 0.4 })] })
+        composer.newMessage.value = 'watch this'
+        composer.isUploading.value = true
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+        expect(composer.newMessage.value).toBe('watch this')
+
+        composer.isUploading.value = false
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).toHaveBeenCalledOnce()
     })
 
     it('sends files on their own, with no text', async () => {
         const composer = setup({
-            attachments: [{ content: 'eA==', filename: 'a.png', type: 'image/png', size: 1 }],
+            attachments: [staged()],
         })
         await composer.sendMessage()
         expect(composer.socket.sendMessage).toHaveBeenCalledOnce()
@@ -217,7 +241,7 @@ describe('useComposer', () => {
     it('keeps the text and files and skips afterSend when the send fails', async () => {
         const revoke = vi.fn()
         URL.revokeObjectURL = revoke
-        const file = { content: 'eA==', filename: 'a.png', type: 'image/png', size: 1, url: 'blob:a' }
+        const file = staged({ url: 'blob:a' })
         const composer = setup({ attachments: [file] })
         composer.socket.sendMessage.mockRejectedValue(new Error('socket closed'))
         composer.newMessage.value = 'please keep me'
@@ -273,6 +297,51 @@ describe('useComposer', () => {
         expect(composer.newMessage.value).toBe('')
     })
 
+    describe('sendAside (a message of its own beside a draft)', () => {
+        it('is a quick action when the box is empty', async () => {
+            const composer = setup()
+            await composer.sendAside('Talk to a human')
+            await vi.waitFor(() => expect(composer.afterSend).toHaveBeenCalledOnce())
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+        })
+
+        it('leaves a typed draft and its files in the box', async () => {
+            const file = { content: 'eA==', filename: 'a.png', type: 'image/png', size: 1 }
+            const composer = setup({ attachments: [file] })
+            composer.newMessage.value = 'half a sentence'
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+            expect(composer.afterSend).toHaveBeenCalledOnce()
+            expect(composer.newMessage.value).toBe('half a sentence')
+            expect(composer.uploadedAttachments.value).toEqual([file])
+        })
+
+        it('goes out by itself while a file is still uploading', async () => {
+            const composer = setup()
+            composer.isUploading.value = true
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', '', [], {})
+            expect(composer.newMessage.value).toBe('')
+        })
+
+        it('sends nothing beside a draft while a reply is coming', async () => {
+            const composer = setup()
+            composer.newMessage.value = 'half a sentence'
+            composer.socket.loading.value = true
+            await composer.sendAside('Talk to a human')
+            expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+            expect(composer.newMessage.value).toBe('half a sentence')
+        })
+
+        it('authorizes first when the chat has not started and an email is typed', async () => {
+            const composer = setup({ hasStartedChat: false, email: 'ada@example.com' })
+            composer.newMessage.value = 'draft'
+            await composer.sendAside('Talk to a human')
+            expect(composer.authorize).toHaveBeenCalledOnce()
+            expect(composer.socket.sendMessage).toHaveBeenCalledWith('Talk to a human', 'ada@example.com', [], {})
+        })
+    })
+
     it('lets the visitor keep typing while a reply is coming in', () => {
         const composer = setup()
         composer.socket.loading.value = true
@@ -295,7 +364,7 @@ describe('useComposer', () => {
 
     it('clearComposer empties the text and the staged files', () => {
         const composer = setup({
-            attachments: [{ content: 'eA==', filename: 'a.png', type: 'image/png', size: 1 }],
+            attachments: [staged()],
         })
         composer.newMessage.value = 'half typed'
         composer.clearComposer()
@@ -315,13 +384,14 @@ describe('useComposer', () => {
                 sendMessage: vi.fn().mockResolvedValue(undefined),
             }
             const emailInput = ref('')
-            const uploadedAttachments = ref<StagedAttachment[]>([])
+            const uploadedAttachments = ref<StagedFile[]>([])
             const composer = useComposer({
                 socket,
                 emailGate: { emailInput, shouldCollectEmail: ref(true) },
                 hasConversationToken: ref(false),
                 isAskAnythingStyle: ref(false),
                 uploadedAttachments,
+                clearFiles: vi.fn(),
                 authorize: vi.fn().mockResolvedValue(true),
                 beforeSend: vi.fn().mockReturnValue({}),
                 afterSend: vi.fn(),
@@ -473,7 +543,7 @@ describe('useComposer', () => {
 
         it('holds files sent without text, and keeps holding while files remain', async () => {
             const c = holding()
-            c.uploadedAttachments.value = [{ content: 'eA==', filename: 'note.txt', type: 'text/plain', size: 1 }]
+            c.uploadedAttachments.value = [staged({ filename: 'note.txt', type: 'text/plain' })]
             await c.sendMessage()
             expect(c.heldForEmail.value).toBe(true)
             await nextTick()
