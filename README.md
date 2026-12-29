@@ -95,7 +95,7 @@ ChatterMate is a **no-code AI customer support platform** that enables businesse
 
 ### Workflow Builder
 
-Build sophisticated conversation flows visually with our intuitive workflow builder:
+Build sophisticated conversation flows for the web widget visually with our intuitive workflow builder:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/workflow-dark.webp">
@@ -325,7 +325,7 @@ talks to your account on someone else's platform:
 Both are marked in the tables below.
 
 **Messaging channels** — one shared inbox for all of them, with the same AI
-answers, human handoff, and workflows as the web widget:
+answers and human handoff as the web widget:
 
 | Channel | Setup | Notes |
 |---------|-------|-------|
@@ -743,7 +743,7 @@ OpenAI, Anthropic (Claude), Google Gemini, Mistral, xAI (Grok), DeepSeek, Groq, 
 Yes. With [AI lead capture](#ai-lead-capture) the agent collects contact details during the conversation (with optional consent), writes a qualification summary, and can push the lead to HubSpot or Pipedrive. It works on the web widget and on messaging channels like WhatsApp and Instagram.
 
 **Does ChatterMate work as a WhatsApp chatbot?**
-Yes. Connect WhatsApp Business (Cloud API), plus Instagram, Facebook Messenger, Telegram, LINE, Slack, SMS and email. Every channel shares the same AI agent, inbox, human handoff and workflows.
+Yes. Connect WhatsApp Business (Cloud API), plus Instagram, Facebook Messenger, Telegram, LINE, Slack, SMS and email. Every channel shares the same AI agent, inbox and human handoff.
 
 **Can ChatterMate build a help center or knowledge base?**
 Yes. It generates FAQ articles from your website, docs and PDFs with AI, and you review and publish them as a public, SEO-friendly [help center](#ai-generated-help-center) with AI search and the chat assistant built in.
