@@ -220,6 +220,27 @@ test.describe('In-app actions', () => {
     await expect(widget.appActionRuns).toHaveText('2')
   })
 
+  test('two cards asked for in one answer each get their card, and both run @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice')
+    await declareAction(adminApi, agent.id, 'set_currency')
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callToolsAtOnce([
+        { name: 'send_invoice', arguments: { to: 'ada@example.com' } },
+        { name: 'set_currency', arguments: { code: 'GBP' } },
+      ]).thenReply('Invoice sent, and your currency is now GBP.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada and switch to pounds')
+    await widget.approveAction('Send an invoice')
+    await widget.approveAction('Set default currency')
+
+    await expect(widget.lastAgentMessage()).toHaveText('Invoice sent, and your currency is now GBP.', AI_REPLY)
+    await expect(widget.appCurrency).toHaveText('GBP')
+    await expect(widget.appActionRuns).toHaveText('2')
+  })
+
   test('declining the first card still asks about the second, and the agent hears both @actions', async ({ agent, widget, llm, adminApi }) => {
     await declareAction(adminApi, agent.id, 'send_invoice')
     await declareAction(adminApi, agent.id, 'set_currency')
@@ -270,7 +291,43 @@ test.describe('In-app actions', () => {
     // Not asked again, and nothing ran on the page after the reload
     await expect(widget.actionConfirm('Set default currency')).toHaveCount(0)
     await expect(widget.appActionRuns).toHaveText('0')
-    expect((await llm.requests(agent)).at(-1)!.toolResults.join('\n')).toContain('No answer came back from the app in time')
+    // A card nobody answered is not an app failure: the agent must not report a timeout.
+    const told = (await llm.requests(agent)).at(-1)!.toolResults.join('\n')
+    expect(told).toContain('did not answer the confirm card in time')
+    expect(told).not.toContain('No answer came back from the app')
+  })
+
+  test('a message written instead of answering the second card is answered, the card goes, and asking again runs it @actions', async ({ agent, widget, llm, adminApi }) => {
+    await declareAction(adminApi, agent.id, 'send_invoice')
+    await declareAction(adminApi, agent.id, 'set_currency')
+    await llm.script(agent, (s) => s
+      .when(/invoice/i).callTools([
+        { name: 'send_invoice', arguments: { to: 'ada@example.com' } },
+        { name: 'set_currency', arguments: { code: 'GBP' } },
+      ]).thenReply('Invoice sent. I left your currency as it was.')
+      .when(/what would/i).reply('It would show prices in pounds.')
+      .when(/switch to pounds now/i).callTool('set_currency', { code: 'GBP' }).thenReply('Your currency is now GBP.')
+      .otherwise().reply('Happy to help!'))
+
+    await widget.embed({ withActions: true })
+    await widget.open()
+    await widget.send('Send the invoice to Ada and switch to pounds')
+    await widget.approveAction('Send an invoice')
+    await expect(widget.actionConfirm('Set default currency')).toBeVisible()
+
+    // The visitor writes back instead of answering the card: it is not held or refused.
+    await widget.send('What would that change?')
+    await expect(widget.actionConfirm('Set default currency')).toHaveCount(0)
+    await expect(widget.lastAgentMessage()).toHaveText('It would show prices in pounds.', AI_REPLY)
+    await expect(widget.appCurrency).not.toHaveText('GBP')
+    await expect(widget.appActionRuns).toHaveText('1')
+    const passed = (await llm.requests(agent)).find((r) => r.toolResults.join('\n').includes('instead of answering the confirm card'))
+    expect(passed, 'the agent heard the card was passed over').toBeTruthy()
+
+    await widget.send('OK, switch to pounds now')
+    await widget.approveAction('Set default currency')
+    await expect(widget.lastAgentMessage()).toHaveText('Your currency is now GBP.', AI_REPLY)
+    await expect(widget.appCurrency).toHaveText('GBP')
   })
 
   test('a failing action is reported to the agent @actions', async ({ agent, widget, llm, adminApi }) => {

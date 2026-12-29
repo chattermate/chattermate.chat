@@ -24,7 +24,7 @@ import pytest
 from agno.models.response import ToolExecution
 
 from app.agents.chat_agent import ChatResponse
-from app.agents.host_actions.turns import OUTCOME_TEXT, PausedTurn
+from app.agents.host_actions.turns import CARD_EXPIRED_TEXT, OUTCOME_TEXT, PausedTurn
 from app.core.config import settings
 from app.models.agent_action import ActionCallStatus, AgentActionCall
 from app.models.chat_history import ChatHistory
@@ -692,7 +692,8 @@ async def test_a_card_nobody_answered_is_told_not_dropped(db, sio, session, lead
     assert _statuses(db) == ["abandoned"]
     sid, _, run_id, results = resumed.call_args.args[:4]
     assert (sid, run_id) == ("sid-new", "run-1")
-    assert OUTCOME_TEXT[ActionCallStatus.ABANDONED] in results["c1"]
+    # Told as a card nobody answered, never as the app failing ("timed out")
+    assert CARD_EXPIRED_TEXT in results["c1"]
     # Its last pause: the reply can't send yet another call
     assert resumed.call_args.kwargs["final"] is True
 

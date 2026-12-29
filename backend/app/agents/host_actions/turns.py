@@ -37,11 +37,20 @@ RESULT_LABEL = "APP ACTION RESULT"
 OUTCOME_TEXT = {
     ActionCallStatus.DECLINED: "The user declined this action. It did not run.",
     ActionCallStatus.TIMEOUT: "The app did not answer in time. The action may not have run.",
-    ActionCallStatus.UNANSWERED: "The user did not answer the confirm card in time. It did not run.",
+    ActionCallStatus.UNANSWERED: (
+        "The user did not answer the confirm card in time, so it did not run. Tell them it "
+        "was not done (the app did not fail or time out) and offer to do it again."
+    ),
     ActionCallStatus.SKIPPED: "Not run, because an earlier action in this step did not succeed.",
     ActionCallStatus.ERROR: "The action failed in the app.",
     ActionCallStatus.ABANDONED: "No answer came back from the app in time. The action may not have run.",
 }
+# A call that was waiting on the user's confirm card, not on the app.
+CARD_EXPIRED_TEXT = OUTCOME_TEXT[ActionCallStatus.UNANSWERED]
+CARD_PASSED_OVER_TEXT = (
+    "The user wrote a new message instead of answering the confirm card, so it did not run. "
+    "Their message is answered next: only say briefly that this was not done."
+)
 
 
 @dataclass
@@ -57,6 +66,11 @@ def args_hash(args: Optional[Dict[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(args or {}, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def outcome_block(body: str) -> str:
+    """A tool message for the model, fenced as data."""
+    return visitor_data_block(RESULT_LABEL, body, limit=settings.ACTION_RESULT_MAX_BYTES)
+
+
 def result_text(status: ActionCallStatus, result: Any = None, error: Optional[str] = None) -> str:
     """The tool message the model reads for one call, fenced as data."""
     if status == ActionCallStatus.OK:
@@ -66,7 +80,7 @@ def result_text(status: ActionCallStatus, result: Any = None, error: Optional[st
         body = OUTCOME_TEXT[status]
         if error:
             body = f"{body} {error}"
-    return visitor_data_block(RESULT_LABEL, body, limit=settings.ACTION_RESULT_MAX_BYTES)
+    return outcome_block(body)
 
 
 def argument_problem(schema: Optional[Dict[str, Any]], args: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -82,8 +96,7 @@ def argument_problem(schema: Optional[Dict[str, Any]], args: Optional[Dict[str, 
 
 def invalid_args_text(problem: str) -> str:
     """The tool message for a call that never reached the page, fenced as data."""
-    body = f"Not run: the arguments don't match this action's schema ({problem}). Fix them and call it again."
-    return visitor_data_block(RESULT_LABEL, body, limit=settings.ACTION_RESULT_MAX_BYTES)
+    return outcome_block(f"Not run: the arguments don't match this action's schema ({problem}). Fix them and call it again.")
 
 
 def fill_results(tools: List[ToolExecution], results: Dict[str, str]) -> List[ToolExecution]:

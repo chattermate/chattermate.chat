@@ -69,7 +69,7 @@ from app.services.human_routing import (
     notify_customer,
 )
 from app.services.host_action_runtime import (
-    finish_expired_turn, offered_actions, replay_open_call, start_paused_turn, waiting_on_page,
+    finish_expired_turn, offered_actions, pass_over_card, replay_open_call, start_paused_turn, waiting_on_page,
 )
 from app.services.ai_access import acknowledge_form, plan_allows_ai, tell_customer_ai_is_off, workflow_may_run
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
@@ -479,6 +479,18 @@ async def widget_connect(sid, environ, auth):
             close_session(db)
 
 
+async def _refuse_while_page_acts(db, sid: str, session_id: str) -> bool:
+    """Tell the visitor their message has to wait while the page runs an action
+    for the last reply. True when it does."""
+    if not waiting_on_page(db, session_id):
+        return False
+    await sio.emit('error', {
+        'error': 'Still waiting for the app to finish the last step.',
+        'type': 'action_pending',
+    }, to=sid, namespace='/widget')
+    return True
+
+
 @sio.on('chat', namespace='/widget')
 @socket_rate_limit(namespace='/widget')
 async def handle_widget_chat(sid, data):
@@ -664,8 +676,20 @@ async def handle_widget_chat(sid, data):
 
         # Check if agent uses workflow and no human agent has taken over. A plan
         # without workflows falls through to the normal AI agent below.
-        if (ai_replies_enabled and active_session.workflow_id and active_session.user_id is None
-                and plan_feature_on(db, org_id, WORKFLOW_FEATURE)):
+        uses_workflow = bool(ai_replies_enabled and active_session.workflow_id and active_session.user_id is None
+                             and plan_feature_on(db, org_id, WORKFLOW_FEATURE))
+        # Open and nobody has taken over, or handed over and still waiting for someone
+        ai_answers = not uses_workflow and (ai_fills_the_wait or (
+            ai_replies_enabled and active_session.status == SessionStatus.OPEN and active_session.user_id is None))
+        # The visitor wrote instead of answering a confirm card: that action did
+        # not run. Whoever answers this message, the card is closed (the widget
+        # has already taken it away); when the AI answers, its reply is finished
+        # first, then this message is answered.
+        if data.get('passed_card') and await pass_over_card(
+                sid, session, data.get('passed_card'), db, resume=ai_answers) and ai_answers:
+            await emit_bot_typing(session_id)
+
+        if uses_workflow:
             await emit_bot_typing(session_id)
             # Handle workflow chat using the dedicated service
             workflow_chat_service = WorkflowChatService(db)
@@ -689,39 +713,39 @@ async def handle_widget_chat(sid, data):
             # below), so it asks for the visitor's contact details too (#536), and
             # from the agent that stored it, so it carries the live handover card.
             chat_agent = workflow_chat_service.reply_agent
-        elif ai_fills_the_wait or (ai_replies_enabled and active_session.status == SessionStatus.OPEN
-                                   and active_session.user_id is None):  # open and user has not taken over
+        elif ai_answers:
             # One reply at a time: while the page is running an action for the
             # last one, a new message would start a second, crossing reply.
-            if waiting_on_page(db, session_id):
-                await sio.emit('error', {
-                    'error': 'Still waiting for the app to finish the last step.',
-                    'type': 'action_pending',
-                }, to=sid, namespace='/widget')
+            if await _refuse_while_page_acts(db, sid, session_id):
                 return
             # A reply whose action got no answer in time is finished first, so
             # the visitor hears what wasn't done before this one is answered
             await finish_expired_turn(sid, session, db)
             if not ai_fills_the_wait and await refuse_over_reply_limit(sio, sid, session, session_id):
                 return
-            # One reply at a time: one the page asked for (an app event) finishes first
+            # One reply at a time: any under way (an app event's, or a message sent
+            # just before) finishes first. Marked the moment the wait ends, with
+            # nothing awaited in between, or two waiting messages would both start
             await wait_for_reply(session_id, settings.HOST_EVENT_REPLY_MAX_WAIT_S)
-            await emit_bot_typing(session_id)
-            logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
-            host_actions = offered_actions(db, session)
-            if await customer_memory.prepare_widget(db, session):
-                # Only this key: another handler may have saved the session since it was read
-                latest = await sio.get_session(sid, namespace='/widget')
-                latest[customer_memory.SESSION_KEY] = session[customer_memory.SESSION_KEY]
-                await sio.save_session(sid, latest, namespace='/widget')
-            # App events still waiting for their own reply are answered with this one
-            app_events = events_with_message_context(event_replies.take_pending(session_id))
-            agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions),
-                                               app_events)
-            # Everything the model call needs is read: let the connection go
-            # rather than hold it through the call
-            release_connection(db)
             with writing_reply(session_id):
+                # The reply just waited for may have stopped on an action of its own
+                if await _refuse_while_page_acts(db, sid, session_id):
+                    return
+                await emit_bot_typing(session_id)
+                logger.debug(f"Initializing chat agent for model {session['ai_config'].model_type}")
+                host_actions = offered_actions(db, session)
+                if await customer_memory.prepare_widget(db, session):
+                    # Only this key: another handler may have saved the session since it was read
+                    latest = await sio.get_session(sid, namespace='/widget')
+                    latest[customer_memory.SESSION_KEY] = session[customer_memory.SESSION_KEY]
+                    await sio.save_session(sid, latest, namespace='/widget')
+                # App events still waiting for their own reply are answered with this one
+                app_events = events_with_message_context(event_replies.take_pending(session_id))
+                agent_kwargs = widget_agent_kwargs(session, host_actions, step_actions_hint(db, session, host_actions),
+                                                   app_events)
+                # Everything the model call needs is read: let the connection go
+                # rather than hold it through the call
+                release_connection(db)
                 # What an extension knows about this moment (the visitor's shared screen)
                 agent_kwargs = with_turn_context(agent_kwargs, await collect_turn_context(TurnInput(
                     session_id=session_id, org_id=str(org_id), agent_id=str(session['agent_id']),

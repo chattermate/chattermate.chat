@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { isRef, nextTick, ref, type Ref } from 'vue'
 import { useComposer } from '@/composables/useComposer'
 import type { StagedFile } from '@/composables/useStagedFiles'
 
@@ -29,6 +29,7 @@ interface SetupOptions {
     collectEmail?: boolean
     workflowAgent?: boolean
     attachments?: StagedFile[]
+    cardWaiting?: boolean | Ref<boolean>
 }
 
 const setup = ({
@@ -37,6 +38,7 @@ const setup = ({
     collectEmail = false,
     workflowAgent = false,
     attachments = [],
+    cardWaiting = false,
 }: SetupOptions = {}) => {
     const socket = {
         loading: ref(false),
@@ -63,6 +65,7 @@ const setup = ({
         beforeSend,
         afterSend,
         isWorkflowAgent: () => workflowAgent,
+        cardWaiting: isRef(cardWaiting) ? cardWaiting : ref(cardWaiting),
     })
     return { ...composer, socket, beforeSend, afterSend, authorize, emailInput, uploadedAttachments, isUploading, clearFiles }
 }
@@ -104,6 +107,44 @@ describe('useComposer', () => {
         await nextTick()
         expect(composer.pendingSend.value).toBe(false)
         expect(composer.socket.sendMessage).toHaveBeenCalledWith('one more thing', '', [], {})
+    })
+
+    it('sends at once while the reply waits on a confirm card: the message answers it', async () => {
+        const composer = setup({ cardWaiting: true })
+        composer.beforeSend.mockReturnValue({ passed_card: 'call-1' })
+        composer.socket.loading.value = true
+        expect(composer.isMessageInputEnabled.value).toBe(true)
+        composer.newMessage.value = 'yes, turn it on'
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).toHaveBeenCalledWith('yes, turn it on', '', [], { passed_card: 'call-1' })
+        expect(composer.newMessage.value).toBe('')
+    })
+
+    it('sends a message held during the reply once a card shows: it answers the card', async () => {
+        const cardWaiting = ref(false)
+        const composer = setup({ cardWaiting })
+        composer.beforeSend.mockReturnValue({ passed_card: 'call-1' })
+        composer.socket.loading.value = true
+        composer.newMessage.value = 'actually, wait'
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+        cardWaiting.value = true
+        await nextTick()
+        expect(composer.socket.sendMessage).toHaveBeenCalledOnce()
+        expect(composer.socket.sendMessage).toHaveBeenCalledWith('actually, wait', '', [], { passed_card: 'call-1' })
+    })
+
+    it('keeps the card and the message while the connection is down', async () => {
+        const composer = setup({ cardWaiting: true })
+        composer.socket.connectionStatus.value = 'connecting'
+        composer.newMessage.value = 'actually, wait'
+        await composer.sendMessage()
+        expect(composer.beforeSend).not.toHaveBeenCalled()
+        expect(composer.socket.sendMessage).not.toHaveBeenCalled()
+        expect(composer.newMessage.value).toBe('actually, wait')
+        composer.socket.connectionStatus.value = 'connected'
+        await composer.sendMessage()
+        expect(composer.socket.sendMessage).toHaveBeenCalledOnce()
     })
 
     it('drops the hold, keeping the text, when the chat ended meanwhile', async () => {

@@ -14,6 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -192,3 +193,241 @@ async def test_an_app_event_with_a_bad_name_is_ignored(sio, socket_session, monk
     monkeypatch.setattr(widget_actions.event_replies, "queue", queue)
     await widget_actions.handle_app_event("sid", data)
     queue.assert_not_called()
+
+
+@pytest.fixture
+def set_behaviour(db, test_widget):
+    """A page action that asks the visitor first (the setup assistant's handover switch)."""
+    return AgentActionRepository(db).create(test_widget.organization_id, test_widget.agent_id, AgentActionCreate(
+        name="set_behaviour", label="Change how the agent behaves", description="Turns handover on.",
+        confirm="when_overwriting"))
+
+
+async def _pause_on(db, sio, socket_session, monkeypatch, action_name):
+    """A first message whose reply pauses on one call to `action_name`; the
+    resumed reply is mocked. Returns the agent, the resume mock and the call."""
+    socket_session[host_action_runtime.OFFERED_KEY] = [action_name]
+    monkeypatch.setattr(widget_chat, "_own_session", lambda repo, s, active_only=True: MagicMock(
+        session_id=socket_session["session_id"], status=widget_chat.SessionStatus.OPEN,
+        user_id=None, workflow_id=None, agent_id=socket_session["agent_id"]))
+    monkeypatch.setattr(widget_chat, "notify_new_chat", AsyncMock())
+    monkeypatch.setattr(widget_chat, "deliver_ai_reply", AsyncMock())
+    resumed = AsyncMock()
+    monkeypatch.setattr(host_action_runtime, "resume_reply", resumed)
+    agent = MagicMock()
+    agent.agent.session_id = socket_session["session_id"]
+    agent.safe_cleanup_mcp_tools = AsyncMock()
+    agent.get_response = AsyncMock(return_value=PausedTurn(run_id="r1", calls=[ToolExecution(
+        tool_call_id="c1", tool_name=action_name, tool_args={}, external_execution_required=True)]))
+    monkeypatch.setattr(widget_chat, "create_widget_agent", AsyncMock(return_value=agent))
+    await widget_chat.handle_widget_chat("sid", {"message": "Hand chats to me"})
+    [call] = AgentActionCallRepository(db).batch("r1")
+    agent.get_response.return_value = MagicMock(message="Sure")
+    return agent, resumed, call
+
+
+@pytest.mark.asyncio
+async def test_a_message_written_past_a_confirm_card_closes_it_and_is_answered(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+
+    await widget_chat.handle_widget_chat("sid", {"message": "yes, turn it on", "passed_card": str(call.id)})
+
+    assert _emitted(sio, "error") == []
+    db.refresh(call)
+    assert call.status == "unanswered"
+    # The paused reply is finished first, with no more actions, then the message is answered
+    assert resumed.await_args.args[2] == "r1" and resumed.await_args.kwargs["final"] is True
+    assert "instead of answering the confirm card" in resumed.await_args.args[3]["c1"]
+    assert agent.get_response.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("passed", ["not-a-uuid", str(uuid4()), None])
+async def test_a_message_naming_another_card_still_waits(db, sio, socket_session, set_behaviour, monkeypatch, passed):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+
+    await widget_chat.handle_widget_chat("sid", {"message": "Hello?", "passed_card": passed})
+
+    assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]
+    db.refresh(call)
+    assert call.status == "pending" and resumed.await_count == 0 and agent.get_response.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_message_cannot_pass_over_an_action_the_page_is_running(
+        db, sio, socket_session, open_page, monkeypatch):
+    # open_page never asks: there is no card, so the page may be running it
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "open_page")
+
+    await widget_chat.handle_widget_chat("sid", {"message": "Hello?", "passed_card": str(call.id)})
+
+    assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]
+    db.refresh(call)
+    assert call.status == "pending" and resumed.await_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action_name, told", [
+    ("set_behaviour", "did not answer the confirm card"),
+    ("open_page", "No answer came back from the app"),
+])
+async def test_an_expired_card_is_not_reported_as_the_app_failing(
+        db, sio, socket_session, set_behaviour, open_page, monkeypatch, action_name, told):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, action_name)
+    call.created_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    db.commit()
+
+    await widget_chat.handle_widget_chat("sid", {"message": "Did it work?"})
+
+    db.refresh(call)
+    assert call.status == "abandoned"
+    assert told in resumed.await_args.args[3]["c1"]
+    assert agent.get_response.await_count == 2
+
+
+async def _approve_on_page(db, call):
+    """The visitor says yes to a page action's card; the page starts it."""
+    await widget_actions.handle_action_approved("sid", {"call_id": str(call.id)})
+    db.refresh(call)
+
+
+@pytest.mark.asyncio
+async def test_an_approved_card_is_running_and_cannot_be_passed_over(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    await _approve_on_page(db, call)
+    assert call.status == "pending" and call.confirmed is True
+
+    # Another tab still showing the card: the page is running it, so the message waits
+    await widget_chat.handle_widget_chat("sid", {"message": "Hello?", "passed_card": str(call.id)})
+
+    assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]
+    db.refresh(call)
+    assert call.status == "pending" and resumed.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_an_approved_call_that_never_reports_back_may_have_run(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    await _approve_on_page(db, call)
+    call.created_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    db.commit()
+
+    await widget_chat.handle_widget_chat("sid", {"message": "Did it work?"})
+
+    db.refresh(call)
+    assert call.status == "abandoned"
+    told = resumed.await_args.args[3]["c1"]
+    assert "may not have run" in told and "did not answer the confirm card" not in told
+
+
+@pytest.mark.asyncio
+async def test_a_card_passed_over_once_a_person_answers_is_closed_without_an_ai_reply(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    # A teammate took the chat over while the card waited
+    monkeypatch.setattr(widget_chat, "_own_session", lambda repo, s, active_only=True: MagicMock(
+        session_id=socket_session["session_id"], status=widget_chat.SessionStatus.OPEN,
+        user_id=uuid4(), workflow_id=None, agent_id=socket_session["agent_id"]))
+
+    await widget_chat.handle_widget_chat("sid", {"message": "Hello?", "passed_card": str(call.id)})
+
+    db.refresh(call)
+    assert call.status == "unanswered"
+    assert resumed.await_count == 0 and agent.get_response.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_two_messages_sent_together_past_a_card_are_answered_one_at_a_time(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, resumed, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    under_way, most_at_once = 0, 0
+
+    async def _reply(**kwargs):
+        nonlocal under_way, most_at_once
+        under_way += 1
+        most_at_once = max(most_at_once, under_way)
+        await asyncio.sleep(0.05)
+        under_way -= 1
+        return MagicMock(message="Sure")
+
+    agent.get_response = AsyncMock(side_effect=_reply)
+    passed = {"passed_card": str(call.id)}
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "What would that change?", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "And can I undo it?", **passed}))
+
+    assert _emitted(sio, "error") == []
+    assert agent.get_response.await_count == 2 and most_at_once == 1
+    # Both named the card; its reply was finished once
+    assert resumed.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_waited_for_a_reply_which_then_paused_is_held(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    agent, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    passed = {"passed_card": str(call.id)}
+
+    async def _pause_again(**kwargs):
+        await asyncio.sleep(0.05)
+        return PausedTurn(run_id="r2", calls=[ToolExecution(
+            tool_call_id="c2", tool_name="set_behaviour", tool_args={}, external_execution_required=True)])
+
+    agent.get_response = AsyncMock(side_effect=_pause_again)
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "Do it differently", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "Hello?", **passed}))
+
+    assert agent.get_response.await_count == 1
+    assert [e["type"] for e in _emitted(sio, "error")] == ["action_pending"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data", [None, {}, {"call_id": 7}, {"call_id": "not-a-uuid"}, {"call_id": str(uuid4())}])
+async def test_an_approval_naming_no_open_call_changes_nothing(
+        db, sio, socket_session, set_behaviour, monkeypatch, data):
+    _, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+
+    await widget_actions.handle_action_approved("sid", data)
+
+    db.refresh(call)
+    assert call.status == "pending" and call.confirmed is None
+
+
+@pytest.mark.asyncio
+async def test_a_message_waits_for_the_whole_of_a_resumed_reply(
+        db, sio, socket_session, set_behaviour, monkeypatch):
+    finish_run = host_action_runtime.resume_reply
+    agent, _, call = await _pause_on(db, sio, socket_session, monkeypatch, "set_behaviour")
+    monkeypatch.setattr(host_action_runtime, "resume_reply", finish_run)
+    order = []
+    resuming = MagicMock(safe_cleanup_mcp_tools=AsyncMock(), turn_events=None)
+
+    async def _build(*args):
+        await asyncio.sleep(0.05)  # the second message comes in before the run goes on
+        return resuming
+
+    async def _finish(*args, **kwargs):
+        order.append("not done")
+        return MagicMock(message="I did not change it.")
+
+    async def _answer(**kwargs):
+        order.append(kwargs["message"])
+        return MagicMock(message="Sure")
+
+    resuming.continue_response = _finish
+    agent.get_response = AsyncMock(side_effect=_answer)
+    monkeypatch.setattr(host_action_runtime, "build_widget_agent", _build)
+    monkeypatch.setattr(host_action_runtime, "deliver_ai_reply", AsyncMock())
+    passed = {"passed_card": str(call.id)}
+
+    await asyncio.gather(
+        widget_chat.handle_widget_chat("sid", {"message": "First", **passed}),
+        widget_chat.handle_widget_chat("sid", {"message": "Second", **passed}))
+
+    assert order[0] == "not done" and sorted(order[1:]) == ["First", "Second"]

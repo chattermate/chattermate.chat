@@ -37,10 +37,13 @@ from app.database import close_session, session_off_loop
 from app.repositories.journey import AgentContextKeyRepository
 from app.services.host_events import clean_event_data, event_replies
 from app.services.host_action_runtime import (
-    OFFERED_KEY, handle_page_result, page_may_offer_actions, refresh_confirm_text, register_page_actions,
+    OFFERED_KEY, approve_page_call, handle_page_result, page_may_offer_actions, refresh_confirm_text,
+    register_page_actions,
 )
 from app.services.socket_rate_limit import socket_rate_limit
-from app.services.widget_event_limit import PAGE_ACTIONS_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event
+from app.services.widget_event_limit import (
+    ACTION_APPROVED_EVENTS, PAGE_ACTIONS_EVENTS, PAGE_CONTEXT_EVENTS, allow_widget_event,
+)
 from app.services.widget_journeys import EVENT_NAME, sync_journey
 from app.services.widget_reply import WIDGET_NAMESPACE
 
@@ -114,6 +117,23 @@ async def handle_set_context(sid, data):
         # A step can be done by page state alone (pages learned, chat seen
         # live), so the page's news moves the journey on without a message.
         await sync_journey(sid, session, db, only_a_step=True)
+    finally:
+        close_session(db)
+
+
+@sio.on('action_approved', namespace=WIDGET_NAMESPACE)
+async def handle_action_approved(sid, data):
+    """A page action's card got a yes; its result follows as action_result. Not
+    under the chat limit: the result comes moments later and must not be the
+    one request too many."""
+    session = await authenticated_session(sid)
+    if session is None or not isinstance(data, dict) or not allow_widget_event(session, ACTION_APPROVED_EVENTS):
+        return
+    db = await session_off_loop()
+    try:
+        approve_page_call(session, data.get('call_id'), db)
+    except Exception as e:
+        logger.error(f"action_approved failed for sid {sid}: {e}")
     finally:
         close_session(db)
 

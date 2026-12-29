@@ -71,5 +71,8 @@ export function useHostActions(
     client.dispose()
   })
 
-  return { pendingConfirm, approveAction: client.approve, declineAction: client.decline, runLocalAction: client.runLocal }
+  return {
+    pendingConfirm, approveAction: client.approve, declineAction: client.decline, passOverCard: client.passOver,
+    runLocalAction: client.runLocal,
+  }
 }

@@ -209,9 +209,16 @@ export function createHostActionsClient(deps: HostActionsDeps) {
   // before it has recorded the answer, and gets the same answer again.
   const settled = new Map<string, Record<string, unknown>>()
 
-  function answer(result: Record<string, unknown> & { call_id: string }) {
+  // The last card a message was written past, until the server sends another call.
+  let passedOver: string | null = null
+
+  function remember(result: Record<string, unknown> & { call_id: string }) {
     settled.set(result.call_id, result)
     if (settled.size > SETTLED_REMEMBERED) settled.delete(settled.keys().next().value as string)
+  }
+
+  function answer(result: Record<string, unknown> & { call_id: string }) {
+    remember(result)
     deps.emit('action_result', result)
   }
 
@@ -353,6 +360,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       deps.emit('action_result', answered)
       return
     }
+    passedOver = null
     // A replay (after a reconnect) of a call already running, previewing or on screen.
     if (waiting.has(request.call_id) || previews.has(request.call_id) || onServer.has(request.call_id)
       || pending?.request.call_id === request.call_id) {
@@ -438,6 +446,10 @@ export function createHostActionsClient(deps: HostActionsDeps) {
       deps.emit('action_result', { call_id: request.call_id, status: 'approved', confirmed: true })
       return
     }
+    // The server hears the yes before the result: a call that then gets no
+    // answer is one the page may have run, not a card nobody answered. Its own
+    // event, so it never uses up the chat allowance the result needs.
+    if (!local.has(request.call_id)) deps.emit('action_approved', { call_id: request.call_id })
     runOnPage(request, true, preview)
   }
 
@@ -469,6 +481,32 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     answer({ call_id: request.call_id, status: 'declined', confirmed: false })
   }
 
+  /**
+   * The visitor wrote a message instead of answering the card: what it asked
+   * about does not run, and the card goes. Returns the server's call id, sent
+   * with the message so the server closes that call and answers the message
+   * rather than holding it behind the card; null when no server call was asking.
+   * Later messages name it again, in case the server refused the first one (its
+   * file, say) before closing the call; it ignores a call already closed.
+   */
+  function passOver(): string | null {
+    if (!pending) return passedOver
+    const { request, preview } = pending
+    setPending(null)
+    forgetPreview(request.call_id)
+    tell(request.label, 'unanswered', preview)
+    const done = local.get(request.call_id)
+    if (done) {
+      local.delete(request.call_id)
+      done('unanswered')
+      return passedOver
+    }
+    // A replay before the server has the message gets this answer, not a new card
+    remember({ call_id: request.call_id, status: 'unanswered' })
+    passedOver = request.call_id
+    return passedOver
+  }
+
   /** Run an action the widget itself started (a chip), with the same asking
    *  first. False when it can't start now: another call is running or asking. */
   function runLocal(chip: PageChip, onDone: (status: ActionStatus) => void): boolean {
@@ -498,7 +536,7 @@ export function createHostActionsClient(deps: HostActionsDeps) {
     setPending(null)
   }
 
-  return { announce, handleRequest, handleHostMessage, handleServerOutcome, approve, decline, runLocal, dispose }
+  return { announce, handleRequest, handleHostMessage, handleServerOutcome, approve, decline, passOver, runLocal, dispose }
 }
 
 export type HostActionsClient = ReturnType<typeof createHostActionsClient>

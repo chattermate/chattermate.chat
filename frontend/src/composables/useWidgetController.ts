@@ -196,6 +196,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         clearFiles: files.clearFiles,
         authorize: () => auth.checkAuthorization(),
         beforeSend: () => ({
+            ...hostPrompt.takePassedCard(),
             ...hostPrompt.takeAnsweredPrompt(),
             // A person who has taken over reads the conversation, not what the layer had picked
             ...(presentation.isHandedOverToHuman.value ? {} : layerMessageAbout()),
@@ -204,6 +205,7 @@ export function useWidgetController(props: WidgetControllerProps): WidgetControl
         isWorkflowAgent,
         holdForEmail: awaitingEmail,
         askForEmail: () => { void emailGate.submitEmailOnce() },
+        cardWaiting: computed(() => !!hostPrompt.pendingConfirm.value),
     })
 
     const endChat = useEndChat({
