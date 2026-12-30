@@ -23,6 +23,7 @@ import RoleList from '@/components/human-agent/RoleList.vue'
 import { listUsers } from '@/services/users'
 import { listGroups } from '@/services/groups'
 import { listRoles } from '@/services/roles'
+import { userService } from '@/services/user'
 
 type Tab = 'users' | 'groups' | 'roles'
 const activeTab = ref<Tab>('users')
@@ -33,6 +34,9 @@ const teamsCount = ref<number | null>(null)
 const rolesCount = ref<number | null>(null)
 
 const userListRef = ref<InstanceType<typeof UserList> | null>(null)
+
+/** A test workspace's team is chosen in the live workspace, so it's only listed here. */
+const teamFromLive = !!userService.getCurrentUser()?.is_linked_member
 
 const loadCounts = async () => {
   try { peopleCount.value = (await listUsers()).length } catch { /* noop */ }
@@ -62,12 +66,16 @@ const onInvite = async () => {
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4-4"></path></svg>
             <input v-model="searchQuery" placeholder="Search people…" />
           </div>
-          <button class="invite-btn" @click="onInvite">
+          <button v-if="!teamFromLive" class="invite-btn" @click="onInvite">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M19 8v6M22 11h-6"></path></svg>
             Invite agent
           </button>
         </div>
       </header>
+
+      <p v-if="teamFromLive" class="team-from-live" role="note">
+        Manage the test workspace's team from your live workspace.
+      </p>
 
       <!-- Pill tabs -->
       <nav class="tab-pills">
@@ -84,7 +92,13 @@ const onInvite = async () => {
 
       <!-- Content -->
       <div class="content-area">
-        <UserList v-if="activeTab === 'users'" ref="userListRef" :search-query="searchQuery" @changed="loadCounts" />
+        <UserList
+          v-if="activeTab === 'users'"
+          ref="userListRef"
+          :search-query="searchQuery"
+          :read-only="teamFromLive"
+          @changed="loadCounts"
+        />
         <GroupList v-else-if="activeTab === 'groups'" :search-query="searchQuery" @changed="loadCounts" />
         <RoleList v-else-if="activeTab === 'roles'" :search-query="searchQuery" @changed="loadCounts" />
       </div>
@@ -126,6 +140,16 @@ const onInvite = async () => {
   font-size: 15px;
   color: var(--muted);
   margin: 0;
+}
+
+.team-from-live {
+  margin: 0 0 var(--space-md);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--o04);
+  border: 1px solid var(--o08);
+  color: var(--text2);
+  font-size: 14px;
 }
 
 .header-actions {

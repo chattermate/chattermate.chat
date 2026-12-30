@@ -110,8 +110,20 @@ function isFramed(): boolean {
   return window.top !== window
 }
 
+/**
+ * A test workspace's session that ends (its seat taken away, the workspace
+ * deleted) goes back to the live session it came from, when that is still
+ * signed in, rather than to the login page.
+ */
+async function leftForLive(): Promise<boolean> {
+  if (!hasEnterpriseModule || !userService.getCurrentUser()?.is_linked_member) return false
+  const exit = await loadModule(moduleImports.testWorkspaceExit)
+  return (await exit?.leaveLinkedSession?.().catch(() => false)) ?? false
+}
+
 /** Signs the user out locally and sends them to the login page. */
-function signOut() {
+async function signOut() {
+  if (await leftForLive()) return
   document.cookie = 'user_info=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;'
   // Remove any cached auth state so guards don't think we're logged in
   try {
@@ -172,7 +184,9 @@ async function refreshIfExpired(url: string | undefined): Promise<void> {
   try {
     await refreshSession()
   } catch (refreshError) {
-    if (sessionIsOver(refreshError)) userService.clearCurrentUser()
+    if (sessionIsOver(refreshError)) {
+      if (!(await leftForLive())) userService.clearCurrentUser()
+    }
     else forgetAccessToken()
   }
 }
@@ -206,7 +220,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       // If there's no authenticated user, do not attempt refresh. Go to login directly.
       if (!userService.isAuthenticated()) {
-        signOut()
+        await signOut()
         return Promise.reject(error)
       }
 
@@ -215,7 +229,7 @@ api.interceptors.response.use(
       try {
         await refreshSession()
       } catch (refreshError) {
-        if (sessionIsOver(refreshError)) signOut()
+        if (sessionIsOver(refreshError)) await signOut()
         return Promise.reject(refreshError)
       }
 

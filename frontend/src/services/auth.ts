@@ -16,7 +16,7 @@ limitations under the License.
 
 import type { AxiosError } from 'axios'
 import api from './api'
-import { subscriptionStorage } from '@/utils/storage'
+import { forgetWorkspaceData } from '@/utils/storage'
 import { userService } from './user'
 import { forgetOfflineChoice } from '@/utils/offlineChoice'
 import type { User } from '../types/user'
@@ -69,9 +69,8 @@ export const authService = {
       const userId = userService.getCurrentUser()?.id
       if (userId) forgetOfflineChoice(userId)
       userService.clearCurrentUser()
-      localStorage.removeItem('agents')
-      // The plan and the plan catalog both belong to the org signing out
-      subscriptionStorage.clearSubscriptionData()
+      // The agents, the plan and the plan catalog all belong to the org signing out
+      forgetWorkspaceData()
       localStorage.removeItem('exploreView_customization')
       localStorage.removeItem('exploreView_selectedColor')
       localStorage.removeItem('exploreView_url')

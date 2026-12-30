@@ -125,6 +125,8 @@ class UserResponse(UserBase):
     is_active: Optional[bool] = None
     groups: Optional[List[UserGroupResponse]] = None    
     role: Optional[RoleResponse] = None
+    # A seat in another workspace, signed in through its live account
+    is_linked_member: bool = False
 
     @field_serializer('profile_pic')
     def _sign_profile_pic(self, v: Optional[str]) -> Optional[str]:

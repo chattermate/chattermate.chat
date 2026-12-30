@@ -223,5 +223,6 @@ def session_user_payload(user, role) -> dict:
         "is_online": user.is_online,
         "last_seen": user.last_seen,
         "is_active": user.is_active,
+        "is_linked_member": user.is_linked_member,
         "role": role.to_dict() if role else None,
     }
