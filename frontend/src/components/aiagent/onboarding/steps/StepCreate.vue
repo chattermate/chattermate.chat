@@ -477,6 +477,7 @@ const onAiConfigured = async () => {
 
 <style scoped>
 .step {
+  --step-actions-room: 96px;
   display: flex;
   flex-direction: column;
   gap: 22px;
@@ -690,6 +691,11 @@ const onAiConfigured = async () => {
   gap: 22px;
 }
 
+/* A field focused with Tab scrolls clear of the bar below */
+.field :is(input, button, textarea) {
+  scroll-margin-bottom: var(--step-actions-room);
+}
+
 /* Continue stays on screen however long the form gets */
 .step-actions {
   position: sticky;
@@ -709,6 +715,10 @@ const onAiConfigured = async () => {
 }
 
 @media (max-width: 768px) {
+  .step {
+    --step-actions-room: calc(96px + var(--bottom-nav-height) + var(--safe-bottom));
+  }
+
   .step-actions {
     /* Above the bottom nav */
     bottom: calc(var(--bottom-nav-height) + var(--safe-bottom));

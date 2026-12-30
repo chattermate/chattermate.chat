@@ -108,6 +108,14 @@ describe('PasswordResetModal', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 
+  it('is not closed by a click beside it, which would lose what was typed', async () => {
+    await atPassword()
+    await wrapper.find('[role="dialog"]').trigger('click')
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await wrapper.find('[aria-label="Close"]').trigger('click')
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
   it('keeps the form after a wrong code, so only the code is typed again', async () => {
     await atPassword()
     refuse('Invalid code. 2 attempts remaining')

@@ -61,7 +61,7 @@ onBeforeUnmount(() => clearTimeout(closeTimer))
 </script>
 
 <template>
-  <BaseModal :title="title" width="500px" @close="emit('close')">
+  <BaseModal :title="title" width="500px" persistent @close="emit('close')">
     <form v-if="currentStep === 1" class="reset-form" @submit.prevent="requestPasswordReset">
       <p v-if="accountEmail" class="reset-intro">We'll email a code to <strong>{{ accountEmail }}</strong>.</p>
       <template v-else>
@@ -70,6 +70,7 @@ onBeforeUnmount(() => clearTimeout(closeTimer))
           <label for="reset-email">Email Address</label>
           <input
             id="reset-email"
+            data-autofocus
             v-model="email"
             type="email"
             autocomplete="email"

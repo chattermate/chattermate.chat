@@ -36,10 +36,16 @@ const props = withDefaults(defineProps<{
   /** Panel width; the shell caps it to the viewport. */
   width?: string
   dismissible?: boolean
-}>(), { width: '520px', dismissible: true })
+  /** A stray click outside doesn't close it: for forms, whose input would be lost. */
+  persistent?: boolean
+}>(), { width: '520px', dismissible: true, persistent: false })
 
 const dismiss = () => {
   if (props.dismissible) emit('close')
+}
+
+const onScrimClick = () => {
+  if (!props.persistent) dismiss()
 }
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -111,7 +117,7 @@ onBeforeUnmount(() => {
     aria-modal="true"
     :aria-label="title"
     tabindex="-1"
-    @click.self="dismiss"
+    @click.self="onScrimClick"
     @keydown="onKeydown"
   >
     <div class="bm-panel" :style="{ '--bm-width': props.width }">
