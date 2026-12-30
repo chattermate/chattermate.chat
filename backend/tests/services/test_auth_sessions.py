@@ -14,8 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+from datetime import datetime, timezone
+
 import pytest
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.core.security import create_access_token, verify_token
 from app.models.auth_session import AuthSession
@@ -23,8 +25,10 @@ from app.models.user import User
 from app.services.auth_sessions import (
     ACCESS,
     REFRESH,
+    TEST_SWITCH,
     issue_tokens,
     live_payload,
+    revoke_session,
     revoke_user_sessions,
 )
 
@@ -90,3 +94,90 @@ def test_revoke_user_sessions_can_keep_one(db, user, test_organization):
     assert live_payload(db, drop, ACCESS) is None
     assert live_payload(db, bystander, ACCESS) is not None
     assert db.query(AuthSession).filter(AuthSession.revoked_at.isnot(None)).count() == 1
+
+
+def _switch(db, parent_access, child):
+    """A session opened by switching from `parent_access` into `child`'s seat."""
+    parent_sid = verify_token(parent_access)["sid"]
+    access, refresh = issue_tokens(
+        db, child.id, child.organization_id, auth_method=TEST_SWITCH, parent_sid=parent_sid,
+    )
+    db.commit()
+    return access, refresh
+
+
+@pytest.fixture
+def seat(db, test_organization, user):
+    linked = User(id=uuid4(), email=None, hashed_password=None, is_active=True,
+                  organization_id=test_organization.id, linked_user_id=user.id)
+    db.add(linked)
+    db.commit()
+    return linked
+
+
+def test_a_switched_session_records_its_parent(db, user, seat):
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, _ = _switch(db, live, seat)
+
+    child = db.get(AuthSession, UUID(verify_token(access)["sid"]))
+    assert str(child.parent_session_id) == verify_token(live)["sid"]
+    assert child.auth_method == "test_switch"
+    assert live_payload(db, access, ACCESS) is not None
+
+
+@pytest.mark.parametrize("end", ["session", "user"])
+def test_ending_the_live_session_ends_the_switched_one(db, user, seat, end):
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, refresh = _switch(db, live, seat)
+
+    if end == "session":
+        revoke_session(db, verify_token(live)["sid"])
+    else:
+        revoke_user_sessions(db, user.id)
+    db.commit()
+
+    assert live_payload(db, access, ACCESS) is None
+    assert live_payload(db, refresh, REFRESH) is None
+
+
+def test_keeping_the_live_session_keeps_the_switched_one(db, user, seat):
+    """A password change keeps the session it was made from, and what was
+    switched to from it"""
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    other, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    kept_child, _ = _switch(db, live, seat)
+    dropped_child, _ = _switch(db, other, seat)
+
+    revoke_user_sessions(db, user.id, keep_sid=verify_token(live)["sid"])
+    db.commit()
+
+    assert live_payload(db, kept_child, ACCESS) is not None
+    assert live_payload(db, dropped_child, ACCESS) is None
+
+
+def test_a_switched_session_dies_with_its_parent_even_without_the_cascade(db, user, seat):
+    """Belt and braces: a parent revoked by a path that skipped the cascade"""
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, _ = _switch(db, live, seat)
+
+    db.get(AuthSession, UUID(verify_token(live)["sid"])).revoked_at = datetime.now(timezone.utc)
+    db.commit()
+
+    assert live_payload(db, access, ACCESS) is None
+
+
+def test_ending_a_switched_session_leaves_the_live_one(db, user, seat):
+    """Back to live ends only the test session"""
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, _ = _switch(db, live, seat)
+
+    revoke_session(db, verify_token(access)["sid"])
+    db.commit()
+
+    assert live_payload(db, live, ACCESS) is not None
+    assert live_payload(db, access, ACCESS) is None

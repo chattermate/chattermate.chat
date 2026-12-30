@@ -1285,3 +1285,39 @@ class TestProfilePictureUpload:
         assert response.status_code == 200
         assert self._stored(db, test_user) is None
         assert not os.path.exists(local_upload_path(mine))
+
+
+def _linked_seat(db, org_id, live_user):
+    seat = User(id=uuid4(), is_active=True, organization_id=org_id,
+                linked_user_id=live_user.id, full_name="Seat")
+    db.add(seat)
+    db.commit()
+    return seat
+
+
+def test_login_cannot_reach_a_linked_seat(client: TestClient, db: Session, test_user: User):
+    """The login form matches by email; a linked seat has none"""
+    _linked_seat(db, test_user.organization_id, test_user)
+    response = client.post("/api/v1/users/login", data={"username": "", "password": ""})
+    assert response.status_code in (401, 422)
+
+
+def test_list_users_shows_a_linked_seat_without_an_email(client: TestClient, db: Session, test_user: User):
+    _linked_seat(db, test_user.organization_id, test_user)
+    response = client.get("/api/v1/users")
+    assert response.status_code == 200
+    assert sorted(str(u["email"]) for u in response.json()) == sorted([test_user.email, "None"])
+
+
+def test_deactivating_a_user_tells_the_test_workspace(client: TestClient, db: Session, test_organization, test_role: Role, monkeypatch):
+    seen = []
+    monkeypatch.setattr(users_router, "member_deactivated", lambda _db, user_id: seen.append(user_id))
+    other = User(id=uuid4(), email="leaving@test.com", hashed_password="x", is_active=True,
+                 organization_id=test_organization.id, role_id=test_role.id, full_name="Leaving")
+    db.add(other)
+    db.commit()
+
+    assert client.put(f"/api/v1/users/{other.id}", json={"full_name": "Still here"}).status_code == 200
+    assert seen == []
+    assert client.put(f"/api/v1/users/{other.id}", json={"is_active": False}).status_code == 200
+    assert seen == [other.id]

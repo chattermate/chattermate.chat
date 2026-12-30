@@ -50,6 +50,7 @@ from app.services.chat_scope_roles import resolve_role
 from app.core.s3 import sign_s3_url_stable
 from app.core.config import settings
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
+from app.services.test_workspace import member_deactivated
 from app.services.file_storage import profile_pic_folder
 from app.services.feature_gate import feature_limit
 from app.services.shopify_links import link_shop_at_sign_in
@@ -898,6 +899,7 @@ async def update_user(
             # Already refused at every auth check; ending the sessions too
             # means reactivating the user does not bring them back.
             revoke_user_sessions(db, user.id)
+            member_deactivated(db, user.id)
 
         updated_user = user_repo.update_user(user_id, **fields)
 

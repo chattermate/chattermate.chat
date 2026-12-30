@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, func, Table, Text
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, func, Table, Text, CheckConstraint, Index, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 import uuid
@@ -60,6 +60,15 @@ class UserGroup(Base):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        # A linked member row is reached only by switching from the account it
+        # links to, so it can never hold a way to sign in by itself.
+        CheckConstraint(
+            "linked_user_id IS NULL OR (email IS NULL AND hashed_password IS NULL)",
+            name="ck_users_linked_no_sign_in",
+        ),
+        Index("ix_users_linked_user_id", "linked_user_id", postgresql_where=text("linked_user_id IS NOT NULL")),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email = Column(String, unique=True, index=True)
@@ -73,6 +82,12 @@ class User(Base):
     last_seen = Column(DateTime(timezone=True), server_default=func.now())
     organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id"), nullable=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=True)
+    # This row is a member seat in another workspace (a test workspace) for
+    # the account it points at: no email, no password, signed into only by
+    # that account switching over. NULL for every ordinary user.
+    linked_user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True
+    )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
@@ -113,7 +128,14 @@ class User(Base):
             "role": self.role.to_dict() if self.role else None
         }
 
+    @property
+    def is_linked_member(self) -> bool:
+        """Reached only by switching from the account it links to."""
+        return self.linked_user_id is not None
+
     def verify_password(self, password: str) -> bool:
+        if not self.hashed_password:
+            return False
         return pwd_context.verify(password, self.hashed_password)
 
     @staticmethod
