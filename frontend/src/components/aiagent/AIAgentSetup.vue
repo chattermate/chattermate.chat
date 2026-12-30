@@ -15,31 +15,45 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { onMounted, ref, watch, defineAsyncComponent } from 'vue'
+import { onMounted, ref, watch, defineAsyncComponent, type AsyncComponentLoader } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { notifySetupChanged } from '@/utils/setupEvents'
-
-// Lazy load components
-const AISetup = defineAsyncComponent(() => import('../ai/AISetup.vue'))
-const AgentList = defineAsyncComponent(() => import('../agent/AgentList.vue'))
-const AIAgentOnboarding = defineAsyncComponent(() => import('./onboarding/AIAgentOnboarding.vue'))
 
 import { useAgentStorage } from '@/utils/storage'
 import { aiService } from '@/services/ai'
 import { agentService } from '@/services/agent'
 import { permissionChecks } from '@/utils/permissions'
 import { AxiosError } from 'axios'
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+
+const error = ref<string | null>(null)
+
+// Lazy, with the spinner from the first moment and a message if the download
+// fails: the area is never blank.
+const lazyScreen = (loader: AsyncComponentLoader) =>
+    defineAsyncComponent({
+        loader,
+        loadingComponent: LoadingSpinner,
+        delay: 0,
+        onError: (err) => {
+            error.value = 'This page could not load. Reload to try again.'
+            console.error(err)
+        },
+    })
+const AISetup = lazyScreen(() => import('../ai/AISetup.vue'))
+const AgentList = lazyScreen(() => import('../agent/AgentList.vue'))
+const AIAgentOnboarding = lazyScreen(() => import('./onboarding/AIAgentOnboarding.vue'))
 
 const agentStorage = useAgentStorage()
 
-const error = ref<string | null>(null)
-const isLoading = ref(false)
+// True until we know if the org has agents: otherwise the agent list, a large
+// download, starts first and a new customer waits for it before the setup screen.
+const isLoading = ref(true)
 const isAISetupMode = ref(false)
 // First-run guided setup: shown when the org has no agents (and didn't skip)
 const showOnboarding = ref(false)
 
-const props = defineProps<{
+defineProps<{
     model: string
 }>()
 
@@ -109,7 +123,6 @@ const resumeOnboarding = () => {
 
 onMounted(async () => {
     try {
-        isLoading.value = true
         // Authoritative check: does this org have any agents yet?
         const agents = await agentService.getOrganizationAgents()
         if (agents.length > 0) {
@@ -133,11 +146,9 @@ onMounted(async () => {
 <template>
     <div class="chat-window">
         <div class="messages">
-            <div v-if="isLoading" class="loading-container">
-                <div class="loader"></div>
-            </div>
+            <LoadingSpinner v-if="isLoading" />
 
-            <div v-else-if="error" class="error-message">
+            <div v-else-if="error" class="error-message" role="alert">
                 {{ error }}
             </div>
 
@@ -202,26 +213,5 @@ onMounted(async () => {
     border-radius: var(--radius-lg);
     text-align: center;
     margin-bottom: var(--space-md);
-}
-
-.loading-container {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    height: 100%;
-}
-
-.loader {
-    width: 48px;
-    height: 48px;
-    border: 3px solid var(--o10);
-    border-bottom-color: var(--accent-ink);
-    border-radius: 50%;
-    animation: rotation 1s linear infinite;
-}
-
-@keyframes rotation {
-    0% { transform: rotate(0deg) }
-    100% { transform: rotate(360deg) }
 }
 </style>

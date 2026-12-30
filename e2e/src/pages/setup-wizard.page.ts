@@ -17,6 +17,31 @@ export class SetupWizard {
     await this.page.goto('/ai-agents?setup=1')
   }
 
+  /** Holds back the wizard's own download, as on a slow connection, until the returned call. */
+  async holdDownload(): Promise<() => void> {
+    let release: () => void = () => {}
+    const released = new Promise<void>((resolve) => { release = resolve })
+    await this.page.route('**/assets/AIAgentOnboarding-*.js', async (route) => {
+      await released
+      await route.continue()
+    })
+    return release
+  }
+
+  /** Every download of the agent list's code from now on: a new customer has no use for it. */
+  watchAgentListDownloads(): string[] {
+    const downloads: string[] = []
+    this.page.on('request', (request) => {
+      if (/\/assets\/AgentList-.*\.js/.test(request.url())) downloads.push(request.url())
+    })
+    return downloads
+  }
+
+  /** The page's own spinner, while the wizard is on its way. */
+  get loading(): Locator {
+    return this.page.getByRole('status', { name: 'Loading' })
+  }
+
   async createAgent(name: string): Promise<void> {
     await step(`Create the first agent "${name}"`, async () => {
       await expect(this.createHeading).toBeVisible()
