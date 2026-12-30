@@ -58,6 +58,10 @@ def mark_signed_in(user) -> None:
     user.last_seen = func.now()
 
 
+# Token claim naming the session a switched session was opened from
+PARENT_SID = "psid"
+
+
 def issue_tokens(
     db: Session, user_id, org_id, sid=None, auth_method=None, identity_id=None, parent_sid=None,
 ) -> Tuple[str, str]:
@@ -81,6 +85,10 @@ def issue_tokens(
         sid = session.id
 
     token_data = {"sub": str(user_id), "org": str(org_id), "sid": str(sid)}
+    if parent_sid is not None:
+        # The session switched from, for getting back to it once this
+        # session and its user are gone (a deleted test workspace)
+        token_data[PARENT_SID] = str(parent_sid)
     return create_access_token(token_data), create_refresh_token(token_data)
 
 

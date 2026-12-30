@@ -21,9 +21,18 @@ export class HumanAgentsPage {
     await expect(this.page.getByRole('main').getByRole('heading', { name: 'Human Agents', exact: true })).toBeVisible()
   }
 
+  get inviteButton(): Locator {
+    return this.page.getByRole('button', { name: 'Invite agent' })
+  }
+
+  /** Why the team can't be changed here (a team managed from another workspace). */
+  get managedElsewhereNote(): Locator {
+    return this.page.getByRole('main').getByRole('note')
+  }
+
   async invite(member: NewTeamMember): Promise<void> {
     await step(`Add ${member.email} as ${member.role}`, async () => {
-      await this.page.getByRole('button', { name: 'Invite agent' }).click()
+      await this.inviteButton.click()
       const dialog = this.page.getByRole('dialog', { name: 'Create New User' })
       await dialog.getByLabel('Full Name').fill(member.name)
       await dialog.getByLabel('Email').fill(member.email)
