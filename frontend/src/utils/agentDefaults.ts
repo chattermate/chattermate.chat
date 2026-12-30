@@ -14,6 +14,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+/** The longest agent name the server takes (AGENT_NAME_MAX in schemas/agent.py). */
+export const AGENT_NAME_MAX = 100
+const NAME_SUFFIX = ' Assistant'
+
+/** A first agent's name, from the business it answers for; blank without one. */
+export const suggestedAgentName = (organizationName?: string | null): string => {
+  const business = organizationName?.trim().slice(0, AGENT_NAME_MAX - NAME_SUFFIX.length).trim()
+  return business ? business + NAME_SUFFIX : ''
+}
+
 /** Starter instructions per agent type, prefilled so setup is quick. */
 export const AGENT_TYPE_DEFAULTS: Record<string, string> = {
   customer_support: 'Be concise, friendly, and empathetic. Answer questions using the knowledge base. Escalate billing or account issues to a human agent.',

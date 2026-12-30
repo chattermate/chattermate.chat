@@ -20,7 +20,7 @@ export class SetupWizard {
   async createAgent(name: string): Promise<void> {
     await step(`Create the first agent "${name}"`, async () => {
       await expect(this.createHeading).toBeVisible()
-      await this.page.getByLabel('Agent name').fill(name)
+      await this.agentNameField.fill(name)
       await this.page.getByRole('button', { name: 'Continue' }).click()
       await expect(this.teachHeading).toBeVisible()
     })
@@ -162,6 +162,20 @@ export class SetupWizard {
   /** The explanation shown when a website couldn't be read. */
   get crawlFailure(): Locator {
     return this.page.getByRole('alert').filter({ hasText: "We couldn't read" })
+  }
+
+  /** Create's name field, filled in from the business's name for a new agent. */
+  get agentNameField(): Locator {
+    return this.page.getByLabel('Agent name')
+  }
+
+  /** Create's optional fields (picture, instructions, lead capture), hidden until asked for. */
+  get moreOptions(): Locator {
+    return this.page.getByRole('button', { name: /^More options/ })
+  }
+
+  get instructionsField(): Locator {
+    return this.page.getByLabel('Personality & instructions')
   }
 
   get createHeading(): Locator {

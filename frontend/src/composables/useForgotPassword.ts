@@ -31,13 +31,14 @@ interface ErrorResponse {
   detail: string | ValidationError[]
 }
 
-export function useForgotPassword() {
+/** `accountEmail`: the address, when it is already known (signed in). */
+export function useForgotPassword(accountEmail = '') {
   const isLoading = ref(false)
   const error = ref('')
   const success = ref('')
   const currentStep = ref(1) // 1: email, 2: otp + new password
   
-  const email = ref('')
+  const email = ref(accountEmail)
   const otp = ref('')
   const newPassword = ref('')
   const confirmPassword = ref('')
@@ -185,20 +186,6 @@ export function useForgotPassword() {
   }
 
   /**
-   * Reset the form to initial state
-   */
-  const resetForm = () => {
-    email.value = ''
-    otp.value = ''
-    newPassword.value = ''
-    confirmPassword.value = ''
-    error.value = ''
-    success.value = ''
-    currentStep.value = 1
-    isLoading.value = false
-  }
-
-  /**
    * Go back to previous step
    */
   const goBackToEmailStep = () => {
@@ -225,7 +212,6 @@ export function useForgotPassword() {
     // Methods
     requestPasswordReset,
     verifyAndResetPassword,
-    resetForm,
     goBackToEmailStep
   }
 }
