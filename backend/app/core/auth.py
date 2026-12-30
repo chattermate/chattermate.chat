@@ -27,7 +27,7 @@ from uuid import UUID
 from app.database import get_db
 from app.models.user import User
 from app.models.organization import Organization
-from app.services.auth_sessions import ACCESS, live_payload, revoke_session, session_id_of
+from app.services.auth_sessions import ACCESS, live_payload, revoke_session, session_id_of, switched_from
 from app.core.config import secure_cookies
 from app.core.cors import ACCESS_TOKEN_EXPIRES_IN_HEADER
 from app.core.enterprise_hooks import enterprise_hook
@@ -186,7 +186,10 @@ def revoke_presented_sessions(db: Session, request: Request) -> None:
     for token in (request_token(request), request.cookies.get("refresh_token")):
         sid = session_id_of(token)
         if sid:
-            revoke_session(db, sid)
+            # A test workspace session took the place of the live one in
+            # this browser: signing out of it ends that one too.
+            parent = switched_from(db, sid)
+            revoke_session(db, parent.id if parent is not None else sid)
 
 
 # Cookie lifetimes: the access token is short-lived, the refresh token and the

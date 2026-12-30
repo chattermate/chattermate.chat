@@ -1321,3 +1321,21 @@ def test_deactivating_a_user_tells_the_test_workspace(client: TestClient, db: Se
     assert seen == []
     assert client.put(f"/api/v1/users/{other.id}", json={"is_active": False}).status_code == 200
     assert seen == [other.id]
+
+
+def test_deleting_a_user_unlinks_their_test_seat_first(client: TestClient, db: Session, test_organization, test_role: Role, monkeypatch):
+    seen = []
+
+    def deleted(_db, user_id):
+        # Before the row goes, so the seat never blocks the delete
+        assert _db.get(User, user_id) is not None
+        seen.append(user_id)
+
+    monkeypatch.setattr(users_router, "member_deleted", deleted)
+    other = User(id=uuid4(), email="gone@test.com", hashed_password="x", is_active=True,
+                 organization_id=test_organization.id, role_id=test_role.id, full_name="Gone")
+    db.add(other)
+    db.commit()
+
+    assert client.delete(f"/api/v1/users/{other.id}").status_code == 204
+    assert seen == [other.id]

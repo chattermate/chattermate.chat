@@ -15,10 +15,12 @@ limitations under the License.
 """
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 from uuid import UUID, uuid4
 
+from app.core.auth import revoke_presented_sessions
 from app.core.security import create_access_token, verify_token
 from app.models.auth_session import AuthSession
 from app.models.user import User
@@ -181,3 +183,17 @@ def test_ending_a_switched_session_leaves_the_live_one(db, user, seat):
 
     assert live_payload(db, live, ACCESS) is not None
     assert live_payload(db, access, ACCESS) is None
+
+
+def test_signing_out_of_a_switched_session_ends_the_one_it_came_from(db, user, seat):
+    """The browser holds only the seat's tokens by then: leaving the live
+    session running would leave it with nobody to sign it out."""
+    live, live_refresh = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, refresh = _switch(db, live, seat)
+    request = SimpleNamespace(cookies={"access_token": access, "refresh_token": refresh}, headers={})
+    revoke_presented_sessions(db, request)
+    db.commit()
+    assert live_payload(db, access, ACCESS) is None
+    assert live_payload(db, live, ACCESS) is None
+    assert live_payload(db, live_refresh, REFRESH) is None

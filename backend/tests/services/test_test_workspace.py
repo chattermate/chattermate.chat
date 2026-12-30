@@ -37,6 +37,7 @@ def test_no_enterprise_means_no_test_workspaces(db, monkeypatch):
     _install(monkeypatch)
     assert test_workspace.is_test_workspace(db, uuid4()) is False
     test_workspace.member_deactivated(db, uuid4())  # nothing to call, no error
+    test_workspace.member_deleted(db, uuid4())
 
 
 def test_no_organization_is_never_a_test_workspace(db, monkeypatch):
@@ -67,11 +68,12 @@ def test_a_broken_hook_reads_as_live(db, monkeypatch):
     test_workspace.member_deactivated(db, uuid4())
 
 
-def test_member_deactivated_passes_the_user(db, monkeypatch):
+@pytest.mark.parametrize("notice", ["member_deactivated", "member_deleted"])
+def test_member_notices_pass_the_user(db, monkeypatch, notice):
     seen = []
-    _install(monkeypatch, member_deactivated=lambda _db, user_id: seen.append(user_id))
+    _install(monkeypatch, **{notice: lambda _db, user_id: seen.append(user_id)})
     user_id = uuid4()
-    test_workspace.member_deactivated(db, user_id)
+    getattr(test_workspace, notice)(db, user_id)
     assert seen == [user_id]
 
 

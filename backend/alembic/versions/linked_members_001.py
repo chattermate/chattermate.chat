@@ -50,7 +50,7 @@ def upgrade() -> None:
 
     with op.get_context().autocommit_block():
         op.create_index(
-            USERS_INDEX, 'users', ['linked_user_id'],
+            USERS_INDEX, 'users', ['linked_user_id'], unique=True,
             postgresql_where=sa.text('linked_user_id IS NOT NULL'),
             postgresql_concurrently=True,
             if_not_exists=True,

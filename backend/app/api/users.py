@@ -50,7 +50,7 @@ from app.services.chat_scope_roles import resolve_role
 from app.core.s3 import sign_s3_url_stable
 from app.core.config import settings
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
-from app.services.test_workspace import member_deactivated
+from app.services.test_workspace import member_deactivated, member_deleted
 from app.services.file_storage import profile_pic_folder
 from app.services.feature_gate import feature_limit
 from app.services.shopify_links import link_shop_at_sign_in
@@ -461,6 +461,7 @@ async def delete_user(
         if not user or user.organization_id != current_user.organization_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
         
+        member_deleted(db, user.id)
         user_repo.delete_user(user_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
         

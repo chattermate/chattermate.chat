@@ -181,6 +181,18 @@ def session_method(db: Session, sid) -> str:
     return SSO_LOGIN if method == SSO_LOGIN else PASSWORD_LOGIN
 
 
+def switched_from(db: Session, sid) -> Optional[AuthSession]:
+    """The session `sid` was switched to from (TEST_SWITCH), or None when it
+    was opened by signing in."""
+    session_id = _as_uuid(sid)
+    if session_id is None:
+        return None
+    parent_id = db.query(AuthSession.parent_session_id).filter(AuthSession.id == session_id).scalar()
+    if parent_id is None:
+        return None
+    return db.query(AuthSession).filter(AuthSession.id == parent_id).first()
+
+
 def revoke_non_sso_sessions(db: Session, user_id) -> None:
     """End every session the user opened other than through SSO."""
     _revoke(

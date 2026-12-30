@@ -64,3 +64,12 @@ def member_deactivated(db: Session, user_id: UUID) -> None:
     hook = _hook("member_deactivated")
     if hook is not None:
         hook(db, user_id)
+
+
+def member_deleted(db: Session, user_id: UUID) -> None:
+    """A live member is about to be deleted: their seats in a test workspace
+    are unlinked and switched off first, keeping the seat's history (chats,
+    notes) without a way in. Runs in the caller's transaction."""
+    hook = _hook("member_deleted")
+    if hook is not None:
+        hook(db, user_id)

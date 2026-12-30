@@ -67,7 +67,12 @@ class User(Base):
             "linked_user_id IS NULL OR (email IS NULL AND hashed_password IS NULL)",
             name="ck_users_linked_no_sign_in",
         ),
-        Index("ix_users_linked_user_id", "linked_user_id", postgresql_where=text("linked_user_id IS NOT NULL")),
+        # One seat per live member: a member belongs to one live workspace,
+        # which has at most one test workspace
+        Index(
+            "ix_users_linked_user_id", "linked_user_id", unique=True,
+            postgresql_where=text("linked_user_id IS NOT NULL"),
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

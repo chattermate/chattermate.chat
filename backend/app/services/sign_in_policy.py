@@ -34,7 +34,7 @@ from app.core.config import settings
 from app.core.enterprise_hooks import EnterpriseHookBroken, enterprise_hook
 from app.core.logger import get_logger
 from app.models.user import User
-from app.services.auth_sessions import PASSWORD_LOGIN, revoke_non_sso_sessions
+from app.services.auth_sessions import PASSWORD_LOGIN, revoke_non_sso_sessions, session_method, switched_from
 from app.services.sso import SsoIdentity
 from app.services.sso_accounts import has_identity
 from app.services.sso_providers import providers
@@ -93,8 +93,21 @@ def check_sign_in(db: Session, user: User, method: str, identity: Optional[SsoId
     """Raise SignInRefused when `user` may not sign in with `method`
     (PASSWORD_LOGIN or SSO_LOGIN; `identity` is the SSO account for SSO).
     `session_id`: on a refresh, the session being kept alive, so a policy can
-    tell which account opened it and when."""
+    tell which account opened it and when. A session switched to from
+    another (a test workspace seat) is held to the rules of the account and
+    session it came from, so it can't outlive what they allow."""
+    parent = switched_from(db, session_id)
+    if parent is not None:
+        _check_parent(db, parent)
+        return
     _community_rules(db, user, method)
     enterprise_check = _enterprise_rules()
     if enterprise_check is not None:
         enterprise_check(db, user, method, identity, session_id=session_id)
+
+
+def _check_parent(db: Session, parent) -> None:
+    owner = db.query(User).filter(User.id == parent.user_id).first()
+    if parent.revoked_at is not None or owner is None or not owner.is_active:
+        raise SignInRefused("Your session has ended. Sign in again.")
+    check_sign_in(db, owner, session_method(db, parent.id), session_id=parent.id)
