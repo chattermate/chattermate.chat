@@ -28,6 +28,7 @@ let wrapper: VueWrapper | undefined
 afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
+    delete window.__INITIAL_DATA__
 })
 
 const header = (overrides: Partial<FakeController> = {}) => {
@@ -191,5 +192,23 @@ describe('the agent mark', () => {
         expect(person.find('img').exists()).toBe(false)
         expect(person.text()).toBe('PS')
         person.unmount()
+    })
+
+    describe('in a test workspace', () => {
+        const pill = () => wrapper!.find('.cm-test-pill')
+
+        it('shows a TEST pill beside the name, said in full to screen readers', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
+            header()
+            expect(pill().exists()).toBe(true)
+            expect(pill().text()).toBe('TEST: Test workspace')
+            expect(pill().attributes('title')).toBe('Test workspace')
+        })
+
+        it('a live widget has no pill', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: false } as typeof window.__INITIAL_DATA__
+            header()
+            expect(pill().exists()).toBe(false)
+        })
     })
 })

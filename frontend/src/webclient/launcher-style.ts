@@ -62,6 +62,8 @@ export const LAUNCHER_BADGE_PX: Record<LauncherSize, number> = { sm: 16, md: 19,
 const BADGE_PADDING_RATIO = 6 / 22
 const BADGE_FONT_RATIO = 11.5 / 22
 export const LAUNCHER_BADGE_COLORS = { fill: '#FF8A73', ink: '#0B0C10', ring: '#F5F3EE' }
+/** The TEST tag on a test workspace's launcher: reads on any brand colour and page. */
+export const LAUNCHER_TEST_TAG_COLORS = { fill: '#F5F3EE', ink: '#0B0C10' }
 export const LAUNCHER_MOBILE_MAX_PX = 56
 export const LAUNCHER_ICON_SCALE = 0.42
 export const LAUNCHER_LOGO_SCALE = 0.62

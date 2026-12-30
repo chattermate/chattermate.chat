@@ -159,6 +159,8 @@ const ENGLISH_PANEL_COPY = {
     handoverOffline: 'Our team will get back to you',
     /** The start-state row that opens the org's public help center. */
     helpCenter: 'Browse the help center',
+    /** What the header's TEST pill means: a workspace for trying things out, not the live one. */
+    testWorkspace: 'Test workspace',
     imagePreview: 'Image preview',
     closePreview: 'Close preview',
     /** The footer's AI note and the composer's refusal (shared with the dashboard's settings text). */

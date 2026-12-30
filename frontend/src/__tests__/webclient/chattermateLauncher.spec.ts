@@ -185,6 +185,34 @@ describe('launcher customization', () => {
     })
   })
 
+  describe('test workspace', () => {
+    const tagged = () => button().classList.contains('cm-test-workspace')
+
+    it('a test workspace\'s launcher says TEST, hidden from screen readers', async () => {
+      await up()
+      customize(undefined, undefined, { test_workspace: true })
+      expect(tagged()).toBe(true)
+      const tag = button().querySelector('.cm-test-tag') as HTMLElement
+      expect(tag.textContent).toBe('TEST')
+      expect(tag.getAttribute('aria-hidden')).toBe('true')
+    })
+
+    it('a live widget has no tag, and anything but true is no tag', async () => {
+      await up()
+      customize()
+      expect(tagged()).toBe(false)
+      customize(undefined, undefined, { test_workspace: 'true' })
+      expect(tagged()).toBe(false)
+    })
+
+    it('goes away when the widget says it is live again', async () => {
+      await up()
+      customize(undefined, undefined, { test_workspace: true })
+      customize(undefined, undefined, { test_workspace: false })
+      expect(tagged()).toBe(false)
+    })
+  })
+
   describe('logo', () => {
     it('renders the logo as a plain image', async () => {
       await up()

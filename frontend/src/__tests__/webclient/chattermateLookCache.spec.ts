@@ -80,6 +80,12 @@ describe('launcher look cache', () => {
       expect(css()).toContain(`background: ${BRAND};`)
     })
 
+    it('a remembered test workspace shows its TEST tag at once', async () => {
+      remember({ chat_bubble_color: BRAND, test_workspace: true })
+      await loadLoader()
+      expect(button().classList.contains('cm-test-workspace')).toBe(true)
+    })
+
     it('the live settings replace the remembered look, and are remembered', async () => {
       remember({ chat_bubble_color: BRAND, launcher: { size: 'sm' } })
       await loadLoader()

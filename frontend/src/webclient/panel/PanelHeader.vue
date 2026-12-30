@@ -63,6 +63,9 @@ const working = computed(() => loading.value && !isHandedOverToHuman.value)
 // The status line: "Working on it…" while the AI works, otherwise who answers and how soon.
 const statusText = computed(() => (working.value ? PANEL_COPY.working : presence.value.text))
 
+// A test workspace's widget says so, whatever its customization
+const testWorkspace = !preview && window.__INITIAL_DATA__?.testWorkspace === true
+
 const helpUrl = computed(() => (isPostcardStyle(ctrl.customization.value.chat_style) ? ctrl.helpCenterUrl.value : null))
 
 // Swipe down to close, where the loader can move the panel (a phone screen).
@@ -89,7 +92,12 @@ const { onPointerDown } = useSwipeToClose(swipe)
             />
         </div>
         <div class="header-info cm-header__info">
-            <h3 class="cm-header__name">{{ title }}</h3>
+            <h3 class="cm-header__name">
+                {{ title }}
+                <span v-if="testWorkspace" class="cm-test-pill" :title="PANEL_COPY.testWorkspace">
+                    TEST<span class="cm-visually-hidden">: {{ PANEL_COPY.testWorkspace }}</span>
+                </span>
+            </h3>
             <p class="cm-status" :class="{ 'is-away': !presence.online }">
                 <span class="cm-status__dot" aria-hidden="true"></span>
                 <span class="cm-status__text" :title="statusText">{{ statusText }}</span>
@@ -196,4 +204,19 @@ const { onPointerDown } = useSwipeToClose(swipe)
 .cm-status__text { overflow: hidden; text-overflow: ellipsis; }
 .cm-status__dot { width: 7px; height: 7px; flex-shrink: 0; box-sizing: border-box; }
 .cm-header__actions { display: flex; align-items: center; gap: 2px; }
+/* A test workspace's widget: always there, in the panel's own colours */
+.cm-test-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border: 1px solid var(--cm-accent-ink);
+    border-radius: 999px;
+    color: var(--cm-accent-ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    line-height: 14px;
+    vertical-align: 2px;
+}
+.cm-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

@@ -36,6 +36,8 @@ interface Window {
         layer?: Record<string, unknown> | null;
         /** The size that layer opens the corner window at (loader/layerWindow.js). */
         layerWindow?: { width: number; height: number } | null;
+        /** The widget belongs to a test workspace: its header shows a TEST pill. */
+        testWorkspace?: boolean;
         /** What the plan lets the widget show (plan-features.ts). */
         planFeatures?: Partial<Record<import('../webclient/plan-features').WidgetPlanFeature, boolean>> | null;
         /** GET /widgets/{id}'s answer for initialToken, from /bootstrap (see prefetched-widget-data). */

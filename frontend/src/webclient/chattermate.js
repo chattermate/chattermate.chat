@@ -33,6 +33,7 @@ import {
   LAUNCHER_LOGO_SCALE,
   LAUNCHER_MOBILE_MAX_PX,
   LAUNCHER_SIZE_PX,
+  LAUNCHER_TEST_TAG_COLORS,
   launcherAccent,
   launcherDotColors,
   launcherFill,
@@ -103,6 +104,7 @@ import {
     launcherStyle: { ...LAUNCHER_DEFAULTS }, // Size, shape, icon, animation (see launcher-style.ts)
     launcherLogoUrl: null, // Set by the dashboard only; null when the plan doesn't cover it
     launcherLogoFailed: false, // The image wouldn't load (e.g. the site's CSP): use the icon
+    testWorkspace: false, // The widget belongs to a test workspace: the launcher says TEST
     sidebarWidth: 420, // Panel width in the sidebar display modes
     layout: 'overlay', // 'overlay' | 'push': in sidebar modes, push moves pushTarget aside
     pushTarget: null, // CSS selector of the page content the push layout makes room in
@@ -276,6 +278,7 @@ import {
     if (look.copy) config.copy = pickLoaderCopy(look.copy)
     applyDashboardDisplay(look.widget_display)
     applyDashboardLauncher(look.launcher, look.launcher_logo_url)
+    config.testWorkspace = look.test_workspace === true
     // ASK_ANYTHING sits a little lower than the other styles (desktop only).
     // A per-style default, not an override: geometry the developer set via
     // init()/chattermateConfig (devOverrides) always wins.
@@ -709,6 +712,24 @@ import {
         display: none;
       }
       #${config.buttonId}.active .cm-badge { display: none; }
+
+      /* A test workspace's launcher, on the corner the unread badge leaves free */
+      #${config.buttonId} .cm-test-tag {
+        display: none;
+        position: absolute;
+        top: -6px;
+        left: -6px;
+        padding: 2px 5px;
+        border-radius: 999px;
+        background: ${LAUNCHER_TEST_TAG_COLORS.fill};
+        color: ${LAUNCHER_TEST_TAG_COLORS.ink};
+        border: 1px solid ${LAUNCHER_TEST_TAG_COLORS.ink};
+        font: 700 9px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        letter-spacing: .06em;
+        pointer-events: none;
+      }
+      #${config.buttonId}.cm-test-workspace .cm-test-tag { display: block; }
+      #${config.buttonId}.active .cm-test-tag { display: none; }
 
       #${config.buttonId}.loading .cm-dots,
       #${config.buttonId}.loading .cm-icon,
@@ -1327,6 +1348,7 @@ import {
       placeholder.textContent = config.searchPlaceholder
     }
     syncLauncherIcon(btn)
+    btn.classList.toggle('cm-test-workspace', config.testWorkspace)
   }
 
   // The logo's address, built from this loader's own API base: the URL the frame sends
@@ -1502,6 +1524,7 @@ import {
         <span class="cm-search-placeholder"></span>
       </span>
       <span class="cm-badge"></span>
+      <span class="cm-test-tag" aria-hidden="true">TEST</span>
     `
     // Safety net: reveal anyway if nothing else does within a few seconds (e.g. an
     // unexpected error before the fetch's own error handling runs), so the launcher
