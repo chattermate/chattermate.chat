@@ -97,6 +97,7 @@ from app.services.visitor_page import PAGE_SESSION_KEY, clean_page
 from app.services.turn_context import TurnInput, with_turn_context
 from app.services.turn_context import collect as collect_turn_context
 from app.services.reply_limits import refusal_for, refuse_over_reply_limit
+from app.services.test_workspace import TEST_WORKSPACE_LIMIT, new_conversation_refusal
 from app.services.notice_language import in_customer_language
 from app.services.waiting_for_team import QUEUED_FOR_HUMAN_NOTICE, ai_answers_while_waiting
 from app.services.widget_identity import can_act_as, may_stand_for
@@ -623,6 +624,13 @@ async def handle_widget_chat(sid, data):
         # or merely opening the chat window would ping the team.
         is_first_customer_message = not ChatRepository(db).has_customer_messages(session_id)
         if is_first_customer_message:
+            # A test workspace starts so many conversations a day; the message
+            # isn't stored, like one over the agent's reply limits
+            refusal = new_conversation_refusal(db, org_id)
+            if refusal:
+                await sio.emit('chat_response', {'message': refusal, 'session_id': session_id,
+                                                 'type': TEST_WORKSPACE_LIMIT}, to=sid, namespace='/widget')
+                return
             await notify_new_chat(db, active_session)
 
         if host_prompt:

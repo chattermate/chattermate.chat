@@ -54,6 +54,7 @@ from app.database import get_db
 from app.models.schemas.widget import WidgetEmbedSettings, WidgetEmbedSettingsResponse
 from app.models.user import User
 from app.repositories.widget import WidgetRepository
+from app.services.test_workspace import allowed_domains_refusal
 from app.services import conversation_token, launcher, launcher_logo_file, widget_bootstrap, widget_embed_policy
 
 router = APIRouter()
@@ -291,12 +292,16 @@ async def update_embed_settings(
     current_user: User = Depends(require_permissions("manage_agents")),
     db: Session = Depends(get_db),
 ):
-    """Replace the widget's allowed domains. An empty list allows any site."""
+    """Replace the widget's allowed domains. An empty list allows any site
+    (in a test workspace: only local hosts)."""
     widget = _own_widget(db, widget_id, current_user)
     try:
         domains = widget_embed_policy.normalize_allowed_domains(body.allowed_domains)
     except widget_embed_policy.InvalidAllowedDomain as invalid:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(invalid))
+    refusal = allowed_domains_refusal(db, widget.organization_id, domains)
+    if refusal:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=refusal)
     widget = WidgetRepository(db).set_allowed_domains(widget, domains)
     return WidgetEmbedSettings(allowed_domains=widget.allowed_domains or [])
 

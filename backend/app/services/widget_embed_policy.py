@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.repositories.help_center import HelpCenterRepository
+from app.services.test_workspace import is_test_workspace
 
 MAX_ALLOWED_DOMAINS = 20
 # Each entry becomes up to four sources; this keeps the whole header well inside
@@ -192,16 +193,29 @@ def _always_allowed(db: Session, organization_id: Optional[UUID]) -> List[str]:
     return sources
 
 
+# A test workspace's widget runs on a developer's own machine and on the
+# few domains it lists, never anywhere: any port of these
+LOCAL_TEST_HOSTS = ("localhost", "127.0.0.1", "*.localhost", "*.test")
+
+
+def _local_test_sources() -> List[str]:
+    return [f"{scheme}://{host}:*" for host in LOCAL_TEST_HOSTS for scheme in ("https", "http")]
+
+
 def frame_ancestors(db: Session, allowed_domains: Optional[List[str]], organization_id: Optional[UUID]) -> Optional[str]:
     """The `frame-ancestors` directive for a widget, or None when it may be embedded anywhere.
 
     No directive (rather than `*`) for an empty list: `*` would still refuse
-    file: and other opaque ancestors such as mobile webviews.
+    file: and other opaque ancestors such as mobile webviews. A test
+    workspace's widget always has one: local hosts and its own list.
     """
-    if not allowed_domains:
+    test_workspace = organization_id is not None and is_test_workspace(db, organization_id)
+    if not allowed_domains and not test_workspace:
         return None
     sources = _always_allowed(db, organization_id)
-    for entry in allowed_domains:
+    if test_workspace:
+        sources += _local_test_sources()
+    for entry in allowed_domains or ():
         # Re-checked on the way out: a row edited by hand must neither reach
         # the header nor take the widget down for every embed
         try:
@@ -236,6 +250,11 @@ def allows_embedder(db: Session, allowed_domains: Optional[List[str]], organizat
     enforcement. Mirrors frame_ancestors().
     """
     return directive_allows(frame_ancestors(db, allowed_domains, organization_id), embedder_origin)
+
+
+def entry_covers(entry: str, origin: str) -> bool:
+    """Whether a stored allowed-domains entry lets `origin` frame the widget."""
+    return directive_allows("frame-ancestors " + " ".join(_entry_sources(entry)), origin)
 
 
 def directive_allows(directive: Optional[str], embedder_origin: str) -> bool:

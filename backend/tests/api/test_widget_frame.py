@@ -457,10 +457,12 @@ class TestBootstrap:
         assert set(data) == {
             "widgetId", "agentName", "customization", "customerId", "initialToken",
             "customer", "workflow", "allowAttachments", "fileKinds", "presence",
-            "helpCenterUrl", "planFeatures", "language", "layer", "layerWindow", "widgetData",
+            "helpCenterUrl", "planFeatures", "language", "layer", "layerWindow", "testWorkspace", "widgetData",
         }
         # No chat UI layer in this build, so nothing to start it with
         assert data["layer"] is None and data["layerWindow"] is None
+        # A live workspace's widget carries no TEST pill
+        assert data["testWorkspace"] is False
         # English unless an installed language provider has a pack for the agent's choice
         assert data["language"] is None
         # Community install: every widget feature is on

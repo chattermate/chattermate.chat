@@ -51,6 +51,7 @@ from app.core.s3 import sign_s3_url_stable
 from app.core.config import settings
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
 from app.services.test_workspace import member_deactivated, member_deleted
+from app.core.test_workspace_guard import live_team_only
 from app.services.file_storage import profile_pic_folder
 from app.services.feature_gate import feature_limit
 from app.services.shopify_links import link_shop_at_sign_in
@@ -109,7 +110,7 @@ async def save_upload_file(file: UploadFile, org_id: str, user_id: str) -> str:
     except AvatarRejected:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid image file")
 
-@router.post("", response_model=UserResponse)
+@router.post("", response_model=UserResponse, dependencies=[Depends(live_team_only)])
 async def create_user(
     user_data: UserCreate,
     current_user: User = Depends(require_permissions("manage_users")),
@@ -447,7 +448,7 @@ async def get_user(
     return user.to_dict()
 
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(live_team_only)])
 async def delete_user(
     user_id: str,
     current_user: User = Depends(require_permissions("manage_users")),
@@ -823,7 +824,7 @@ async def update_profile(
         )
 
 
-@router.put("/{user_id}", response_model=UserResponse)
+@router.put("/{user_id}", response_model=UserResponse, dependencies=[Depends(live_team_only)])
 async def update_user(
     user_id: str,
     user_data: UserUpdate,
@@ -914,7 +915,7 @@ async def update_user(
         )
 
 
-@router.post("/{user_id}/reset-password")
+@router.post("/{user_id}/reset-password", dependencies=[Depends(live_team_only)])
 async def reset_user_password(
     user_id: str,
     data: AdminPasswordReset,

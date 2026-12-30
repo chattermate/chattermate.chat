@@ -285,10 +285,12 @@ class TestBothVisitorRoutesAreGated:
             "copy": None,
             # The size a chat UI layer opens at: none without one
             "layer_window": None,
+            # A live workspace's launcher has no TEST pill
+            "test_workspace": False,
         }
 
     def test_frame_page_look_for_an_agent_with_no_customization(self):
-        look = self._frame_look(SimpleNamespace(customization=None))
+        look = self._frame_look(SimpleNamespace(customization=None, organization_id=None))
         assert look == {
             "chat_bubble_color": None,
             "chat_style": None,
@@ -298,6 +300,8 @@ class TestBothVisitorRoutesAreGated:
             "copy": None,
             # The size a chat UI layer opens at: none without one
             "layer_window": None,
+            # A live workspace's launcher has no TEST pill
+            "test_workspace": False,
         }
 
     def test_no_frame_page_look_without_an_agent(self):

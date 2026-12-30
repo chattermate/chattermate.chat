@@ -1339,3 +1339,24 @@ def test_deleting_a_user_unlinks_their_test_seat_first(client: TestClient, db: S
 
     assert client.delete(f"/api/v1/users/{other.id}").status_code == 204
     assert seen == [other.id]
+
+
+@pytest.mark.parametrize("method,path", [
+    ("post", ""),
+    ("put", "/{id}"),
+    ("delete", "/{id}"),
+    ("post", "/{id}/reset-password"),
+])
+def test_a_test_workspace_team_is_managed_from_live(client: TestClient, db: Session, test_user: User, method, path):
+    """Inside a test workspace everyone is a seat of a live member; adding or
+    changing people there would get past its member limit."""
+    seat = User(id=uuid4(), is_active=True, organization_id=test_user.organization_id,
+                linked_user_id=test_user.id, full_name="Seat", role_id=test_user.role_id)
+    db.add(seat)
+    db.commit()
+    app.dependency_overrides[get_current_user] = lambda: seat
+    body = {"email": "new@test.com", "password": "x" * 12, "full_name": "New"} if method == "post" and not path else {}
+    response = getattr(client, method)(f"/api/v1/users{path.format(id=seat.id)}",
+                                       **({"json": body} if method != "delete" else {}))
+    assert response.status_code == 403
+    assert "live workspace" in response.json()["detail"]

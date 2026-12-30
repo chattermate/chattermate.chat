@@ -34,6 +34,7 @@ from app.models.agent import Agent
 from app.models.widget import Widget
 from app.repositories.widget import WidgetRepository
 from app.services import conversation_token, launcher, reply_ui, widget_language, widget_plan, widget_ui
+from app.services.test_workspace import is_test_workspace
 from app.services.visitor_attachments import added_file_kinds
 from app.services.widget_help_center import widget_help_center_url
 from app.services.widget_presence import widget_presence
@@ -170,6 +171,8 @@ def launcher_look(db: Session, widget: Widget, accept_language: Optional[str] = 
         "launcher_logo_url": logo_url,
         "layer_window": reply_ui.window_size(db, agent),
         "copy": widget_language.loader_words(widget_language.visitor_pack(db, agent, accept_language)),
+        # The launcher's TEST pill: set here, not by any customization
+        "test_workspace": is_test_workspace(db, agent.organization_id),
     }
 
 
@@ -238,4 +241,6 @@ async def initial_data(db: Session, session: WidgetSession, accept_language: Opt
         # What the chat UI layer starts with (None: no layer, or nothing to say)
         "layer": reply_ui.page_data(db, agent),
         "layerWindow": reply_ui.window_size(db, agent),
+        # The header's TEST pill, which no customization can take away
+        "testWorkspace": is_test_workspace(db, agent.organization_id),
     }

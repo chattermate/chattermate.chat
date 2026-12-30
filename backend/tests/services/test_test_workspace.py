@@ -126,3 +126,48 @@ def test_a_linked_seat_serializes_without_an_email(db, test_organization, live_u
     assert UserResponse.model_validate(seat).email is None
     assert TeammateResponse.model_validate(seat).email is None
 
+
+
+# What a test workspace refuses or says, asked of the enterprise module
+
+ASKS = {
+    "allowed_domains_refusal": lambda db, org: test_workspace.allowed_domains_refusal(db, org, ["a.com"]),
+    "new_conversation_refusal": lambda db, org: test_workspace.new_conversation_refusal(db, org),
+    "ai_off_notice": lambda db, org: test_workspace.ai_off_notice(db, org),
+}
+
+
+@pytest.mark.parametrize("name", ASKS)
+def test_a_live_workspace_is_never_asked(db, monkeypatch, name):
+    _install(monkeypatch, is_test_workspace=lambda *_: False, **{name: lambda *_: pytest.fail("asked")})
+    assert ASKS[name](db, uuid4()) is None
+
+
+@pytest.mark.parametrize("name", ASKS)
+def test_a_test_workspace_gets_the_hooks_answer(db, monkeypatch, name):
+    seen = []
+
+    def answer(_db, org_id, *rest):
+        seen.append(org_id)
+        return "No."
+
+    _install(monkeypatch, is_test_workspace=lambda *_: True, **{name: answer})
+    org = uuid4()
+    assert ASKS[name](db, str(org)) == "No."  # a socket session's string id
+    assert seen == [org]
+
+
+@pytest.mark.parametrize("name", ASKS)
+def test_a_failing_hook_refuses_nothing(db, monkeypatch, name):
+    def boom(*_):
+        raise RuntimeError("db down")
+
+    _install(monkeypatch, is_test_workspace=lambda *_: True, **{name: boom})
+    assert ASKS[name](db, uuid4()) is None
+
+
+def test_a_string_id_is_checked_and_a_bad_one_is_live(db, monkeypatch):
+    org = uuid4()
+    _install(monkeypatch, is_test_workspace=lambda _db, org_id: org_id == org)
+    assert test_workspace.is_test_workspace(db, str(org)) is True
+    assert test_workspace.is_test_workspace(db, "not-an-id") is False

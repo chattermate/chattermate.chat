@@ -16,6 +16,8 @@ limitations under the License.
 A widget's allowed domains: what's accepted, and the frame-ancestors it becomes.
 """
 
+from uuid import uuid4
+
 import pytest
 
 from app.models.help_center import HelpCenterSettings
@@ -286,3 +288,42 @@ class TestFrameDocumentCsp:
     def test_drops_an_unsafe_connect_origin(self):
         csp = policy.frame_document_csp("n", ["https://api.example.com; script-src *"], None)
         assert "script-src *" not in csp
+
+
+class TestTestWorkspaceWidget:
+    """A test workspace's widget runs on local hosts and its own list only."""
+
+    @pytest.fixture
+    def in_test(self, monkeypatch):
+        monkeypatch.setattr(policy, "is_test_workspace", lambda db, org_id: True)
+        return uuid4()
+
+    def test_an_empty_list_means_local_hosts_only(self, db, own_origins, in_test):
+        directive = policy.frame_ancestors(db, [], in_test)
+        assert directive is not None
+        for origin in ("http://localhost:5173", "https://127.0.0.1:8443", "http://app.localhost:3000",
+                       "https://shop.test"):
+            assert policy.directive_allows(directive, origin), origin
+        assert not policy.directive_allows(directive, "https://acme.com")
+
+    def test_its_list_adds_to_the_local_hosts(self, db, own_origins, in_test):
+        directive = policy.frame_ancestors(db, ["staging.acme.com"], in_test)
+        assert policy.directive_allows(directive, "https://staging.acme.com")
+        assert policy.directive_allows(directive, "http://localhost:3000")
+        assert not policy.directive_allows(directive, "https://acme.com")
+
+    def test_a_live_workspace_is_unchanged(self, db, own_origins, monkeypatch):
+        monkeypatch.setattr(policy, "is_test_workspace", lambda db, org_id: False)
+        assert policy.frame_ancestors(db, [], uuid4()) is None
+
+
+@pytest.mark.parametrize("entry,origin,covered", [
+    ("acme.com", "https://acme.com", True),
+    ("acme.com", "https://www.acme.com", True),
+    ("acme.com", "https://staging.acme.com", False),
+    ("*.acme.com", "https://www.acme.com", True),
+    ("staging.acme.com", "https://acme.com", False),
+    ("acme.com:8443", "https://acme.com", False),
+])
+def test_entry_covers(entry, origin, covered):
+    assert policy.entry_covers(entry, origin) is covered

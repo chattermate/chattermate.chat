@@ -24,6 +24,7 @@ from app.repositories.chat import ChatRepository
 from app.repositories.organization import OrganizationRepository
 from app.services.feature_gate import WORKFLOW_FEATURE, plan_feature_on
 from app.services.human_routing import notify_customer
+from app.services.test_workspace import ai_off_notice
 from app.utils.business_hours import is_within_business_hours
 
 try:
@@ -64,6 +65,10 @@ def workflow_may_run(db: Session, organization_id: UUID | str, model_type) -> bo
 
 
 def _notice_for(db: Session, organization_id) -> str:
+    # Nobody replies in a test workspace: it says why the AI stopped
+    test_notice = ai_off_notice(db, organization_id)
+    if test_notice:
+        return test_notice
     organization = OrganizationRepository(db).get_organization(organization_id)
     if organization and not is_within_business_hours(organization):
         return AI_OFF_AWAY_NOTICE
