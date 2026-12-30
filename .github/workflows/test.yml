@@ -69,4 +69,7 @@ jobs:
     - name: Check nginx proxy passes auth cookies
       run: sh tests/nginx/proxy-cookies.sh
 
+    - name: Check nginx revalidates the dashboard page
+      run: sh tests/nginx/page-cache.sh
+
   
