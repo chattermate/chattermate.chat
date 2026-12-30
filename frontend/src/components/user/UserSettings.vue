@@ -15,11 +15,12 @@ limitations under the License.
 -->
 
 <script setup lang="ts">
-import { ref, onMounted, inject, computed, watch } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useAuth } from '@/composables/useAuth'
 import { userService } from '@/services/user'
 import { meetsPasswordPolicy, validatePassword, type PasswordStrength } from '@/utils/validators'
 import PasswordStrengthMeter from '@/components/common/PasswordStrengthMeter.vue'
+import PasswordResetModal from '@/components/auth/PasswordResetModal.vue'
 import userAvatar from '@/assets/user.svg'
 import type { User } from '@/types/user'
 import { isAbsoluteUrl } from '@/utils/avatars'
@@ -40,7 +41,7 @@ const {
 const { hasPermission: hasPushPermission, enableNotifications } = useNotifications()
 
 // Which emails the user gets (enterprise only; renders nothing in open source)
-const { enterpriseComponent, moduleImports } = useEnterpriseFeatures()
+const { enterpriseComponent, moduleImports, hasEnterpriseModule } = useEnterpriseFeatures()
 const UserEmailSettings = enterpriseComponent(moduleImports.userEmailSettings)
 
 // One row per toggle so the markup stays a single loop.
@@ -120,10 +121,7 @@ const discardChanges = () => {
     formData.value.full_name = user.value.full_name
     formData.value.email = user.value.email
   }
-  formData.value.current_password = ''
-  formData.value.new_password = ''
-  formData.value.confirm_password = ''
-  passwordTouched.value = false
+  clearPasswordFields()
   error.value = ''
   message.value = ''
 }
@@ -269,16 +267,27 @@ const updateProfile = async () => {
     user.value = userService.getCurrentUser()
     message.value = 'Profile updated successfully'
     
-    // Clear password fields
-    formData.value.current_password = ''
-    formData.value.new_password = ''
-    formData.value.confirm_password = ''
-    
+    clearPasswordFields()
   } catch (err: any) {
     error.value = err.message || 'Failed to update profile'
   } finally {
     loading.value = false
   }
+}
+
+// Someone who signed up with Google or Microsoft has no current password to
+// type; a code sent to their address sets one (hosted edition).
+const showPasswordByEmail = ref(false)
+const clearPasswordFields = () => {
+  formData.value.current_password = ''
+  formData.value.new_password = ''
+  formData.value.confirm_password = ''
+  passwordTouched.value = false
+}
+const handlePasswordSet = () => {
+  clearPasswordFields()
+  error.value = ''
+  message.value = 'Password saved'
 }
 
 // Watch for changes to profilePicFile
@@ -386,6 +395,10 @@ const handleProfilePicClick = () => {
             v-model="formData.current_password"
             placeholder="••••••••"
           >
+          <p v-if="hasEnterpriseModule && user?.email" class="password-by-email">
+            Signed up with Google or Microsoft, or forgot it?
+            <button type="button" class="link-button" @click="showPasswordByEmail = true">Set one by email</button>
+          </p>
         </div>
 
         <div class="field-grid">
@@ -432,6 +445,14 @@ const handleProfilePicClick = () => {
         <span class="saved-text">{{ message }}</span>
       </div>
     </form>
+
+    <!-- Outside the profile form: it has a form of its own -->
+    <PasswordResetModal
+      v-if="showPasswordByEmail"
+      :account-email="user?.email"
+      @reset="handlePasswordSet"
+      @close="showPasswordByEmail = false"
+    />
 
     <!-- Notifications: saved on toggle, so deliberately outside the profile form -->
     <div class="settings-card notifications-card">
@@ -524,6 +545,31 @@ const handleProfilePicClick = () => {
   font-size: 13.5px;
   color: var(--muted);
   margin: -16px 0 20px;
+}
+
+.password-by-email {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.link-button {
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.link-button:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
 }
 
 /* Notifications card */

@@ -269,6 +269,7 @@ const handleFinish = async () => {
       <StepCreate
         v-if="currentStep === 0"
         :key="(createdAgent ? createdAgent.id : 'new') + refreshKey"
+        :organization-id="orgId"
         :existing-agent="createdAgent"
         :setting-up="settingUp"
         @created="handleCreated"

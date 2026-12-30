@@ -16,10 +16,12 @@ limitations under the License.
 
 <script setup lang="ts">
 import { ref, computed, defineAsyncComponent, onMounted } from 'vue'
-import { AGENT_TYPE_DEFAULTS } from '@/utils/agentDefaults'
+import { AGENT_NAME_MAX, AGENT_TYPE_DEFAULTS, suggestedAgentName } from '@/utils/agentDefaults'
 import { ensureAiConfig } from '@/utils/aiConfig'
 import { agentService } from '@/services/agent'
 import { leadCaptureService } from '@/services/leadCapture'
+import { organizationService } from '@/services/organization'
+import CollapsibleSection from '@/components/common/CollapsibleSection.vue'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
 import { subscriptionStorage } from '@/utils/storage'
 import { useUpgradePlan } from '@/composables/useUpgradePlan'
@@ -43,6 +45,7 @@ const presetAvatars = Object.keys(avatarModules).sort().map((k) => avatarModules
 // When set, Create edits this agent (returning to the step) instead of
 // creating a new one — avoids duplicate agents / plan-limit errors.
 const props = defineProps<{
+  organizationId: string
   existingAgent?: Agent | null
   /** The agent is made; the wizard is finishing its setup before moving on. */
   settingUp?: boolean
@@ -75,6 +78,22 @@ const instructions = ref<string>(existingInstructions || TYPE_DEFAULTS[selectedT
 const isSubmitting = ref(false)
 const isGenerating = ref(false)
 const error = ref('')
+const nameInput = ref<HTMLInputElement | null>(null)
+
+// A name to start from, so a new agent needs no typing at all. Never over
+// what they typed while it loaded.
+const suggestName = async () => {
+  if (props.existingAgent || !props.organizationId) return
+  try {
+    const suggestion = suggestedAgentName((await organizationService.getOrganization(props.organizationId)).name)
+    if (!suggestion || agentName.value) return
+    agentName.value = suggestion
+    error.value = ''
+  } catch (err) {
+    console.error('Failed to suggest an agent name:', err)
+  }
+}
+onMounted(suggestName)
 
 // Lead capture is a paid feature — hide/disable it where the enterprise module
 // is present and the plan doesn't include it (mirrors the Lead Capture tab gate).
@@ -259,6 +278,7 @@ const handleContinue = async () => {
   if (props.settingUp) return // Enter in a field, while the buttons are disabled
   if (!agentName.value.trim()) {
     error.value = 'Please give your agent a name.'
+    nameInput.value?.focus()
     return
   }
   error.value = ''
@@ -299,7 +319,7 @@ const onAiConfigured = async () => {
     <template v-else>
       <header class="step-head">
         <h2 class="step-title">Create your agent</h2>
-        <p class="step-sub">Give it a name and a personality. You can refine everything later.</p>
+        <p class="step-sub">Give it a name. You can change everything later.</p>
       </header>
 
       <!-- Only before the agent exists: it sets the whole thing up from scratch -->
@@ -309,10 +329,12 @@ const onAiConfigured = async () => {
         <label class="field-label" for="onb-agent-name">Agent name</label>
         <input
           id="onb-agent-name"
+          ref="nameInput"
           v-model="agentName"
           class="text-input"
           type="text"
           placeholder="e.g. Customer Support Agent"
+          :maxlength="AGENT_NAME_MAX"
           :disabled="isSubmitting"
           @keydown.enter.prevent="handleContinue"
         />
@@ -335,110 +357,114 @@ const onAiConfigured = async () => {
         </div>
       </div>
 
-      <div class="field">
-        <label class="field-label">Profile picture</label>
-        <div class="avatar-grid">
-          <button
-            v-for="(url, i) in presetAvatars"
-            :key="i"
-            type="button"
-            class="avatar-thumb"
-            :class="{ selected: selectedAvatar === url }"
-            :disabled="isSubmitting"
-            @click="selectPreset(url)"
-            :aria-label="`Avatar ${i + 1}`"
-          >
-            <img :src="url" alt="" />
-          </button>
-          <button
-            type="button"
-            class="avatar-thumb upload"
-            :class="{ selected: !!customAvatarPreview }"
-            :disabled="isSubmitting"
-            @click="triggerAvatarUpload"
-            title="Upload your own"
-            aria-label="Upload your own picture"
-          >
-            <img v-if="customAvatarPreview" :src="customAvatarPreview" alt="" />
-            <span v-else class="upload-plus">+</span>
-          </button>
-          <input ref="avatarFileInput" type="file" accept="image/*" hidden @change="onAvatarFile" />
-        </div>
-      </div>
-
-      <div class="field">
-        <div class="field-label-row">
-          <label class="field-label" for="onb-instructions">Personality &amp; instructions</label>
-          <button
-            type="button"
-            class="ai-generate-btn"
-            :disabled="isSubmitting || isGenerating"
-            @click="generateWithAI"
-          >
-            <span class="ai-icon">✨</span>
-            {{ isGenerating ? 'Generating…' : 'Generate with AI' }}
-          </button>
-        </div>
-        <textarea
-          id="onb-instructions"
-          v-model="instructions"
-          class="text-input textarea"
-          rows="3"
-          placeholder="Be concise and friendly. Escalate billing questions to a human."
-          :disabled="isSubmitting"
-        ></textarea>
-      </div>
-
-      <div class="field lead-field">
-        <div class="lead-enable-row">
-          <div>
-            <label class="field-label">Lead capture <span v-if="leadCaptureLocked && leadCapturePlan" class="lead-pro">{{ leadCapturePlan }}</span></label>
-            <p class="lead-sub">
-              <template v-if="leadCaptureLocked">Capture and qualify leads in conversation. {{ leadCaptureUpgradeText }} to turn it on.</template>
-              <template v-else>The agent collects contact details in conversation — helps first, then asks at the natural moment.</template>
-            </p>
+      <!-- Everything here has a default. Open when they come back to change something. -->
+      <CollapsibleSection label="More options" hint="Picture, instructions and lead capture" :start-open="!!existingAgent">
+        <div class="optional-fields">
+          <div class="field">
+            <label class="field-label">Profile picture</label>
+            <div class="avatar-grid">
+              <button
+                v-for="(url, i) in presetAvatars"
+                :key="i"
+                type="button"
+                class="avatar-thumb"
+                :class="{ selected: selectedAvatar === url }"
+                :disabled="isSubmitting"
+                @click="selectPreset(url)"
+                :aria-label="`Avatar ${i + 1}`"
+              >
+                <img :src="url" alt="" />
+              </button>
+              <button
+                type="button"
+                class="avatar-thumb upload"
+                :class="{ selected: !!customAvatarPreview }"
+                :disabled="isSubmitting"
+                @click="triggerAvatarUpload"
+                title="Upload your own"
+                aria-label="Upload your own picture"
+              >
+                <img v-if="customAvatarPreview" :src="customAvatarPreview" alt="" />
+                <span v-else class="upload-plus">+</span>
+              </button>
+              <input ref="avatarFileInput" type="file" accept="image/*" hidden @change="onAvatarFile" />
+            </div>
           </div>
-          <button
-            type="button"
-            class="lead-switch"
-            :class="{ on: leadEnabled }"
-            :disabled="isSubmitting || leadCaptureLocked"
-            :aria-pressed="leadEnabled"
-            @click="leadEnabled = !leadEnabled"
-          >
-            <span class="lead-knob"></span>
-          </button>
-        </div>
-        <div v-if="leadEnabled && !leadCaptureLocked" class="lead-details">
-          <div class="lead-details-label">Details to collect</div>
-          <div class="lead-chips">
-            <button
-              v-for="f in LEAD_FIELDS"
-              :key="f.key"
-              type="button"
-              class="lead-chip"
-              :class="{ on: leadFields[f.key] }"
+
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="onb-instructions">Personality &amp; instructions</label>
+              <button
+                type="button"
+                class="ai-generate-btn"
+                :disabled="isSubmitting || isGenerating"
+                @click="generateWithAI"
+              >
+                <span class="ai-icon">✨</span>
+                {{ isGenerating ? 'Generating…' : 'Generate with AI' }}
+              </button>
+            </div>
+            <textarea
+              id="onb-instructions"
+              v-model="instructions"
+              class="text-input textarea"
+              rows="3"
+              placeholder="Be concise and friendly. Escalate billing questions to a human."
               :disabled="isSubmitting"
-              @click="leadFields[f.key] = !leadFields[f.key]"
-            >
-              <span class="lead-check">{{ leadFields[f.key] ? '✔' : '' }}</span>{{ f.label }}
-              <span v-if="f.key === 'email'" class="lead-req">required</span>
-            </button>
+            ></textarea>
+          </div>
+
+          <div class="field lead-field">
+            <div class="lead-enable-row">
+              <div>
+                <label class="field-label">Lead capture <span v-if="leadCaptureLocked && leadCapturePlan" class="lead-pro">{{ leadCapturePlan }}</span></label>
+                <p class="lead-sub">
+                  <template v-if="leadCaptureLocked">Capture and qualify leads in conversation. {{ leadCaptureUpgradeText }} to turn it on.</template>
+                  <template v-else>The agent collects contact details in conversation — helps first, then asks at the natural moment.</template>
+                </p>
+              </div>
+              <button
+                type="button"
+                class="lead-switch"
+                :class="{ on: leadEnabled }"
+                :disabled="isSubmitting || leadCaptureLocked"
+                :aria-pressed="leadEnabled"
+                @click="leadEnabled = !leadEnabled"
+              >
+                <span class="lead-knob"></span>
+              </button>
+            </div>
+            <div v-if="leadEnabled && !leadCaptureLocked" class="lead-details">
+              <div class="lead-details-label">Details to collect</div>
+              <div class="lead-chips">
+                <button
+                  v-for="f in LEAD_FIELDS"
+                  :key="f.key"
+                  type="button"
+                  class="lead-chip"
+                  :class="{ on: leadFields[f.key] }"
+                  :disabled="isSubmitting"
+                  @click="leadFields[f.key] = !leadFields[f.key]"
+                >
+                  <span class="lead-check">{{ leadFields[f.key] ? '✔' : '' }}</span>{{ f.label }}
+                  <span v-if="f.key === 'email'" class="lead-req">required</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ai-note">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8" /></svg>
+            <span>
+              Powered by ChatterMate AI — ready instantly. Want your own model? Set it later in
+              <strong>AI Configuration → Advanced</strong>.
+            </span>
           </div>
         </div>
-      </div>
-
-      <div class="ai-note">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8" /></svg>
-        <span>
-          Powered by ChatterMate AI — ready instantly. Want your own model? Set it later in
-          <strong>AI Configuration → Advanced</strong>.
-        </span>
-      </div>
-
-      <p v-if="error" class="step-error" role="alert">{{ error }}</p>
+      </CollapsibleSection>
 
       <div class="step-actions">
+        <p v-if="error" class="step-error" role="alert">{{ error }}</p>
         <button type="button" class="btn-text" :disabled="isSubmitting || settingUp" @click="emit('skip')">Skip for now</button>
         <button type="button" class="btn-accent" :disabled="isSubmitting || settingUp" @click="handleContinue">
           {{ isSubmitting || settingUp ? 'Creating…' : 'Continue' }}
@@ -658,11 +684,35 @@ const onAiConfigured = async () => {
   color: var(--error-color);
 }
 
-.step-actions {
+.optional-fields {
   display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* Continue stays on screen however long the form gets */
+.step-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   justify-content: space-between;
   align-items: center;
-  margin-top: 4px;
+  padding: 12px 0;
+  background: var(--surface);
+}
+
+.step-actions .step-error {
+  flex-basis: 100%;
+}
+
+@media (max-width: 768px) {
+  .step-actions {
+    /* Above the bottom nav */
+    bottom: calc(var(--bottom-nav-height) + var(--safe-bottom));
+  }
 }
 
 .btn-text {

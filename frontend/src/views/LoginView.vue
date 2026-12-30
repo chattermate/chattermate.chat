@@ -21,12 +21,12 @@ import { authService } from '@/services/auth'
 import { resolveLandingRoute } from '@/router/landing'
 import { isInternalPath } from '@/utils/validators'
 import { useEnterpriseFeatures } from '@/composables/useEnterpriseFeatures'
-import { useForgotPassword } from '@/composables/useForgotPassword'
 import { useSsoSignIn } from '@/composables/useSsoSignIn'
 import { useCompanySignIn } from '@/composables/useCompanySignIn'
 import { useLoginSignupOffer } from '@/composables/useLoginSignupOffer'
 import { SSO_NO_ACCOUNT_SIGNUP_MESSAGE } from '@/services/sso'
 import InstallPrompt from '@/components/pwa/InstallPrompt.vue'
+import PasswordResetModal from '@/components/auth/PasswordResetModal.vue'
 import SsoButtons from '@/components/auth/SsoButtons.vue'
 import BrandMark from '@/components/common/BrandMark.vue'
 import { apiPath } from '@/config/api'
@@ -94,31 +94,8 @@ const openPasswordForm = async () => {
 // SSO has its own progress states so the password button never says "Signing in…" for it.
 const busy = computed(() => isLoading.value || ssoRedirecting.value !== '' || ssoCompleting.value)
 
-// Forgot password composable - only initialize if enterprise module is available
+// Resetting by emailed code needs the hosted edition
 const showForgotPasswordModal = ref(false)
-const forgotPassword = hasEnterpriseModule ? useForgotPassword() : null
-
-// Destructure with fallbacks for when enterprise module is not available
-const isForgotPasswordLoading = forgotPassword?.isLoading ?? ref(false)
-const forgotPasswordError = forgotPassword?.error ?? ref('')
-const forgotPasswordSuccess = forgotPassword?.success ?? ref('')
-const forgotPasswordStep = forgotPassword?.currentStep ?? ref(1)
-const forgotPasswordEmail = forgotPassword?.email ?? ref('')
-const forgotPasswordOtp = forgotPassword?.otp ?? ref('')
-const newPassword = forgotPassword?.newPassword ?? ref('')
-const confirmPassword = forgotPassword?.confirmPassword ?? ref('')
-const passwordValidation = forgotPassword?.passwordValidation ?? ref({
-    score: 0,
-    hasMinLength: false,
-    hasUpperCase: false,
-    hasLowerCase: false,
-    hasNumber: false,
-    hasSpecialChar: false
-})
-const requestPasswordReset = forgotPassword?.requestPasswordReset ?? (() => Promise.resolve(false))
-const verifyAndResetPassword = forgotPassword?.verifyAndResetPassword ?? (() => Promise.resolve(false))
-const resetForgotPasswordForm = forgotPassword?.resetForm ?? (() => {})
-const goBackToEmailStep = forgotPassword?.goBackToEmailStep ?? (() => {})
 
 // One ordered candidate list, shared with '/', the catch-all and the 403 page.
 // It used to end at '/403', which is not somewhere to land — and the route was
@@ -287,33 +264,9 @@ const navigateToSignup = () => {
     }
 }
 
-const openForgotPasswordModal = () => {
-    resetForgotPasswordForm()
-    showForgotPasswordModal.value = true
-}
-
-const closeForgotPasswordModal = () => {
-    showForgotPasswordModal.value = false
-    resetForgotPasswordForm()
-}
-
-const handleRequestPasswordReset = async () => {
-    await requestPasswordReset()
-    // Keep modal open to proceed to step 2
-}
-
-const handleVerifyAndResetPassword = async () => {
-    const success = await verifyAndResetPassword()
-    if (success) {
-        // Closing clears the reset form, so keep its address for the sign-in form
-        const resetEmail = forgotPasswordEmail.value
-        // Leave the success message up a moment, unless they closed it already
-        setTimeout(() => {
-            if (showForgotPasswordModal.value) closeForgotPasswordModal()
-            // Pre-fill, never overwrite what they have typed since
-            if (!email.value) email.value = resetEmail
-        }, 2000)
-    }
+// Pre-fill, never overwrite what they have typed
+const handlePasswordReset = (resetEmail: string) => {
+    if (!email.value) email.value = resetEmail
 }
 </script>
 
@@ -400,7 +353,7 @@ const handleVerifyAndResetPassword = async () => {
                             <div v-else class="field">
                                 <div class="field-row">
                                     <label for="password">Password</label>
-                                    <a v-if="hasEnterpriseModule" href="#" @click.prevent="openForgotPasswordModal" class="forgot-link">Forgot password?</a>
+                                    <a v-if="hasEnterpriseModule" href="#" @click.prevent="showForgotPasswordModal = true" class="forgot-link">Forgot password?</a>
                                 </div>
                                 <input id="password" v-model="password" type="password" required placeholder="••••••••" autocomplete="current-password" />
                             </div>
@@ -464,135 +417,11 @@ const handleVerifyAndResetPassword = async () => {
             </div>
         </div>
 
-        <!-- Forgot Password Modal - only show if enterprise module is available -->
-        <div v-if="hasEnterpriseModule && showForgotPasswordModal" class="modal-overlay">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h2>{{ forgotPasswordStep === 1 ? 'Reset Password' : 'Verify & Reset' }}</h2>
-                    <button class="close-btn" @click="closeForgotPasswordModal" aria-label="Close">×</button>
-                </div>
-
-                <div class="modal-body">
-                    <!-- Step 1: Request OTP -->
-                    <div v-if="forgotPasswordStep === 1" class="forgot-password-step">
-                        <p class="step-description">Enter your email address and we'll send you a verification code to reset your password.</p>
-                        
-                        <div class="form-group">
-                            <label for="forgot-email">Email Address</label>
-                            <div class="input-wrapper">
-                                <input 
-                                    id="forgot-email" 
-                                    v-model="forgotPasswordEmail" 
-                                    type="email" 
-                                    required 
-                                    placeholder="Enter your email"
-                                    :disabled="isForgotPasswordLoading"
-                                />
-                            </div>
-                        </div>
-
-                        <div v-if="forgotPasswordError" class="error-message" role="alert">
-                            {{ forgotPasswordError }}
-                        </div>
-
-                        <div v-if="forgotPasswordSuccess" class="success-message" role="status">
-                            {{ forgotPasswordSuccess }}
-                        </div>
-
-                        <button 
-                            class="modal-submit-btn" 
-                            @click="handleRequestPasswordReset"
-                            :disabled="isForgotPasswordLoading || !forgotPasswordEmail"
-                        >
-                            {{ isForgotPasswordLoading ? 'Sending...' : 'Send Verification Code' }}
-                        </button>
-                    </div>
-
-                    <!-- Step 2: Verify OTP and Reset Password -->
-                    <div v-if="forgotPasswordStep === 2" class="forgot-password-step">
-                        <p class="step-description">Enter the verification code sent to your email and your new password.</p>
-                        
-                        <div class="form-group">
-                            <label for="forgot-otp">Verification Code</label>
-                            <div class="input-wrapper">
-                                <input 
-                                    id="forgot-otp" 
-                                    v-model="forgotPasswordOtp" 
-                                    type="text" 
-                                    required 
-                                    placeholder="Enter 6-digit code"
-                                    maxlength="6"
-                                    :disabled="isForgotPasswordLoading"
-                                />
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="new-password">New Password</label>
-                            <div class="input-wrapper">
-                                <input 
-                                    id="new-password" 
-                                    v-model="newPassword" 
-                                    type="password" 
-                                    required 
-                                    placeholder="Enter new password"
-                                    :disabled="isForgotPasswordLoading"
-                                />
-                            </div>
-                            <div class="password-requirements">
-                                <p class="requirements-title">Password must include:</p>
-                                <ul>
-                                    <li :class="{ valid: passwordValidation.hasMinLength }">At least 8 characters</li>
-                                    <li :class="{ valid: passwordValidation.hasUpperCase }">Contains an uppercase letter</li>
-                                    <li :class="{ valid: passwordValidation.hasLowerCase }">Contains a lowercase letter</li>
-                                    <li :class="{ valid: passwordValidation.hasNumber }">Contains a number</li>
-                                    <li :class="{ valid: passwordValidation.hasSpecialChar }">Contains a special character (!@#$%^&*)</li>
-                                </ul>
-                            </div>
-                        </div>
-
-                        <div class="form-group">
-                            <label for="confirm-password">Confirm Password</label>
-                            <div class="input-wrapper">
-                                <input 
-                                    id="confirm-password" 
-                                    v-model="confirmPassword" 
-                                    type="password" 
-                                    required 
-                                    placeholder="Confirm new password"
-                                    :disabled="isForgotPasswordLoading"
-                                />
-                            </div>
-                        </div>
-
-                        <div v-if="forgotPasswordError" class="error-message" role="alert">
-                            {{ forgotPasswordError }}
-                        </div>
-
-                        <div v-if="forgotPasswordSuccess" class="success-message" role="status">
-                            {{ forgotPasswordSuccess }}
-                        </div>
-
-                        <div class="modal-actions">
-                            <button 
-                                class="modal-back-btn" 
-                                @click="goBackToEmailStep"
-                                :disabled="isForgotPasswordLoading"
-                            >
-                                Back
-                            </button>
-                            <button 
-                                class="modal-submit-btn" 
-                                @click="handleVerifyAndResetPassword"
-                                :disabled="isForgotPasswordLoading || !forgotPasswordOtp || !newPassword || !confirmPassword"
-                            >
-                                {{ isForgotPasswordLoading ? 'Resetting...' : 'Reset Password' }}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <PasswordResetModal
+            v-if="showForgotPasswordModal"
+            @reset="handlePasswordReset"
+            @close="showForgotPasswordModal = false"
+        />
     </div>
 </template>
 
@@ -1127,210 +956,5 @@ const handleVerifyAndResetPassword = async () => {
     .auth-logo { margin-bottom: var(--space-xl); }
     .auth-head { margin-bottom: var(--space-lg); }
     .auth-title { font-size: var(--text-3xl); }
-}
-
-/* Modal Overlay */
-.modal-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(5,6,9,.7);
-    backdrop-filter: blur(4px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1000;
-    padding: 1rem;
-}
-
-.modal-content {
-    background: var(--surface);
-    border: 1px solid var(--o10);
-    border-radius: 20px;
-    width: 100%;
-    max-width: 500px;
-    max-height: 90vh;
-    overflow-y: auto;
-    box-shadow: 0 20px 50px rgba(0,0,0,.5);
-}
-
-.modal-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 1.5rem;
-    border-bottom: 1px solid var(--o08);
-}
-
-.modal-header h2 {
-    font-family: var(--font-display);
-    font-size: 1.25rem;
-    font-weight: 600;
-    margin: 0;
-    color: var(--text);
-}
-
-.close-btn {
-    background: none;
-    border: 1px solid var(--o12);
-    border-radius: 8px;
-    font-size: 1.5rem;
-    color: var(--muted2);
-    cursor: pointer;
-    width: 32px;
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: 0.18s;
-}
-
-.close-btn:hover {
-    background: var(--o06);
-    color: var(--text);
-}
-
-.modal-body {
-    padding: 1.5rem;
-}
-
-.forgot-password-step {
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-}
-
-.step-description {
-    color: var(--muted);
-    margin: 0;
-    line-height: 1.5;
-    font-size: 14px;
-}
-
-.success-message {
-    color: #0f9d6e;
-    text-align: center;
-    padding: 0.75rem;
-    background: rgba(15,157,110,.1);
-    border-radius: 10px;
-    font-size: 0.875rem;
-    margin: 0;
-}
-
-/* Password requirements styling matching signup */
-.password-requirements {
-    margin-top: 0.5rem;
-}
-
-.password-requirements .requirements-title {
-    margin: 0 0 0.25rem 0;
-    font-size: 0.75rem;
-    color: var(--muted2);
-}
-
-.password-requirements ul {
-    margin: 0;
-    padding-left: 1rem;
-}
-
-.password-requirements li {
-    font-size: 0.8125rem;
-    color: var(--muted);
-    margin: 0.125rem 0;
-}
-
-.password-requirements li.valid {
-    color: var(--success-color, #10b981);
-}
-
-/* Modal uses the same dark form-field style as the auth form */
-.form-group { margin-bottom: 0; }
-
-.form-group label {
-    display: block;
-    margin-bottom: 9px;
-    font-size: 13.5px;
-    font-weight: 500;
-    color: var(--text3);
-}
-
-.input-wrapper input {
-    width: 100%;
-    padding: 13px 15px;
-    background: var(--o04);
-    border: 1px solid var(--o12);
-    border-radius: 12px;
-    color: var(--text);
-    font-family: var(--font-sans);
-    font-size: 14px;
-    transition: border-color 0.18s, box-shadow 0.18s;
-}
-
-.input-wrapper input::placeholder { color: var(--faint); }
-.input-wrapper input:focus {
-    outline: none;
-    border-color: var(--accent-ink);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-ink) 15%, transparent);
-}
-.input-wrapper input:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.error-message {
-    color: var(--c-coral);
-    background: color-mix(in srgb, var(--c-coral) 10%, transparent);
-    border: 1px solid color-mix(in srgb, var(--c-coral) 20%, transparent);
-    border-radius: 10px;
-    padding: 10px 14px;
-    font-size: 13.5px;
-}
-
-.modal-submit-btn {
-    width: 100%;
-    padding: 13px;
-    background: var(--accent-solid);
-    color: var(--on-accent-solid);
-    border: none;
-    border-radius: 12px;
-    font-family: var(--font-sans);
-    font-weight: 600;
-    font-size: 15px;
-    cursor: pointer;
-    transition: opacity 0.18s;
-}
-
-.modal-submit-btn:hover:not(:disabled) { opacity: 0.88; }
-.modal-submit-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-.modal-actions {
-    display: flex;
-    gap: 1rem;
-    margin-top: 1rem;
-}
-
-.modal-back-btn {
-    flex: 1;
-    padding: 13px;
-    background: var(--o06);
-    color: var(--text3);
-    border: 1px solid var(--o12);
-    border-radius: 12px;
-    font-family: var(--font-sans);
-    font-weight: 600;
-    font-size: 15px;
-    cursor: pointer;
-    transition: 0.18s;
-}
-
-.modal-back-btn:hover:not(:disabled) {
-    background: var(--o10);
-    color: var(--text);
-}
-
-.modal-back-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-@media (max-width: 640px) {
-    .modal-content { max-width: 100%; margin: 1rem; }
-    .modal-header, .modal-body { padding: 1rem; }
 }
 </style>
