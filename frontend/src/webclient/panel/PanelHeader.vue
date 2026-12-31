@@ -95,7 +95,7 @@ const { onPointerDown } = useSwipeToClose(swipe)
             <h3 class="cm-header__name">
                 <span class="cm-header__title">{{ title }}</span>
                 <span v-if="testWorkspace" class="cm-test-pill" :title="PANEL_COPY.testWorkspace">
-                    TEST<span class="cm-visually-hidden">: {{ PANEL_COPY.testWorkspace }}</span>
+                    SANDBOX<span class="cm-visually-hidden">: {{ PANEL_COPY.testWorkspace }}</span>
                 </span>
             </h3>
             <p class="cm-status" :class="{ 'is-away': !presence.online }">
@@ -200,7 +200,7 @@ const { onPointerDown } = useSwipeToClose(swipe)
 .cm-header__faces { display: flex; align-items: center; gap: 4px; }
 .cm-header__info { display: flex; flex-direction: column; gap: 2px; flex-grow: 1; min-width: 0; }
 .cm-header__name { margin: 0; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-/* A long name gives way, never the TEST pill beside it */
+/* A long name gives way, never the SANDBOX pill beside it */
 .cm-header__title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cm-status { margin: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
 .cm-status__text { overflow: hidden; text-overflow: ellipsis; }

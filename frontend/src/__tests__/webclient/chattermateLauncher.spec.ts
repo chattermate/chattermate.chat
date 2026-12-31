@@ -185,15 +185,15 @@ describe('launcher customization', () => {
     })
   })
 
-  describe('test workspace', () => {
+  describe('sandbox', () => {
     const tagged = () => button().classList.contains('cm-test-workspace')
 
-    it('a test workspace\'s launcher says TEST, hidden from screen readers', async () => {
+    it('a sandbox\'s launcher says SANDBOX, hidden from screen readers', async () => {
       await up()
       customize(undefined, undefined, { test_workspace: true })
       expect(tagged()).toBe(true)
       const tag = button().querySelector('.cm-test-tag') as HTMLElement
-      expect(tag.textContent).toBe('TEST')
+      expect(tag.textContent).toBe('SANDBOX')
       expect(tag.getAttribute('aria-hidden')).toBe('true')
     })
 

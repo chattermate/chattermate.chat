@@ -107,7 +107,7 @@ const moduleImports = {
   promoHeaderPill: '/src/modules/enterprise/components/promo/PromoHeaderPill.vue',
   // The live/test workspace switch in the header, and the strip on every page
   // inside a test workspace (nothing in open source)
-  testWorkspaceSwitcher: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceSwitcher.vue',
+  testWorkspaceToggle: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceToggle.vue',
   testWorkspaceStrip: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceStrip.vue',
   // Back to the live workspace when a test workspace's session ends (none in open source)
   testWorkspaceExit: '/src/modules/enterprise/utils/testWorkspaceExit.ts',

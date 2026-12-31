@@ -31,7 +31,7 @@ const { domains, draft, loaded, loading, saving, error, add, remove } = useWidge
   <div class="allowed-domains">
     <h4 class="allowed-domains-title">Allowed domains</h4>
     <p v-if="testWorkspace" class="allowed-domains-description">
-      In a test workspace the widget always runs on localhost, 127.0.0.1, *.localhost and *.test. Add your staging domains here.
+      In a sandbox the widget always runs on localhost, 127.0.0.1, *.localhost and *.test. Add your staging domains here.
     </p>
     <p v-else class="allowed-domains-description">
       Leave this empty to show the widget on any site, including localhost. Add domains to show it only there.

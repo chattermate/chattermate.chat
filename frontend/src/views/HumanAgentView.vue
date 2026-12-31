@@ -74,7 +74,7 @@ const onInvite = async () => {
       </header>
 
       <p v-if="teamFromLive" class="team-from-live" role="note">
-        Manage the test workspace's team from your live workspace.
+        Manage the sandbox's team from your live workspace.
       </p>
 
       <!-- Pill tabs -->

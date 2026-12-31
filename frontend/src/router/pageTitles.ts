@@ -66,7 +66,7 @@ export function routePageTitle(route: Pick<RouteLocationNormalizedLoaded, 'match
 }
 
 /** Starts every tab title inside a test workspace, so its tabs never pass for live ones. */
-export const TEST_TITLE_TAG = '[Test]'
+export const TEST_TITLE_TAG = '[Sandbox]'
 
 /**
  * The browser tab title: "Analytics · ChatterMate", "(3) Inbox · ChatterMate"

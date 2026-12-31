@@ -104,7 +104,7 @@ import {
     launcherStyle: { ...LAUNCHER_DEFAULTS }, // Size, shape, icon, animation (see launcher-style.ts)
     launcherLogoUrl: null, // Set by the dashboard only; null when the plan doesn't cover it
     launcherLogoFailed: false, // The image wouldn't load (e.g. the site's CSP): use the icon
-    testWorkspace: false, // The widget belongs to a test workspace: the launcher says TEST
+    testWorkspace: false, // The widget belongs to a test workspace: the launcher says SANDBOX
     sidebarWidth: 420, // Panel width in the sidebar display modes
     layout: 'overlay', // 'overlay' | 'push': in sidebar modes, push moves pushTarget aside
     pushTarget: null, // CSS selector of the page content the push layout makes room in
@@ -1524,7 +1524,7 @@ import {
         <span class="cm-search-placeholder"></span>
       </span>
       <span class="cm-badge"></span>
-      <span class="cm-test-tag" aria-hidden="true">TEST</span>
+      <span class="cm-test-tag" aria-hidden="true">SANDBOX</span>
     `
     // Safety net: reveal anyway if nothing else does within a few seconds (e.g. an
     // unexpected error before the fetch's own error handling runs), so the launcher

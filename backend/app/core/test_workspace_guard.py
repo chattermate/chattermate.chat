@@ -22,8 +22,8 @@ from fastapi import Depends, HTTPException, status
 from app.core.auth import get_current_user
 from app.models.user import User
 
-TEAM_FROM_LIVE = "Manage the test workspace's team from your live workspace."
-LIVE_ONLY = "This isn't available in a test workspace. Use your live workspace."
+TEAM_FROM_LIVE = "Manage the sandbox's team from your live workspace."
+LIVE_ONLY = "This isn't available in a sandbox. Use your live workspace."
 
 
 def refuse_in_test_workspace(user: User, message: str = LIVE_ONLY) -> None:

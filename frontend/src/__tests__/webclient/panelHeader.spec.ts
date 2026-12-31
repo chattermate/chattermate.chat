@@ -194,15 +194,15 @@ describe('the agent mark', () => {
         person.unmount()
     })
 
-    describe('in a test workspace', () => {
+    describe('in a sandbox', () => {
         const pill = () => wrapper!.find('.cm-test-pill')
 
-        it('shows a TEST pill beside the name, said in full to screen readers', () => {
+        it('shows a SANDBOX pill beside the name, said in full to screen readers', () => {
             window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
             header()
             expect(pill().exists()).toBe(true)
-            expect(pill().text()).toBe('TEST: Test workspace')
-            expect(pill().attributes('title')).toBe('Test workspace')
+            expect(pill().text()).toBe('SANDBOX: Sandbox')
+            expect(pill().attributes('title')).toBe('Sandbox')
         })
 
         it('keeps the pill out of the part a long name cuts short', () => {

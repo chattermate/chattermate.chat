@@ -1024,12 +1024,12 @@ export class ChatWidget {
     return this.frame.locator('.header-info h3')
   }
 
-  /** The header's TEST pill, on a test workspace's widget. */
+  /** The header's SANDBOX pill, on a sandbox's widget. */
   get testWorkspacePill(): Locator {
-    return this.agentName.getByTitle('Test workspace')
+    return this.agentName.getByTitle('Sandbox')
   }
 
-  /** The launcher's TEST tag, on a test workspace's widget. */
+  /** The launcher's SANDBOX tag, on a sandbox's widget. */
   get launcherTestTag(): Locator {
     // Hidden from screen readers (the header says it in full), so it has no role or name
     return this.launcher.locator('.cm-test-tag')
