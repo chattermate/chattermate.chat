@@ -15,7 +15,8 @@ limitations under the License.
 */
 
 import api from './api'
-import { apiErrorMessage } from '@/utils/apiError'
+import { apiErrorWithStatus } from '@/utils/apiError'
+import { isPermanentRefusal } from '@/utils/apiRefusal'
 import type {
   DbConnector,
   DbConnectorPayload,
@@ -35,9 +36,8 @@ import type {
   TicketUpdatePayload,
 } from '@/types/ticket'
 
-function errorMessage(error: any, fallback: string): Error {
-  return new Error(apiErrorMessage(error, fallback))
-}
+// Keeps the status, so a poll can stop on a refusal (e.g. a plan without tickets)
+const errorMessage = apiErrorWithStatus
 
 export const ticketService = {
   async listTickets(params: {
@@ -210,8 +210,10 @@ export const ticketService = {
     try {
       const response = await api.get<Ticket[]>(`/tickets/in-session/${sessionId}`)
       return response.data
-    } catch {
-      // 403 (plan gate) or transient errors — the inbox cards just hide.
+    } catch (error: any) {
+      // A refusal (plan without tickets) is the caller's to stop asking on;
+      // a passing failure just hides the inbox cards.
+      if (isPermanentRefusal(error)) throw errorMessage(error, 'Tickets are not available')
       return []
     }
   },

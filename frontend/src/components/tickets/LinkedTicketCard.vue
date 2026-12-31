@@ -23,31 +23,56 @@ import TicketStatusBadge from './TicketStatusBadge.vue'
 import TicketAiStateChip from './TicketAiStateChip.vue'
 import type { Ticket } from '@/types/ticket'
 
+// Gentle refresh keeps the card honest if the ticket was just created by the
+// chat AI mid-conversation.
+const LINKED_TICKETS_POLL_MS = 20_000
+
 const props = defineProps<{ sessionId: string }>()
 const router = useRouter()
 // A chat can have raised more than one: newest first
 const tickets = ref<Ticket[]>([])
 
+let timer: ReturnType<typeof setInterval> | null = null
+let isOpen = false
+
+const stopPolling = () => {
+  if (timer) clearInterval(timer)
+  timer = null
+}
+
+const startPolling = () => {
+  if (isOpen && !timer) timer = setInterval(load, LINKED_TICKETS_POLL_MS)
+}
+
 async function load() {
   const sessionId = props.sessionId
-  const found = sessionId ? await ticketService.getTicketsInSession(sessionId) : []
-  // The person may have opened another chat meanwhile
-  if (sessionId === props.sessionId) tickets.value = found
+  let found: Ticket[] = []
+  let refused = false
+  try {
+    found = sessionId ? await ticketService.getTicketsInSession(sessionId) : []
+  } catch {
+    // Refused (a plan without tickets): asking every few seconds would only be
+    // refused again. Opening another chat asks once more.
+    refused = true
+  }
+  // The person may have opened another chat meanwhile: its answer decides
+  if (sessionId !== props.sessionId) return
+  tickets.value = found
+  if (refused) stopPolling()
+  else startPolling()
 }
 
 useTicketSocket((event) => {
   if (tickets.value.some((ticket) => ticket.id === event.ticket_id)) load()
 })
 
-// Gentle refresh keeps the card honest if the ticket was just created by the
-// chat AI mid-conversation.
-let timer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
+  isOpen = true
   load()
-  timer = setInterval(load, 20000)
 })
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
+  isOpen = false
+  stopPolling()
 })
 watch(() => props.sessionId, load)
 </script>

@@ -268,8 +268,9 @@ const canUseTemplates = computed(() => props.chat.channel === 'whatsapp' && !!pr
 
 async function refreshLinkedTicket() {
   if (!canUseNativeTickets || !props.chat.session_id) return
-  const [newest] = await ticketService.getTicketsInSession(props.chat.session_id)
-  linkedTicketId.value = newest?.id || null
+  // A plan without tickets refuses: no ticket to show then
+  const linked = await ticketService.getTicketsInSession(props.chat.session_id).catch(() => [])
+  linkedTicketId.value = linked[0]?.id || null
 }
 
 const moreActions = computed<ActionMenuItem[]>(() => {

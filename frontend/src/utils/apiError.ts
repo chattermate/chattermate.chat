@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+import { httpStatus, type ErrorWithStatus } from './apiRefusal'
+
 /** One validation problem in FastAPI's 422 body. */
 interface ValidationDetail {
   msg?: string
@@ -39,4 +41,12 @@ export function apiErrorMessage(error: any, fallback: string): string {
   if (typeof detail?.message === 'string' && detail.message) return detail.message
   if (typeof data?.message === 'string' && data.message) return data.message
   return fallback
+}
+
+/**
+ * The failed call as an Error with its sentence, keeping the HTTP status so a
+ * caller can still tell a refusal from a passing failure (isPermanentRefusal).
+ */
+export function apiErrorWithStatus(error: any, fallback: string): ErrorWithStatus {
+  return Object.assign(new Error(apiErrorMessage(error, fallback)), { status: httpStatus(error) })
 }

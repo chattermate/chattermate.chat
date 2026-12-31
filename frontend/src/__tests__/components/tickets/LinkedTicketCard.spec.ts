@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const push = vi.hoisted(() => vi.fn())
@@ -31,6 +31,9 @@ const card = async (sessionId = 's1') => {
   await flushPromises()
   return wrapper
 }
+
+const POLL_MS = 20_000
+const refused = () => Object.assign(new Error('Ticketing is not available on your plan'), { status: 403 })
 
 describe('the tickets of a chat', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -60,5 +63,59 @@ describe('the tickets of a chat', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('TKT-3')
     expect(wrapper.text()).not.toContain('TKT-1')
+  })
+
+  describe('polling', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    it('looks again every so often for a ticket the AI raised', async () => {
+      inSession.mockResolvedValue([])
+      const wrapper = await card()
+      inSession.mockResolvedValue([ticket(5)])
+      await vi.advanceTimersByTimeAsync(POLL_MS)
+      expect(inSession).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('TKT-5')
+      wrapper.unmount()
+    })
+
+    it('stops asking once the plan refuses, and asks once more for the next chat', async () => {
+      inSession.mockRejectedValue(refused())
+      const wrapper = await card('s1')
+      await vi.advanceTimersByTimeAsync(POLL_MS * 5)
+      expect(inSession).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('.linked-ticket-card').exists()).toBe(false)
+
+      inSession.mockResolvedValue([ticket(7)])
+      await wrapper.setProps({ sessionId: 's2' })
+      await flushPromises()
+      expect(wrapper.text()).toContain('TKT-7')
+      await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+      expect(inSession).toHaveBeenCalledTimes(4)
+      wrapper.unmount()
+    })
+
+    it('keeps polling the open chat when a chat left meanwhile is refused', async () => {
+      let late: (reason: unknown) => void = () => undefined
+      inSession.mockReturnValueOnce(new Promise((_resolve, reject) => { late = reject }))
+      const wrapper = await card('s1')
+      inSession.mockResolvedValue([ticket(8)])
+      await wrapper.setProps({ sessionId: 's2' })
+      await flushPromises()
+      late(refused())
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(POLL_MS * 2)
+      expect(inSession).toHaveBeenCalledTimes(4)
+      expect(wrapper.text()).toContain('TKT-8')
+      wrapper.unmount()
+    })
+
+    it('asks nothing after it closes', async () => {
+      inSession.mockResolvedValue([])
+      const wrapper = await card()
+      wrapper.unmount()
+      await vi.advanceTimersByTimeAsync(POLL_MS * 3)
+      expect(inSession).toHaveBeenCalledTimes(1)
+    })
   })
 })

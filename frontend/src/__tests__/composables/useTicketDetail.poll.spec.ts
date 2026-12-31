@@ -20,6 +20,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { useTicketDetail } from '@/composables/useTicketDetail'
 import { ticketService } from '@/services/tickets'
 import type { TicketDetail } from '@/types/ticket'
+import { apiErrorWithStatus } from '@/utils/apiError'
 
 vi.mock('@/composables/useTicketSocket', () => ({ useTicketSocket: vi.fn() }))
 vi.mock('@/services/tickets', () => ({
@@ -28,6 +29,9 @@ vi.mock('@/services/tickets', () => ({
 
 const IDLE_POLL_MS = 15_000
 const detail = { ticket: { id: 't1' }, activities: [], runs: [] } as unknown as TicketDetail
+
+const failure = (status: number) =>
+  apiErrorWithStatus({ response: { status, data: { detail: 'Ticket not found' } } }, 'Failed to load the ticket')
 
 const openTicket = (id = ref('t1')) =>
   ({ id, page: mount(defineComponent({ setup() { useTicketDetail(id); return () => null } })) })
@@ -68,5 +72,37 @@ describe('ticket page polling', () => {
     await flushPromises()
     page.unmount()
     expect(ticketService.getTicket).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([403, 404])('stops polling a ticket the server refuses (%i)', async (status) => {
+    const { page } = openTicket()
+    await flushPromises()
+    vi.mocked(ticketService.getTicket).mockRejectedValue(failure(status))
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 5)
+    expect(ticketService.getTicket).toHaveBeenCalledTimes(2)
+    page.unmount()
+  })
+
+  it('keeps polling through a passing failure', async () => {
+    const { page } = openTicket()
+    await flushPromises()
+    vi.mocked(ticketService.getTicket).mockRejectedValueOnce(failure(500)).mockRejectedValueOnce(new Error('Network Error'))
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 4)
+    expect(ticketService.getTicket).toHaveBeenCalledTimes(5)
+    page.unmount()
+  })
+
+  it('polls again when another ticket opens after a refusal', async () => {
+    vi.mocked(ticketService.getTicket).mockRejectedValueOnce(failure(404))
+    const { id, page } = openTicket()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 3)
+    expect(ticketService.getTicket).toHaveBeenCalledTimes(1)
+
+    id.value = 't2'
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 2)
+    expect(ticketService.getTicket).toHaveBeenCalledTimes(4)
+    page.unmount()
   })
 })
