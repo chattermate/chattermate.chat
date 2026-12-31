@@ -109,6 +109,9 @@ const moduleImports = {
   // inside a test workspace (nothing in open source)
   testWorkspaceToggle: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceToggle.vue',
   testWorkspaceStrip: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceStrip.vue',
+  // Copying an agent between live and the sandbox, from its menu (nothing in open source)
+  agentCopyMenuItem: '/src/modules/enterprise/components/testWorkspace/AgentCopyMenuItem.vue',
+  agentCopyDialog: '/src/modules/enterprise/components/testWorkspace/AgentCopyDialog.vue',
   // Back to the live workspace when a test workspace's session ends (none in open source)
   testWorkspaceExit: '/src/modules/enterprise/utils/testWorkspaceExit.ts',
   workspaceSwitchView: '/src/modules/enterprise/views/WorkspaceSwitchView.vue',
