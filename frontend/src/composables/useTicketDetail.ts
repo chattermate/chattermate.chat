@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { ticketService } from '@/services/tickets'
 import { useTicketSocket } from '@/composables/useTicketSocket'
+import { isPermanentRefusal } from '@/utils/apiRefusal'
 import type {
   InvestigationDetail,
   Ticket,
@@ -50,6 +51,9 @@ export function useTicketDetail(ticketId: Ref<string>) {
     (detail.value?.runs ?? []).some((r) => r.status === 'pending' || r.status === 'running'),
   )
 
+  // Set by the last refresh: a refused ticket is not polled
+  let refused = false
+
   async function refresh(silent = false) {
     if (!ticketId.value) return
     if (!silent) isLoading.value = true
@@ -63,8 +67,11 @@ export function useTicketDetail(ticketId: Ref<string>) {
       detail.value = detailData
       investigation.value = investigationData
       error.value = null
+      refused = false
     } catch (e: any) {
-      if (!silent) error.value = e?.message || 'Failed to load the ticket'
+      // Refused (gone, or a plan without tickets): the poll stops asking
+      refused = isPermanentRefusal(e)
+      if (!silent || refused) error.value = e?.message || 'Failed to load the ticket'
     } finally {
       isLoading.value = false
     }
@@ -232,8 +239,9 @@ export function useTicketDetail(ticketId: Ref<string>) {
   let isOpen = true
   function scheduleNextPoll() {
     // The page may have closed while a request was on its way
-    if (!isOpen) return
+    if (!isOpen || refused || pollTimer) return
     pollTimer = setTimeout(async () => {
+      pollTimer = null
       await refresh(true)
       scheduleNextPoll()
     }, hasActiveRun.value ? ACTIVE_POLL_MS : IDLE_POLL_MS)
@@ -247,7 +255,11 @@ export function useTicketDetail(ticketId: Ref<string>) {
     isOpen = false
     if (pollTimer) clearTimeout(pollTimer)
   })
-  watch(ticketId, () => refresh())
+  // Another ticket may answer where the last one was refused
+  watch(ticketId, async () => {
+    await refresh()
+    scheduleNextPoll()
+  })
 
   return {
     detail,

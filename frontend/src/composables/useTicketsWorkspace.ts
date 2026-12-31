@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ticketService } from '@/services/tickets'
 import { useTicketSocket } from '@/composables/useTicketSocket'
+import { isPermanentRefusal } from '@/utils/apiRefusal'
 import type { Pagination, TicketListFilters, TicketListItem, TicketStats } from '@/types/ticket'
 
 // Server-side filter mapping for the status pills. "breaching" is a virtual
@@ -25,7 +26,7 @@ import type { Pagination, TicketListFilters, TicketListItem, TicketStats } from 
 const OPEN_STATUSES = 'open,triaging,investigating,awaiting_approval,in_progress,reopened,resolved_pending_confirmation'
 const SEARCH_DEBOUNCE_MS = 350
 // Poll fallback so a missed socket frame never strands the list.
-const LIST_REFRESH_MS = 30000
+export const LIST_REFRESH_MS = 30000
 
 const DEFAULT_FILTERS: TicketListFilters = {
   status: 'all',
@@ -103,6 +104,21 @@ export function useTicketsWorkspace() {
     )
   })
 
+  // The poll runs while the page is open and the server answers. A refusal
+  // (the plan has no tickets) stops it: asking again would only be refused.
+  // Any later answer (a filter change, a socket event) starts it again.
+  let refreshTimer: ReturnType<typeof setInterval> | null = null
+  let isOpen = false
+
+  function stopPolling() {
+    if (refreshTimer) clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+
+  function startPolling() {
+    if (isOpen && !refreshTimer) refreshTimer = setInterval(() => refresh(true), LIST_REFRESH_MS)
+  }
+
   async function refresh(silent = false) {
     if (!silent) isLoading.value = true
     try {
@@ -115,8 +131,12 @@ export function useTicketsWorkspace() {
       stats.value = statsResponse
       error.value = null
       planGated.value = false
+      startPolling()
     } catch (e: any) {
-      if (!silent) {
+      const refused = isPermanentRefusal(e)
+      if (refused) stopPolling()
+      // A passing failure on a background refresh keeps the list as it was
+      if (!silent || refused) {
         planGated.value = /plan/i.test(e?.message || '')
         error.value = e?.message || 'Failed to load tickets'
       }
@@ -152,13 +172,14 @@ export function useTicketsWorkspace() {
 
   useTicketSocket(() => refresh(true))
 
-  let refreshTimer: ReturnType<typeof setInterval> | null = null
   onMounted(() => {
+    isOpen = true
+    startPolling()
     refresh()
-    refreshTimer = setInterval(() => refresh(true), LIST_REFRESH_MS)
   })
   onBeforeUnmount(() => {
-    if (refreshTimer) clearInterval(refreshTimer)
+    isOpen = false
+    stopPolling()
     if (searchTimer) clearTimeout(searchTimer)
   })
 

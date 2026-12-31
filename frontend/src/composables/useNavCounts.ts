@@ -15,7 +15,6 @@ limitations under the License.
 */
 
 import { onBeforeUnmount, onMounted } from 'vue'
-import type { AxiosError } from 'axios'
 import { chatService } from '@/services/chat'
 import type { InboxCounts } from '@/types/chat'
 import { ticketService } from '@/services/tickets'
@@ -23,15 +22,10 @@ import { canAccessPath } from '@/router/routePermissions'
 import { isEmbeddedShopify } from '@/utils/shopifyEmbed'
 import emitter from '@/utils/emitter'
 import { createSharedResource } from '@/utils/sharedResource'
+import { isPermanentRefusal } from '@/utils/apiRefusal'
 
 /** How often the badges refresh while the tab is visible. */
 export const NAV_COUNTS_POLL_MS = 60_000
-
-/** Responses that mean "this will never work for you": stop asking. */
-const PERMANENT_REFUSALS = new Set([403, 404])
-
-const isPermanentRefusal = (error: unknown) =>
-  PERMANENT_REFUSALS.has((error as AxiosError)?.response?.status ?? 0)
 
 /**
  * One badge's number, shared by every page. A refusal shows no badge and is
