@@ -93,7 +93,7 @@ const { onPointerDown } = useSwipeToClose(swipe)
         </div>
         <div class="header-info cm-header__info">
             <h3 class="cm-header__name">
-                {{ title }}
+                <span class="cm-header__title">{{ title }}</span>
                 <span v-if="testWorkspace" class="cm-test-pill" :title="PANEL_COPY.testWorkspace">
                     TEST<span class="cm-visually-hidden">: {{ PANEL_COPY.testWorkspace }}</span>
                 </span>
@@ -199,14 +199,16 @@ const { onPointerDown } = useSwipeToClose(swipe)
 }
 .cm-header__faces { display: flex; align-items: center; gap: 4px; }
 .cm-header__info { display: flex; flex-direction: column; gap: 2px; flex-grow: 1; min-width: 0; }
-.cm-header__name { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-header__name { margin: 0; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+/* A long name gives way, never the TEST pill beside it */
+.cm-header__title { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .cm-status { margin: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0; }
 .cm-status__text { overflow: hidden; text-overflow: ellipsis; }
 .cm-status__dot { width: 7px; height: 7px; flex-shrink: 0; box-sizing: border-box; }
 .cm-header__actions { display: flex; align-items: center; gap: 2px; }
 /* A test workspace's widget: always there, in the panel's own colours */
 .cm-test-pill {
-    display: inline-block;
+    flex: none;
     margin-left: 6px;
     padding: 1px 6px;
     border: 1px solid var(--cm-accent-ink);
@@ -216,7 +218,6 @@ const { onPointerDown } = useSwipeToClose(swipe)
     font-weight: 700;
     letter-spacing: .06em;
     line-height: 14px;
-    vertical-align: 2px;
 }
 .cm-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

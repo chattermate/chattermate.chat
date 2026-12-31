@@ -205,6 +205,14 @@ describe('the agent mark', () => {
             expect(pill().attributes('title')).toBe('Test workspace')
         })
 
+        it('keeps the pill out of the part a long name cuts short', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
+            header()
+            const name = wrapper!.get('.cm-header__name')
+            expect(name.find('.cm-header__title .cm-test-pill').exists()).toBe(false)
+            expect(name.find(':scope > .cm-test-pill').exists()).toBe(true)
+        })
+
         it('a live widget has no pill', () => {
             window.__INITIAL_DATA__ = { testWorkspace: false } as typeof window.__INITIAL_DATA__
             header()
