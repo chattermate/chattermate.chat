@@ -46,6 +46,11 @@ export class WidgetAllowedDomainsPage {
     return this.section.getByRole('alert')
   }
 
+  /** Shown instead of the list when it is empty: who may show the widget then. */
+  get emptyNotice(): Locator {
+    return this.section.getByText(/can show this widget\.$/)
+  }
+
   /** Shown instead of the list when it is empty. */
   get anySiteNotice(): Locator {
     return this.section.getByText('Any site can show this widget.')

@@ -17,8 +17,12 @@ limitations under the License.
 <script setup lang="ts">
 import { toRef } from 'vue'
 import { useWidgetAllowedDomains } from '@/composables/useWidgetAllowedDomains'
+import { userService } from '@/services/user'
 
 const props = defineProps<{ widgetId: string | undefined }>()
+
+// A test workspace's widget always runs on local hosts, and only there when the list is empty
+const testWorkspace = !!userService.getCurrentUser()?.is_linked_member
 
 const { domains, draft, loaded, loading, saving, error, add, remove } = useWidgetAllowedDomains(toRef(props, 'widgetId'))
 </script>
@@ -26,7 +30,10 @@ const { domains, draft, loaded, loading, saving, error, add, remove } = useWidge
 <template>
   <div class="allowed-domains">
     <h4 class="allowed-domains-title">Allowed domains</h4>
-    <p class="allowed-domains-description">
+    <p v-if="testWorkspace" class="allowed-domains-description">
+      In a test workspace the widget always runs on localhost, 127.0.0.1, *.localhost and *.test. Add your staging domains here.
+    </p>
+    <p v-else class="allowed-domains-description">
       Leave this empty to show the widget on any site, including localhost. Add domains to show it only there.
     </p>
 
@@ -63,7 +70,9 @@ const { domains, draft, loaded, loading, saving, error, add, remove } = useWidge
         </button>
       </li>
     </ul>
-    <p v-else-if="loaded" class="allowed-domains-empty">Any site can show this widget.</p>
+    <p v-else-if="loaded" class="allowed-domains-empty">
+      {{ testWorkspace ? 'Only local hosts can show this widget.' : 'Any site can show this widget.' }}
+    </p>
   </div>
 </template>
 

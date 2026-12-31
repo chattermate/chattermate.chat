@@ -27,6 +27,9 @@ vi.mock('@/services/widget', () => ({
   },
 }))
 
+const currentUser = vi.fn()
+vi.mock('@/services/user', () => ({ userService: { getCurrentUser: () => currentUser() } }))
+
 const { default: WidgetAllowedDomains } = await import('@/components/agent/WidgetAllowedDomains.vue')
 
 function render(widgetId: string | null = 'w-1') {
@@ -43,6 +46,17 @@ describe('WidgetAllowedDomains', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getAllowedDomains.mockResolvedValue([])
+    currentUser.mockReturnValue({ is_linked_member: false })
+  })
+
+  it('in a test workspace, says only local hosts show the widget when the list is empty', async () => {
+    currentUser.mockReturnValue({ is_linked_member: true })
+    const wrapper = render()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Only local hosts can show this widget.')
+    expect(wrapper.text()).toContain('always runs on localhost, 127.0.0.1, *.localhost and *.test')
+    expect(wrapper.text()).not.toContain('Any site')
   })
 
   it('says any site can show the widget when the list is empty', async () => {
