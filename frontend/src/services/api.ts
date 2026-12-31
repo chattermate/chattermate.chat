@@ -113,10 +113,12 @@ function isFramed(): boolean {
 /**
  * A test workspace's session that ends (its seat taken away, the workspace
  * deleted) goes back to the live session it came from, when that is still
- * signed in, rather than to the login page.
+ * signed in, rather than to the login page. The module decides: a request
+ * that fails after the way back has begun finds the live user stored already,
+ * and must not sign them out.
  */
 async function leftForLive(): Promise<boolean> {
-  if (!hasEnterpriseModule || !userService.getCurrentUser()?.is_linked_member) return false
+  if (!hasEnterpriseModule) return false
   const exit = await loadModule(moduleImports.testWorkspaceExit)
   return (await exit?.leaveLinkedSession?.().catch(() => false)) ?? false
 }

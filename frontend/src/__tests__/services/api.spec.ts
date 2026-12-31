@@ -212,16 +212,31 @@ describe('api client', () => {
       expect(push).toHaveBeenCalledWith('/login')
     })
 
-    it('a live session never tries to leave', async () => {
+    it('a live session, with nowhere to go back to, signs out', async () => {
       getCurrentUser.mockReturnValue({ id: 'live' })
+      leaveLinkedSession.mockResolvedValue(false)
       const { api, axios } = await loadApi()
       vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
       const { adapter } = adapterQueue([401])
 
       await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
 
-      expect(leaveLinkedSession).not.toHaveBeenCalled()
       expect(push).toHaveBeenCalledWith('/login')
+    })
+
+    // Seen in e2e: requests from before the way back fail their refresh after
+    // it has stored the live user, and used to sign that live user out
+    it('keeps the live user a finished way back stored, for requests that fail after it', async () => {
+      getCurrentUser.mockReturnValue({ id: 'live' })
+      leaveLinkedSession.mockResolvedValue(true)
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+
+      await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(clearCurrentUser).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
     })
   })
 
