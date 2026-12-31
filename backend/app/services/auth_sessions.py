@@ -83,6 +83,10 @@ def issue_tokens(
         db.add(session)
         db.flush()
         sid = session.id
+    elif parent_sid is None:
+        # A refresh keeps the switched-from session's id in the new tokens
+        session = db.get(AuthSession, _as_uuid(sid))
+        parent_sid = session.parent_session_id if session is not None else None
 
     token_data = {"sub": str(user_id), "org": str(org_id), "sid": str(sid)}
     if parent_sid is not None:

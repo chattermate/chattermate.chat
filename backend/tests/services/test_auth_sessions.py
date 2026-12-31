@@ -26,6 +26,7 @@ from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.services.auth_sessions import (
     ACCESS,
+    PARENT_SID,
     REFRESH,
     TEST_SWITCH,
     issue_tokens,
@@ -126,6 +127,20 @@ def test_a_switched_session_records_its_parent(db, user, seat):
     assert str(child.parent_session_id) == verify_token(live)["sid"]
     assert child.auth_method == "test_switch"
     assert live_payload(db, access, ACCESS) is not None
+
+
+def test_a_refreshed_switched_session_still_names_its_parent(db, user, seat):
+    live, _ = issue_tokens(db, user.id, user.organization_id)
+    db.commit()
+    access, _ = _switch(db, live, seat)
+
+    sid = verify_token(access)["sid"]
+    renewed, renewed_refresh = issue_tokens(db, seat.id, seat.organization_id, sid=sid)
+    live_sid = verify_token(live)["sid"]
+    assert verify_token(renewed)[PARENT_SID] == live_sid
+    assert verify_token(renewed_refresh)[PARENT_SID] == live_sid
+    # A live session's own tokens never carry one
+    assert PARENT_SID not in verify_token(issue_tokens(db, user.id, user.organization_id, sid=live_sid)[0])
 
 
 @pytest.mark.parametrize("end", ["session", "user"])
