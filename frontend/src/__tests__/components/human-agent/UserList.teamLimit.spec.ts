@@ -111,3 +111,21 @@ describe('UserList team limit', () => {
     expect(showCreateModal.value).toBe(true)
   })
 })
+
+describe('UserList read only', () => {
+  it("lists a team managed elsewhere with no edit, reset or delete", async () => {
+    onPlan({})
+    users.value = team(2)
+    const mountList = (readOnly: boolean) =>
+      mount(UserList, { props: { readOnly }, global: { stubs: { UserForm: true, ResetPasswordForm: true, Modal: true } } })
+
+    const readOnly = mountList(true)
+    await flushPromises()
+    expect(readOnly.text()).toContain('Member u1')
+    expect(readOnly.find('.row-menu').exists()).toBe(false)
+
+    const managed = mountList(false)
+    await flushPromises()
+    expect(managed.findAll('.row-menu')).toHaveLength(2)
+  })
+})

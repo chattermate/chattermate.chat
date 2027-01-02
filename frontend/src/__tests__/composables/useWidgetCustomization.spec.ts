@@ -78,4 +78,16 @@ describe('useWidgetCustomization', () => {
         expect(panelFrameFor({})).toMatchObject({ ui: 2 })
     })
 
+    it("tells the loader a test workspace's widget is one, so its launcher says TEST", () => {
+        const postMessage = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {})
+        const { applyCustomization } = useWidgetCustomization()
+        window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
+        applyCustomization({} as any)
+        expect((postMessage.mock.calls.at(-1)![0] as any).data.test_workspace).toBe(true)
+
+        delete window.__INITIAL_DATA__
+        applyCustomization({} as any)
+        expect((postMessage.mock.calls.at(-1)![0] as any).data.test_workspace).toBe(false)
+    })
+
 })

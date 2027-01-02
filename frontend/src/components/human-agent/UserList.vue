@@ -34,6 +34,8 @@ import type { TeamKpis, TeamAgentStats } from '@/services/users'
 
 const props = defineProps<{
   searchQuery?: string
+  /** List only: the team is managed elsewhere (a test workspace's, from live) */
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -457,7 +459,7 @@ onMounted(async () => {
           </div>
 
           <!-- MENU -->
-          <Menu as="div" class="row-menu">
+          <Menu v-if="!props.readOnly" as="div" class="row-menu">
             <MenuButton class="menu-btn" title="More">
               <EllipsisVerticalIcon class="h-4 w-4" />
             </MenuButton>

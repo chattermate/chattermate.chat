@@ -4729,7 +4729,8 @@ export interface paths {
         get: operations["get_embed_settings_api_v1_widgets__widget_id__embed_settings_get"];
         /**
          * Update Embed Settings
-         * @description Replace the widget's allowed domains. An empty list allows any site.
+         * @description Replace the widget's allowed domains. An empty list allows any site
+         *     (in a test workspace: only local hosts).
          */
         put: operations["update_embed_settings_api_v1_widgets__widget_id__embed_settings_put"];
         post?: never;
@@ -11002,11 +11003,8 @@ export interface components {
             id: string;
             /** Full Name */
             full_name?: string | null;
-            /**
-             * Email
-             * Format: email
-             */
-            email: string;
+            /** Email */
+            email?: string | null;
             /** Profile Pic */
             profile_pic?: string | null;
             /**
@@ -11653,11 +11651,8 @@ export interface components {
         };
         /** UserResponse */
         UserResponse: {
-            /**
-             * Email
-             * Format: email
-             */
-            email: string;
+            /** Email */
+            email?: string | null;
             /** Full Name */
             full_name: string;
             /** Is Active */
@@ -11682,6 +11677,11 @@ export interface components {
             /** Groups */
             groups?: components["schemas"]["app__models__schemas__user__UserGroupResponse"][] | null;
             role?: components["schemas"]["RoleResponse"] | null;
+            /**
+             * Is Linked Member
+             * @default false
+             */
+            is_linked_member: boolean;
         };
         /** UserStatusUpdate */
         UserStatusUpdate: {

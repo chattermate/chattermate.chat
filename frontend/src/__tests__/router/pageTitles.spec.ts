@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 import { describe, it, expect } from 'vitest'
-import { APP_NAME, documentTitle, pageTitle, routePageTitle } from '@/router/pageTitles'
+import { APP_NAME, documentTitle, pageTitle, routePageTitle, TEST_TITLE_TAG } from '@/router/pageTitles'
 import { formatBadgeCount } from '@/utils/badgeCount'
 import { ICON_VERSION, versionedIcon } from '@/config/appIcons'
 
@@ -40,6 +40,11 @@ describe('page titles', () => {
     expect(documentTitle('Inbox', 0)).toBe(`Inbox · ${APP_NAME}`)
     expect(documentTitle('Inbox', 250)).toBe(`(99+) Inbox · ${APP_NAME}`)
     expect(documentTitle(undefined, 3)).toBe(APP_NAME)
+  })
+
+  it('starts every title with the test tag inside a test workspace', () => {
+    expect(documentTitle('Inbox', 3, true)).toBe(`${TEST_TITLE_TAG} (3) Inbox · ${APP_NAME}`)
+    expect(documentTitle(undefined, null, true)).toBe(`${TEST_TITLE_TAG} ${APP_NAME}`)
   })
 })
 

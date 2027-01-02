@@ -46,6 +46,9 @@ REFRESH = "refresh"
 PASSWORD_LOGIN = "password"
 SIGNUP = "signup"
 SSO_LOGIN = "sso"
+# Opened by switching from a live session into a linked member seat (a test
+# workspace); its parent_session_id names the session it came from.
+TEST_SWITCH = "test_switch"
 
 
 def mark_signed_in(user) -> None:
@@ -55,21 +58,41 @@ def mark_signed_in(user) -> None:
     user.last_seen = func.now()
 
 
-def issue_tokens(db: Session, user_id, org_id, sid=None, auth_method=None, identity_id=None) -> Tuple[str, str]:
+# Token claim naming the session a switched session was opened from
+PARENT_SID = "psid"
+
+
+def issue_tokens(
+    db: Session, user_id, org_id, sid=None, auth_method=None, identity_id=None, parent_sid=None,
+) -> Tuple[str, str]:
     """Return (access_token, refresh_token) for a session.
 
     Without `sid` a new session is opened (a login), recording how it was
-    opened. With the `sid` of a live session the tokens are re-minted for it
-    (a refresh), so revoking it still ends everything that came from the same
+    opened, and with `parent_sid` tied to the session it was switched from.
+    With the `sid` of a live session the tokens are re-minted for it (a
+    refresh), so revoking it still ends everything that came from the same
     login.
     """
     if sid is None:
-        session = AuthSession(user_id=_as_uuid(user_id), auth_method=auth_method, identity_id=identity_id)
+        session = AuthSession(
+            user_id=_as_uuid(user_id),
+            auth_method=auth_method,
+            identity_id=identity_id,
+            parent_session_id=_as_uuid(parent_sid) if parent_sid is not None else None,
+        )
         db.add(session)
         db.flush()
         sid = session.id
+    elif parent_sid is None:
+        # A refresh keeps the switched-from session's id in the new tokens
+        session = db.get(AuthSession, _as_uuid(sid))
+        parent_sid = session.parent_session_id if session is not None else None
 
     token_data = {"sub": str(user_id), "org": str(org_id), "sid": str(sid)}
+    if parent_sid is not None:
+        # The session switched from, for getting back to it once this
+        # session and its user are gone (a deleted test workspace)
+        token_data[PARENT_SID] = str(parent_sid)
     return create_access_token(token_data), create_refresh_token(token_data)
 
 
@@ -95,9 +118,21 @@ def live_payload(db: Session, token: str, expected_type: str) -> Optional[dict]:
         session is None
         or session.revoked_at is not None
         or str(session.user_id) != str(payload.get("sub"))
+        or not _parent_live(db, session)
     ):
         return None
     return payload
+
+
+def _parent_live(db: Session, session: AuthSession) -> bool:
+    """A switched-to session is only good while the one it came from is.
+    Revoking cascades already; this holds even if a revoke path missed it."""
+    if session.parent_session_id is None:
+        return True
+    return db.query(AuthSession.id).filter(
+        AuthSession.id == session.parent_session_id,
+        AuthSession.revoked_at.is_(None),
+    ).first() is not None
 
 
 def session_id_of(token: Optional[str]) -> Optional[str]:
@@ -106,39 +141,45 @@ def session_id_of(token: Optional[str]) -> Optional[str]:
     return payload.get("sid") if payload else None
 
 
+def _revoke(db: Session, *criteria) -> None:
+    """End every live session matching `criteria`, and the sessions switched
+    to from them, in one place so no revoke path can leave a child running."""
+    now = datetime.now(timezone.utc)
+    ended = [
+        row.id for row in db.query(AuthSession.id).filter(AuthSession.revoked_at.is_(None), *criteria)
+    ]
+    if not ended:
+        return
+    db.query(AuthSession).filter(AuthSession.id.in_(ended)).update(
+        {"revoked_at": now}, synchronize_session=False
+    )
+    db.query(AuthSession).filter(
+        AuthSession.parent_session_id.in_(ended),
+        AuthSession.revoked_at.is_(None),
+    ).update({"revoked_at": now}, synchronize_session=False)
+
+
+def _except(keep_sid) -> tuple:
+    keep = _as_uuid(keep_sid) if keep_sid is not None else None
+    return (AuthSession.id != keep,) if keep is not None else ()
+
+
 def revoke_session(db: Session, sid) -> None:
     """End one session; both of its tokens stop working."""
     session_id = _as_uuid(sid)
     if session_id is None:
         return
-    db.query(AuthSession).filter(
-        AuthSession.id == session_id,
-        AuthSession.revoked_at.is_(None),
-    ).update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    _revoke(db, AuthSession.id == session_id)
 
 
 def revoke_identity_sessions(db: Session, identity_id, keep_sid=None) -> None:
     """End every session a linked SSO account opened, except `keep_sid`."""
-    query = db.query(AuthSession).filter(
-        AuthSession.identity_id == _as_uuid(identity_id),
-        AuthSession.revoked_at.is_(None),
-    )
-    keep = _as_uuid(keep_sid) if keep_sid is not None else None
-    if keep is not None:
-        query = query.filter(AuthSession.id != keep)
-    query.update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    _revoke(db, AuthSession.identity_id == _as_uuid(identity_id), *_except(keep_sid))
 
 
 def revoke_user_sessions(db: Session, user_id, keep_sid=None) -> None:
     """End every session the user has, except `keep_sid` when given."""
-    query = db.query(AuthSession).filter(
-        AuthSession.user_id == _as_uuid(user_id),
-        AuthSession.revoked_at.is_(None),
-    )
-    keep = _as_uuid(keep_sid) if keep_sid is not None else None
-    if keep is not None:
-        query = query.filter(AuthSession.id != keep)
-    query.update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    _revoke(db, AuthSession.user_id == _as_uuid(user_id), *_except(keep_sid))
 
 
 def session_method(db: Session, sid) -> str:
@@ -152,13 +193,25 @@ def session_method(db: Session, sid) -> str:
     return SSO_LOGIN if method == SSO_LOGIN else PASSWORD_LOGIN
 
 
+def switched_from(db: Session, sid) -> Optional[AuthSession]:
+    """The session `sid` was switched to from (TEST_SWITCH), or None when it
+    was opened by signing in."""
+    session_id = _as_uuid(sid)
+    if session_id is None:
+        return None
+    parent_id = db.query(AuthSession.parent_session_id).filter(AuthSession.id == session_id).scalar()
+    if parent_id is None:
+        return None
+    return db.query(AuthSession).filter(AuthSession.id == parent_id).first()
+
+
 def revoke_non_sso_sessions(db: Session, user_id) -> None:
     """End every session the user opened other than through SSO."""
-    db.query(AuthSession).filter(
+    _revoke(
+        db,
         AuthSession.user_id == _as_uuid(user_id),
-        AuthSession.revoked_at.is_(None),
         or_(AuthSession.auth_method.is_(None), AuthSession.auth_method != SSO_LOGIN),
-    ).update({"revoked_at": datetime.now(timezone.utc)}, synchronize_session=False)
+    )
 
 
 def _as_uuid(value) -> Optional[UUID]:
@@ -182,5 +235,6 @@ def session_user_payload(user, role) -> dict:
         "is_online": user.is_online,
         "last_seen": user.last_seen,
         "is_active": user.is_active,
+        "is_linked_member": user.is_linked_member,
         "role": role.to_dict() if role else None,
     }

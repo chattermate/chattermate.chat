@@ -28,6 +28,7 @@ let wrapper: VueWrapper | undefined
 afterEach(() => {
     wrapper?.unmount()
     wrapper = undefined
+    delete window.__INITIAL_DATA__
 })
 
 const header = (overrides: Partial<FakeController> = {}) => {
@@ -191,5 +192,31 @@ describe('the agent mark', () => {
         expect(person.find('img').exists()).toBe(false)
         expect(person.text()).toBe('PS')
         person.unmount()
+    })
+
+    describe('in a sandbox', () => {
+        const pill = () => wrapper!.find('.cm-test-pill')
+
+        it('shows a SANDBOX pill beside the name, said in full to screen readers', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
+            header()
+            expect(pill().exists()).toBe(true)
+            expect(pill().text()).toBe('SANDBOX: Sandbox')
+            expect(pill().attributes('title')).toBe('Sandbox')
+        })
+
+        it('keeps the pill out of the part a long name cuts short', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: true } as typeof window.__INITIAL_DATA__
+            header()
+            const name = wrapper!.get('.cm-header__name')
+            expect(name.find('.cm-header__title .cm-test-pill').exists()).toBe(false)
+            expect(name.find(':scope > .cm-test-pill').exists()).toBe(true)
+        })
+
+        it('a live widget has no pill', () => {
+            window.__INITIAL_DATA__ = { testWorkspace: false } as typeof window.__INITIAL_DATA__
+            header()
+            expect(pill().exists()).toBe(false)
+        })
     })
 })

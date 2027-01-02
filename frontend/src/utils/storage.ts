@@ -390,6 +390,17 @@ export const workflowCacheStorage = {
   }
 }
 
+/**
+ * Forget what this browser kept of the workspace signed in to (its agents,
+ * plan and workflow caches), on sign-out and when switching to another
+ * workspace, so the next one never shows the last one's.
+ */
+export function forgetWorkspaceData(): void {
+  agentStorage.clear()
+  subscriptionStorage.clearSubscriptionData()
+  workflowCacheStorage.clearAllWorkflowCache()
+}
+
 // Create a composable for agent storage
 export function useAgentStorage() {
   return {

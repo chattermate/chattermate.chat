@@ -17,6 +17,7 @@ limitations under the License.
 import { onBeforeUnmount, watchEffect, type Ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { APP_NAME, documentTitle, routePageTitle } from '@/router/pageTitles'
+import { userService } from '@/services/user'
 
 /** The page whose tab title carries the waiting count. */
 const COUNTED_PATH = '/conversations'
@@ -32,7 +33,8 @@ export function useDocumentTitle(waitingCount?: Ref<number | null>) {
 
   watchEffect(() => {
     const count = route.path === COUNTED_PATH ? waitingCount?.value : null
-    document.title = documentTitle(routePageTitle(route), count)
+    const test = !!userService.getCurrentUser()?.is_linked_member
+    document.title = documentTitle(routePageTitle(route), count, test)
   })
 
   onBeforeUnmount(() => {

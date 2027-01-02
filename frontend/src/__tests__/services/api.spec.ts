@@ -28,10 +28,12 @@ vi.mock('@/router', () => ({ default: { push } }))
 
 const isAuthenticated = vi.fn()
 const clearCurrentUser = vi.fn()
+const getCurrentUser = vi.fn()
 vi.mock('@/services/user', () => ({
   userService: {
     isAuthenticated: () => isAuthenticated(),
     clearCurrentUser: () => clearCurrentUser(),
+    getCurrentUser: () => getCurrentUser(),
   },
 }))
 
@@ -41,16 +43,18 @@ vi.mock('@/config/api', () => ({ getApiUrl: () => 'http://api.test/api/v1' }))
 const shopify = { enterprise: false, app: null as unknown, loadDelayMs: 0 }
 const getSessionToken = vi.fn()
 const forgetSessionToken = vi.fn()
+const leaveLinkedSession = vi.fn()
 vi.mock('@/composables/useEnterpriseFeatures', () => ({
   useEnterpriseFeatures: () => ({
     hasEnterpriseModule: shopify.enterprise,
     loadModule: async (name: string) => {
       if (shopify.loadDelayMs) await new Promise((resolve) => setTimeout(resolve, shopify.loadDelayMs))
+      if (name === 'exit') return { leaveLinkedSession }
       return name === 'bridge'
         ? { initShopifyApp: () => shopify.app }
         : { getSessionToken, forgetSessionToken }
     },
-    moduleImports: { shopifyAppBridgeUtilities: 'utils', shopifyAppBridge: 'bridge' },
+    moduleImports: { shopifyAppBridgeUtilities: 'utils', shopifyAppBridge: 'bridge', testWorkspaceExit: 'exit' },
   }),
 }))
 
@@ -169,6 +173,71 @@ describe('api client', () => {
     expect(clearCurrentUser).toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith('/login')
     expect(document.cookie).not.toContain('user_info=someone')
+  })
+
+  describe('in a test workspace', () => {
+    beforeEach(() => {
+      shopify.enterprise = true
+      getCurrentUser.mockReturnValue({ id: 'seat', is_linked_member: true })
+    })
+
+    afterEach(() => {
+      shopify.enterprise = false
+      getCurrentUser.mockReset()
+      leaveLinkedSession.mockReset()
+    })
+
+    it('goes back to the live session when its own is over, not to login', async () => {
+      leaveLinkedSession.mockResolvedValue(true)
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+
+      await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(leaveLinkedSession).toHaveBeenCalled()
+      expect(clearCurrentUser).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    })
+
+    it('signs out as before when the live session is over too', async () => {
+      leaveLinkedSession.mockResolvedValue(false)
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+
+      await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(clearCurrentUser).toHaveBeenCalled()
+      expect(push).toHaveBeenCalledWith('/login')
+    })
+
+    it('a live session, with nowhere to go back to, signs out', async () => {
+      getCurrentUser.mockReturnValue({ id: 'live' })
+      leaveLinkedSession.mockResolvedValue(false)
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+
+      await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(push).toHaveBeenCalledWith('/login')
+    })
+
+    // Seen in e2e: requests from before the way back fail their refresh after
+    // it has stored the live user, and used to sign that live user out
+    it('keeps the live user a finished way back stored, for requests that fail after it', async () => {
+      getCurrentUser.mockReturnValue({ id: 'live' })
+      leaveLinkedSession.mockResolvedValue(true)
+      const { api, axios } = await loadApi()
+      vi.spyOn(axios, 'post').mockRejectedValue(refreshFailure(401))
+      const { adapter } = adapterQueue([401])
+
+      await expect(api.get('/agents', { adapter })).rejects.toMatchObject({ response: { status: 401 } })
+
+      expect(clearCurrentUser).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+    })
   })
 
   // Seen in production: a deploy's restart (502), the API rate limit (503) and

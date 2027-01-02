@@ -32,6 +32,7 @@ from app.repositories.agent_shopify_config_repository import AgentShopifyConfigR
 import requests
 import json
 from app.core.auth import get_current_user, require_permissions, get_current_organization, check_permissions
+from app.core.test_workspace_guard import live_workspace_only
 from app.models.user import User
 from app.models.organization import Organization
 from app.services.shopify_helper_service import ShopifyHelperService
@@ -128,7 +129,7 @@ async def exchange_session_token(
         raise HTTPException(status_code=500, detail=f"Token exchange error: {str(e)}")
 
 
-@router.post("/link-organization")
+@router.post("/link-organization", dependencies=[Depends(live_workspace_only)])
 async def link_shop_to_org(
     request: Request,
     db: Session = Depends(get_db),
@@ -346,7 +347,7 @@ async def delete_shop(
     
     return {"status": "success", "message": "Shop successfully disconnected"}
 
-@router.post("/link-shop/{shop_id}")
+@router.post("/link-shop/{shop_id}", dependencies=[Depends(live_workspace_only)])
 async def link_shop_to_organization(
     shop_id: str,
     db: Session = Depends(get_db),

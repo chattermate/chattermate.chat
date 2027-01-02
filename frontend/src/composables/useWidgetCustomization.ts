@@ -78,6 +78,8 @@ export function useWidgetCustomization() {
                 panel: panelFrameFor(newCustomization),
                 // The size the chat UI layer opens the corner window at, when it does
                 layer_window: window.__INITIAL_DATA__?.layerWindow ?? null,
+                // The launcher's TEST pill, for a test workspace's widget
+                test_workspace: window.__INITIAL_DATA__?.testWorkspace === true,
                 // The launcher's labels and error card in the widget's language
                 copy: loaderCopy(),
             }

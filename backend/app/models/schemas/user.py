@@ -78,7 +78,7 @@ class TeammateResponse(BaseModel):
     """
     id: UUID
     full_name: Optional[str] = None
-    email: EmailStr
+    email: Optional[EmailStr] = None
     profile_pic: Optional[str] = None
     is_online: Optional[bool] = False
 
@@ -113,6 +113,8 @@ class UserGroupResponse(BaseModel):
     description: Optional[str] = None
 
 class UserResponse(UserBase):
+    # A linked member seat (a test workspace's) has no address of its own
+    email: Optional[EmailStr] = None
     id: UUID
     organization_id: Optional[UUID] = None
     created_at: Optional[datetime] = None
@@ -123,6 +125,8 @@ class UserResponse(UserBase):
     is_active: Optional[bool] = None
     groups: Optional[List[UserGroupResponse]] = None    
     role: Optional[RoleResponse] = None
+    # A seat in another workspace, signed in through its live account
+    is_linked_member: bool = False
 
     @field_serializer('profile_pic')
     def _sign_profile_pic(self, v: Optional[str]) -> Optional[str]:

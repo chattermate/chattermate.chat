@@ -90,6 +90,8 @@ const PromoSurfaces = enterpriseComponent(moduleImports.promoSurfaces)
 const SetupProgressBar = enterpriseComponent(moduleImports.setupProgressBar)
 // Counts a visit that came from one of our emails (enterprise only; renders nothing)
 const EmailClickReporter = enterpriseComponent(moduleImports.emailClickReporter)
+// "Test workspace" strip on every page inside one (enterprise only; empty in OSS)
+const TestWorkspaceStrip = enterpriseComponent(moduleImports.testWorkspaceStrip)
 
 // The avatar is signed on demand (useMyAvatar); a new upload only needs the
 // stored profile_pic to change for it to refetch
@@ -214,6 +216,7 @@ const openNotificationsFromSheet = () => {
         <div class="main-content">
             <!-- Plan and offer surfaces (strip, AI-reply usage, popup, limit toast);
                  pages without the header still get the limit toast -->
+            <TestWorkspaceStrip v-if="hasEnterpriseModule" />
             <PromoSurfaces v-if="hasEnterpriseModule" :toasts-only="props.hideHeader" />
             <EmailClickReporter />
 

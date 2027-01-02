@@ -1285,3 +1285,78 @@ class TestProfilePictureUpload:
         assert response.status_code == 200
         assert self._stored(db, test_user) is None
         assert not os.path.exists(local_upload_path(mine))
+
+
+def _linked_seat(db, org_id, live_user):
+    seat = User(id=uuid4(), is_active=True, organization_id=org_id,
+                linked_user_id=live_user.id, full_name="Seat")
+    db.add(seat)
+    db.commit()
+    return seat
+
+
+def test_login_cannot_reach_a_linked_seat(client: TestClient, db: Session, test_user: User):
+    """The login form matches by email; a linked seat has none"""
+    _linked_seat(db, test_user.organization_id, test_user)
+    response = client.post("/api/v1/users/login", data={"username": "", "password": ""})
+    assert response.status_code in (401, 422)
+
+
+def test_list_users_shows_a_linked_seat_without_an_email(client: TestClient, db: Session, test_user: User):
+    _linked_seat(db, test_user.organization_id, test_user)
+    response = client.get("/api/v1/users")
+    assert response.status_code == 200
+    assert sorted(str(u["email"]) for u in response.json()) == sorted([test_user.email, "None"])
+
+
+def test_deactivating_a_user_tells_the_test_workspace(client: TestClient, db: Session, test_organization, test_role: Role, monkeypatch):
+    seen = []
+    monkeypatch.setattr(users_router, "member_deactivated", lambda _db, user_id: seen.append(user_id))
+    other = User(id=uuid4(), email="leaving@test.com", hashed_password="x", is_active=True,
+                 organization_id=test_organization.id, role_id=test_role.id, full_name="Leaving")
+    db.add(other)
+    db.commit()
+
+    assert client.put(f"/api/v1/users/{other.id}", json={"full_name": "Still here"}).status_code == 200
+    assert seen == []
+    assert client.put(f"/api/v1/users/{other.id}", json={"is_active": False}).status_code == 200
+    assert seen == [other.id]
+
+
+def test_deleting_a_user_unlinks_their_test_seat_first(client: TestClient, db: Session, test_organization, test_role: Role, monkeypatch):
+    seen = []
+
+    def deleted(_db, user_id):
+        # Before the row goes, so the seat never blocks the delete
+        assert _db.get(User, user_id) is not None
+        seen.append(user_id)
+
+    monkeypatch.setattr(users_router, "member_deleted", deleted)
+    other = User(id=uuid4(), email="gone@test.com", hashed_password="x", is_active=True,
+                 organization_id=test_organization.id, role_id=test_role.id, full_name="Gone")
+    db.add(other)
+    db.commit()
+
+    assert client.delete(f"/api/v1/users/{other.id}").status_code == 204
+    assert seen == [other.id]
+
+
+@pytest.mark.parametrize("method,path", [
+    ("post", ""),
+    ("put", "/{id}"),
+    ("delete", "/{id}"),
+    ("post", "/{id}/reset-password"),
+])
+def test_a_test_workspace_team_is_managed_from_live(client: TestClient, db: Session, test_user: User, method, path):
+    """Inside a test workspace everyone is a seat of a live member; adding or
+    changing people there would get past its member limit."""
+    seat = User(id=uuid4(), is_active=True, organization_id=test_user.organization_id,
+                linked_user_id=test_user.id, full_name="Seat", role_id=test_user.role_id)
+    db.add(seat)
+    db.commit()
+    app.dependency_overrides[get_current_user] = lambda: seat
+    body = {"email": "new@test.com", "password": "x" * 12, "full_name": "New"} if method == "post" and not path else {}
+    response = getattr(client, method)(f"/api/v1/users{path.format(id=seat.id)}",
+                                       **({"json": body} if method != "delete" else {}))
+    assert response.status_code == 403
+    assert "live workspace" in response.json()["detail"]

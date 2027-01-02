@@ -273,6 +273,17 @@ const allRoutes = hasEnterpriseModule
         },
       },
       {
+        // /switch?to=test&next=/settings/integrations: open a page in the test
+        // (or live) workspace, switching first
+        path: '/switch',
+        name: 'workspace-switch',
+        component: loadEnterpriseComponent(moduleImports.workspaceSwitchView),
+        meta: {
+          requiresAuth: true,
+          layout: 'dashboard',
+        },
+      },
+      {
         path: '/settings/app-integrations',
         name: 'app-integrations',
         component: loadEnterpriseComponent(moduleImports.appIntegrationsView),

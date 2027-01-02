@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { userService } from '@/services/user'
 import { mount, VueWrapper } from '@vue/test-utils'
 import HumanAgentView from '../../views/HumanAgentView.vue'
 import { createPinia, setActivePinia } from 'pinia'
@@ -30,6 +31,7 @@ vi.mock('@/layouts/DashboardLayout.vue', () => ({
 vi.mock('@/components/human-agent/UserList.vue', () => ({
   default: {
     name: 'UserList',
+    props: ['readOnly'],
     template: '<div class="user-list"></div>'
   }
 }))
@@ -121,4 +123,29 @@ describe('HumanAgentView', () => {
     const dashboardLayout = wrapper.findComponent({ name: 'DashboardLayout' })
     expect(dashboardLayout.exists()).toBe(true)
   })
-}) 
+
+  describe('inside a test workspace', () => {
+    beforeEach(() => {
+      localStorage.setItem('user_info', JSON.stringify({ id: 'seat', is_linked_member: true }))
+      userService.userInfo = null
+      wrapper = mount(HumanAgentView)
+    })
+
+    afterEach(() => {
+      localStorage.removeItem('user_info')
+      userService.userInfo = null
+    })
+
+    it('lists the team without managing it, and says where it is managed', () => {
+      expect(wrapper.find('.invite-btn').exists()).toBe(false)
+      expect(wrapper.find('.team-from-live').text()).toContain('from your live workspace')
+      expect(wrapper.findComponent({ name: 'UserList' }).props('readOnly')).toBe(true)
+    })
+  })
+
+  it('manages the team in a live workspace', () => {
+    expect(wrapper.find('.invite-btn').exists()).toBe(true)
+    expect(wrapper.find('.team-from-live').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'UserList' }).props('readOnly')).toBe(false)
+  })
+})

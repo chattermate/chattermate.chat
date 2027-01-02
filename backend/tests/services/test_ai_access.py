@@ -17,6 +17,8 @@ limitations under the License.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from uuid import uuid4
+
 import pytest
 
 from app.channels.constants import MessageSource
@@ -182,3 +184,13 @@ async def test_the_plan_is_asked_about_the_channel_the_reply_goes_out_on(
     await process_channel_message(routed_account.id, make_inbound("hello"))
 
     assert asked.call_args.kwargs == {"on_channel": True, "channel": routed_account.channel_type}
+
+
+def test_a_test_workspace_says_why_the_ai_stopped(db, monkeypatch, open_hours):
+    monkeypatch.setattr(ai_access, "ai_off_notice", lambda _db, org_id: "Used its replies.")
+    assert ai_access._notice_for(db, uuid4()) == "Used its replies."
+
+
+def test_a_live_workspace_keeps_the_usual_notice(db, test_organization, monkeypatch, open_hours):
+    monkeypatch.setattr(ai_access, "ai_off_notice", lambda _db, org_id: None)
+    assert ai_access._notice_for(db, test_organization.id) == AI_OFF_NOTICE

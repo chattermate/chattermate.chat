@@ -65,12 +65,17 @@ export function routePageTitle(route: Pick<RouteLocationNormalizedLoaded, 'match
   return record ? TITLE_BY_PATH[record.path] : undefined
 }
 
+/** Starts every tab title inside a test workspace, so its tabs never pass for live ones. */
+export const TEST_TITLE_TAG = '[Sandbox]'
+
 /**
  * The browser tab title: "Analytics · ChatterMate", "(3) Inbox · ChatterMate"
  * when there is something waiting, or just the app name off the dashboard.
+ * In a test workspace it starts with TEST_TITLE_TAG.
  */
-export function documentTitle(page?: string, count?: number | null): string {
-  if (!page) return APP_NAME
+export function documentTitle(page?: string, count?: number | null, test = false): string {
+  const tag = test ? `${TEST_TITLE_TAG} ` : ''
+  if (!page) return `${tag}${APP_NAME}`
   const prefix = count ? `(${formatBadgeCount(count)}) ` : ''
-  return `${prefix}${page} · ${APP_NAME}`
+  return `${tag}${prefix}${page} · ${APP_NAME}`
 }

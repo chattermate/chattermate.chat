@@ -1024,6 +1024,17 @@ export class ChatWidget {
     return this.frame.locator('.header-info h3')
   }
 
+  /** The header's SANDBOX pill, on a sandbox's widget. */
+  get testWorkspacePill(): Locator {
+    return this.agentName.getByTitle('Sandbox')
+  }
+
+  /** The launcher's SANDBOX tag, on a sandbox's widget. */
+  get launcherTestTag(): Locator {
+    // Hidden from screen readers (the header says it in full), so it has no role or name
+    return this.launcher.locator('.cm-test-tag')
+  }
+
   /** The agent's welcome message, shown when the chat opens. */
   get welcomeMessage(): Locator {
     return this.frame.locator('.cm-welcome-block .message-bubble')

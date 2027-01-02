@@ -75,6 +75,8 @@ export type EnterpriseModule = {
   previewPack?: (code: string) => Promise<unknown>
   wordpressSites?: { connectToken: (widgetId: string, siteUrl: string, returnUrl: string) => Promise<string> }
   captureSignupAttribution?: (query: LocationQuery) => void
+  /** Back to the live workspace the session was switched from; false when it can't. */
+  leaveLinkedSession?: () => Promise<boolean>
 }
 
 // Create a mapping of module paths to their direct imports
@@ -103,6 +105,16 @@ const moduleImports = {
   // Promo offer surfaces (render nothing in the open-source build)
   promoSurfaces: '/src/modules/enterprise/components/promo/PromoSurfaces.vue',
   promoHeaderPill: '/src/modules/enterprise/components/promo/PromoHeaderPill.vue',
+  // The live/test workspace switch in the header, and the strip on every page
+  // inside a test workspace (nothing in open source)
+  testWorkspaceToggle: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceToggle.vue',
+  testWorkspaceStrip: '/src/modules/enterprise/components/testWorkspace/TestWorkspaceStrip.vue',
+  // Copying an agent between live and the sandbox, from its menu (nothing in open source)
+  agentCopyMenuItem: '/src/modules/enterprise/components/testWorkspace/AgentCopyMenuItem.vue',
+  agentCopyDialog: '/src/modules/enterprise/components/testWorkspace/AgentCopyDialog.vue',
+  // Back to the live workspace when a test workspace's session ends (none in open source)
+  testWorkspaceExit: '/src/modules/enterprise/utils/testWorkspaceExit.ts',
+  workspaceSwitchView: '/src/modules/enterprise/views/WorkspaceSwitchView.vue',
   // Plan / trial card in the sidebar footer (renders nothing in open source)
   sidebarPlanCard: '/src/modules/enterprise/components/plan/SidebarPlanCard.vue',
   promoUsageCard: '/src/modules/enterprise/components/promo/PromoUsageCard.vue',

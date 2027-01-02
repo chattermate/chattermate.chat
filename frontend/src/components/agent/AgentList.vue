@@ -45,6 +45,10 @@ const subscriptionStorage = useSubscriptionStorage()
 const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpriseFeatures()
 // With the enterprise module, its setup bar takes the place of this banner
 const SetupProgressBar = enterpriseComponent(moduleImports.setupProgressBar)
+// Copy to the sandbox / to live: its menu item, and the dialog it opens
+const AgentCopyMenuItem = enterpriseComponent(moduleImports.agentCopyMenuItem)
+const AgentCopyDialog = enterpriseComponent(moduleImports.agentCopyDialog)
+const agentToCopy = ref<Agent | null>(null)
 
 const agents = ref<Agent[]>([])
 const selectedAgent = ref<Agent | null>(null)
@@ -282,16 +286,21 @@ const setAgentParam = (id: string | null) => {
     window.history.replaceState({}, '', url.toString())
 }
 
-const handleAgentClose = async () => {
-    // Re-sync from the backend so detail edits (photo, name, status) reflect
-    // immediately. With S3 storage the authoritative signed photo URL only
-    // comes back from GET /agent/list, not from localStorage.
+/** Fetch the agents again: after the editor closes, or a change made elsewhere (an undone copy). */
+const reloadAgents = async () => {
     try {
         await agentService.getOrganizationAgents()
     } catch (e) {
         console.error('Failed to refresh agents from server:', e)
     }
     await refreshAgents()
+}
+
+const handleAgentClose = async () => {
+    // Re-sync from the backend so detail edits (photo, name, status) reflect
+    // immediately. With S3 storage the authoritative signed photo URL only
+    // comes back from GET /agent/list, not from localStorage.
+    await reloadAgents()
     selectedAgent.value = null
     setAgentParam(null)
 }
@@ -470,6 +479,7 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
                                     >
                                         {{ duplicatingId === agent.id ? 'Duplicating…' : 'Duplicate' }}
                                     </button>
+                                    <AgentCopyMenuItem @copy="closeMenu(); agentToCopy = agent" />
                                     <div class="card-menu-divider"></div>
                                     <button
                                         class="card-menu-item card-menu-item-danger"
@@ -574,6 +584,13 @@ const getOrbStyle = (agent: Agent): Record<string, string> => {
             v-if="showCreateModal"
             @close="showCreateModal = false"
             @created="handleAgentCreated"
+        />
+
+        <AgentCopyDialog
+            v-if="agentToCopy"
+            :agent="agentToCopy"
+            @close="agentToCopy = null"
+            @changed="reloadAgents"
         />
 
         <DeleteAgentModal

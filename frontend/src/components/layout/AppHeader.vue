@@ -45,6 +45,8 @@ const { hasEnterpriseModule, enterpriseComponent, moduleImports } = useEnterpris
 const SupportChatButton = enterpriseComponent(moduleImports.supportChatButton)
 // Always-on offer pill: survives the promo strip being dismissed
 const PromoHeaderPill = enterpriseComponent(moduleImports.promoHeaderPill)
+// Sandbox switch, live <-> sandbox (empty in OSS)
+const SandboxToggle = enterpriseComponent(moduleImports.testWorkspaceToggle)
 
 const THEME_NEXT: Record<ThemeMode, string> = { dark: 'Light', light: 'System', system: 'Dark' }
 const THEME_ICON: Record<ThemeMode, string> = { dark: 'moon', light: 'sun', system: 'monitor' }
@@ -100,6 +102,7 @@ const bellLabel = computed(() => {
                     {{ statusLabel }}
                 </button>
                 <span class="topbar-divider" aria-hidden="true"></span>
+                <SandboxToggle v-if="hasEnterpriseModule" />
                 <SupportChatButton v-if="hasEnterpriseModule" />
                 <PromoHeaderPill v-if="hasEnterpriseModule" />
                 <button

@@ -16,7 +16,7 @@ limitations under the License.
 Whether a user who has proven who they are may sign in this way.
 """
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -26,7 +26,9 @@ from app.models.user_identity import UserIdentity
 from app.services import sign_in_policy
 from app.core.enterprise_hooks import EnterpriseHookBroken, forget_loaded_hooks
 from app.models.auth_session import AuthSession
-from app.services.auth_sessions import PASSWORD_LOGIN, SIGNUP, SSO_LOGIN, issue_tokens, session_id_of
+from app.services.auth_sessions import (
+    PASSWORD_LOGIN, SIGNUP, SSO_LOGIN, TEST_SWITCH, issue_tokens, revoke_session, session_id_of,
+)
 from app.services.sign_in_policy import SignInRefused, check_sign_in, password_form_primary
 
 
@@ -128,3 +130,42 @@ def test_password_sessions_stay_while_password_login_is_on(db, test_user, google
     sign_in_policy.end_refused_sessions(db, test_user)
     db.commit()
     assert db.get(AuthSession, UUID(sid)).revoked_at is None
+
+
+def _switched(db, live_user, method=SSO_LOGIN):
+    """A live session, and a seat's session switched to from it."""
+    seat = User(id=uuid4(), organization_id=live_user.organization_id, linked_user_id=live_user.id, is_active=True)
+    db.add(seat)
+    db.commit()
+    parent = _session(db, live_user, method)
+    access, _ = issue_tokens(db, seat.id, seat.organization_id, auth_method=TEST_SWITCH, parent_sid=parent)
+    db.commit()
+    return seat, parent, session_id_of(access)
+
+
+def test_a_switched_session_is_held_to_the_live_accounts_rules(db, test_user, monkeypatch):
+    calls = []
+
+    def enterprise(db_, user, method, identity, session_id=None):
+        calls.append((user.id, method, str(session_id)))
+
+    monkeypatch.setattr(sign_in_policy, "_enterprise_rules", lambda: enterprise)
+    seat, parent, child = _switched(db, test_user)
+    check_sign_in(db, seat, PASSWORD_LOGIN, session_id=child)
+    assert calls == [(test_user.id, SSO_LOGIN, parent)]
+
+
+def test_a_switched_session_ends_with_its_live_account(db, test_user):
+    seat, parent, child = _switched(db, test_user)
+    test_user.is_active = False
+    db.commit()
+    with pytest.raises(SignInRefused):
+        check_sign_in(db, seat, PASSWORD_LOGIN, session_id=child)
+
+
+def test_a_switched_session_ends_with_its_live_session(db, test_user):
+    seat, parent, child = _switched(db, test_user)
+    revoke_session(db, parent)
+    db.commit()
+    with pytest.raises(SignInRefused):
+        check_sign_in(db, seat, PASSWORD_LOGIN, session_id=child)

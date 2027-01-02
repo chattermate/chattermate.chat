@@ -169,16 +169,21 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 8px;
   flex-shrink: 0;
 }
 
+/* A long title wraps rather than running into the × */
 .bm-title {
+  min-width: 0;
   margin: 0;
   font-family: var(--font-display);
+  overflow-wrap: anywhere;
 }
 
 .bm-close {
+  flex-shrink: 0;
   background: none;
   border: none;
   font-size: 22px;

@@ -33,6 +33,10 @@ class AuthSession(Base):
     __table_args__ = (
         # Only SSO sessions have an identity; built CONCURRENTLY by the migration.
         Index("ix_auth_sessions_identity_id", "identity_id", postgresql_where=text("identity_id IS NOT NULL")),
+        Index(
+            "ix_auth_sessions_parent_session_id", "parent_session_id",
+            postgresql_where=text("parent_session_id IS NOT NULL"),
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -51,5 +55,13 @@ class AuthSession(Base):
     identity_id = Column(
         UUID(as_uuid=True),
         ForeignKey("user_identities.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # A session opened by switching from another one (into a test workspace):
+    # it lives only as long as that session does, so signing out there, a
+    # password change or removal from the team ends this one too.
+    parent_session_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"),
         nullable=True,
     )

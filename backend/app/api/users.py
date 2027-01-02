@@ -50,6 +50,8 @@ from app.services.chat_scope_roles import resolve_role
 from app.core.s3 import sign_s3_url_stable
 from app.core.config import settings
 from app.services.avatar_image import AvatarRejected, delete_replaced_avatar, store_avatar
+from app.services.test_workspace import member_deactivated, member_deleted
+from app.core.test_workspace_guard import live_team_only
 from app.services.file_storage import profile_pic_folder
 from app.services.feature_gate import feature_limit
 from app.services.shopify_links import link_shop_at_sign_in
@@ -108,7 +110,7 @@ async def save_upload_file(file: UploadFile, org_id: str, user_id: str) -> str:
     except AvatarRejected:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid image file")
 
-@router.post("", response_model=UserResponse)
+@router.post("", response_model=UserResponse, dependencies=[Depends(live_team_only)])
 async def create_user(
     user_data: UserCreate,
     current_user: User = Depends(require_permissions("manage_users")),
@@ -446,7 +448,7 @@ async def get_user(
     return user.to_dict()
 
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(live_team_only)])
 async def delete_user(
     user_id: str,
     current_user: User = Depends(require_permissions("manage_users")),
@@ -460,6 +462,7 @@ async def delete_user(
         if not user or user.organization_id != current_user.organization_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
         
+        member_deleted(db, user.id)
         user_repo.delete_user(user_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
         
@@ -821,7 +824,7 @@ async def update_profile(
         )
 
 
-@router.put("/{user_id}", response_model=UserResponse)
+@router.put("/{user_id}", response_model=UserResponse, dependencies=[Depends(live_team_only)])
 async def update_user(
     user_id: str,
     user_data: UserUpdate,
@@ -898,6 +901,7 @@ async def update_user(
             # Already refused at every auth check; ending the sessions too
             # means reactivating the user does not bring them back.
             revoke_user_sessions(db, user.id)
+            member_deactivated(db, user.id)
 
         updated_user = user_repo.update_user(user_id, **fields)
 
@@ -911,7 +915,7 @@ async def update_user(
         )
 
 
-@router.post("/{user_id}/reset-password")
+@router.post("/{user_id}/reset-password", dependencies=[Depends(live_team_only)])
 async def reset_user_password(
     user_id: str,
     data: AdminPasswordReset,

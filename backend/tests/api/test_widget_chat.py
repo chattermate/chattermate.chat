@@ -2078,3 +2078,25 @@ async def test_widget_connect_refuses_a_widget_bound_to_another_orgs_agent(
     assert await widget_chat.widget_connect("test_sid", {}, {"conversation_token": "test_token"}) is False
     create_session.assert_not_called()
     mock_sio.enter_room.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_test_workspace_over_its_daily_conversations_starts_no_more(
+    db, test_widget, test_ai_config, test_customer, mock_sio, monkeypatch
+):
+    """The visitor is told why; the message isn't stored, nobody is paged,
+    no model runs. A conversation already under way carries on."""
+    from app.api import widget_chat
+
+    session_id = _open_widget_chat(db, test_widget, test_ai_config, test_customer, mock_sio, monkeypatch)
+    monkeypatch.setattr(widget_chat, "new_conversation_refusal", lambda _db, org_id: "Reached today's limit.")
+    with patch("app.services.widget_reply.ChatAgent.create_async", AsyncMock()) as create_async, \
+         patch("app.api.widget_chat.notify_new_chat", AsyncMock()) as paged:
+        await widget_chat.handle_widget_chat("test_sid", {"message": "hello"})
+        create_async.assert_not_awaited()
+        paged.assert_not_awaited()
+
+    replies = [c for c in mock_sio.emit.call_args_list if c[0][0] == 'chat_response']
+    assert replies[-1][0][1]["message"] == "Reached today's limit."
+    assert replies[-1][0][1]["type"] == "test_workspace_limit"
+    assert await ChatRepository(db).get_session_history(str(session_id)) == []

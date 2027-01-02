@@ -62,4 +62,6 @@ export interface User {
   profile_pic?: string
   is_online?: boolean
   last_seen?: string
+  /** A seat in a test workspace, reached by switching from a live account */
+  is_linked_member?: boolean
 } 
